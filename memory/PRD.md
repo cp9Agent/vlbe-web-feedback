@@ -1,4 +1,4 @@
-# BuddyStream — PRD
+# TapIn — PRD
 
 ## Original problem statement
 Make an app similar to Skype, AIM by AOL, Facebook and Instagram. User friendly, simple yet elegant. Make it similar to Twitch where people can also live stream.

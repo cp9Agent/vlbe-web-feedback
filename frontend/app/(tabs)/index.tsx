@@ -38,7 +38,7 @@ export default function Home() {
 
   return (
     <View style={s.root}>
-      <Header large title="BuddyStream" right={
+      <Header large title="TapIn" right={
         <>
           <IconButton testID="header-new-post-button" name="add-circle-outline" onPress={() => router.push("/post/new")} />
           <IconButton testID="header-messages-button" name="paper-plane-outline" onPress={() => router.push("/buddies")} />
