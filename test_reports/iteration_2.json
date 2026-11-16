@@ -1,0 +1,41 @@
+{
+  "summary": "Frontend-only test of camera/mic permission flow (Playwright, mobile 375x667, Chromium with fake media devices). All 5 requested flows pass: Go Live shows camera-permission-card before any prompt -> allow -> camera-preview (live fake video 640x480) + flip-camera-button -> mic-permission-card -> allow -> mic-ready. Denied path (getUserMedia rejected with NotAllowedError) does not crash: 1st denial -> 'Try again' copy, 2nd denial -> 'Open Settings' button; start-stream-button still creates a cover-only stream. Host stream screen with camera granted shows host-camera-view (video renders), host-flip-camera, host-mic-toggle (mic <-> mic-off icon toggles), end-stream-button ends the stream and goes back to /live. New post: take-photo-button shows camera-permission-card when not granted; when granted it opens the camera file chooser. Regression login maya@buddystream.app + feed works. No page errors. No deprecated packages (expo-av/barcode-scanner/background-fetch) found.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Stream host camera view", "issue": "testID on <CameraView> is not forwarded to DOM on web, so host-camera-view was not findable. FIXED by wrapping CameraView in <View testID='host-camera-view' style={s.video}>.", "testID": "host-camera-view", "priority": "LOW"}
+    ],
+    "integration_issues": [
+      {"flow": "Stream screen camera state", "issue": "stream/[id].tsx only reads current permission (useCameraPermissions/useMicrophonePermissions) and never requests. If the grant isn't persisted (Chrome 'Allow this time', or fake-ui test env where permissions.query stays 'prompt' after a successful getUserMedia), the host who just allowed camera on Go Live sees only cover/black with no flip/mic controls and no way to enable. Observed in sequential test without context grant. Consider requesting (or showing a small PermissionCard/enable button) on host screen when not granted.", "affected_testIDs": ["host-camera-view", "host-flip-camera", "host-mic-toggle"]}
+    ],
+    "design_issues": [
+      {"screen": "Stream (host)", "issues": [
+        "host-flip-camera and host-mic-toggle are 32x32 and end-stream-button is 57x32 — below 44pt minimum touch target.",
+        "Badges row overflows on 375px: End button extends to x=371 (only 4px from screen edge, ignoring 16px paddingHorizontal); with longer category names the row will clip. Consider moving host controls to their own row or flexWrap."
+      ]},
+      {"screen": "Live tab", "issues": ["'Stream ended' toast overlaps the header Go Live button at top after ending a stream (minor)."]}
+    ],
+    "react_native_issues": [
+      {"component": "NativeTabs import", "issue": "Console warning: `expo-router/unstable-native-tabs` is deprecated, use `expo-router/native-tabs`. Reference: /app/frontend/app/(tabs)/_layout.tsx:3"}
+    ]
+  },
+  "test_report_links": [".screenshots/golive_initial.png", ".screenshots/golive_denied.png", ".screenshots/golive_cam.png", ".screenshots/seq_cam.png", ".screenshots/stream_host.png", ".screenshots/stream_host_muted.png"],
+  "action_items": [
+    "Migrate import in app/(tabs)/_layout.tsx from 'expo-router/unstable-native-tabs' to 'expo-router/native-tabs'.",
+    "Increase host-flip-camera / host-mic-toggle / end-stream-button hit area to >=44pt (or add hitSlop) and fix badges row overflow on narrow screens.",
+    "Optional: on stream/[id] host view, if camera/mic not granted, request permission or show an enable control instead of silently falling back to cover.",
+    "Note: host-mic-toggle is visual only (no audio track) — acceptable while broadcast is MOCKED."
+  ],
+  "critical_code_review_comments": [
+    "PermissionCard pre-prompt/denied/blocked logic is sound; returns null while perm is loading (no flash).",
+    "post/new: snap() uses ImagePicker.launchCameraAsync after expo-camera permission — on iOS ImagePicker checks its own camera permission (same OS permission, OK).",
+    "muted state in stream/[id].tsx is not connected to any audio pipeline (MOCKED broadcast)."
+  ],
+  "updated_files": ["/app/frontend/app/stream/[id].tsx"],
+  "success_rate": {"backend": "N/A (not requested)", "frontend": "100% of requested flows (5/5)"},
+  "seed_data_creation": "Created 4 streams as maya titled 'TEST_denied stream', 'TEST_cam stream', 'TEST_seq stream', 'TEST_testid stream' — all ended via end-stream-button (not deleted; no delete endpoint used).",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Browser automation chromium already runs with fake media devices + fake UI (getUserMedia auto-succeeds, but navigator.permissions stays 'prompt' unless page.context.grant_permissions is used). To simulate denial, override navigator.mediaDevices.getUserMedia via add_init_script to reject with NotAllowedError.",
+  "rca_of_issue": ""
+}

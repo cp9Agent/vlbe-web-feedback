@@ -2,22 +2,30 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { useFonts } from "expo-font";
 import { Stack } from "expo-router";
 import { StatusBar } from "expo-status-bar";
-import { LogBox, StyleSheet, View } from "react-native";
+import { useEffect } from "react";
+import { LogBox, Modal, StyleSheet, Text, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
 
+import { api } from "@/src/api";
 import { AuthProvider, useAuth } from "@/src/auth";
+import { CallWatcher } from "@/src/components/CallWatcher";
 import { ErrorBoundary } from "@/src/components/error-boundary";
-import { Loading, ToastHost } from "@/src/components/ui";
+import { Button, Loading, ToastHost } from "@/src/components/ui";
 import { queryClient } from "@/src/query-client";
-import { useTheme } from "@/src/theme";
+import { font, setColorScheme, useTheme } from "@/src/theme";
+import { storage } from "@/src/utils/storage";
 
 LogBox.ignoreAllLogs(true);
 
 function Gate() {
-  const { user } = useAuth();
+  const { user, refresh } = useAuth();
   const { colors, scheme } = useTheme();
+  useEffect(() => {
+    storage.getItem("theme_pref", "system" as string).then((v) => { if (v === "light" || v === "dark") setColorScheme(v); });
+  }, []);
   if (user === undefined) return <View style={{ flex: 1, backgroundColor: colors.surface }}><Loading /></View>;
+  const ack = async () => { await api("/me/ack-notice", { method: "POST" }).catch(() => {}); refresh(); };
   return (
     <>
       <StatusBar style={scheme === "dark" ? "light" : "dark"} />
@@ -27,13 +35,28 @@ function Gate() {
           <Stack.Screen name="post/new" options={{ presentation: "modal" }} />
           <Stack.Screen name="stream/new" options={{ presentation: "modal" }} />
           <Stack.Screen name="edit-profile" options={{ presentation: "modal" }} />
+          <Stack.Screen name="wallet" />
+          <Stack.Screen name="settings" />
           <Stack.Screen name="stream/[id]" options={{ animation: "fade" }} />
+          <Stack.Screen name="call/[id]" options={{ animation: "fade", gestureEnabled: false }} />
         </Stack.Protected>
         <Stack.Protected guard={!user}>
           <Stack.Screen name="login" />
         </Stack.Protected>
       </Stack>
+      {!!user && <CallWatcher />}
       <ToastHost />
+      <Modal visible={user?.notice === "nudity_final_warning"} transparent animationType="fade">
+        <View style={{ flex: 1, backgroundColor: colors.scrim, justifyContent: "center", padding: 24 }}>
+          <View testID="final-warning-modal" style={{ backgroundColor: colors.surface, borderRadius: 20, padding: 24, gap: 12 }}>
+            <Text style={{ fontFamily: font, fontWeight: "800", fontSize: 20, color: colors.onSurface }}>Final warning</Text>
+            <Text style={{ fontFamily: font, fontSize: 14, color: colors.onSurfaceSecondary, lineHeight: 20 }}>
+              Your 1-day ban for nudity on camera has ended. Nudity is not allowed on TapIn. Your next nudity strike will permanently ban your account.
+            </Text>
+            <Button testID="final-warning-ack" title="I understand" onPress={ack} />
+          </View>
+        </View>
+      </Modal>
     </>
   );
 }

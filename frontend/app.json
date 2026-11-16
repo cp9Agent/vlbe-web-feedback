@@ -11,7 +11,9 @@
       "supportsTablet": true,
       "bundleIdentifier": "com.emergent.socialglow.wfyyco",
       "infoPlist": {
-        "NSPhotoLibraryUsageDescription": "Share photos with your buddies"
+        "NSPhotoLibraryUsageDescription": "Share photos with your buddies",
+        "NSCameraUsageDescription": "Go live and snap photos for your buddies",
+        "NSMicrophoneUsageDescription": "Let viewers hear you when you go live"
       }
     },
     "android": {
@@ -19,7 +21,11 @@
         "foregroundImage": "./assets/images/adaptive-icon.png",
         "backgroundColor": "#000000"
       },
-      "package": "com.emergent.socialglow.wfyyco"
+      "package": "com.emergent.socialglow.wfyyco",
+      "permissions": [
+        "android.permission.CAMERA",
+        "android.permission.RECORD_AUDIO"
+      ]
     },
     "web": {
       "bundler": "metro",
@@ -46,9 +52,20 @@
       [
         "expo-image-picker",
         {
-          "photosPermission": "Share photos with your buddies"
+          "photosPermission": "Share photos with your buddies",
+          "cameraPermission": "Go live and snap photos for your buddies"
         }
-      ]
+      ],
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Go live and snap photos for your buddies",
+          "microphonePermission": "Let viewers hear you when you go live",
+          "recordAudioAndroid": true
+        }
+      ],
+      "expo-audio",
+      "expo-video"
     ],
     "experiments": {
       "typedRoutes": true

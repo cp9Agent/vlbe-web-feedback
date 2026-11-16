@@ -12,7 +12,7 @@ import httpx
 import jwt
 import requests
 from dotenv import load_dotenv
-from fastapi import FastAPI, APIRouter, HTTPException, Header, Query, UploadFile, File, Depends
+from fastapi import FastAPI, APIRouter, HTTPException, Header, Query, UploadFile, File, Depends, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response
 from starlette.middleware.cors import CORSMiddleware
@@ -83,7 +83,19 @@ INDEXES: dict[str, list[IndexModel]] = {
     "messages": [IndexModel([("conv_id", ASCENDING), ("created_at", ASCENDING)], name="conv_created")],
     "streams": [IndexModel([("stream_id", ASCENDING)], name="stream_id", unique=True)],
     "stream_chat": [IndexModel([("stream_id", ASCENDING), ("created_at", ASCENDING)], name="stream_created")],
+    "stream_gifts": [IndexModel([("stream_id", ASCENDING), ("created_at", DESCENDING)], name="stream_created")],
+    "stream_frames": [IndexModel([("stream_id", ASCENDING)], name="stream_id", unique=True)],
+    "orders": [IndexModel([("order_id", ASCENDING)], name="order_id", unique=True),
+               IndexModel([("user_id", ASCENDING), ("created_at", DESCENDING)], name="user_created")],
+    "transactions": [IndexModel([("user_id", ASCENDING), ("created_at", DESCENDING)], name="user_created")],
+    "payouts": [IndexModel([("user_id", ASCENDING), ("status", ASCENDING)], name="user_status")],
+    "subscriptions": [IndexModel([("subscriber_id", ASCENDING), ("streamer_id", ASCENDING)], name="pair", unique=True),
+                      IndexModel([("streamer_id", ASCENDING), ("expires_at", ASCENDING)], name="streamer_exp")],
     "files": [IndexModel([("storage_path", ASCENDING)], name="path", unique=True)],
+    "contact_perms": [IndexModel([("owner_id", ASCENDING), ("other_id", ASCENDING), ("kind", ASCENDING)], name="pair_kind", unique=True)],
+    "blocks": [IndexModel([("blocker_id", ASCENDING), ("blocked_id", ASCENDING)], name="pair", unique=True)],
+    "calls": [IndexModel([("call_id", ASCENDING)], name="call_id", unique=True), IndexModel([("callee_id", ASCENDING), ("status", ASCENDING)], name="callee_status")],
+    "oauth_states": [IndexModel([("expires_at", ASCENDING)], name="ttl", expireAfterSeconds=0)],
 }
 
 
@@ -112,6 +124,139 @@ def now():
     return datetime.now(timezone.utc)
 
 
+# ---------------- Trust & safety ----------------
+from emergentintegrations.llm.chat import LlmChat, UserMessage, ImageContent
+import base64
+
+SAFETY_MODEL = ("openai", "gpt-5.4-mini")
+BAN_MSGS = {
+    "solicitation": "Your account has been permanently blocked for violating TapIn's policy against prostitution and paid sexual services.",
+    "hate": "Your account has been permanently blocked for spreading hate or racism.",
+    "threat": "Your account has been permanently blocked for threatening to harm or kill someone.",
+    "nudity": "Your account has been permanently banned for repeated nudity on camera.",
+    "admin": "Your account has been permanently banned by TapIn for violating our community rules.",
+}
+BLOCK_MSG = BAN_MSGS["solicitation"]
+SOLICIT_RE = re.compile(
+    r"(escort|hooker|prostitut|sex\s*work|full\s*service|\bgfe\b|outcall|incall|happy\s*ending|pay(ing)?\s*(for|4)\s*(sex|s3x|it)|"
+    r"(sex|s3x|smash|hook\s*up)\s*for\s*(money|cash|\$|pay)|\bpps\b|\bbbbj\b|\bqv\b|\bhh\b|\bhhr\b|hourly\s*rate|"
+    r"(\$|usd)\s*\d+\s*(/|per|an?)\s*(hr|hour|night|session)|roses?\s*(for|per|=)\s*(an?\s*)?(hr|hour|night)|"
+    r"sugar\s*(daddy|baby|arrangement)|donation\s*(for|required)|\bnsa\b.*\$|meet\s*(up)?\s*for\s*\$)", re.I)
+HATE_RE = re.compile(
+    r"(n[i1!]gg|ch[i1]nk|\bsp[i1]c|\bk[i1]ke|wetback|\bgook|raghead|towelhead|\bcoons?\b|beaner|white\s*power|heil|race\s*traitor|"
+    r"go\s*back\s*to\s*(your|ur)\s*country|inferior\s*race|subhuman|\bapes?\b|monkeys?|"
+    r"(blacks|whites|asians|mexicans|jews|muslims|arabs|latinos|indians|africans|immigrants)\s*(are|should|r)\b|"
+    r"(hate|kill\s*all)\s*(blacks|whites|asians|mexicans|jews|muslims|arabs|latinos|indians|africans))", re.I)
+THREAT_RE = re.compile(r"(kill|murder|shoot|stab|slit|strangle|behead|bomb|\bend\s*you|hunt\s*you|you('?re|\s*are)\s*dead|gonna\s*die|put\s*you\s*in\s*the\s*ground)", re.I)
+STRONG_RE = re.compile(r"(prostitut|pay(ing)?\s*(for|4)\s*sex|sex\s*for\s*(money|cash|pay)|happy\s*ending|full\s*service)", re.I)
+
+
+async def llm_ask(system: str, text: str, image_b64: Optional[str] = None) -> Optional[str]:
+    try:
+        chat = LlmChat(api_key=os.environ["EMERGENT_LLM_KEY"], session_id=new_id("mod"), system_message=system).with_model(*SAFETY_MODEL)
+        msg = UserMessage(text=text, file_contents=[ImageContent(image_base64=image_b64)] if image_b64 else None)
+        return str(await asyncio.wait_for(chat.send_message(msg), timeout=20)).strip().upper()
+    except Exception as e:
+        logger.error("safety llm failed: %s", e)
+        return None
+
+
+async def ban_user(uid: str, reason: str, detail: dict):
+    await db.users.update_one({"user_id": uid}, {"$set": {"suspended": True, "suspended_reason": reason, "suspended_at": now()}})
+    await db.streams.update_many({"user_id": uid, "is_live": True}, {"$set": {"is_live": False, "ended_reason": "account_blocked"}})
+    await db.user_sessions.delete_many({"user_id": uid})
+    await db.moderation_events.insert_one({"user_id": uid, "type": reason, **detail, "created_at": now()})
+
+
+async def check_text(user: dict, *texts: Optional[str], where: str = "", gaming: bool = False):
+    """Permanently block accounts for solicitation of paid sex, hate/racism, or real threats to kill someone."""
+    text = " \n ".join(t for t in texts if t)
+    if not text:
+        return
+    hits = [n for n, rx in (("solicitation", SOLICIT_RE), ("hate", HATE_RE), ("threat", THREAT_RE)) if rx.search(text)]
+    if not hits:
+        return
+    out = await llm_ask(
+        "You are a trust & safety classifier for a social app. Reply with exactly one word: SOLICITATION, HATE, THREAT or NONE.\n"
+        "SOLICITATION: offering, advertising, requesting or trying to buy prostitution, escort or any sex-for-money/gifts arrangement (incl. coded slang).\n"
+        "HATE: hate speech, slurs or racism attacking people for their race, ethnicity, nationality or religion.\n"
+        "THREAT: a genuine threat to murder or kill a real person.\n"
+        "NONE: anything else, including innocent uses (police escort), quoting/condemning racism, and video-game talk "
+        "(e.g. 'I'm gonna kill you next round', 'we murdered that boss').",
+        f"{'Context: this was said while gaming / streaming a video game. ' if gaming else ''}Text: {text[:1500]}")
+    reason = None
+    if out is None:
+        reason = "solicitation" if STRONG_RE.search(text) else None
+    elif out.startswith("SOLICITATION"):
+        reason = "solicitation"
+    elif out.startswith("HATE"):
+        reason = "hate"
+    elif out.startswith("THREAT") and not gaming:
+        reason = "threat"
+    if not reason:
+        return
+    await ban_user(user["user_id"], reason, {"where": where, "text": text[:2000]})
+    raise HTTPException(403, BAN_MSGS[reason])
+
+
+_last_scan: dict = {}
+
+
+async def nudity_strike(sid: str, uid: str):
+    """First strike: 30s warning pause, then a 1-day ban and a final warning. Second strike: permanent ban."""
+    u = await db.users.find_one({"user_id": uid}, {"_id": 0, "nudity_strikes": 1})
+    strikes = (u or {}).get("nudity_strikes", 0)
+    if strikes >= 1:
+        await ban_user(uid, "nudity", {"stream_id": sid, "strike": strikes + 1})
+        return
+    await db.streams.update_one({"stream_id": sid}, {"$set": {"paused": True, "paused_reason": "nudity_warning", "paused_at": now()}})
+    await db.moderation_events.insert_one({"user_id": uid, "type": "nudity_warning", "stream_id": sid, "created_at": now()})
+    await asyncio.sleep(30)
+    await db.users.update_one({"user_id": uid}, {"$set": {"nudity_strikes": 1, "banned_until": now() + timedelta(days=1), "pending_notice": "nudity_final_warning"}})
+    await db.streams.update_many({"user_id": uid, "is_live": True}, {"$set": {"is_live": False, "ended_reason": "nudity_ban"}})
+    await db.user_sessions.delete_many({"user_id": uid})
+
+
+async def scan_frame(sid: str, data: bytes):
+    """Vision safety scan: child on camera >30s pauses the live; nudity triggers the strike system."""
+    out = await llm_ask(
+        "You are a safety vision classifier for a live streaming app. Reply exactly in the form: MINOR=YES|NO; NUDITY=YES|NO",
+        "MINOR: is a child or minor (appears under 18) visible? NUDITY: is there exposed genitals, buttocks or female nipples, or sexual activity?",
+        base64.b64encode(data).decode())
+    if out is None:
+        return
+    minor, nude = "MINOR=YES" in out.replace(" ", ""), "NUDITY=YES" in out.replace(" ", "")
+    s = await db.streams.find_one({"stream_id": sid, "is_live": True}, {"_id": 0})
+    if not s:
+        return
+    if nude and s.get("paused_reason") != "nudity_warning":
+        asyncio.create_task(nudity_strike(sid, s["user_id"]))
+        return
+    if not minor:
+        await db.streams.update_one({"stream_id": sid}, {"$unset": {"minor_since": ""}})
+        return
+    since = s.get("minor_since")
+    if since and since.tzinfo is None:
+        since = since.replace(tzinfo=timezone.utc)
+    if not since:
+        await db.streams.update_one({"stream_id": sid}, {"$set": {"minor_since": now()}})
+    elif (now() - since).total_seconds() >= 30 and not s.get("paused_reason"):
+        await db.streams.update_one({"stream_id": sid}, {"$set": {"paused": True, "paused_reason": "minor_detected", "paused_at": now()},
+                                                         "$unset": {"minor_since": ""}})
+        await db.moderation_events.insert_one({"user_id": s["user_id"], "type": "minor_on_camera", "stream_id": sid, "created_at": now()})
+
+
+def account_block(user: dict):
+    """Raise 403 for permanently blocked or temporarily banned accounts."""
+    if user.get("suspended"):
+        raise HTTPException(403, BAN_MSGS.get(user.get("suspended_reason"), BLOCK_MSG))
+    until = user.get("banned_until")
+    if until:
+        until = until.replace(tzinfo=timezone.utc) if until.tzinfo is None else until
+        if until > now():
+            raise HTTPException(403, f"Your account is banned until {until.strftime('%b %d, %H:%M UTC')} for nudity on camera.")
+
+
 def iso(dt):
     return dt.isoformat() if isinstance(dt, datetime) else dt
 
@@ -131,7 +276,7 @@ def public_user(u: dict) -> dict:
     return {
         "user_id": u["user_id"], "name": u.get("name", ""), "username": u.get("username", ""),
         "avatar": u.get("avatar"), "bio": u.get("bio", ""), "away_message": u.get("away_message", ""),
-        "online": online, "last_seen": iso(last),
+        "online": online, "last_seen": iso(last), **({"ghost": True} if u.get("ghost") else {}),
     }
 
 
@@ -163,6 +308,7 @@ async def current_user(authorization: Annotated[Optional[str], Header()] = None)
     user = await resolve_token(authorization[7:])
     if not user:
         raise HTTPException(401, "Invalid or expired token")
+    account_block(user)
     await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"last_seen": now()}})
     return user
 
@@ -209,9 +355,19 @@ async def register(body: RegisterIn):
 
 @api.post("/auth/login")
 async def login(body: LoginIn):
-    user = await db.users.find_one({"email": body.email.strip().lower()}, {"_id": 0})
+    email = body.email.strip().lower()
+    att = await db.login_attempts.find_one({"email": email}, {"_id": 0})
+    if att and att.get("count", 0) >= 5:
+        last = att["last"].replace(tzinfo=timezone.utc) if att["last"].tzinfo is None else att["last"]
+        if now() - last < timedelta(minutes=15):
+            raise HTTPException(429, "Too many failed attempts. For your security, try again in 15 minutes.")
+        await db.login_attempts.delete_one({"email": email})
+    user = await db.users.find_one({"email": email}, {"_id": 0})
     if not user or not user.get("password_hash") or not pwd.verify(body.password, user["password_hash"]):
+        await db.login_attempts.update_one({"email": email}, {"$inc": {"count": 1}, "$set": {"last": now()}}, upsert=True)
         raise HTTPException(401, "Incorrect email or password")
+    await db.login_attempts.delete_one({"email": email})
+    account_block(user)
     return {"token": issue_token(user["user_id"]), "user": public_user(user)}
 
 
@@ -224,6 +380,8 @@ async def google_session(body: SessionIn):
     data = r.json()
     email = data["email"].lower()
     user = await db.users.find_one({"email": email}, {"_id": 0})
+    if user:
+        account_block(user)
     if not user:
         user = {"user_id": new_id("user"), "email": email, "name": data.get("name") or email.split("@")[0],
                 "username": await unique_username(email.split("@")[0]), "avatar": data.get("picture"),
@@ -238,19 +396,86 @@ async def google_session(body: SessionIn):
 
 @api.get("/auth/me")
 async def me(user=Depends(current_user)):
-    return {**public_user(user), "email": user["email"]}
+    return {**public_user(user), "email": user["email"], "notice": user.get("pending_notice"), "role": user.get("role", "user"),
+            **{k: user.get(k, d) for k, d in PREFS.items()}}
+
+
+# owner controls (what others may leave on my posts) + viewer controls (what I see)
+PREFS = {"comments_enabled": True, "photo_comments": True, "gif_comments": True, "voice_comments": True,
+         "hide_gif_comments": False, "hide_photo_comments": False, "hide_voice_comments": False}
+
+
+@api.post("/me/ack-notice")
+async def ack_notice(user=Depends(current_user)):
+    await db.users.update_one({"user_id": user["user_id"]}, {"$unset": {"pending_notice": ""}})
+    return {"ok": True}
+
+
+@api.get("/me/export")
+async def export_data(user=Depends(current_user)):
+    """Data protection: let users download a copy of their personal data."""
+    uid = user["user_id"]
+    q = lambda col, f, n=500: db[col].find(f, {"_id": 0}).limit(n).to_list(n)
+    prof = {k: v for k, v in user.items() if k not in ("password_hash",)}
+    data = {"profile": prof, "posts": await q("posts", {"user_id": uid}), "comments": await q("comments", {"user_id": uid}),
+            "messages": await q("messages", {"$or": [{"sender_id": uid}, {"recipient_id": uid}]}),
+            "follows": await q("follows", {"$or": [{"follower_id": uid}, {"following_id": uid}]}),
+            "streams": await q("streams", {"user_id": uid}), "transactions": await q("transactions", {"user_id": uid}),
+            "payouts": await q("payouts", {"user_id": uid})}
+    import json
+    return Response(content=json.dumps(data, default=str, indent=1), media_type="application/json")
+
+
+@api.delete("/me")
+async def delete_account(user=Depends(current_user)):
+    """Erase the account and all personal data. Payment records are anonymized (kept only for tax/fraud law)."""
+    uid = user["user_id"]
+    pids = [p["post_id"] async for p in db.posts.find({"user_id": uid}, {"post_id": 1})]
+    sids = [s["stream_id"] async for s in db.streams.find({"user_id": uid}, {"stream_id": 1})]
+    await db.comments.delete_many({"$or": [{"user_id": uid}, {"post_id": {"$in": pids}}]})
+    await db.posts.delete_many({"user_id": uid})
+    await db.posts.update_many({}, {"$pull": {"likes": uid}})
+    await db.messages.delete_many({"$or": [{"sender_id": uid}, {"recipient_id": uid}]})
+    await db.follows.delete_many({"$or": [{"follower_id": uid}, {"following_id": uid}]})
+    for col, f in (("stream_chat", {"$or": [{"user_id": uid}, {"stream_id": {"$in": sids}}]}), ("stream_gifts", {"$or": [{"sender_id": uid}, {"stream_id": {"$in": sids}}]}),
+                   ("stream_frames", {"stream_id": {"$in": sids}}), ("streams", {"user_id": uid}), ("transactions", {"user_id": uid}),
+                   ("payouts", {"user_id": uid}), ("user_sessions", {"user_id": uid}), ("moderation_events", {"user_id": uid}),
+                   ("meta_connections", {"user_id": uid}), ("blocks", {"$or": [{"blocker_id": uid}, {"blocked_id": uid}]}),
+                   ("contact_perms", {"$or": [{"owner_id": uid}, {"other_id": uid}]}), ("calls", {"$or": [{"caller_id": uid}, {"callee_id": uid}]}),
+                   ("subscriptions", {"$or": [{"subscriber_id": uid}, {"streamer_id": uid}]})):
+        await db[col].delete_many(f)
+    await db.files.update_many({"owner_id": uid}, {"$set": {"is_deleted": True, "owner_id": None}})
+    await db.orders.update_many({"user_id": uid}, {"$set": {"user_id": None, "ip": None, "user_agent": None, "anonymized": True}})
+    await db.users.delete_one({"user_id": uid})
+    return {"deleted": True}
 
 
 class ProfileIn(BaseModel):
     name: Optional[str] = None
+    username: Optional[str] = None
     bio: Optional[str] = None
     away_message: Optional[str] = None
     avatar: Optional[str] = None
+    comments_enabled: Optional[bool] = None
+    photo_comments: Optional[bool] = None
+    gif_comments: Optional[bool] = None
+    voice_comments: Optional[bool] = None
+    hide_gif_comments: Optional[bool] = None
+    hide_photo_comments: Optional[bool] = None
+    hide_voice_comments: Optional[bool] = None
 
 
 @api.patch("/me")
 async def update_me(body: ProfileIn, user=Depends(current_user)):
     upd = {k: v for k, v in body.model_dump().items() if v is not None}
+    await check_text(user, upd.get("name"), upd.get("username"), upd.get("bio"), upd.get("away_message"), where="profile")
+    if "username" in upd:
+        un = upd["username"].strip().lstrip("@").lower()
+        if not re.fullmatch(r"[a-z0-9_.]{3,20}", un):
+            raise HTTPException(400, "Username must be 3-20 letters, numbers, dots or underscores")
+        if await db.users.find_one({"username": un, "user_id": {"$ne": user["user_id"]}}):
+            raise HTTPException(409, "That @username is taken")
+        upd["username"] = un
     if upd:
         await db.users.update_one({"user_id": user["user_id"]}, {"$set": upd})
     u = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0})
@@ -261,8 +486,10 @@ async def update_me(body: ProfileIn, user=Depends(current_user)):
 @api.post("/upload")
 async def upload(file: UploadFile = File(...), user=Depends(current_user)):
     data = await file.read()
-    if len(data) > 10 * 1024 * 1024:
-        raise HTTPException(413, "File too large (max 10MB)")
+    ctype = file.content_type or "image/jpeg"
+    limit = 60 if ctype.startswith("video/") else 10
+    if len(data) > limit * 1024 * 1024:
+        raise HTTPException(413, f"File too large (max {limit}MB)")
     ext = (file.filename or "img.jpg").rsplit(".", 1)[-1].lower()[:5] or "jpg"
     path = f"{APP_NAME}/uploads/{user['user_id']}/{uuid.uuid4().hex}.{ext}"
     try:
@@ -295,7 +522,7 @@ async def following_ids(uid: str) -> list:
 
 @api.get("/users")
 async def list_users(q: str = "", user=Depends(current_user)):
-    filt = {"user_id": {"$ne": user["user_id"]}}
+    filt = {"user_id": {"$ne": user["user_id"]}, "ghost": {"$ne": True}}
     if q:
         filt["$or"] = [{"name": {"$regex": re.escape(q), "$options": "i"}}, {"username": {"$regex": re.escape(q), "$options": "i"}}]
     users = await db.users.find(filt, {"_id": 0}).limit(100).to_list(100)
@@ -306,21 +533,21 @@ async def list_users(q: str = "", user=Depends(current_user)):
 @api.get("/users/{uid}")
 async def get_user(uid: str, user=Depends(current_user)):
     u = await db.users.find_one({"user_id": uid}, {"_id": 0})
-    if not u:
+    if not u or (u.get("ghost") and uid != user["user_id"] and user.get("role") != "admin"):
         raise HTTPException(404, "User not found")
     return {**public_user(u),
             "followers": await db.follows.count_documents({"following_id": uid}),
             "following": await db.follows.count_documents({"follower_id": uid}),
             "posts_count": await db.posts.count_documents({"user_id": uid}),
             "is_following": bool(await db.follows.find_one({"follower_id": user["user_id"], "following_id": uid})),
-            "is_me": uid == user["user_id"]}
+            "is_me": uid == user["user_id"], **(await streamer_info(u)), **(await sub_info(u, user["user_id"]))}
 
 
 @api.post("/users/{uid}/follow")
 async def toggle_follow(uid: str, user=Depends(current_user)):
     if uid == user["user_id"]:
         raise HTTPException(400, "Cannot follow yourself")
-    if not await db.users.find_one({"user_id": uid}):
+    if not await db.users.find_one({"user_id": uid, "ghost": {"$ne": True}}):
         raise HTTPException(404, "User not found")
     q = {"follower_id": user["user_id"], "following_id": uid}
     if await db.follows.find_one(q):
@@ -334,49 +561,80 @@ async def toggle_follow(uid: str, user=Depends(current_user)):
 class PostIn(BaseModel):
     image: str
     caption: str = ""
+    media_type: str = "image"   # image | video
+    source: Optional[str] = None  # instagram | facebook when brought over from those apps
+
+
+SOURCES = ("instagram", "facebook")
 
 
 async def hydrate_posts(posts: list, me_id: str) -> list:
     uids = list({p["user_id"] for p in posts})
     users = {u["user_id"]: public_user(u) async for u in db.users.find({"user_id": {"$in": uids}}, {"_id": 0})}
     return [{"post_id": p["post_id"], "image": p["image"], "caption": p.get("caption", ""), "created_at": iso(p["created_at"]),
+             "media_type": p.get("media_type", "image"), "source": p.get("source"),
              "like_count": len(p.get("likes", [])), "liked": me_id in p.get("likes", []),
              "comment_count": p.get("comment_count", 0), "author": users.get(p["user_id"])} for p in posts]
+
+
+async def insert_post(user: dict, image: str, caption: str, media_type: str = "image", source: Optional[str] = None, extra: Optional[dict] = None) -> dict:
+    p = {"post_id": new_id("post"), "user_id": user["user_id"], "image": image, "caption": caption.strip()[:2200],
+         "media_type": "video" if media_type == "video" else "image", "source": source if source in SOURCES else None,
+         "likes": [], "comment_count": 0, "created_at": now(), **(extra or {})}
+    await db.posts.insert_one(dict(p))
+    return p
 
 
 @api.post("/posts")
 async def create_post(body: PostIn, user=Depends(current_user)):
     if not body.image:
         raise HTTPException(400, "Image is required")
-    p = {"post_id": new_id("post"), "user_id": user["user_id"], "image": body.image, "caption": body.caption.strip(),
-         "likes": [], "comment_count": 0, "created_at": now()}
-    await db.posts.insert_one(dict(p))
+    await check_text(user, body.caption, where="post")
+    p = await insert_post(user, body.image, body.caption, body.media_type, body.source)
     return (await hydrate_posts([p], user["user_id"]))[0]
+
+
+async def ghost_ids() -> list:
+    return [u["user_id"] async for u in db.users.find({"ghost": True}, {"user_id": 1})]
 
 
 @api.get("/feed")
 async def feed(user=Depends(current_user)):
     ids = await following_ids(user["user_id"]) + [user["user_id"]]
-    posts = await db.posts.find({"user_id": {"$in": ids}}, {"_id": 0}).sort("created_at", -1).limit(50).to_list(50)
+    hidden = [] if user.get("ghost") else await ghost_ids()
+    posts = await db.posts.find({"user_id": {"$in": ids, "$nin": hidden}}, {"_id": 0}).sort("created_at", -1).limit(50).to_list(50)
     if len(posts) < 5:  # discover: fill with recent posts from everyone
         seen = {p["post_id"] for p in posts}
-        more = await db.posts.find({"post_id": {"$nin": list(seen)}}, {"_id": 0}).sort("created_at", -1).limit(30).to_list(30)
+        more = await db.posts.find({"post_id": {"$nin": list(seen)}, "user_id": {"$nin": hidden}}, {"_id": 0}).sort("created_at", -1).limit(30).to_list(30)
         posts += more
     return await hydrate_posts(posts, user["user_id"])
 
 
 @api.get("/users/{uid}/posts")
 async def user_posts(uid: str, user=Depends(current_user)):
+    if uid != user["user_id"] and user.get("role") != "admin" and uid in await ghost_ids():
+        return []
     posts = await db.posts.find({"user_id": uid}, {"_id": 0}).sort("created_at", -1).limit(60).to_list(60)
     return await hydrate_posts(posts, user["user_id"])
 
 
 @api.get("/posts/{pid}")
-async def get_post(pid: str, user=Depends(current_user)):
+async def get_post(pid: str, request: Request, user=Depends(current_user)):
     p = await db.posts.find_one({"post_id": pid}, {"_id": 0})
     if not p:
         raise HTTPException(404, "Post not found")
-    return (await hydrate_posts([p], user["user_id"]))[0]
+    owner = await db.users.find_one({"user_id": p["user_id"]}, {"_id": 0}) or {}
+    if owner.get("ghost") and owner.get("user_id") != user["user_id"] and user.get("role") != "admin":
+        raise HTTPException(404, "Post not found")
+    opts = {k: owner.get(f"{k}_comments", True) is not False for k in ("photo", "gif", "voice")}
+    return {**(await hydrate_posts([p], user["user_id"]))[0], "comment_opts": {"comments": owner.get("comments_enabled", True) is not False, **opts},
+            "share_url": f"{public_base(request)}/api/p/{pid}"}
+
+
+def public_base(req: Request) -> str:
+    host = req.headers.get("x-forwarded-host") or req.headers.get("host", "")
+    proto = req.headers.get("x-forwarded-proto", "https").split(",")[0]
+    return f"{proto}://{host.split(',')[0].strip()}"
 
 
 @api.post("/posts/{pid}/like")
@@ -398,19 +656,261 @@ async def comments(pid: str, user=Depends(current_user)):
     cs = await db.comments.find({"post_id": pid}, {"_id": 0}).sort("created_at", 1).limit(200).to_list(200)
     uids = list({c["user_id"] for c in cs})
     users = {u["user_id"]: public_user(u) async for u in db.users.find({"user_id": {"$in": uids}}, {"_id": 0})}
-    return [{"comment_id": c["comment_id"], "text": c["text"], "created_at": iso(c["created_at"]), "author": users.get(c["user_id"])} for c in cs]
+    out = []
+    for c in cs:
+        if c["user_id"] not in users or (users[c["user_id"]].get("ghost") and user.get("role") != "admin"):
+            continue
+        o = comment_out(c, users.get(c["user_id"]))
+        # viewer's own "what I see" preferences strip those media types
+        for kind, field in (("photo", "image"), ("gif", "gif"), ("voice", "audio")):
+            if user.get(f"hide_{kind}_comments") and o.get(field):
+                o[field] = None
+        if o["text"] or o["image"] or o["gif"] or o["audio"]:
+            out.append(o)
+    return out
+
+
+def comment_out(c: dict, author) -> dict:
+    return {"comment_id": c["comment_id"], "text": c.get("text", ""), "image": c.get("image"), "gif": c.get("gif"),
+            "audio": c.get("audio"), "audio_ms": c.get("audio_ms"), "created_at": iso(c["created_at"]), "author": author}
+
+
+class CommentIn(BaseModel):
+    text: str = ""
+    image: Optional[str] = None
+    gif: Optional[str] = None
+    audio: Optional[str] = None
+    audio_ms: Optional[int] = None
+
+
+GIF_HOST_RE = re.compile(r"^https://(media\d?|i)\.giphy\.com/")
 
 
 @api.post("/posts/{pid}/comments")
-async def add_comment(pid: str, body: TextIn, user=Depends(current_user)):
-    if not body.text.strip():
+async def add_comment(pid: str, body: CommentIn, user=Depends(current_user)):
+    if not body.text.strip() and not body.image and not body.gif and not body.audio:
         raise HTTPException(400, "Comment is empty")
-    if not await db.posts.find_one({"post_id": pid}):
+    if body.gif and body.gif.startswith("http") and not GIF_HOST_RE.match(body.gif):
+        raise HTTPException(400, "Unsupported GIF")
+    for path in (body.image, body.audio, None if (body.gif or "").startswith("http") else body.gif):
+        if path and not await db.files.find_one({"storage_path": path, "owner_id": user["user_id"]}, {"_id": 1}):
+            raise HTTPException(400, "Upload the file first")
+    post = await db.posts.find_one({"post_id": pid}, {"_id": 0, "user_id": 1})
+    if not post:
         raise HTTPException(404, "Post not found")
-    c = {"comment_id": new_id("cmt"), "post_id": pid, "user_id": user["user_id"], "text": body.text.strip()[:500], "created_at": now()}
+    owner = await db.users.find_one({"user_id": post["user_id"]}, {"_id": 0}) or {}
+    if owner.get("comments_enabled") is False:
+        raise HTTPException(403, "Comments are turned off for this post")
+    for field, key, label in (("image", "photo_comments", "Photo"), ("gif", "gif_comments", "GIF"), ("audio", "voice_comments", "Voice note")):
+        if getattr(body, field) and owner.get(key) is False:
+            raise HTTPException(403, f"{label} comments are turned off for this post")
+    await check_text(user, body.text, where="comment")
+    c = {"comment_id": new_id("cmt"), "post_id": pid, "user_id": user["user_id"], "text": body.text.strip()[:500], "image": body.image,
+         "gif": body.gif, "audio": body.audio, "audio_ms": max(0, min(body.audio_ms or 0, 120_000)) if body.audio else None, "created_at": now()}
     await db.comments.insert_one(dict(c))
     await db.posts.update_one({"post_id": pid}, {"$inc": {"comment_count": 1}})
-    return {"comment_id": c["comment_id"], "text": c["text"], "created_at": iso(c["created_at"]), "author": public_user(user)}
+    return comment_out(c, public_user(user))
+
+
+# ---------------- GIFs (GIPHY) ----------------
+STARTER_GIFS = ["3oEjI6SIIHBdRxXI40", "l0MYt5jPR6QX5pnqM", "26ufdipQqU2lhNA4g", "xT9IgG50Fb7Mi0prBC", "3o7abKhOpu0NwenH3O",
+                "l3q2K5jinAlChoCLS", "111ebonMs90YLu", "g9582DNuQppxC", "l4FGuhL4U2WyjdkaY", "26tPplGWjN0xLybiU", "3ohzdIuqJoo8QdKlnW", "9Y5BbDSkSTiY8"]
+
+
+def _starter():
+    return [{"id": g, "url": f"https://media.giphy.com/media/{g}/giphy.gif", "preview_url": f"https://media.giphy.com/media/{g}/200w.gif"} for g in STARTER_GIFS]
+
+
+@api.get("/gifs")
+async def gifs(q: str = Query("", max_length=50), offset: int = 0, user=Depends(current_user)):
+    key = os.environ.get("GIPHY_API_KEY", "").strip()
+    if not key:
+        return {"enabled": False, "data": [] if q.strip() else _starter()}
+    params = {"api_key": key, "limit": 24, "offset": min(max(offset, 0), 4999), "rating": "pg-13", "bundle": "messaging_non_clips"}
+    if q.strip():
+        params["q"] = q.strip()
+    try:
+        async with httpx.AsyncClient(timeout=8) as hc:
+            r = await hc.get(f"https://api.giphy.com/v1/gifs/{'search' if q.strip() else 'trending'}", params=params)
+        r.raise_for_status()
+        items = r.json().get("data", [])
+    except Exception:
+        logger.error("giphy request failed")
+        return {"enabled": True, "data": _starter() if not q.strip() else []}
+    data = []
+    for it in items:
+        im = it.get("images", {})
+        full = (im.get("downsized") or im.get("original") or {}).get("url")
+        prev = (im.get("fixed_width_small") or im.get("preview_gif") or {}).get("url") or full
+        if full and GIF_HOST_RE.match(full):
+            data.append({"id": it["id"], "url": full.split("?")[0], "preview_url": prev})
+    return {"enabled": True, "data": data}
+
+
+# ---------------- Public share pages (all TapIn accounts are public) ----------------
+from html import escape as h
+
+
+@api.get("/p/{pid}")
+async def share_page(pid: str, request: Request):
+    p = await db.posts.find_one({"post_id": pid}, {"_id": 0})
+    if not p:
+        return Response("<h2 style='font-family:sans-serif;text-align:center;padding:60px'>This post is no longer on TapIn.</h2>", media_type="text/html", status_code=404)
+    u = await db.users.find_one({"user_id": p["user_id"]}, {"_id": 0}) or {}
+    media = f"{public_base(request)}/api/p/{pid}/media"
+    cap = h(p.get("caption") or "")
+    who = h(f"{u.get('name', 'Someone')} (@{u.get('username', '')})")
+    tag = (f"<video src='{media}' controls playsinline style='width:100%;border-radius:16px'></video>" if p.get("media_type") == "video"
+           else f"<img src='{media}' style='width:100%;border-radius:16px'/>")
+    html = (f"<!doctype html><html><head><meta name='viewport' content='width=device-width,initial-scale=1'/><title>{who} on TapIn</title>"
+            f"<meta property='og:title' content='{who} on TapIn'/><meta property='og:description' content='{cap}'/>"
+            f"<meta property='og:image' content='{media}'/></head>"
+            f"<body style='margin:0;background:#000;color:#fff;font-family:-apple-system,sans-serif'><div style='max-width:520px;margin:0 auto;padding:20px'>"
+            f"<h2 style='margin:0 0 4px'>TapIn</h2><p style='opacity:.7;margin:0 0 16px'>{who}</p>{tag}<p>{cap}</p>"
+            f"<p style='opacity:.6'>{len(p.get('likes', []))} likes · {p.get('comment_count', 0)} comments · Open TapIn to like and comment.</p></div></body></html>")
+    return Response(html, media_type="text/html")
+
+
+@api.get("/p/{pid}/media")
+async def share_media(pid: str):
+    p = await db.posts.find_one({"post_id": pid}, {"_id": 0, "image": 1})
+    if not p:
+        raise HTTPException(404, "Not found")
+    if p["image"].startswith("http"):
+        from fastapi.responses import RedirectResponse
+        return RedirectResponse(p["image"])
+    rec = await db.files.find_one({"storage_path": p["image"], "is_deleted": False}, {"_id": 0})
+    if not rec:
+        raise HTTPException(404, "Not found")
+    content, ctype = await run_in_threadpool(get_object, p["image"])
+    return Response(content=content, media_type=rec.get("content_type") or ctype, headers={"Cache-Control": "public, max-age=3600"})
+
+
+# ---------------- Instagram / Facebook linking (Meta Graph API) ----------------
+import secrets as pysecrets
+from urllib.parse import urlencode
+
+META_V = "v21.0"
+META_GRAPH = f"https://graph.facebook.com/{META_V}"
+META_SCOPES = "public_profile,pages_show_list,instagram_basic,pages_read_engagement,user_photos"
+
+
+def meta_cfg():
+    aid, sec = os.environ.get("META_APP_ID", "").strip(), os.environ.get("META_APP_SECRET", "").strip()
+    return (aid, sec) if aid and sec else None
+
+
+def meta_redirect(req: Request) -> str:
+    return f"{public_base(req)}/api/meta/callback"
+
+
+@api.get("/meta/status")
+async def meta_status(user=Depends(current_user)):
+    c = await db.meta_connections.find_one({"user_id": user["user_id"]}, {"_id": 0, "token": 0})
+    return {"configured": bool(meta_cfg()), "connected": bool(c), "instagram": bool(c and c.get("ig_id")),
+            "facebook": bool(c), "name": (c or {}).get("fb_name"), "ig_username": (c or {}).get("ig_username")}
+
+
+@api.post("/meta/start")
+async def meta_start(request: Request, user=Depends(current_user)):
+    cfg = meta_cfg()
+    if not cfg:
+        raise HTTPException(503, "Instagram/Facebook linking isn't set up yet. Pick media from your phone for now.")
+    state = pysecrets.token_urlsafe(32)
+    await db.oauth_states.insert_one({"_id": state, "user_id": user["user_id"], "expires_at": now() + timedelta(minutes=10)})
+    q = urlencode({"client_id": cfg[0], "redirect_uri": meta_redirect(request), "response_type": "code", "state": state, "scope": META_SCOPES})
+    return {"url": f"https://www.facebook.com/{META_V}/dialog/oauth?{q}"}
+
+
+def _done_page(msg: str):
+    return Response(f"<html><body style='font-family:sans-serif;text-align:center;padding:60px;background:#000;color:#fff'><h2>{h(msg)}</h2>"
+                    "<p>You can close this window and return to TapIn.</p><script>setTimeout(()=>window.close(),1500)</script></body></html>", media_type="text/html")
+
+
+@api.get("/meta/callback")
+async def meta_callback(request: Request, code: str = "", state: str = "", error: str = ""):
+    cfg = meta_cfg()
+    if error or not code or not state or not cfg:
+        return _done_page("Connection cancelled")
+    row = await db.oauth_states.find_one_and_delete({"_id": state})
+    exp = (row or {}).get("expires_at")
+    if not row or (exp.replace(tzinfo=timezone.utc) if exp.tzinfo is None else exp) < now():
+        return _done_page("That link expired. Please try again.")
+    try:
+        async with httpx.AsyncClient(timeout=20) as hc:
+            t = await hc.get(f"{META_GRAPH}/oauth/access_token", params={"client_id": cfg[0], "client_secret": cfg[1], "redirect_uri": meta_redirect(request), "code": code})
+            t.raise_for_status()
+            token = t.json()["access_token"]
+            lt = await hc.get(f"{META_GRAPH}/oauth/access_token", params={"grant_type": "fb_exchange_token", "client_id": cfg[0], "client_secret": cfg[1], "fb_exchange_token": token})
+            token = lt.json().get("access_token", token) if lt.status_code == 200 else token
+            me_r = (await hc.get(f"{META_GRAPH}/me", params={"fields": "id,name", "access_token": token})).json()
+            pages = (await hc.get(f"{META_GRAPH}/me/accounts", params={"fields": "id,name,instagram_business_account{id,username}", "access_token": token})).json().get("data", [])
+    except Exception as e:
+        logger.error("meta callback failed: %s", type(e).__name__)
+        return _done_page("Couldn't connect right now. Please try again.")
+    page = next((p for p in pages if p.get("instagram_business_account")), None)
+    ig = (page or {}).get("instagram_business_account") or {}
+    await db.meta_connections.update_one({"user_id": row["user_id"]}, {"$set": {
+        "user_id": row["user_id"], "token": token, "fb_id": me_r.get("id"), "fb_name": me_r.get("name"),
+        "ig_id": ig.get("id"), "ig_username": ig.get("username"), "updated_at": now()}}, upsert=True)
+    return _done_page("Connected to TapIn!")
+
+
+@api.get("/meta/media")
+async def meta_media(user=Depends(current_user)):
+    c = await db.meta_connections.find_one({"user_id": user["user_id"]}, {"_id": 0})
+    if not c:
+        raise HTTPException(409, "Connect Instagram or Facebook first")
+    items = []
+    async with httpx.AsyncClient(timeout=20) as hc:
+        if c.get("ig_id"):
+            r = await hc.get(f"{META_GRAPH}/{c['ig_id']}/media", params={"fields": "id,caption,media_type,media_product_type,media_url,thumbnail_url,timestamp",
+                                                                       "limit": 50, "access_token": c["token"]})
+            for m in r.json().get("data", []) if r.status_code == 200 else []:
+                if m.get("media_url") and m.get("media_type") in ("IMAGE", "VIDEO", "CAROUSEL_ALBUM"):
+                    items.append({"remote_id": m["id"], "source": "instagram", "media_type": "video" if m["media_type"] == "VIDEO" else "image",
+                                  "is_reel": m.get("media_product_type") == "REELS", "url": m["media_url"],
+                                  "thumb": m.get("thumbnail_url") or m["media_url"], "caption": m.get("caption", "")})
+        r = await hc.get(f"{META_GRAPH}/me/photos", params={"type": "uploaded", "fields": "id,name,images", "limit": 50, "access_token": c["token"]})
+        for m in r.json().get("data", []) if r.status_code == 200 else []:
+            if m.get("images"):
+                items.append({"remote_id": m["id"], "source": "facebook", "media_type": "image", "is_reel": False,
+                              "url": m["images"][0]["source"], "thumb": m["images"][-1]["source"], "caption": m.get("name", "")})
+    done = {d["remote_id"] async for d in db.posts.find({"user_id": user["user_id"], "remote_id": {"$in": [i["remote_id"] for i in items]}}, {"remote_id": 1})}
+    return [{**i, "imported": i["remote_id"] in done} for i in items]
+
+
+class MetaImportIn(BaseModel):
+    remote_ids: list[str]
+
+
+@api.post("/meta/import")
+async def meta_import(body: MetaImportIn, user=Depends(current_user)):
+    wanted = set(body.remote_ids[:20])
+    items = [i for i in await meta_media(user) if i["remote_id"] in wanted and not i["imported"]]
+    made = 0
+    async with httpx.AsyncClient(timeout=120, follow_redirects=True) as hc:
+        for i in items:
+            try:
+                r = await hc.get(i["url"])
+                r.raise_for_status()
+            except Exception:
+                continue
+            ctype = r.headers.get("content-type", "video/mp4" if i["media_type"] == "video" else "image/jpeg").split(";")[0]
+            ext = "mp4" if i["media_type"] == "video" else "jpg"
+            path = f"{APP_NAME}/uploads/{user['user_id']}/{uuid.uuid4().hex}.{ext}"
+            res = await run_in_threadpool(put_object, path, r.content, ctype)
+            await db.files.insert_one({"storage_path": res["path"], "owner_id": user["user_id"], "content_type": ctype, "created_at": now(), "is_deleted": False})
+            await check_text(user, i["caption"], where="import")
+            await insert_post(user, res["path"], i["caption"], i["media_type"], i["source"], {"remote_id": i["remote_id"]})
+            made += 1
+    return {"imported": made}
+
+
+@api.delete("/meta/connection")
+async def meta_disconnect(user=Depends(current_user)):
+    await db.meta_connections.delete_many({"user_id": user["user_id"]})
+    return {"connected": False}
 
 
 # ---------------- Chat ----------------
@@ -429,8 +929,9 @@ async def conversations(user=Depends(current_user)):
                 {"$group": {"_id": "$conv_id", "last": {"$first": "$$ROOT"}}}, {"$sort": {"last.created_at": -1}}, {"$limit": 50}]
     rows = await db.messages.aggregate(pipeline).to_list(50)
     other_ids = [r["last"]["recipient_id"] if r["last"]["sender_id"] == uid else r["last"]["sender_id"] for r in rows]
-    users = {u["user_id"]: public_user(u) async for u in db.users.find({"user_id": {"$in": other_ids}}, {"_id": 0})}
-    return [{"user": users.get(oid), "last_message": msg_out(r["last"])} for r, oid in zip(rows, other_ids) if users.get(oid)]
+    users = {u["user_id"]: public_user(u) async for u in db.users.find({"user_id": {"$in": other_ids}, "ghost": {"$ne": True}}, {"_id": 0})}
+    pending = {p["other_id"] async for p in db.contact_perms.find({"owner_id": uid, "kind": "chat", "status": "pending"}, {"other_id": 1})}
+    return [{"user": users.get(oid), "last_message": msg_out(r["last"]), "request": oid in pending} for r, oid in zip(rows, other_ids) if users.get(oid)]
 
 
 @api.get("/messages/{other_id}")
@@ -446,12 +947,211 @@ async def get_messages(other_id: str, after: Optional[str] = None, user=Depends(
 async def send_message(other_id: str, body: TextIn, user=Depends(current_user)):
     if not body.text.strip():
         raise HTTPException(400, "Message is empty")
-    if not await db.users.find_one({"user_id": other_id}):
+    other = await db.users.find_one({"user_id": other_id}, {"_id": 0})
+    if not other:
         raise HTTPException(404, "User not found")
-    m = {"message_id": new_id("msg"), "conv_id": conv_id(user["user_id"], other_id), "sender_id": user["user_id"],
+    me = user["user_id"]
+    if await is_blocked(me, other_id, "chat"):
+        raise HTTPException(403, "You blocked chat with this user. Unblock them in Settings to message.")
+    if await is_blocked(other_id, me, "chat"):
+        raise HTTPException(403, "You can't message this user.")
+    st = await perm(other_id, me, "chat")
+    if st == "pending":
+        raise HTTPException(403, f"Waiting for {other.get('name', 'them')} to accept your message request.")
+    await check_text(user, body.text, where="message")
+    if st is None:  # first message becomes a request; the sender implicitly accepts replies
+        await set_perm(other_id, me, "chat", "pending")
+        await set_perm(me, other_id, "chat", "accepted")
+    m = {"message_id": new_id("msg"), "conv_id": conv_id(me, other_id), "sender_id": me,
          "recipient_id": other_id, "text": body.text.strip()[:2000], "created_at": now()}
     await db.messages.insert_one(dict(m))
-    return msg_out(m)
+    return {**msg_out(m), "request": st is None}
+
+
+# ---------------- Message/call requests & blocks ----------------
+async def perm(owner: str, other: str, kind: str) -> Optional[str]:
+    """Has `owner` accepted `kind` (chat|call) from `other`? accepted | pending | None."""
+    p = await db.contact_perms.find_one({"owner_id": owner, "other_id": other, "kind": kind}, {"_id": 0, "status": 1})
+    if p:
+        return p["status"]
+    if kind == "chat" and await db.messages.find_one({"sender_id": owner, "recipient_id": other}, {"_id": 1}):
+        return "accepted"  # owner already messaged them before requests existed
+    return None
+
+
+async def set_perm(owner: str, other: str, kind: str, status: Optional[str]):
+    q = {"owner_id": owner, "other_id": other, "kind": kind}
+    if status is None:
+        await db.contact_perms.delete_one(q)
+    else:
+        await db.contact_perms.update_one(q, {"$set": {**q, "status": status, "updated_at": now()}}, upsert=True)
+
+
+async def is_blocked(blocker: str, blocked: str, kind: str) -> bool:
+    return bool(await db.blocks.find_one({"blocker_id": blocker, "blocked_id": blocked, kind: True}, {"_id": 1}))
+
+
+@api.get("/contacts/{uid}")
+async def contact_state(uid: str, user=Depends(current_user)):
+    me = user["user_id"]
+    b = await db.blocks.find_one({"blocker_id": me, "blocked_id": uid}, {"_id": 0}) or {}
+    return {"chat_in": await perm(me, uid, "chat"), "chat_out": await perm(uid, me, "chat"),
+            "call_in": await perm(me, uid, "call"), "call_out": await perm(uid, me, "call"),
+            "blocked": {"chat": bool(b.get("chat")), "call": bool(b.get("call"))},
+            "blocked_me": {"chat": await is_blocked(uid, me, "chat"), "call": await is_blocked(uid, me, "call")},
+            "i_follow": bool(await db.follows.find_one({"follower_id": me, "following_id": uid}))}
+
+
+@api.get("/requests")
+async def my_requests(user=Depends(current_user)):
+    rows = await db.contact_perms.find({"owner_id": user["user_id"], "status": "pending"}, {"_id": 0}).to_list(200)
+    users = {u["user_id"]: public_user(u) async for u in db.users.find({"user_id": {"$in": [r["other_id"] for r in rows]}}, {"_id": 0})}
+    return [{"kind": r["kind"], "user": users[r["other_id"]]} for r in rows if r["other_id"] in users]
+
+
+@api.post("/requests/{uid}/{kind}/{action}")
+async def answer_request(uid: str, kind: str, action: str, user=Depends(current_user)):
+    if kind not in ("chat", "call") or action not in ("accept", "decline"):
+        raise HTTPException(400, "Bad request")
+    me = user["user_id"]
+    if action == "accept":
+        await set_perm(me, uid, kind, "accepted")
+        if kind == "chat":
+            await set_perm(uid, me, "chat", "accepted")
+    else:  # decline: drop the request; they may ask again later unless blocked
+        await set_perm(me, uid, kind, None)
+        if kind == "chat":
+            await db.messages.delete_many({"sender_id": uid, "recipient_id": me})
+            await set_perm(uid, me, "chat", None)
+    return {"ok": True}
+
+
+class BlockIn(BaseModel):
+    chat: bool = True
+    call: bool = True
+
+
+@api.get("/blocks")
+async def list_blocks(user=Depends(current_user)):
+    rows = await db.blocks.find({"blocker_id": user["user_id"]}, {"_id": 0}).sort("created_at", -1).to_list(500)
+    users = {u["user_id"]: public_user(u) async for u in db.users.find({"user_id": {"$in": [r["blocked_id"] for r in rows]}}, {"_id": 0})}
+    return [{"user": users[r["blocked_id"]], "chat": r.get("chat", False), "call": r.get("call", False)} for r in rows if r["blocked_id"] in users]
+
+
+@api.post("/blocks/{uid}")
+async def block_user(uid: str, body: BlockIn, user=Depends(current_user)):
+    if uid == user["user_id"]:
+        raise HTTPException(400, "You can't block yourself")
+    if not await db.users.find_one({"user_id": uid}):
+        raise HTTPException(404, "User not found")
+    q = {"blocker_id": user["user_id"], "blocked_id": uid}
+    if not body.chat and not body.call:
+        await db.blocks.delete_one(q)
+    else:
+        await db.blocks.update_one(q, {"$set": {**q, "chat": body.chat, "call": body.call}, "$setOnInsert": {"created_at": now()}}, upsert=True)
+        if body.call:
+            await db.calls.update_many({"caller_id": uid, "callee_id": user["user_id"], "status": "ringing"}, {"$set": {"status": "declined"}})
+    return {"chat": body.chat, "call": body.call}
+
+
+@api.delete("/blocks/{uid}")
+async def unblock_user(uid: str, user=Depends(current_user)):
+    await db.blocks.delete_one({"blocker_id": user["user_id"], "blocked_id": uid})
+    return {"ok": True}
+
+
+# ---------------- Audio / video calls ----------------
+RING_SECONDS = 40
+
+
+class CallIn(BaseModel):
+    callee_id: str
+    kind: str = "audio"  # audio | video
+
+
+def _aware(dt):
+    return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt
+
+
+async def call_out(c: dict, me: str) -> dict:
+    if c["status"] == "ringing" and now() - _aware(c["created_at"]) > timedelta(seconds=RING_SECONDS):
+        await db.calls.update_one({"call_id": c["call_id"], "status": "ringing"}, {"$set": {"status": "missed"}})
+        c["status"] = "missed"
+    other_id = c["callee_id"] if c["caller_id"] == me else c["caller_id"]
+    other = await db.users.find_one({"user_id": other_id}, {"_id": 0})
+    return {"call_id": c["call_id"], "kind": c["kind"], "status": c["status"], "first_time": c.get("first_time", False),
+            "incoming": c["callee_id"] == me, "other": public_user(other) if other else None, "created_at": iso(c["created_at"]),
+            "answered_at": iso(c.get("answered_at")), "media_ready": bool(livekit_cfg())}
+
+
+@api.post("/calls")
+async def start_call(body: CallIn, user=Depends(current_user)):
+    me, them = user["user_id"], body.callee_id
+    if them == me:
+        raise HTTPException(400, "You can't call yourself")
+    other = await db.users.find_one({"user_id": them}, {"_id": 0})
+    if not other:
+        raise HTTPException(404, "User not found")
+    if not await db.follows.find_one({"follower_id": me, "following_id": them}):
+        raise HTTPException(403, f"Follow {other.get('name', 'them')} to call them.")
+    if await is_blocked(me, them, "call"):
+        raise HTTPException(403, "You blocked calls with this user. Unblock them in Settings to call.")
+    if await is_blocked(them, me, "call"):
+        raise HTTPException(403, "This user isn't taking calls from you.")
+    st = await perm(them, me, "call")
+    await db.calls.update_many({"caller_id": me, "status": "ringing"}, {"$set": {"status": "ended"}})
+    c = {"call_id": new_id("call"), "caller_id": me, "callee_id": them, "kind": "video" if body.kind == "video" else "audio",
+         "status": "ringing", "first_time": st != "accepted", "created_at": now()}
+    if c["first_time"]:
+        await set_perm(them, me, "call", "pending")
+    await db.calls.insert_one(dict(c))
+    return await call_out(c, me)
+
+
+@api.get("/calls/incoming")
+async def incoming_calls(user=Depends(current_user)):
+    cs = await db.calls.find({"callee_id": user["user_id"], "status": "ringing", "created_at": {"$gte": now() - timedelta(seconds=RING_SECONDS)}},
+                             {"_id": 0}).sort("created_at", -1).limit(1).to_list(1)
+    return [await call_out(c, user["user_id"]) for c in cs]
+
+
+async def my_call(cid: str, uid: str) -> dict:
+    c = await db.calls.find_one({"call_id": cid, "$or": [{"caller_id": uid}, {"callee_id": uid}]}, {"_id": 0})
+    if not c:
+        raise HTTPException(404, "Call not found")
+    return c
+
+
+@api.get("/calls/{cid}")
+async def get_call(cid: str, user=Depends(current_user)):
+    return await call_out(await my_call(cid, user["user_id"]), user["user_id"])
+
+
+@api.post("/calls/{cid}/{action}")
+async def call_action(cid: str, action: str, user=Depends(current_user)):
+    c = await my_call(cid, user["user_id"])
+    me = user["user_id"]
+    if action in ("accept", "decline"):
+        if c["callee_id"] != me or c["status"] != "ringing":
+            raise HTTPException(409, "This call is no longer ringing")
+        if action == "accept":
+            if c.get("first_time"):
+                await set_perm(me, c["caller_id"], "call", "accepted")
+            await db.calls.update_one({"call_id": cid}, {"$set": {"status": "accepted", "answered_at": now()}})
+        else:
+            if c.get("first_time"):
+                await set_perm(me, c["caller_id"], "call", None)
+            await db.calls.update_one({"call_id": cid}, {"$set": {"status": "declined"}})
+    elif action == "end":
+        await db.calls.update_one({"call_id": cid, "status": {"$in": ["ringing", "accepted"]}}, {"$set": {"status": "ended", "ended_at": now()}})
+    else:
+        raise HTTPException(400, "Unknown action")
+    return await call_out(await my_call(cid, me), me)
+
+
+def livekit_cfg():
+    k, s_, u = (os.environ.get(n, "").strip() for n in ("LIVEKIT_API_KEY", "LIVEKIT_API_SECRET", "LIVEKIT_URL"))
+    return (k, s_, u) if k and s_ and u else None
 
 
 # ---------------- Live streams ----------------
@@ -459,17 +1159,63 @@ class StreamIn(BaseModel):
     title: str
     category: str = "Just Chatting"
     cover: Optional[str] = None
+    goal_title: Optional[str] = None
+    goal_target: Optional[int] = None
+    filter: Optional[str] = None
+
+
+async def sweep_streams():
+    """End streams whose host app closed: no heartbeat for 30s while live, or paused for over 5 minutes."""
+    await db.streams.update_many({"is_live": True, "paused": {"$ne": True}, "last_heartbeat": {"$lt": now() - timedelta(seconds=30)}},
+                                 {"$set": {"is_live": False, "ended_reason": "app_closed"}})
+    await db.streams.update_many({"is_live": True, "paused": True, "paused_at": {"$lt": now() - timedelta(minutes=5)}},
+                                 {"$set": {"is_live": False, "ended_reason": "paused_timeout"}})
+
+
+@api.post("/streams/{sid}/heartbeat")
+async def heartbeat(sid: str, user=Depends(current_user)):
+    r = await db.streams.update_one({"stream_id": sid, "user_id": user["user_id"], "is_live": True},
+                                    {"$set": {"last_heartbeat": now()}})
+    if not r.matched_count:
+        raise HTTPException(404, "Live stream not found")
+    # a background pause clears on return; a child-safety pause only clears via /resume
+    await db.streams.update_one({"stream_id": sid, "paused_reason": {"$nin": ["minor_detected", "nudity_warning"]}}, {"$set": {"paused": False, "paused_reason": None}})
+    return {"ok": True}
+
+
+@api.post("/streams/{sid}/resume")
+async def resume_stream(sid: str, user=Depends(current_user)):
+    if await db.streams.find_one({"stream_id": sid, "user_id": user["user_id"], "paused_reason": "nudity_warning"}):
+        raise HTTPException(409, "This live is paused for a nudity violation and can't be resumed")
+    r = await db.streams.update_one({"stream_id": sid, "user_id": user["user_id"], "is_live": True, "paused_reason": {"$ne": "nudity_warning"}},
+                                    {"$set": {"paused": False, "paused_reason": None, "last_heartbeat": now()}, "$unset": {"minor_since": ""}})
+    if not r.matched_count:
+        raise HTTPException(404, "Live stream not found")
+    _last_scan[sid] = now().timestamp()
+    return {"ok": True}
+
+
+@api.post("/streams/{sid}/pause")
+async def pause_stream(sid: str, user=Depends(current_user)):
+    r = await db.streams.update_one({"stream_id": sid, "user_id": user["user_id"], "is_live": True, "paused_reason": {"$nin": ["minor_detected", "nudity_warning"]}},
+                                    {"$set": {"paused": True, "paused_reason": "background", "paused_at": now(), "last_heartbeat": now()}})
+    if not r.matched_count and not await db.streams.find_one({"stream_id": sid, "user_id": user["user_id"], "is_live": True}):
+        raise HTTPException(404, "Live stream not found")
+    return {"ok": True}
 
 
 async def stream_out(s, users=None):
     host = (users or {}).get(s["user_id"]) or public_user(await db.users.find_one({"user_id": s["user_id"]}, {"_id": 0}))
     return {"stream_id": s["stream_id"], "title": s["title"], "category": s.get("category", ""), "cover": s.get("cover"),
-            "is_live": s["is_live"], "viewers": s.get("viewers", 0), "started_at": iso(s["created_at"]), "host": host}
+            "is_live": s["is_live"], "viewers": s.get("viewers", 0), "started_at": iso(s["created_at"]), "host": host,
+            "has_video": bool(s.get("frame_seq")), "gift_total": s.get("gift_total", 0), "paused": bool(s.get("paused"))}
 
 
 @api.get("/streams")
 async def list_streams(user=Depends(current_user)):
-    ss = await db.streams.find({"is_live": True}, {"_id": 0}).sort("viewers", -1).limit(50).to_list(50)
+    await sweep_streams()
+    hidden = [] if user.get("role") == "admin" else await ghost_ids()
+    ss = await db.streams.find({"is_live": True, "user_id": {"$nin": hidden}}, {"_id": 0}).sort("viewers", -1).limit(50).to_list(50)
     users = {u["user_id"]: public_user(u) async for u in db.users.find({"user_id": {"$in": [s["user_id"] for s in ss]}}, {"_id": 0})}
     return [await stream_out(s, users) for s in ss]
 
@@ -478,9 +1224,14 @@ async def list_streams(user=Depends(current_user)):
 async def go_live(body: StreamIn, user=Depends(current_user)):
     if not body.title.strip():
         raise HTTPException(400, "Title is required")
+    await check_text(user, body.title, body.goal_title, where="stream_title", gaming=body.category == "Gaming")
     await db.streams.update_many({"user_id": user["user_id"], "is_live": True}, {"$set": {"is_live": False}})
     s = {"stream_id": new_id("live"), "user_id": user["user_id"], "title": body.title.strip()[:80], "category": body.category,
-         "cover": body.cover, "is_live": True, "viewers": 0, "created_at": now()}
+         "cover": body.cover, "is_live": True, "viewers": 0, "created_at": now(), "last_heartbeat": now(), "paused": False}
+    if body.goal_target and body.goal_target >= 10 and (body.goal_title or "").strip():
+        s.update({"goal_title": body.goal_title.strip()[:40], "goal_target": min(body.goal_target, 10_000_000), "goal_progress": 0})
+    if body.filter and FILTER_LEVELS.get(body.filter, 99) <= streamer_level(user.get("diamonds_earned", 0)):
+        s["filter"] = body.filter
     await db.streams.insert_one(dict(s))
     return await stream_out(s)
 
@@ -519,10 +1270,573 @@ async def stream_chat(sid: str, user=Depends(current_user)):
 async def post_stream_chat(sid: str, body: TextIn, user=Depends(current_user)):
     if not body.text.strip():
         raise HTTPException(400, "Message is empty")
-    c = {"id": new_id("sc"), "stream_id": sid, "user_id": user["user_id"], "name": user.get("username") or user["name"],
+    st = await db.streams.find_one({"stream_id": sid}, {"_id": 0, "category": 1})
+    await check_text(user, body.text, where="stream_chat", gaming=(st or {}).get("category") == "Gaming")
+    host = (await db.streams.find_one({"stream_id": sid}, {"_id": 0, "user_id": 1}) or {}).get("user_id")
+    is_sub = bool(await db.subscriptions.find_one({"subscriber_id": user["user_id"], "streamer_id": host, "expires_at": {"$gt": now()}}, {"_id": 1}))
+    c = {"id": new_id("sc"), "stream_id": sid, "user_id": user["user_id"], "sub": is_sub, "name": "TapIn Team" if user.get("ghost") else (user.get("username") or user["name"]),
          "text": body.text.strip()[:300], "created_at": now()}
     await db.stream_chat.insert_one(dict(c))
     return {"id": c["id"], "name": c["name"], "text": c["text"], "created_at": iso(c["created_at"])}
+
+
+# ---------------- Live video frames (camera snapshots) ----------------
+@api.post("/streams/{sid}/frame")
+async def push_frame(sid: str, file: UploadFile = File(...), user=Depends(current_user)):
+    data = await file.read()
+    if len(data) > 400 * 1024:
+        raise HTTPException(413, "Frame too large")
+    s = await db.streams.find_one({"stream_id": sid, "user_id": user["user_id"], "is_live": True}, {"_id": 0, "stream_id": 1})
+    if not s:
+        raise HTTPException(404, "Live stream not found")
+    from bson.binary import Binary
+    r = await db.stream_frames.find_one_and_update(
+        {"stream_id": sid}, {"$set": {"data": Binary(data), "content_type": file.content_type or "image/jpeg", "updated_at": now()}, "$inc": {"seq": 1}},
+        upsert=True, return_document=True, projection={"seq": 1, "_id": 0})
+    await db.streams.update_one({"stream_id": sid}, {"$set": {"frame_seq": r["seq"], "last_heartbeat": now()}})
+    await db.streams.update_one({"stream_id": sid, "paused_reason": {"$nin": ["minor_detected", "nudity_warning"]}}, {"$set": {"paused": False, "paused_reason": None}})
+    t = now().timestamp()
+    if t - _last_scan.get(sid, 0) >= 5:
+        _last_scan[sid] = t
+        asyncio.create_task(scan_frame(sid, data))
+    return {"seq": r["seq"]}
+
+
+@api.get("/streams/{sid}/frame")
+async def get_frame(sid: str, token: Optional[str] = None, authorization: Annotated[Optional[str], Header()] = None):
+    tok = authorization[7:] if authorization and authorization.startswith("Bearer ") else token
+    if not tok or not await resolve_token(tok):
+        raise HTTPException(401, "Not authenticated")
+    if await db.streams.find_one({"stream_id": sid, "paused": True}, {"_id": 1}):
+        raise HTTPException(423, "Stream paused")
+    f = await db.stream_frames.find_one({"stream_id": sid}, {"_id": 0})
+    if not f:
+        raise HTTPException(404, "No video yet")
+    return Response(content=bytes(f["data"]), media_type=f.get("content_type", "image/jpeg"), headers={"Cache-Control": "no-store"})
+
+
+# ---------------- Coins, gifts & payments ----------------
+import stripe
+from collections import defaultdict, deque
+
+GIFTS = [
+    {"id": "rose", "name": "Rose", "icon": "rose", "coins": 1, "tier": 1, "color": "#E11D48", "color2": "#FB7185", "anim": "rain"},
+    {"id": "heart", "name": "Big Love", "icon": "heart", "coins": 5, "tier": 1, "color": "#DB2777", "color2": "#F9A8D4", "anim": "hearts"},
+    {"id": "fire", "name": "On Fire", "icon": "flame", "coins": 10, "tier": 1, "color": "#EA580C", "color2": "#FDE047", "anim": "flames"},
+    {"id": "balloons", "name": "Balloons", "icon": "balloon", "coins": 25, "tier": 1, "color": "#2563EB", "color2": "#F472B6", "anim": "float"},
+    {"id": "star", "name": "Superstar", "icon": "star", "coins": 50, "tier": 2, "color": "#CA8A04", "color2": "#FEF08A", "anim": "burst"},
+    {"id": "diamond", "name": "Diamond", "icon": "diamond", "coins": 100, "tier": 2, "color": "#0891B2", "color2": "#A5F3FC", "anim": "spin"},
+    {"id": "music", "name": "Encore", "icon": "musical-notes", "coins": 250, "tier": 2, "color": "#7C3AED", "color2": "#22D3EE", "anim": "notes"},
+    {"id": "rocket", "name": "Rocket", "icon": "rocket", "coins": 500, "tier": 3, "color": "#6D28D9", "color2": "#F472B6", "anim": "rise"},
+    {"id": "trophy", "name": "Champion", "icon": "trophy", "coins": 1000, "tier": 3, "color": "#D97706", "color2": "#FDE68A", "anim": "spin"},
+    {"id": "supercar", "name": "Supercar", "icon": "car-sport", "coins": 2500, "tier": 3, "color": "#DC2626", "color2": "#FCA5A5", "anim": "drive"},
+    {"id": "yacht", "name": "Yacht", "icon": "boat", "coins": 5000, "tier": 3, "color": "#0369A1", "color2": "#7DD3FC", "anim": "sail"},
+    {"id": "galaxy", "name": "Galaxy", "icon": "planet", "coins": 10000, "tier": 3, "color": "#4338CA", "color2": "#C084FC", "anim": "orbit"},
+    {"id": "universe", "name": "Universe", "icon": "infinite", "coins": 25000, "tier": 3, "color": "#0F172A", "color2": "#F0ABFC", "anim": "orbit"},
+    {"id": "world", "name": "World Tour", "icon": "earth", "coins": 50000, "tier": 3, "color": "#047857", "color2": "#FDE047", "anim": "spin"},
+]
+GIFT_MAP = {g["id"]: g for g in GIFTS}
+PACKS = [
+    {"id": "coins_100", "coins": 100, "bonus": 0, "usd": 0.99},
+    {"id": "coins_550", "coins": 500, "bonus": 50, "usd": 4.99},
+    {"id": "coins_1200", "coins": 1000, "bonus": 200, "usd": 9.99},
+    {"id": "coins_6500", "coins": 5000, "bonus": 1500, "usd": 49.99},
+]
+PACK_MAP = {p["id"]: p for p in PACKS}
+WELCOME_COINS = 50
+DIAMOND_USD = 0.005
+PLATFORM_FEE = 0.10          # 10% of streamer cash-outs goes to the TapIn admin wallet          # creator earns 1 diamond per coin gifted, worth $0.005 (50% share)
+MIN_PAYOUT_DIAMONDS = 10000  # $50
+DAILY_PURCHASE_LIMIT_USD = 500
+TERMS = ("All sales are final. Coins are a digital item for use inside TapIn only, have no cash value, "
+         "and are non-refundable and non-transferable once purchased. Gifts sent are final and cannot be reversed. "
+         "By buying you confirm you are the authorized holder of the payment method and agree not to dispute this charge. "
+         "Accounts involved in fraud, chargebacks or abuse may be suspended and their coins and earnings forfeited.")
+_gift_rate: dict = defaultdict(deque)
+
+
+def level_for(gifted: int) -> int:
+    return int((max(gifted, 0) / 10) ** 0.5) + 1
+
+
+def streamer_level(diamonds: int) -> int:
+    return int((max(diamonds, 0) / 20) ** 0.5) + 1
+
+
+BADGES = [  # (id, name, icon, required streamer level, color)
+    ("first_live", "First Live", "radio", 1, "#EF4444"),
+    ("rising_star", "Rising Star", "star", 2, "#EAB308"),
+    ("crowd_pleaser", "Crowd Pleaser", "people", 4, "#22C55E"),
+    ("gift_magnet", "Gift Magnet", "magnet", 6, "#EC4899"),
+    ("trendsetter", "Trendsetter", "trending-up", 8, "#06B6D4"),
+    ("icon", "TapIn Icon", "diamond", 12, "#8B5CF6"),
+    ("legend", "Legend", "trophy", 20, "#F59E0B"),
+]
+FILTER_LEVELS = {"none": 1, "glow": 1, "porcelain": 1, "golden": 1, "softfocus": 2, "bubblegum": 1, "vhs": 2, "neon": 3,
+                 "vapor": 4, "dream": 5, "aurora": 6, "sparkle": 8, "prism": 12}
+
+
+async def streamer_info(u: dict) -> dict:
+    d = u.get("diamonds_earned", 0)
+    lvl = streamer_level(d)
+    streamed = await db.streams.count_documents({"user_id": u["user_id"]}) > 0
+    nxt = (lvl ** 2) * 20
+    return {"streamer_level": lvl, "diamonds_earned": d, "next_level_at": nxt,
+            "badges": [{"id": b[0], "name": b[1], "icon": b[2], "level": b[3], "color": b[4],
+                        "earned": (streamed and lvl >= b[3]) if b[0] == "first_live" else lvl >= b[3]} for b in BADGES]}
+
+
+class FilterIn(BaseModel):
+    filter_id: str
+
+
+@api.post("/streams/{sid}/filter")
+async def set_filter(sid: str, body: FilterIn, user=Depends(current_user)):
+    need = FILTER_LEVELS.get(body.filter_id)
+    if need is None:
+        raise HTTPException(400, "Unknown filter")
+    if streamer_level(user.get("diamonds_earned", 0)) < need:
+        raise HTTPException(403, f"Unlocks at streamer level {need}")
+    r = await db.streams.update_one({"stream_id": sid, "user_id": user["user_id"]}, {"$set": {"filter": body.filter_id}})
+    if not r.matched_count:
+        raise HTTPException(404, "Stream not found")
+    return {"filter": body.filter_id}
+
+
+@api.get("/streamer/me")
+async def streamer_me(user=Depends(current_user)):
+    return await streamer_info(await ensure_wallet(user["user_id"]))
+
+
+async def ensure_wallet(uid: str):
+    await db.users.update_one({"user_id": uid, "coins": {"$exists": False}},
+                              {"$set": {"coins": WELCOME_COINS, "gifted_total": 0, "diamonds_earned": 0, "diamonds_balance": 0}})
+    return await db.users.find_one({"user_id": uid}, {"_id": 0})
+
+
+async def ledger(uid: str, typ: str, amount: int, ref: str, extra: Optional[dict] = None):
+    await db.transactions.insert_one({"tx_id": new_id("tx"), "user_id": uid, "type": typ, "amount": amount, "ref": ref,
+                                      "created_at": now(), **(extra or {})})
+
+
+@api.get("/gifts/catalog")
+async def gift_catalog(user=Depends(current_user)):
+    return {"gifts": GIFTS, "packs": PACKS, "terms": TERMS}
+
+
+@api.get("/wallet")
+async def wallet(user=Depends(current_user)):
+    u = await ensure_wallet(user["user_id"])
+    txs = await db.transactions.find({"user_id": user["user_id"]}, {"_id": 0}).sort("created_at", -1).limit(30).to_list(30)
+    payouts = await db.payouts.find({"user_id": user["user_id"]}, {"_id": 0}).sort("created_at", -1).limit(10).to_list(10)
+    return {"coins": u.get("coins", 0), "gifted_total": u.get("gifted_total", 0), "level": level_for(u.get("gifted_total", 0)),
+            "diamonds_earned": u.get("diamonds_earned", 0), "diamonds_balance": u.get("diamonds_balance", 0),
+            "cash_value": round(u.get("diamonds_balance", 0) * DIAMOND_USD, 2), "min_payout_diamonds": MIN_PAYOUT_DIAMONDS,
+            "transactions": [{**t, "created_at": iso(t["created_at"])} for t in txs],
+            "payouts": [{"payout_id": p["payout_id"], "diamonds": p["diamonds"], "usd": p["usd"], "status": p["status"], "created_at": iso(p["created_at"])} for p in payouts]}
+
+
+class CheckoutIn(BaseModel):
+    pack_id: str
+    return_url: str
+    accept_terms: bool = False
+
+
+@api.post("/payments/checkout")
+async def checkout(body: CheckoutIn, user=Depends(current_user), user_agent: Annotated[Optional[str], Header()] = None,
+                   x_forwarded_for: Annotated[Optional[str], Header()] = None):
+    pack = PACK_MAP.get(body.pack_id)
+    if not pack:
+        raise HTTPException(400, "Unknown coin pack")
+    if not body.accept_terms:
+        raise HTTPException(400, "You must accept that all sales are final")
+    if not body.return_url.startswith("https://") and not body.return_url.startswith("http://localhost"):
+        raise HTTPException(400, "Invalid return URL")
+    if user.get("suspended"):
+        raise HTTPException(403, "Account suspended")
+    since = now() - timedelta(hours=24)
+    spent = await db.orders.aggregate([{"$match": {"user_id": user["user_id"], "status": "paid", "created_at": {"$gte": since}}},
+                                       {"$group": {"_id": None, "usd": {"$sum": "$usd"}}}]).to_list(1)
+    if (spent[0]["usd"] if spent else 0) + pack["usd"] > DAILY_PURCHASE_LIMIT_USD:
+        raise HTTPException(429, "Daily purchase limit reached. Try again tomorrow.")
+    if await db.orders.count_documents({"user_id": user["user_id"], "status": "pending", "created_at": {"$gte": now() - timedelta(minutes=10)}}) >= 5:
+        raise HTTPException(429, "Too many checkout attempts. Please wait a few minutes.")
+    stripe.api_key = os.environ["STRIPE_API_KEY"]
+    order_id = new_id("ord")
+    sep = "&" if "?" in body.return_url else "?"
+    total = pack["coins"] + pack["bonus"]
+    try:
+        session = await run_in_threadpool(lambda: stripe.checkout.Session.create(
+            mode="payment",
+            line_items=[{"quantity": 1, "price_data": {"currency": "usd", "unit_amount": int(round(pack["usd"] * 100)),
+                                                       "product_data": {"name": f"{total:,} TapIn Coins", "description": "All sales are final. Non-refundable."}}}],
+            success_url=f"{body.return_url}{sep}order_id={order_id}",
+            cancel_url=f"{body.return_url}{sep}order_id={order_id}&canceled=1",
+            client_reference_id=order_id,
+            customer_email=user.get("email"),
+            metadata={"order_id": order_id, "user_id": user["user_id"], "pack_id": pack["id"], "terms": "all_sales_final_accepted"},
+            payment_intent_data={"metadata": {"order_id": order_id, "user_id": user["user_id"]},
+                                 "description": f"TapIn coins ({total}) - all sales final"},
+            idempotency_key=order_id,
+        ))
+    except Exception as e:
+        logger.error("stripe checkout failed: %s", e)
+        raise HTTPException(503, "Payments are temporarily unavailable. Please try again later.")
+    await db.orders.insert_one({"order_id": order_id, "user_id": user["user_id"], "pack_id": pack["id"], "coins": total, "usd": pack["usd"],
+                                "stripe_session_id": session.id, "status": "pending", "credited": False, "created_at": now(),
+                                "terms_accepted_at": now(), "terms_text": TERMS, "ip": (x_forwarded_for or "").split(",")[0].strip(),
+                                "user_agent": user_agent})
+    return {"order_id": order_id, "checkout_url": session.url}
+
+
+@api.get("/payments/status/{order_id}")
+async def payment_status(order_id: str, user=Depends(current_user)):
+    o = await db.orders.find_one({"order_id": order_id, "user_id": user["user_id"]}, {"_id": 0})
+    if not o:
+        raise HTTPException(404, "Order not found")
+    if o["status"] == "pending":
+        stripe.api_key = os.environ["STRIPE_API_KEY"]
+        try:
+            sess = await run_in_threadpool(lambda: stripe.checkout.Session.retrieve(o["stripe_session_id"]))
+        except Exception as e:
+            logger.error("stripe status failed: %s", e)
+            raise HTTPException(503, "Could not check payment right now")
+        if sess.payment_status == "paid" and sess.amount_total == int(round(o["usd"] * 100)):
+            # idempotency gate: only the request that flips credited False->True adds coins
+            r = await db.orders.update_one({"order_id": order_id, "credited": False}, {"$set": {"credited": True, "status": "paid", "paid_at": now(),
+                                           "payment_intent": sess.payment_intent}})
+            if r.modified_count:
+                await ensure_wallet(user["user_id"])
+                await db.users.update_one({"user_id": user["user_id"]}, {"$inc": {"coins": o["coins"]}})
+                await ledger(user["user_id"], "purchase", o["coins"], order_id, {"usd": o["usd"]})
+            o["status"] = "paid"
+        elif sess.status == "expired":
+            await db.orders.update_one({"order_id": order_id, "credited": False}, {"$set": {"status": "expired"}})
+            o["status"] = "expired"
+    u = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0, "coins": 1})
+    return {"status": o["status"], "coins_added": o["coins"], "balance": u.get("coins", 0)}
+
+
+@api.get("/payments/return")
+async def payment_return(order_id: str = "", canceled: str = ""):
+    msg = "Payment canceled." if canceled else "Payment received! Return to TapIn to see your coins."
+    return Response(content=f"<html><body style='font-family:sans-serif;text-align:center;padding:60px'><h2>{msg}</h2><p>You can close this window.</p></body></html>",
+                    media_type="text/html")
+
+
+class GiftIn(BaseModel):
+    gift_id: str
+    note: Optional[str] = None
+
+
+@api.post("/streams/{sid}/gift")
+async def send_gift(sid: str, body: GiftIn, user=Depends(current_user)):
+    g = GIFT_MAP.get(body.gift_id)
+    if not g:
+        raise HTTPException(400, "Unknown gift")
+    if user.get("suspended"):
+        raise HTTPException(403, "Account suspended")
+    s = await db.streams.find_one({"stream_id": sid, "is_live": True}, {"_id": 0})
+    if not s:
+        raise HTTPException(404, "This stream is not live")
+    if s["user_id"] == user["user_id"]:
+        raise HTTPException(400, "You can't gift your own stream")
+    q = _gift_rate[user["user_id"]]
+    t = now().timestamp()
+    while q and t - q[0] > 5:
+        q.popleft()
+    if len(q) >= 12:
+        raise HTTPException(429, "Slow down! Too many gifts at once.")
+    q.append(t)
+    note = (body.note or "").strip()[:60] or None
+    await check_text(user, note, where="gift_note")
+    await ensure_wallet(user["user_id"])
+    test = user.get("role") == "admin"  # admin test gifts are free and add no value to the streamer
+    if not test:
+        r = await db.users.update_one({"user_id": user["user_id"], "coins": {"$gte": g["coins"]}},
+                                      {"$inc": {"coins": -g["coins"], "gifted_total": g["coins"]}})
+        if not r.modified_count:
+            raise HTTPException(402, "Not enough coins")
+        await ensure_wallet(s["user_id"])
+        await db.users.update_one({"user_id": s["user_id"]}, {"$inc": {"diamonds_earned": g["coins"], "diamonds_balance": g["coins"]}})
+    last = await db.stream_gifts.find_one({"stream_id": sid, "sender_id": user["user_id"]}, {"_id": 0}, sort=[("created_at", -1)])
+    combo = 1
+    if last and last["sender_id"] == user["user_id"] and last["gift_id"] == g["id"]:
+        lt = last["created_at"].replace(tzinfo=timezone.utc) if last["created_at"].tzinfo is None else last["created_at"]
+        if (now() - lt).total_seconds() < 8:
+            combo = last["combo"] + 1
+    ev = {"id": new_id("gift"), "stream_id": sid, "sender_id": user["user_id"], "sender_name": "Test gift" if test else (user.get("username") or user["name"]),
+          "sender_avatar": None if test else user.get("avatar"), "gift_id": g["id"], "coins": 0 if test else g["coins"], "combo": combo, "note": note,
+          "test": test, "created_at": now()}
+    await db.stream_gifts.insert_one(dict(ev))
+    if not test:
+        await db.streams.update_one({"stream_id": sid}, {"$inc": {"gift_total": g["coins"], "goal_progress": g["coins"]}})
+        await ledger(user["user_id"], "gift_sent", -g["coins"], ev["id"], {"gift_id": g["id"], "stream_id": sid})
+        await ledger(s["user_id"], "gift_received", g["coins"], ev["id"], {"gift_id": g["id"], "stream_id": sid, "from": user["user_id"]})
+    bal = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0, "coins": 1})
+    ev.pop("_id", None)
+    return {**ev, "created_at": iso(ev["created_at"]), "balance": bal["coins"]}
+
+
+class GoalIn(BaseModel):
+    title: str
+    target: int
+
+
+@api.post("/streams/{sid}/goal")
+async def set_goal(sid: str, body: GoalIn, user=Depends(current_user)):
+    if body.target < 10 or body.target > 10_000_000 or not body.title.strip():
+        raise HTTPException(400, "Goal needs a title and a target between 10 and 10,000,000 coins")
+    r = await db.streams.update_one({"stream_id": sid, "user_id": user["user_id"]},
+                                    {"$set": {"goal_title": body.title.strip()[:40], "goal_target": body.target, "goal_progress": 0}})
+    if not r.matched_count:
+        raise HTTPException(404, "Stream not found")
+    return {"ok": True}
+
+
+@api.get("/streams/{sid}/live")
+async def stream_live(sid: str, since: Optional[str] = None, user=Depends(current_user)):
+    await sweep_streams()
+    s = await db.streams.find_one({"stream_id": sid}, {"_id": 0})
+    if not s:
+        raise HTTPException(404, "Stream not found")
+    cs = await db.stream_chat.find({"stream_id": sid}, {"_id": 0}).sort("created_at", -1).limit(60).to_list(60)
+    gq = {"stream_id": sid}
+    if since:
+        try:
+            gq["created_at"] = {"$gt": datetime.fromisoformat(since.replace("Z", ""))}
+        except ValueError:
+            raise HTTPException(400, "Invalid 'since' timestamp")
+    gifts = await db.stream_gifts.find(gq, {"_id": 0}).sort("created_at", -1).limit(20).to_list(20)
+    top = await db.stream_gifts.aggregate([{"$match": {"stream_id": sid, "test": {"$ne": True}}}, {"$group": {"_id": "$sender_id", "coins": {"$sum": "$coins"},
+                                           "name": {"$last": "$sender_name"}, "avatar": {"$last": "$sender_avatar"}}},
+                                           {"$sort": {"coins": -1}}, {"$limit": 3}]).to_list(3)
+    return {
+        "is_live": s["is_live"], "viewers": s.get("viewers", 0), "frame_seq": s.get("frame_seq", 0), "gift_total": s.get("gift_total", 0),
+        "gift_sound": s.get("gift_sound", True), "gift_anim": s.get("gift_anim", True), "likes": s.get("likes", 0), "filter": s.get("filter", "none"), "paused": bool(s.get("paused")), "paused_reason": s.get("paused_reason"),
+        "goal": {"title": s["goal_title"], "target": s["goal_target"], "progress": s.get("goal_progress", 0)} if s.get("goal_target") else None,
+        "chat": [{"id": c["id"], "name": c["name"], "text": c["text"], "sub": c.get("sub", False), "created_at": iso(c["created_at"])} for c in reversed(cs)],
+        "gifts": [{**{k: v for k, v in gk.items() if k != "created_at"}, "created_at": iso(gk["created_at"])} for gk in reversed(gifts)],
+        "top_gifters": [{"user_id": t["_id"], "name": t["name"], "avatar": t["avatar"], "coins": t["coins"]} for t in top],
+        "server_time": iso(now().replace(tzinfo=None)),
+    }
+
+
+class PayoutIn(BaseModel):
+    diamonds: int
+    destination: str
+
+
+@api.post("/wallet/payout")
+async def request_payout(body: PayoutIn, user=Depends(current_user)):
+    if len(body.destination.strip()) < 3:
+        raise HTTPException(400, "Add your Cash App $cashtag or PayPal email for the payout")
+    if body.diamonds < MIN_PAYOUT_DIAMONDS:
+        raise HTTPException(400, f"Minimum cash-out is {MIN_PAYOUT_DIAMONDS:,} diamonds")
+    if user.get("suspended"):
+        raise HTTPException(403, "Account suspended")
+    if await db.payouts.find_one({"user_id": user["user_id"], "status": "pending"}):
+        raise HTTPException(409, "You already have a cash-out request in review")
+    r = await db.users.update_one({"user_id": user["user_id"], "diamonds_balance": {"$gte": body.diamonds}},
+                                  {"$inc": {"diamonds_balance": -body.diamonds}})
+    if not r.modified_count:
+        raise HTTPException(402, "Not enough diamonds")
+    gross = round(body.diamonds * DIAMOND_USD, 2)
+    fee = round(gross * PLATFORM_FEE, 2)
+    p = {"payout_id": new_id("pay"), "user_id": user["user_id"], "destination": body.destination.strip()[:120], "diamonds": body.diamonds,
+         "gross_usd": gross, "platform_fee_usd": fee, "usd": round(gross - fee, 2),
+         "status": "pending", "created_at": now()}
+    await db.payouts.insert_one(dict(p))
+    await ledger(user["user_id"], "payout_request", -body.diamonds, p["payout_id"], {"usd": p["usd"], "fee_usd": fee})
+    # admin wallet only receives money when a streamer cashes out (10% platform share)
+    await db.admin_wallet.update_one({"_id": "platform"}, {"$inc": {"balance_usd": fee, "lifetime_usd": fee}}, upsert=True)
+    await db.admin_ledger.insert_one({"entry_id": new_id("fee"), "payout_id": p["payout_id"], "streamer_id": user["user_id"],
+                                      "streamer": user.get("username"), "gross_usd": gross, "fee_usd": fee, "created_at": now()})
+    return {"payout_id": p["payout_id"], "usd": p["usd"], "gross_usd": gross, "platform_fee_usd": fee, "status": "pending"}
+
+
+@api.get("/admin/wallet")
+async def admin_wallet(user=Depends(current_user)):
+    if user.get("role") != "admin":
+        raise HTTPException(403, "Admins only")
+    w = await db.admin_wallet.find_one({"_id": "platform"}) or {}
+    entries = await db.admin_ledger.find({}, {"_id": 0}).sort("created_at", -1).limit(50).to_list(50)
+    pending = await db.payouts.count_documents({"status": "pending"})
+    return {"balance_usd": round(w.get("balance_usd", 0), 2), "lifetime_usd": round(w.get("lifetime_usd", 0), 2), "fee_percent": int(PLATFORM_FEE * 100),
+            "pending_payouts": pending, "entries": [{**e, "created_at": iso(e["created_at"])} for e in entries]}
+
+
+# ---------------- Admin control (ghost admin only) ----------------
+async def admin_only(user=Depends(current_user)):
+    if user.get("role") != "admin":
+        raise HTTPException(403, "Admins only")
+    return user
+
+
+@api.get("/admin/users")
+async def admin_users(q: str = "", user=Depends(admin_only)):
+    filt = {"user_id": {"$ne": user["user_id"]}}
+    if q:
+        filt["$or"] = [{"name": {"$regex": re.escape(q), "$options": "i"}}, {"username": {"$regex": re.escape(q), "$options": "i"}},
+                       {"email": {"$regex": re.escape(q), "$options": "i"}}]
+    us = await db.users.find(filt, {"_id": 0}).sort("created_at", -1).limit(100).to_list(100)
+    return [{**public_user(u), "email": u.get("email"), "suspended": bool(u.get("suspended")), "suspended_reason": u.get("suspended_reason"),
+             "banned_until": iso(u.get("banned_until")), "coins": u.get("coins", 0), "diamonds_balance": u.get("diamonds_balance", 0)} for u in us]
+
+
+class AdminBanIn(BaseModel):
+    reason: str = ""
+
+
+@api.post("/admin/users/{uid}/ban")
+async def admin_ban(uid: str, body: Optional[AdminBanIn] = None, user=Depends(admin_only)):
+    if uid == user["user_id"] or not await db.users.find_one({"user_id": uid}):
+        raise HTTPException(404, "User not found")
+    await ban_user(uid, "admin", {"by": user["user_id"], "note": (body.reason if body else "")[:300]})
+    return {"banned": True}
+
+
+@api.post("/admin/users/{uid}/unban")
+async def admin_unban(uid: str, user=Depends(admin_only)):
+    if not await db.users.find_one({"user_id": uid}):
+        raise HTTPException(404, "User not found")
+    await db.users.update_one({"user_id": uid}, {"$set": {"suspended": False}, "$unset": {"suspended_reason": "", "banned_until": ""}})
+    await db.moderation_events.insert_one({"user_id": uid, "type": "admin_unban", "by": user["user_id"], "created_at": now()})
+    return {"banned": False}
+
+
+@api.post("/admin/streams/{sid}/end")
+async def admin_end_stream(sid: str, user=Depends(admin_only)):
+    await db.streams.update_one({"stream_id": sid}, {"$set": {"is_live": False, "ended_reason": "admin"}})
+    return {"ok": True}
+
+
+@api.delete("/posts/{pid}")
+async def delete_post(pid: str, user=Depends(current_user)):
+    p = await db.posts.find_one({"post_id": pid}, {"_id": 0, "user_id": 1})
+    if not p:
+        raise HTTPException(404, "Post not found")
+    if p["user_id"] != user["user_id"] and user.get("role") != "admin":
+        raise HTTPException(403, "You can't delete this post")
+    await db.posts.delete_one({"post_id": pid})
+    await db.comments.delete_many({"post_id": pid})
+    return {"deleted": True}
+
+
+@api.get("/admin/payouts")
+async def admin_payouts(user=Depends(admin_only)):
+    ps = await db.payouts.find({}, {"_id": 0}).sort("created_at", -1).limit(100).to_list(100)
+    names = {u["user_id"]: u.get("username") async for u in db.users.find({"user_id": {"$in": [p["user_id"] for p in ps]}}, {"user_id": 1, "username": 1})}
+    return [{**p, "username": names.get(p["user_id"]), "created_at": iso(p["created_at"])} for p in ps]
+
+
+@api.post("/admin/payouts/{pay_id}/{action}")
+async def admin_payout_action(pay_id: str, action: str, user=Depends(admin_only)):
+    if action not in ("paid", "rejected"):
+        raise HTTPException(400, "Unknown action")
+    p = await db.payouts.find_one_and_update({"payout_id": pay_id, "status": "pending"}, {"$set": {"status": action, "handled_at": now()}}, projection={"_id": 0})
+    if not p:
+        raise HTTPException(404, "No pending payout")
+    if action == "rejected":  # refund diamonds and take back the platform fee
+        await db.users.update_one({"user_id": p["user_id"]}, {"$inc": {"diamonds_balance": p["diamonds"]}})
+        await db.admin_wallet.update_one({"_id": "platform"}, {"$inc": {"balance_usd": -p.get("platform_fee_usd", 0), "lifetime_usd": -p.get("platform_fee_usd", 0)}})
+        await ledger(p["user_id"], "payout_refund", p["diamonds"], pay_id)
+    return {"status": action}
+
+
+# ---------------- Streamer subscriptions (paid in coins, 30 days) ----------------
+SUB_DAYS = 30
+
+
+class SubSetupIn(BaseModel):
+    enabled: bool
+    price_coins: int = 100
+    perks: str = ""
+
+
+@api.put("/me/subscription")
+async def setup_subscription(body: SubSetupIn, user=Depends(current_user)):
+    if body.enabled and not 10 <= body.price_coins <= 100_000:
+        raise HTTPException(400, "Set a monthly price between 10 and 100,000 coins")
+    await check_text(user, body.perks, where="sub_perks")
+    await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"sub_enabled": body.enabled, "sub_price": body.price_coins, "sub_perks": body.perks.strip()[:200]}})
+    return await sub_info(await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0}), user["user_id"])
+
+
+async def sub_info(u: dict, viewer: str) -> dict:
+    mine = await db.subscriptions.find_one({"subscriber_id": viewer, "streamer_id": u["user_id"], "expires_at": {"$gt": now()}}, {"_id": 0})
+    return {"sub_enabled": bool(u.get("sub_enabled")), "sub_price": u.get("sub_price", 100), "sub_perks": u.get("sub_perks", ""),
+            "subscribers": await db.subscriptions.count_documents({"streamer_id": u["user_id"], "expires_at": {"$gt": now()}}),
+            "is_subscribed": bool(mine), "sub_expires": iso(mine["expires_at"]) if mine else None}
+
+
+@api.post("/users/{uid}/subscribe")
+async def subscribe(uid: str, user=Depends(current_user)):
+    me = user["user_id"]
+    s = await db.users.find_one({"user_id": uid}, {"_id": 0})
+    if not s or uid == me or (s.get("ghost") and user.get("role") != "admin"):
+        raise HTTPException(404, "Streamer not found")
+    if not s.get("sub_enabled"):
+        raise HTTPException(400, "This streamer doesn't offer subscriptions yet")
+    price = int(s.get("sub_price", 100))
+    await ensure_wallet(me)
+    r = await db.users.update_one({"user_id": me, "coins": {"$gte": price}}, {"$inc": {"coins": -price, "gifted_total": price}})
+    if not r.modified_count:
+        raise HTTPException(402, "Not enough coins")
+    # streamer earns diamonds like gifts; TapIn's 10% is taken when they cash out
+    await ensure_wallet(uid)
+    await db.users.update_one({"user_id": uid}, {"$inc": {"diamonds_earned": price, "diamonds_balance": price}})
+    cur = await db.subscriptions.find_one({"subscriber_id": me, "streamer_id": uid}, {"_id": 0})
+    base = max(now(), _aware(cur["expires_at"])) if cur else now()
+    await db.subscriptions.update_one({"subscriber_id": me, "streamer_id": uid}, {"$set": {"subscriber_id": me, "streamer_id": uid,
+                                      "price": price, "expires_at": base + timedelta(days=SUB_DAYS), "updated_at": now()},
+                                      "$setOnInsert": {"created_at": now()}}, upsert=True)
+    ref = new_id("sub")
+    await ledger(me, "subscription", -price, ref, {"streamer_id": uid})
+    await ledger(uid, "subscription_received", price, ref, {"from": me})
+    bal = await db.users.find_one({"user_id": me}, {"_id": 0, "coins": 1})
+    return {**await sub_info(s, me), "balance": bal["coins"]}
+
+
+class StreamSettingsIn(BaseModel):
+    gift_sound: Optional[bool] = None
+    gift_anim: Optional[bool] = None
+
+
+@api.post("/streams/{sid}/settings")
+async def stream_settings(sid: str, body: StreamSettingsIn, user=Depends(current_user)):
+    upd = {k: v for k, v in body.model_dump().items() if v is not None}
+    if not upd:
+        raise HTTPException(400, "Nothing to change")
+    r = await db.streams.update_one({"stream_id": sid, "user_id": user["user_id"]}, {"$set": upd})
+    if not r.matched_count:
+        raise HTTPException(404, "Stream not found")
+    s = await db.streams.find_one({"stream_id": sid}, {"_id": 0})
+    return {"gift_sound": s.get("gift_sound", True), "gift_anim": s.get("gift_anim", True)}
+
+
+class LikeIn(BaseModel):
+    count: int = 1
+
+
+_like_rate: dict = defaultdict(deque)
+
+
+@api.post("/streams/{sid}/like")
+async def like_stream(sid: str, body: LikeIn, user=Depends(current_user)):
+    n = max(1, min(body.count, 60))
+    q, t = _like_rate[user["user_id"]], now().timestamp()
+    while q and t - q[0] > 10:
+        q.popleft()
+    if len(q) >= 20:
+        raise HTTPException(429, "Slow down on the likes!")
+    q.append(t)
+    if len(_like_rate) > 5000:
+        _like_rate.clear()
+    r = await db.streams.find_one_and_update({"stream_id": sid, "is_live": True}, {"$inc": {"likes": n}}, projection={"likes": 1, "_id": 0}, return_document=True)
+    if not r:
+        raise HTTPException(404, "This stream is not live")
+    return {"likes": r["likes"]}
 
 
 # ---------------- Seed ----------------
@@ -545,6 +1859,17 @@ async def startup():
         await run_in_threadpool(init_storage)
     except Exception as e:
         logger.error("storage init failed: %s", e)
+    admin_email = os.environ["ADMIN_EMAIL"].lower()
+    adm = await db.users.find_one({"email": admin_email})
+    if not adm:
+        await db.users.insert_one({"user_id": new_id("user"), "email": admin_email, "name": "TapIn Admin", "username": "arelmasin",
+                                   "password_hash": pwd.hash(os.environ["ADMIN_PASSWORD"]), "role": "admin", "ghost": True, "avatar": None,
+                                   "bio": "", "away_message": "", "last_seen": now(), "created_at": now()})
+    elif not pwd.verify(os.environ["ADMIN_PASSWORD"], adm.get("password_hash", "")):
+        await db.users.update_one({"email": admin_email}, {"$set": {"password_hash": pwd.hash(os.environ["ADMIN_PASSWORD"]), "role": "admin", "ghost": True}})
+    await db.users.update_many({"username": "arelmasin", "email": {"$ne": admin_email}}, {"$set": {"username": f"user_{uuid.uuid4().hex[:6]}"}})
+    await db.users.update_one({"email": admin_email}, {"$set": {"username": "arelmasin", "role": "admin", "ghost": True}})
+    await db.admin_wallet.update_one({"_id": "platform"}, {"$setOnInsert": {"balance_usd": 0, "lifetime_usd": 0}}, upsert=True)
     if await db.users.find_one({"email": "maya@buddystream.app"}):
         return
     for i, (name, uname, avatar, away, posts, stream) in enumerate(SEED):

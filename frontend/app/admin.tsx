@@ -1,0 +1,157 @@
+import { useQuery } from "@tanstack/react-query";
+import { useRouter } from "expo-router";
+import { useEffect, useState } from "react";
+import { Alert, FlatList, Platform, Pressable, Text, TextInput, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+
+import { api, Stream, User } from "@/src/api";
+import { useAuth } from "@/src/auth";
+import { AdminWalletCard } from "@/src/components/AdminWalletCard";
+import { Avatar, Header, Icon, IconButton, toast } from "@/src/components/ui";
+import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
+
+type AdminUser = User & { suspended: boolean; suspended_reason?: string | null; coins: number; diamonds_balance: number };
+type Payout = { payout_id: string; username?: string; diamonds: number; usd: number; platform_fee_usd: number; destination: string; status: string };
+const TABS = ["Users", "Live", "Payouts"] as const;
+
+const confirm = (msg: string, go: () => void) => {
+  if (Platform.OS === "web") return window.confirm(msg) && go();
+  Alert.alert("Are you sure?", msg, [{ text: "Cancel", style: "cancel" }, { text: "Yes", style: "destructive", onPress: go }]);
+};
+
+export default function Admin() {
+  const s = useStyles();
+  const { colors } = useTheme();
+  const router = useRouter();
+  const insets = useSafeAreaInsets();
+  const [tab, setTab] = useState<(typeof TABS)[number]>("Users");
+  const [q, setQ] = useState("");
+  const { user } = useAuth();
+  useEffect(() => { if (user && user.role !== "admin") router.replace("/"); }, [user, router]);
+  const users = useQuery({ queryKey: ["admin-users", q], queryFn: () => api<AdminUser[]>(`/admin/users?q=${encodeURIComponent(q)}`), enabled: tab === "Users" });
+  const streams = useQuery({ queryKey: ["streams"], queryFn: () => api<Stream[]>("/streams"), enabled: tab === "Live" });
+  const payouts = useQuery({ queryKey: ["admin-payouts"], queryFn: () => api<Payout[]>("/admin/payouts"), enabled: tab === "Payouts" });
+
+  const run = async (path: string, done: string, refetch: () => void) => {
+    try {
+      await api(path, { method: "POST" });
+      toast(done);
+      refetch();
+    } catch (e: any) {
+      toast(e.message);
+    }
+  };
+
+  return (
+    <View style={s.root}>
+      <Header title="Admin control" left={<IconButton testID="back-button" name="chevron-back" onPress={() => router.back()} />} />
+      <View style={s.segment}>
+        {TABS.map((t) => (
+          <Pressable key={t} testID={`admin-tab-${t.toLowerCase()}`} onPress={() => setTab(t)} style={[s.seg, tab === t && s.segOn]}>
+            <Text style={[s.segText, tab === t && { color: colors.surface }]}>{t}</Text>
+          </Pressable>
+        ))}
+      </View>
+      {tab === "Users" && (
+        <FlatList
+          testID="admin-user-list"
+          data={users.data ?? []}
+          keyExtractor={(u) => u.user_id}
+          contentContainerStyle={{ padding: spacing.lg, gap: spacing.sm, paddingBottom: insets.bottom + spacing.xl }}
+          ListHeaderComponent={
+            <View style={s.search}>
+              <Icon name="search" size={18} color={colors.muted} />
+              <TextInput testID="admin-user-search" style={s.input} placeholder="Search name, @username or email" placeholderTextColor={colors.muted} value={q} onChangeText={setQ} autoCapitalize="none" />
+            </View>
+          }
+          renderItem={({ item }) => (
+            <View testID={`admin-user-${item.user_id}`} style={s.row}>
+              <Avatar uri={item.avatar} name={item.name} size={40} />
+              <View style={{ flex: 1 }}>
+                <Text style={s.name}>{item.name} <Text style={s.muted}>@{item.username}</Text></Text>
+                <Text style={s.muted}>{item.email} · {item.coins} coins · {item.diamonds_balance} diamonds</Text>
+                {item.suspended && <Text style={[s.muted, { color: colors.error }]}>Banned{item.suspended_reason ? ` (${item.suspended_reason})` : ""}</Text>}
+              </View>
+              {item.suspended ? (
+                <Pressable testID={`admin-unban-${item.user_id}`} style={s.btn} onPress={() => run(`/admin/users/${item.user_id}/unban`, "Account restored", users.refetch)}>
+                  <Text style={s.btnText}>Unban</Text>
+                </Pressable>
+              ) : (
+                <Pressable testID={`admin-ban-${item.user_id}`} style={[s.btn, { borderColor: colors.error }]}
+                  onPress={() => confirm(`Permanently ban ${item.name}?`, () => run(`/admin/users/${item.user_id}/ban`, "Account permanently banned", users.refetch))}>
+                  <Text style={[s.btnText, { color: colors.error }]}>Ban</Text>
+                </Pressable>
+              )}
+            </View>
+          )}
+        />
+      )}
+      {tab === "Live" && (
+        <FlatList
+          testID="admin-live-list"
+          data={streams.data ?? []}
+          keyExtractor={(x) => x.stream_id}
+          contentContainerStyle={{ padding: spacing.lg, gap: spacing.sm }}
+          ListEmptyComponent={<Text style={s.muted}>No one is live right now.</Text>}
+          renderItem={({ item }) => (
+            <View style={s.row}>
+              <Avatar uri={item.host.avatar} name={item.host.name} size={40} />
+              <Pressable style={{ flex: 1 }} onPress={() => router.push(`/stream/${item.stream_id}` as any)}>
+                <Text style={s.name}>{item.title}</Text>
+                <Text style={s.muted}>@{item.host.username} · {item.viewers} watching</Text>
+              </Pressable>
+              <Pressable testID={`admin-end-${item.stream_id}`} style={[s.btn, { borderColor: colors.error }]}
+                onPress={() => confirm(`End "${item.title}" now?`, () => run(`/admin/streams/${item.stream_id}/end`, "Stream ended", streams.refetch))}>
+                <Text style={[s.btnText, { color: colors.error }]}>End</Text>
+              </Pressable>
+            </View>
+          )}
+        />
+      )}
+      {tab === "Payouts" && (
+        <FlatList
+          testID="admin-payout-list"
+          data={payouts.data ?? []}
+          keyExtractor={(p) => p.payout_id}
+          ListHeaderComponent={<AdminWalletCard />}
+          contentContainerStyle={{ padding: spacing.lg, gap: spacing.sm, paddingBottom: insets.bottom + spacing.xl }}
+          ListEmptyComponent={<Text style={s.muted}>No cash-out requests yet.</Text>}
+          renderItem={({ item }) => (
+            <View style={s.row}>
+              <View style={{ flex: 1 }}>
+                <Text style={s.name}>@{item.username} · ${item.usd.toFixed(2)}</Text>
+                <Text style={s.muted}>{item.diamonds.toLocaleString()} diamonds · fee ${item.platform_fee_usd?.toFixed(2)} · {item.destination}</Text>
+                <Text style={s.muted}>{item.status}</Text>
+              </View>
+              {item.status === "pending" && (
+                <View style={{ gap: 6 }}>
+                  <Pressable testID={`admin-paid-${item.payout_id}`} style={s.btn} onPress={() => run(`/admin/payouts/${item.payout_id}/paid`, "Marked as paid", payouts.refetch)}>
+                    <Text style={s.btnText}>Paid</Text>
+                  </Pressable>
+                  <Pressable testID={`admin-reject-${item.payout_id}`} style={[s.btn, { borderColor: colors.error }]} onPress={() => run(`/admin/payouts/${item.payout_id}/rejected`, "Rejected and refunded", payouts.refetch)}>
+                    <Text style={[s.btnText, { color: colors.error }]}>Reject</Text>
+                  </Pressable>
+                </View>
+              )}
+            </View>
+          )}
+        />
+      )}
+    </View>
+  );
+}
+
+const useStyles = makeStyles((c) => ({
+  root: { flex: 1, backgroundColor: c.surface },
+  segment: { flexDirection: "row", backgroundColor: c.surfaceTertiary, borderRadius: radius.pill, padding: 4, marginHorizontal: spacing.lg },
+  seg: { flex: 1, height: 40, borderRadius: radius.pill, alignItems: "center", justifyContent: "center" },
+  segOn: { backgroundColor: c.onSurface },
+  segText: { fontFamily: font, fontWeight: "700", fontSize: 14, color: c.onSurface },
+  search: { flexDirection: "row", alignItems: "center", gap: spacing.sm, height: 44, borderRadius: radius.md, backgroundColor: c.surfaceTertiary, paddingHorizontal: spacing.md, marginBottom: spacing.sm },
+  input: { flex: 1, minWidth: 0, fontFamily: font, fontSize: 15, color: c.onSurface },
+  row: { flexDirection: "row", alignItems: "center", gap: spacing.md, backgroundColor: c.surfaceSecondary, borderRadius: radius.md, padding: spacing.md, borderWidth: 1, borderColor: c.border },
+  name: { fontFamily: font, fontWeight: "700", fontSize: 14, color: c.onSurface },
+  muted: { fontFamily: font, fontSize: 12, color: c.muted, fontWeight: "400" },
+  btn: { height: 44, minWidth: 64, paddingHorizontal: spacing.md, borderRadius: radius.pill, borderWidth: 1, borderColor: c.borderStrong, alignItems: "center", justifyContent: "center" },
+  btnText: { fontFamily: font, fontWeight: "700", fontSize: 13, color: c.onSurface },
+}));

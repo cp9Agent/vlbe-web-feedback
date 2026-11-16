@@ -11,7 +11,7 @@ import { Avatar, Button, Empty, Header, Icon, Loading, timeAgo, toast } from "@/
 import { usesNativeTabs } from "@/src/navigation";
 import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 
-type Conv = { user: User; last_message: Message };
+type Conv = { user: User; last_message: Message; request?: boolean };
 type Row = { user: User; sub: string; time?: string };
 
 export default function Buddies() {
@@ -30,8 +30,10 @@ export default function Buddies() {
   const match = (u: User) => !q || `${u.name} ${u.username}`.toLowerCase().includes(q.toLowerCase());
   const all = (users.data ?? []).filter(match);
   const toRow = (u: User): Row => ({ user: u, sub: u.away_message || (u.online ? "Online" : u.last_seen ? `Last seen ${timeAgo(u.last_seen)} ago` : "Offline") });
+  const convRow = (c: Conv) => ({ user: c.user, sub: (c.last_message.sender_id === user?.user_id ? "You: " : "") + c.last_message.text, time: timeAgo(c.last_message.created_at) });
   const sections = [
-    { title: "Recent chats", data: (convs.data ?? []).filter((c) => match(c.user)).map((c) => ({ user: c.user, sub: (c.last_message.sender_id === user?.user_id ? "You: " : "") + c.last_message.text, time: timeAgo(c.last_message.created_at) })) },
+    { title: "Message requests", data: (convs.data ?? []).filter((c) => c.request && match(c.user)).map(convRow) },
+    { title: "Recent chats", data: (convs.data ?? []).filter((c) => !c.request && match(c.user)).map(convRow) },
     { title: "Buddies online", data: all.filter((u) => u.is_following && u.online).map(toRow) },
     { title: "Buddies offline", data: all.filter((u) => u.is_following && !u.online).map(toRow) },
     { title: "Discover people", data: all.filter((u) => !u.is_following).map(toRow) },

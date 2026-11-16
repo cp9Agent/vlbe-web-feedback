@@ -1,0 +1,52 @@
+{
+  "summary": "Iteration 7: I tested the new GIF/photo/voice comments and their toggles, the public share page, Meta status, message requests, blocks, follow-gated calls, live likes, and gift animation, plus the username edit. I wrote 12 backend pytest cases; all 12 passed. In the UI (390x844, two browser contexts for caller and callee) I verified these: 3D gift art (14 options) and full-screen gift animation with the 'EPIC!' tier title; the host gift animation toggle turns the full-screen animation off and back on; press-and-hold on the like button sends hearts (count went 0 to 11, POST /like was sent); post-copy-link shows the 'Link copied' toast and copies /api/p/{pid}; the GIF picker shows the starter pack and a GIF comment posts; a photo comment with a caption posts; the voice button shows the mic permission card on web; the settings toggles save; block from profile shows up in Settings > Blocked and Unblock works; the import screen shows 'being set up'; the message request flow works (sender is locked, recipient sees the banner and accepts); in a video call the callee's call screen opens by itself with 'Allow & answer' and the first-time note, after accepting both sides show the timer and the 'media pending' note, and ending the call ends it for both; the second call shows 'Answer' and declining it works; a post with source Instagram shows the 'via Instagram' chip; changing the @username works and a taken name shows an error. No deprecated Expo packages detected (uses expo-audio, expo-video, expo-camera).",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/p/{pid}", "issue": "og:image (and media src) is relative '/api/p/{pid}/media'. Facebook, WhatsApp and iMessage link crawlers need an absolute URL, so shared links will have no image preview. Use public_base(request) + path."},
+      {"endpoint": "GET /api/gifs (starter pack)", "issue": "Starter GIF previews 5GoVLqeAOo6PK/200w.gif and artj92V8o75VPL26/200w.gif return 404 on media.giphy.com, so those tiles show a spinner forever. One other starter tile shows a GIPHY 'THIS CONTENT...' placeholder (probably removed content). Replace these IDs."},
+      {"endpoint": "POST /api/posts/{pid}/comments", "issue": "The image and audio fields accept any string, including arbitrary external URLs. Only gif is validated. Validate that image/audio are upload storage paths from /api/upload owned by the user."},
+      {"endpoint": "POST /api/streams/{sid}/like", "issue": "The module-level _like_rate defaultdict(deque) never evicts users, so memory grows slowly over time (same pattern as _gift_rate)."},
+      {"endpoint": "POST /api/messages/{other_id}", "issue": "If the recipient replies while the request is still pending (API only; the UI hides the input), the reply is allowed but their pending request is not auto-accepted, so the conversation stays flagged request:true."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Post detail comment bar", "issue": "Horizontal overflow on post/[id]: document scrollWidth is 402 vs viewport 390, and the send button is clipped at the right edge. The cause is the web TextInput's intrinsic min width inside a flex row. Add minWidth: 0 to s.input in app/post/[id].tsx.", "testID": "comment-send-button", "priority": "MEDIUM"},
+      {"component": "BlockSheet", "issue": "Opening the block sheet for a user who isn't blocked shows both 'Block messages' and 'Block audio & video calls' turned OFF, because st.data.blocked.chat=false wins over the '?? true' default. Tapping Save right away blocks nothing and shows '<name> is unblocked'. Default both to ON when neither is currently blocked. Reference: src/components/Contacts.tsx:27-28", "testID": "block-sheet", "priority": "MEDIUM"},
+      {"component": "Call screen", "issue": "If the caller leaves the call screen while it is ringing (back gesture or web back), the call is not ended. There is no unmount cleanup calling /end, so the callee keeps getting the incoming call for up to 40s. Reference: app/call/[id].tsx", "testID": "call-screen", "priority": "MEDIUM"},
+      {"component": "New post", "issue": "After Share, router.back() does nothing when the screen was deep-linked (for example /post/new?source=instagram from the import screen on web refresh), so the user stays on the form. Fall back to router.replace('/') when !router.canGoBack(). Reference: app/post/new.tsx:59", "testID": "share-post-button", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Chat", "issues": ["The 'Message request sent' toast covers the chat header (back button and call icons) for a few seconds."]},
+      {"screen": "Call", "issues": ["The End button uses the plain 'call' icon, not a hang-up icon (for example a rotated phone or 'call' with a 135deg rotation). Mute and Camera toggles are UI-only for now (expected until LiveKit is set up)."]},
+      {"screen": "Live", "issues": ["The 'watching' count goes up on every viewer visit or reload (it went 1 to 5 with one test viewer), because leave is only sent on unmount and a closed tab never sends it.", "LiveLikes resets 'mine' to 0 on every server likes update. During a long hold the displayed count can dip, and your own flushed likes are later re-spawned as hearts from 'other viewers'."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter7_comments_requests_calls.py", "/app/backend/tests/prep_iter7_ui.py", "/app/test_reports/pytest/pytest_iter7.xml"],
+  "action_items": [
+    "Add minWidth: 0 to the comment TextInput style in app/post/[id].tsx to fix the 12px horizontal overflow and the clipped send button",
+    "BlockSheet: default both toggles to ON when the user isn't blocked yet (src/components/Contacts.tsx)",
+    "Call screen: on unmount while status is 'ringing' and the user is the caller, POST /calls/{id}/end",
+    "Share page: make og:image, img and video src absolute URLs so third-party link previews show the media",
+    "Replace the 2-3 dead starter GIF IDs (5GoVLqeAOo6PK, artj92V8o75VPL26, plus the 'THIS CONTENT' placeholder one)",
+    "Validate comment image/audio values as user-owned upload paths",
+    "post/new: fall back to router.replace('/') when router.back() isn't possible",
+    "server.py is 1738 lines; split it into routers (posts/comments, messaging/calls, streams/gifts, meta)"
+  ],
+  "critical_code_review_comments": [
+    "server.py is over 700 lines (1738); it should be split into modules.",
+    "Calls require following the callee and support first-time permission, decline and blocks correctly. The real-media path (media_ready) depends on LiveKit, which is not set up (intentional).",
+    "Comment toggles are enforced on the server (403) and viewer hide_* toggles strip media on the server; both are correct.",
+    "Message request decline deletes the requester's messages and resets the permission, so the requester can ask again. This matches the spec."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter7_comments_requests_calls.py", "/app/backend/tests/prep_iter7_ui.py"],
+  "success_rate": {"backend": "100% (12/12)", "frontend": "~92%: all requested flows work; 4 UI bugs found (overflow, block sheet defaults, ringing call not ended on leave, back fallback)"},
+  "seed_data_creation": "Created TEST_ users (pytest: TEST_a/b/c per xdist worker; UI: TEST_ui7a/TEST_ui7b with a post, a stream, follows, messages, calls and blocks). All of them were deleted by ID at the end. Demo and seed data was not changed.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Use EXPO_PUBLIC_BACKEND_URL (not EXPO_BACKEND_URL). Run pytest with frontend/.env and backend/.env sourced. On web, RN Switch / Modal slide sheets need about 1.2s of animation wait and a mouse.click at the bounding box center, because force-click reports 'outside viewport'. The live-like Pressable needs a press longer than about 100ms (page.click(delay=120)); a zero-delay click doesn't fire onPressIn. Use two browser contexts (page.context.browser.new_context) for caller and callee. Screenshot paths must end in .jpeg when quality is set. Streams are swept after 30s without a heartbeat, so run a curl heartbeat loop for UI live tests.",
+  "rca_of_issue": "Comment bar overflow: on react-native-web, TextInput renders an <input> with an intrinsic width (about 20ch). With flex:1 and no minWidth:0 it won't shrink below that, so the row pushes past the viewport (scrollWidth 402 > 390). BlockSheet default: the expression `chat ?? st.data?.blocked.chat ?? true` returns false once contact state loads for a user who isn't blocked, so the intended 'true' default is never used."
+}

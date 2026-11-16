@@ -8,7 +8,9 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { api, Message, User } from "@/src/api";
 import { useAuth } from "@/src/auth";
-import { Avatar, Empty, Icon, IconButton, Loading, toast } from "@/src/components/ui";
+import { startCall } from "@/src/components/CallWatcher";
+import { useContact } from "@/src/components/Contacts";
+import { Avatar, Button, Empty, Icon, IconButton, Loading, toast } from "@/src/components/ui";
 import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 
 export default function Chat() {
@@ -23,6 +25,36 @@ export default function Chat() {
   const [text, setText] = useState("");
   const other = useQuery({ queryKey: ["user", id], queryFn: () => api<User>(`/users/${id}`), refetchInterval: 30000 });
   const msgs = useQuery({ queryKey: ["msgs", id], queryFn: () => api<Message[]>(`/messages/${id}`), refetchInterval: 2500 });
+  const ct = useContact(id, true);
+  const st = ct.data;
+
+  const answer = async (action: "accept" | "decline") => {
+    try {
+      await api(`/requests/${id}/chat/${action}`, { method: "POST" });
+      qc.invalidateQueries({ queryKey: ["convs"] });
+      if (action === "decline") return router.back();
+      ct.refetch();
+      msgs.refetch();
+    } catch (e: any) {
+      toast(e.message);
+    }
+  };
+
+  const call = async (kind: "audio" | "video") => {
+    if (st && !st.i_follow) return toast(`Follow ${other.data?.name ?? "them"} to call them`);
+    try {
+      const c = await startCall(id, kind);
+      router.push(`/call/${c.call_id}` as any);
+    } catch (e: any) {
+      toast(e.message);
+    }
+  };
+
+  const incomingRequest = st?.chat_in === "pending";
+  const lock = st?.blocked.chat ? "You blocked messages from this person. Unblock them in Settings › Blocked."
+    : st?.blocked_me.chat ? "You can't message this person."
+    : st?.chat_out === "pending" ? `Message request sent. You can chat once ${other.data?.name?.split(" ")[0] ?? "they"} accepts.`
+    : incomingRequest ? null : null;
 
   const send = async () => {
     const t = text.trim();
@@ -30,9 +62,10 @@ export default function Chat() {
     setText("");
     if (Platform.OS !== "web") Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     try {
-      const m = await api<Message>(`/messages/${id}`, { method: "POST", body: { text: t } });
+      const m = await api<Message & { request?: boolean }>(`/messages/${id}`, { method: "POST", body: { text: t } });
       qc.setQueryData<Message[]>(["msgs", id], (old) => [...(old ?? []), m]);
       qc.invalidateQueries({ queryKey: ["convs"] });
+      if (m.request) { toast("Message request sent"); ct.refetch(); }
     } catch (e: any) {
       setText(t);
       toast(e.message);
@@ -51,6 +84,8 @@ export default function Chat() {
             <Text testID="chat-status" numberOfLines={1} style={s.status}>{o ? (o.away_message ? `“${o.away_message}”` : o.online ? "Online" : "Offline") : ""}</Text>
           </View>
         </Pressable>
+        <IconButton testID="chat-audio-call" name="call-outline" onPress={() => call("audio")} />
+        <IconButton testID="chat-video-call" name="videocam-outline" onPress={() => call("video")} />
       </View>
       {msgs.isLoading ? <Loading /> : (
         <FlatList
@@ -71,12 +106,27 @@ export default function Chat() {
           }}
         />
       )}
+      {incomingRequest ? (
+        <View testID="chat-request-banner" style={[s.reqBar, { paddingBottom: insets.bottom + spacing.md }]}>
+          <Text style={s.reqTitle}>{o?.name ?? "Someone"} wants to message you</Text>
+          <Text style={s.reqSub}>They won't know you've seen this until you accept. Decline removes their messages.</Text>
+          <View style={{ flexDirection: "row", gap: spacing.sm }}>
+            <Button testID="chat-request-decline" title="Decline" variant="secondary" style={{ flex: 1 }} onPress={() => answer("decline")} />
+            <Button testID="chat-request-accept" title="Accept" style={{ flex: 1 }} onPress={() => answer("accept")} />
+          </View>
+        </View>
+      ) : lock ? (
+        <View testID="chat-locked-banner" style={[s.reqBar, { paddingBottom: insets.bottom + spacing.md }]}>
+          <Text style={s.reqSub}>{lock}</Text>
+        </View>
+      ) : (
       <View style={[s.inputBar, { paddingBottom: insets.bottom + spacing.sm }]}>
         <TextInput testID="chat-message-input" style={s.input} placeholder="Message…" placeholderTextColor={colors.muted} value={text} onChangeText={setText} multiline />
         <Pressable testID="chat-send-button" onPress={send} disabled={!text.trim()} style={[s.send, !text.trim() && { opacity: 0.4 }]}>
           <Icon name="arrow-up" size={20} color={colors.onBrandPrimary} />
         </Pressable>
       </View>
+      )}
     </KeyboardAvoidingView>
   );
 }
@@ -94,4 +144,7 @@ const useStyles = makeStyles((c) => ({
   inputBar: { flexDirection: "row", alignItems: "flex-end", gap: spacing.sm, paddingHorizontal: spacing.md, paddingTop: spacing.sm, borderTopWidth: 0.5, borderTopColor: c.border, backgroundColor: c.surface },
   input: { flex: 1, minHeight: 44, maxHeight: 120, borderRadius: 22, backgroundColor: c.surfaceTertiary, paddingHorizontal: spacing.lg, paddingTop: 12, paddingBottom: 12, fontFamily: font, fontSize: 15, color: c.onSurface },
   send: { width: 44, height: 44, borderRadius: 22, backgroundColor: c.brandPrimary, alignItems: "center", justifyContent: "center" },
+  reqBar: { padding: spacing.lg, gap: spacing.sm, borderTopWidth: 0.5, borderTopColor: c.border, backgroundColor: c.surfaceSecondary },
+  reqTitle: { fontFamily: font, fontWeight: "800", fontSize: 16, color: c.onSurface },
+  reqSub: { fontFamily: font, fontSize: 13, color: c.muted, lineHeight: 18 },
 }));

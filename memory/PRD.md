@@ -23,3 +23,15 @@ Feed with photos + 1:1 chat + profiles/follow, AIM-style chat-first, photo-first
 - P0: Real live video streaming (e.g. LiveKit/Agora/Mux, needs a development build)
 - P1: Stories (24h), photo/video in chat, voice & video calls (Skype-like), read receipts/typing indicator
 - P2: Notifications inbox, tipping/subscriptions for streamers, explore/search page, blocking/reporting
+
+## Iteration 7-8 additions (Jun 2026)
+- 3D-rendered gift artwork (assets/gifts/*.png, generated via Gemini Nano Banana + rembg) with idle 3D motion; video-game style full-screen reveal (shake, rays, shockwave rings, tier title). Streamer toggles for gift sound and gift animations.
+- Live: press-and-hold heart likes (POST /streams/{sid}/like, likes in live state).
+- Feed: video posts (expo-video), "via Instagram/Facebook" source tag, share sheet + copy link (public share page /api/p/{pid}), owner/admin delete.
+- Comments: GIF (GIPHY search when GIPHY_API_KEY set, starter pack otherwise; GIF from phone), pictures with captions, voice notes (expo-audio). Owner toggles + viewer "what I see" toggles in Settings.
+- Instagram/Facebook linking screen (/import) via Meta Graph API — needs META_APP_ID/META_APP_SECRET (not set).
+- Message requests (accept/decline), audio/video calls only to people you follow with first-call "Allow & answer" (signaling only — real media needs LiveKit keys), blocks for chat/calls with Settings > Blocked list.
+- Ghost admin @arelmasin: invisible, admin control screen, free test gifts.
+- Streamer subscriptions: price in coins per 30 days, subscriber ★ badge in live chat; TapIn's 10% taken at cash-out.
+## Pending
+- LiveKit keys for real call/live media (needs native build), GIPHY key, Meta app keys, valid Stripe key; ring-when-closed needs push notifications; nudity-warning persistence + post-login final warning retest.

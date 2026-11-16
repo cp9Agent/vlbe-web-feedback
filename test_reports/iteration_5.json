@@ -1,0 +1,40 @@
+{
+  "summary": "Iteration 5: all 7 requested items work after one fix. Backend: 15/15 pytest passed. The gift catalog returns 14 gifts, each with color2 and anim, and the 5 new high gifts have the right prices. PATCH /me username works: valid changes are saved and show in /auth/me, a taken name returns 409, invalid names return 400. A nudity_warning pause stays in place through heartbeat, frame upload, pause and resume. Frontend at 390px: the final warning modal appears right after a fresh login and the ack button dismisses it. Dark and light themes work across screens on web. Export downloads tapin-my-data.json. Username edit filters bad characters, saves, and the profile header shows the new @. A taken name shows a toast. On leo's stream as maya: 14 gifts in a scrollable sheet, no old gifts replay on open, gift-fullscreen plays, quick combo works, and the send button stays fully visible. Bug found and fixed in gifts.tsx: the full-screen gift animation never closed while the stream screen kept polling, so later gifts and combos never played. After the fix the animation closes after 3s and the next one plays ('Rose x2'). Two design issues remain for the main agent. Deprecated packages: none detected.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/streams/{sid}/resume", "issue": "When paused_reason is nudity_warning it returns 404 'Live stream not found', which is misleading. Return 403/409 with a clear moderation message instead."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "BigGift (src/components/gifts.tsx:134-142)", "issue": "FIXED BY T1. gift-fullscreen stayed on screen forever (seen for 15s+). The useEffect depended on an inline onDone prop, so every GiftLayer re-render (event polling, banner timers) reset the 3s dismiss timer. Later gifts and combos never played. Fixed by keeping onDone in a ref and depending only on [p]. Verified: closes after about 3s and the queued combo plays.", "testID": "gift-fullscreen", "priority": "HIGH"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Settings > Appearance (dark mode)", "issues": ["In dark mode the selected theme segment is invisible: segOn uses brandPrimary #2A2A33 on a segment background (surfaceTertiary) of #282833. Use a contrasting selected colour in dark mode, e.g. surfaceInverse with onSurfaceInverse text. Reference: app/settings.tsx:132-134, src/theme.ts:56"]},
+      {"screen": "Gift sheet", "issues": ["The grid uses justifyContent 'space-between' with 14 items in 4 columns, so the last row shows Universe in column 1 and World Tour in column 4 with an empty gap between them. Use flex-start with a columnGap. Reference: src/components/gifts.tsx:283", "LEGENDARY is shown on everything from Rocket (500) to World Tour (50,000), so it doesn't set the top gifts apart. Consider more tiers."]},
+      {"screen": "Stream", "issues": ["The big-gift queue is capped at the last 4 events and each plays for 3s, so rapid quick-combo taps play several seconds behind. Consider merging same-sender/same-gift combos into the animation that is already playing."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter5_username_gifts.py", "/app/backend/tests/prep_iter5_ui.py", "/app/test_reports/pytest/pytest_iter5.xml"],
+  "action_items": [
+    "MEDIUM: Make the selected theme segment visible in dark mode (settings.tsx segOn / theme.ts dark brandPrimary is nearly the same colour as surfaceTertiary).",
+    "LOW: Gift grid: use flex-start with a columnGap so the last row doesn't leave a gap.",
+    "LOW: /resume with nudity_warning should return a clear 403/409 message, not 404 'Live stream not found'.",
+    "INFO: Review the T1 fix in src/components/gifts.tsx BigGift (onDone ref) and keep it."
+  ],
+  "critical_code_review_comments": [
+    "BigGift effect deps included an unstable inline callback, which reset its timer on every render (fixed).",
+    "edit-profile always sends username, so a user who clears the field gets a 400 toast on save. That's acceptable, but an inline validation hint would be better.",
+    "The login response doesn't include notice; the frontend relies on refresh()->/auth/me. This works, but register() uses r.user, which has no notice (fine for new users)."
+  ],
+  "updated_files": ["/app/frontend/src/components/gifts.tsx", "/app/backend/tests/test_iter5_username_gifts.py", "/app/backend/tests/prep_iter5_ui.py"],
+  "success_rate": {"backend": "100% (15/15)", "frontend": "100% of requested flows after the T1 fix (gift-fullscreen dismiss bug found and fixed)"},
+  "seed_data_creation": "Created TEST_ users (test_un1_*, test_un2_*, test_ui_baa00b) and a TEST_stream, all deleted by id afterwards. maya sent about 9 coins of gifts (rose/heart) to leo's live_d31f2d824102 as part of the requested gift test (maya now has 1239 coins; leo's gift_total/diamonds increased). These were not reverted. Deleted the TEST_ chat message. Demo usernames are unchanged.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run backend with: set -a; . backend/.env; . frontend/.env; pytest tests/test_iter5_username_gifts.py. prep_iter5_ui.py creates a TEST_ user with pending_notice set; clean it up with 'cleanup <user_id>'. Leo's stream is live_d31f2d824102. The big supercar/yacht/galaxy/universe/world animations were not visually checked, because maya has too few coins for them.",
+  "rca_of_issue": "Gift fullscreen stuck: BigGift useEffect([p, onDone]) with onDone={() => setBig(q => q.slice(1))} created on each render. GiftLayer re-renders on every poll, so clearTimeout/setTimeout ran again and the queue never advanced. Mitigation: store onDone in a ref (applied)."
+}

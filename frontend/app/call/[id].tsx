@@ -1,0 +1,134 @@
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { CameraView, useCameraPermissions, useMicrophonePermissions } from "expo-camera";
+import { useLocalSearchParams, useRouter } from "expo-router";
+import { useEffect, useRef, useState } from "react";
+import { Pressable, Text, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+
+import { api } from "@/src/api";
+import { Call } from "@/src/components/CallWatcher";
+import { PermissionCard } from "@/src/components/PermissionCard";
+import { Avatar, Icon } from "@/src/components/ui";
+import { font, makeStyles, spacing, useTheme } from "@/src/theme";
+
+const fmt = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+const DONE: Record<string, string> = { declined: "Call declined", ended: "Call ended", missed: "No answer" };
+
+export default function CallScreen() {
+  const { id } = useLocalSearchParams<{ id: string }>();
+  const s = useStyles();
+  const { colors } = useTheme();
+  const router = useRouter();
+  const insets = useSafeAreaInsets();
+  const qc = useQueryClient();
+  const [cam, reqCam] = useCameraPermissions();
+  const [mic, reqMic] = useMicrophonePermissions();
+  const [muted, setMuted] = useState(false);
+  const [camOff, setCamOff] = useState(false);
+  const [front, setFront] = useState(true);
+  const [tick, setTick] = useState(0);
+  const call = useQuery({ queryKey: ["call", id], queryFn: () => api<Call>(`/calls/${id}`), refetchInterval: 1500 });
+  const c = call.data;
+  const video = c?.kind === "video";
+
+  useEffect(() => {
+    const t = setInterval(() => setTick((x) => x + 1), 1000);
+    return () => clearInterval(t);
+  }, []);
+  // leaving the screen hangs up (caller backing out of a ringing call, or either side mid-call)
+  const statusRef = useRef<Call | undefined>(undefined);
+  statusRef.current = c;
+  useEffect(() => () => {
+    const cur = statusRef.current;
+    if (cur && (cur.status === "accepted" || (cur.status === "ringing" && !cur.incoming))) api(`/calls/${id}/end`, { method: "POST" }).catch(() => {});
+  }, [id]);
+  useEffect(() => {
+    if (c && DONE[c.status]) {
+      const t = setTimeout(() => (router.canGoBack() ? router.back() : router.replace("/")), 1600);
+      return () => clearTimeout(t);
+    }
+  }, [c?.status]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const act = async (a: "accept" | "decline" | "end") => {
+    try {
+      const r = await api<Call>(`/calls/${id}/${a}`, { method: "POST" });
+      qc.setQueryData(["call", id], r);
+      qc.invalidateQueries({ queryKey: ["incoming-call"] });
+    } catch {
+      call.refetch();
+    }
+  };
+
+  const needMic = c?.status === "accepted" && mic && !mic.granted;
+  const needCam = c?.status === "accepted" && video && cam && !cam.granted;
+  const showSelf = video && cam?.granted && !camOff && c && !DONE[c.status];
+  const secs = c?.answered_at ? (Date.now() - new Date(c.answered_at).getTime()) / 1000 : 0;
+  void tick;
+
+  const status = !c ? "Connecting…" : DONE[c.status] ?? (c.status === "ringing" ? (c.incoming ? `Incoming ${c.kind} call` : "Ringing…") : fmt(secs));
+
+  return (
+    <View testID="call-screen" style={[s.root, { paddingTop: insets.top + spacing.xl, paddingBottom: insets.bottom + spacing.xl }]}>
+      {showSelf && <CameraView testID="call-self-view" style={c.status === "accepted" ? s.pip : s.full} facing={front ? "front" : "back"} mute />}
+      <View style={s.top}>
+        <Avatar uri={c?.other?.avatar} name={c?.other?.name} size={110} />
+        <Text testID="call-name" style={s.name}>{c?.other?.name ?? ""}</Text>
+        <Text testID="call-status" style={s.status}>{status}</Text>
+        {c?.status === "ringing" && c.incoming && c.first_time && (
+          <View testID="call-first-time-note" style={s.note}>
+            <Icon name="shield-checkmark-outline" size={18} color={colors.onSurface} />
+            <Text style={s.noteText}>First call from {c.other?.name?.split(" ")[0]}. Answering allows them to call you from now on. You can block calls anytime.</Text>
+          </View>
+        )}
+        {c?.status === "accepted" && !c.media_ready && (
+          <Text testID="call-media-pending" style={s.pending}>Live audio/video is switched on once calling is fully set up for TapIn.</Text>
+        )}
+      </View>
+
+      <View style={{ gap: spacing.md, paddingHorizontal: spacing.lg }}>
+        {needMic && <PermissionCard testID="call-mic-permission" icon="mic-outline" title="Use your microphone" perm={mic} reason="So the person you're calling can hear you." request={reqMic} />}
+        {needCam && <PermissionCard testID="call-camera-permission" icon="videocam-outline" title="Use your camera" perm={cam} reason="So the person you're calling can see you." request={reqCam} />}
+      </View>
+
+      {c?.status === "ringing" && c.incoming ? (
+        <View style={s.row}>
+          <CallBtn testID="call-decline" icon="close" label="Decline" bg={colors.error} fg={colors.onError} onPress={() => act("decline")} />
+          <CallBtn testID="call-accept" icon={video ? "videocam" : "call"} label={c.first_time ? "Allow & answer" : "Answer"} bg={colors.success} fg={colors.onBrandPrimary} onPress={() => act("accept")} />
+        </View>
+      ) : c && !DONE[c.status] ? (
+        <View style={s.row}>
+          <CallBtn testID="call-mute" icon={muted ? "mic-off" : "mic"} label={muted ? "Unmute" : "Mute"} bg={colors.surfaceTertiary} fg={colors.onSurface} onPress={() => setMuted((m) => !m)} />
+          {video && <CallBtn testID="call-camera-toggle" icon={camOff ? "videocam-off" : "videocam"} label="Camera" bg={colors.surfaceTertiary} fg={colors.onSurface} onPress={() => setCamOff((v) => !v)} />}
+          {video && <CallBtn testID="call-flip" icon="camera-reverse" label="Flip" bg={colors.surfaceTertiary} fg={colors.onSurface} onPress={() => setFront((f) => !f)} />}
+          <CallBtn testID="call-end" icon="close-circle" label="End" bg={colors.error} fg={colors.onError} onPress={() => act("end")} />
+        </View>
+      ) : <View style={{ height: 90 }} />}
+    </View>
+  );
+}
+
+function CallBtn({ icon, label, bg, fg, onPress, testID }: { icon: any; label: string; bg: string; fg: string; onPress: () => void; testID: string }) {
+  const s = useStyles();
+  return (
+    <Pressable testID={testID} onPress={onPress} style={s.btnWrap}>
+      <View style={[s.btn, { backgroundColor: bg }]}><Icon name={icon} size={28} color={fg} /></View>
+      <Text style={s.btnLabel}>{label}</Text>
+    </Pressable>
+  );
+}
+
+const useStyles = makeStyles((c) => ({
+  root: { flex: 1, backgroundColor: c.surface, justifyContent: "space-between" },
+  full: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0, opacity: 0.35 },
+  pip: { position: "absolute", top: 70, right: spacing.lg, width: 110, height: 160, borderRadius: 16, overflow: "hidden", zIndex: 5 },
+  top: { alignItems: "center", gap: spacing.sm, paddingHorizontal: spacing.xl, marginTop: spacing.xxl },
+  name: { fontFamily: font, fontWeight: "800", fontSize: 26, color: c.onSurface, marginTop: spacing.md },
+  status: { fontFamily: font, fontSize: 15, color: c.muted },
+  note: { flexDirection: "row", gap: spacing.sm, backgroundColor: c.surfaceSecondary, borderRadius: 14, padding: spacing.md, marginTop: spacing.md, borderWidth: 1, borderColor: c.border },
+  noteText: { flex: 1, fontFamily: font, fontSize: 13, color: c.onSurfaceSecondary, lineHeight: 18 },
+  pending: { fontFamily: font, fontSize: 12, color: c.muted, textAlign: "center", marginTop: spacing.md },
+  row: { flexDirection: "row", justifyContent: "space-evenly", paddingHorizontal: spacing.lg },
+  btnWrap: { alignItems: "center", gap: 6, minWidth: 72 },
+  btn: { width: 68, height: 68, borderRadius: 34, alignItems: "center", justifyContent: "center" },
+  btnLabel: { fontFamily: font, fontSize: 12, fontWeight: "700", color: c.onSurface },
+}));

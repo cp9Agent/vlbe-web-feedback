@@ -1,19 +1,24 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { CameraView, useCameraPermissions } from "expo-camera";
 import { Image } from "expo-image";
+import { manipulateAsync, SaveFormat } from "expo-image-manipulator";
 import { LinearGradient } from "expo-linear-gradient";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
-import { FlatList, Pressable, Text, TextInput, View } from "react-native";
+import { AppState, FlatList, Platform, Pressable, Text, TextInput, View } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { api, imgSrc, Stream } from "@/src/api";
+import { api, authHeader, BASE, frameUrl, Gift, GiftEvent, imgSrc, LiveState, Stream, StreamerInfo } from "@/src/api";
 import { useAuth } from "@/src/auth";
+import { FilterOverlay, FilterPicker } from "@/src/components/filters";
+import { COIN, GiftLayer, GiftSheet, GoalBar, TopGifters } from "@/src/components/gifts";
+import { LiveLikes } from "@/src/components/LiveLikes";
 import { Avatar, Icon, IconButton, Loading, toast } from "@/src/components/ui";
 import { font, makeStyles, radius, spacing } from "@/src/theme";
+import { uploadForm } from "@/src/utils/upload";
 import { LiveBadge } from "../(tabs)/live";
 
-type ChatMsg = { id: string; name: string; text: string };
 const WHITE = "#FFFFFF"; // overlay text on video stays white in both themes
 
 export default function StreamScreen() {
@@ -24,27 +29,146 @@ export default function StreamScreen() {
   const { user } = useAuth();
   const qc = useQueryClient();
   const list = useRef<FlatList>(null);
+  const camRef = useRef<CameraView>(null);
   const [text, setText] = useState("");
+  const [cam, reqCam] = useCameraPermissions();
+  const [facing, setFacing] = useState<"front" | "back">("front");
+  const [camReady, setCamReady] = useState(false);
+  const [giftOpen, setGiftOpen] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [filter, setFilter] = useState<string | null>(null);
+  const [extra, setExtra] = useState<GiftEvent[]>([]);
+  const [prevFrame, setPrevFrame] = useState<string | null>(null);
+  const [quick, setQuick] = useState<{ g: Gift; n: number } | null>(null);
+  const quickTimer = useRef<any>(null);
   const joined = useRef(false);
+
   const stream = useQuery({
     queryKey: ["stream", id],
     queryFn: () => { const j = !joined.current; joined.current = true; return api<Stream>(`/streams/${id}${j ? "?join=true" : ""}`); },
     refetchInterval: 10000,
   });
-  const chat = useQuery({ queryKey: ["stream-chat", id], queryFn: () => api<ChatMsg[]>(`/streams/${id}/chat`), refetchInterval: 2000 });
+  const live = useQuery({ queryKey: ["live", id], queryFn: () => api<LiveState>(`/streams/${id}/live`), refetchInterval: 1200 });
+  const catalog = useQuery({ queryKey: ["catalog"], queryFn: () => api<{ gifts: Gift[] }>("/gifts/catalog"), staleTime: Infinity });
+  const wallet = useQuery({ queryKey: ["wallet"], queryFn: () => api<{ coins: number }>("/wallet") });
+  const me = useQuery({ queryKey: ["streamer-me"], queryFn: () => api<StreamerInfo>("/streamer/me") });
 
   useEffect(() => () => { api(`/streams/${id}/leave`, { method: "POST" }).catch(() => {}); }, [id]);
 
+  const hosting = !!user && stream.data?.host.user_id === user.user_id && !!stream.data?.is_live;
+  // Host: pause when the app goes to the background, resume on return. Closing the app stops
+  // the heartbeat, and the server ends the stream after 30s (or 5 min if it was paused).
+  useEffect(() => {
+    if (!hosting) return;
+    const beat = () => api(`/streams/${id}/heartbeat`, { method: "POST" }).catch(() => {});
+    beat();
+    const t = setInterval(() => { if (AppState.currentState === "active") beat(); }, 5000);
+    const sub = AppState.addEventListener("change", (st) => {
+      if (st === "active") beat();
+      else if (st === "background") api(`/streams/${id}/pause`, { method: "POST" }).catch(() => {});
+    });
+    let onUnload: (() => void) | undefined;
+    if (Platform.OS === "web") {
+      onUnload = () => fetch(`${BASE}/api/streams/${id}/end`, { method: "POST", headers: authHeader(), keepalive: true });
+      window.addEventListener("pagehide", onUnload);
+    }
+    return () => {
+      clearInterval(t);
+      sub.remove();
+      if (onUnload) window.removeEventListener("pagehide", onUnload);
+    };
+  }, [hosting, id]);
+
   const st = stream.data;
+  const lv = live.data;
   const isHost = st?.host.user_id === user?.user_id;
+  const isLive = lv?.is_live ?? st?.is_live;
+  const activeFilter = filter ?? lv?.filter ?? "none";
+  const broadcasting = isHost && isLive && cam?.granted;
+
+  // Host: send a small camera snapshot about once a second so viewers see what's happening.
+  useEffect(() => {
+    if (!broadcasting || !camReady) return;
+    let busy = false;
+    const t = setInterval(async () => {
+      if (busy || !camRef.current) return;
+      busy = true;
+      try {
+        const pic = await camRef.current.takePictureAsync({ quality: 0.4, shutterSound: false, skipProcessing: true });
+        let uri = pic.uri;
+        try {
+          uri = (await manipulateAsync(pic.uri, [{ resize: { width: 480 } }], { compress: 0.5, format: SaveFormat.JPEG })).uri;
+        } catch {}
+        await uploadForm(`${BASE}/api/streams/${id}/frame`, { headers: authHeader(), files: { file: { uri, name: "frame.jpg", mimeType: "image/jpeg" } } });
+      } catch {}
+      busy = false;
+    }, 1000);
+    return () => clearInterval(t);
+  }, [broadcasting, camReady, id]);
+
+  const frameSeq = lv?.frame_seq ?? 0;
+  const currentFrame = frameSeq > 0 ? frameUrl(id, frameSeq) : null;
+  useEffect(() => {
+    if (!currentFrame) return;
+    const t = setTimeout(() => setPrevFrame(currentFrame), 900);
+    return () => clearTimeout(t);
+  }, [currentFrame]);
 
   const send = async () => {
     const t = text.trim();
     if (!t) return;
     setText("");
     try {
-      const m = await api<ChatMsg>(`/streams/${id}/chat`, { method: "POST", body: { text: t } });
-      qc.setQueryData<ChatMsg[]>(["stream-chat", id], (o) => [...(o ?? []), m]);
+      await api(`/streams/${id}/chat`, { method: "POST", body: { text: t } });
+      live.refetch();
+    } catch (e: any) {
+      toast(e.message);
+    }
+  };
+
+  const sendGift = async (g: Gift, note: string) => {
+    try {
+      const ev = await api<GiftEvent & { balance: number }>(`/streams/${id}/gift`, { method: "POST", body: { gift_id: g.id, note: note || null } });
+      qc.setQueryData(["wallet"], (w: any) => ({ ...(w ?? {}), coins: ev.balance }));
+      setExtra((x) => [...x, ev].slice(-10));
+      setGiftOpen(false);
+      setQuick({ g, n: ev.combo });
+      clearTimeout(quickTimer.current);
+      quickTimer.current = setTimeout(() => setQuick(null), 8000);
+      return true;
+    } catch (e: any) {
+      toast(e.message);
+      if (e.message === "Not enough coins") { setGiftOpen(false); router.push("/wallet"); }
+      return false;
+    }
+  };
+
+  const pickFilter = async (fid: string, locked: boolean, need: number) => {
+    if (locked) return toast(`Reach streamer level ${need} to unlock this filter`);
+    setFilter(fid);
+    try {
+      await api(`/streams/${id}/filter`, { method: "POST", body: { filter_id: fid } });
+    } catch (e: any) {
+      setFilter(null);
+      toast(e.message);
+    }
+  };
+
+  const toggleSetting = async (key: "gift_sound" | "gift_anim") => {
+    const next = lv?.[key] === false;
+    try {
+      await api(`/streams/${id}/settings`, { method: "POST", body: { [key]: next } });
+      toast(key === "gift_sound" ? (next ? "Gift sounds on" : "Gift sounds muted for this live") : (next ? "Gift animations on" : "Gift animations off for this live"));
+      live.refetch();
+    } catch (e: any) {
+      toast(e.message);
+    }
+  };
+
+  const resume = async () => {
+    try {
+      await api(`/streams/${id}/resume`, { method: "POST" });
+      live.refetch();
     } catch (e: any) {
       toast(e.message);
     }
@@ -54,15 +178,26 @@ export default function StreamScreen() {
     await api(`/streams/${id}/end`, { method: "POST" }).catch(() => {});
     qc.invalidateQueries({ queryKey: ["streams"] });
     toast("Stream ended");
-    router.back();
+    if (router.canGoBack()) router.back();
+    else router.replace("/live");
   };
 
   if (stream.isLoading) return <View style={s.root}><Loading /></View>;
 
+  const events = [...(lv?.gifts ?? []), ...extra.filter((e) => !(lv?.gifts ?? []).some((g) => g.id === e.id))];
+
   return (
     <KeyboardAvoidingView behavior="padding" style={s.root}>
-      {st?.cover ? <Image source={imgSrc(st.cover)} style={s.video} contentFit="cover" /> : <View style={s.video} />}
-      <LinearGradient colors={["rgba(0,0,0,0.55)", "transparent", "transparent", "rgba(0,0,0,0.85)"]} locations={[0, 0.25, 0.45, 1]} style={s.video} />
+      {broadcasting ? (
+        <View testID="host-camera-view" style={s.video}>
+          <CameraView ref={camRef} style={{ flex: 1 }} facing={facing} onCameraReady={() => setCamReady(true)} animateShutter={false} />
+        </View>
+      ) : currentFrame && isLive ? (
+        <Image testID="stream-video-frame" source={{ uri: currentFrame }} placeholder={prevFrame ? { uri: prevFrame } : undefined}
+          placeholderContentFit="cover" style={s.video} contentFit="cover" transition={0} cachePolicy="none" />
+      ) : st?.cover ? <Image source={imgSrc(st.cover)} style={s.video} contentFit="cover" /> : <View style={s.video} />}
+      {isLive && <FilterOverlay id={activeFilter} />}
+      <LinearGradient pointerEvents="none" colors={["rgba(0,0,0,0.55)", "transparent", "transparent", "rgba(0,0,0,0.85)"]} locations={[0, 0.25, 0.45, 1]} style={s.video} />
 
       <View style={[s.top, { paddingTop: insets.top + spacing.sm }]}>
         <Pressable testID="stream-host" style={s.host} onPress={() => st && router.push(`/user/${st.host.user_id}` as any)}>
@@ -75,29 +210,95 @@ export default function StreamScreen() {
         <IconButton testID="stream-close-button" name="close" color={WHITE} onPress={() => router.back()} />
       </View>
       <View style={s.badges}>
-        {st?.is_live ? <LiveBadge viewers={st.viewers} /> : <Text testID="stream-ended" style={s.ended}>Stream ended</Text>}
-        <View style={s.cat}><Text style={s.catText}>{st?.category}</Text></View>
-        {isHost && st?.is_live && (
-          <Pressable testID="end-stream-button" style={s.endBtn} onPress={end}><Text style={s.endText}>End</Text></Pressable>
-        )}
+        {isLive ? <LiveBadge viewers={lv?.viewers ?? st?.viewers} /> : <Text testID="stream-ended" style={s.ended}>Stream ended</Text>}
+        <View style={s.cat}><Text numberOfLines={1} style={s.catText}>{st?.category}</Text></View>
+        {!!lv?.gift_total && <View style={s.cat}><Text testID="stream-gift-total" style={[s.catText, { color: COIN }]}>{lv.gift_total.toLocaleString()} coins</Text></View>}
       </View>
+      {isHost && isLive && (
+        <View style={s.hostCtrls}>
+          {cam?.granted ? (
+            <Pressable testID="host-flip-camera" style={s.ctrl} onPress={() => setFacing(facing === "front" ? "back" : "front")}>
+              <Icon name="camera-reverse-outline" size={20} color={WHITE} />
+            </Pressable>
+          ) : (
+            <Pressable testID="host-enable-camera" style={[s.ctrl, s.ctrlWide]} onPress={reqCam}>
+              <Icon name="videocam" size={18} color={WHITE} /><Text style={s.ctrlText}>Turn on camera</Text>
+            </Pressable>
+          )}
+          <Pressable testID="host-gift-sound-toggle" style={s.ctrl} onPress={() => toggleSetting("gift_sound")}>
+            <Icon name={lv?.gift_sound === false ? "volume-mute" : "volume-high"} size={20} color={WHITE} />
+          </Pressable>
+          <Pressable testID="host-gift-anim-toggle" style={[s.ctrl, lv?.gift_anim === false && { opacity: 0.5 }]} onPress={() => toggleSetting("gift_anim")}>
+            <Icon name={lv?.gift_anim === false ? "sparkles-outline" : "sparkles"} size={20} color={WHITE} />
+          </Pressable>
+          <Pressable testID="host-filters-button" style={[s.ctrl, filtersOpen && s.ctrlOn]} onPress={() => setFiltersOpen(!filtersOpen)}>
+            <Icon name="color-wand-outline" size={20} color={WHITE} />
+          </Pressable>
+          <Pressable testID="end-stream-button" style={s.endBtn} onPress={end}><Text style={s.endText}>End</Text></Pressable>
+        </View>
+      )}
+      <TopGifters list={lv?.top_gifters ?? []} />
+      <GoalBar goal={lv?.goal ?? null} />
 
       <View style={{ flex: 1 }} />
+      <GiftLayer events={events} gifts={catalog.data?.gifts ?? []} ready={!!lv && !!catalog.data} sound={lv?.gift_sound !== false} animate={lv?.gift_anim !== false} />
+      {isLive && <LiveLikes sid={id} likes={lv?.likes ?? 0} canLike={!isHost} />}
       <FlatList
         ref={list}
         testID="stream-chat-list"
         style={s.chat}
-        data={chat.data ?? []}
+        data={lv?.chat ?? []}
         keyExtractor={(m) => m.id}
         onContentSizeChange={() => list.current?.scrollToEnd({ animated: true })}
         contentContainerStyle={{ paddingHorizontal: spacing.lg, gap: spacing.xs }}
-        ListEmptyComponent={<Text style={s.chatText}>Welcome to the chat! Say hello 👋</Text>}
-        renderItem={({ item }) => <Text style={s.chatText}><Text style={s.chatName}>{item.name}: </Text>{item.text}</Text>}
+        ListEmptyComponent={<Text style={s.chatText}>Welcome to the chat! Say hello.</Text>}
+        renderItem={({ item }) => <Text style={s.chatText}>{item.sub && <Text testID="chat-sub-badge" style={{ color: COIN }}>★ </Text>}<Text style={s.chatName}>{item.name}: </Text>{item.text}</Text>}
       />
+      {isHost && filtersOpen && (
+        <View testID="filter-picker" style={s.filters}>
+          <Text style={s.filterHint}>Streamer level {me.data?.streamer_level ?? 1} · {(me.data?.streamer_level ?? 1) >= 12 ? "all filters unlocked" : "level up to unlock rare filters"}</Text>
+          <FilterPicker value={activeFilter} level={me.data?.streamer_level ?? 1} onChange={pickFilter} />
+        </View>
+      )}
       <View style={[s.bar, { paddingBottom: insets.bottom + spacing.sm }]}>
-        <TextInput testID="stream-chat-input" style={s.input} placeholder="Send a message" placeholderTextColor="rgba(255,255,255,0.6)" value={text} onChangeText={setText} onSubmitEditing={send} editable={!!st?.is_live} />
+        <TextInput testID="stream-chat-input" style={s.input} placeholder="Send a message" placeholderTextColor="rgba(255,255,255,0.6)" value={text} onChangeText={setText} onSubmitEditing={send} editable={!!isLive} />
+        {!isHost && isLive && quick && (
+          <Pressable testID="quick-combo-button" onPress={() => sendGift(quick.g, "")} style={s.quick}>
+            <Icon name={quick.g.icon as any} size={16} color="#000000" />
+            <Text style={s.quickText}>x{quick.n + 1}</Text>
+          </Pressable>
+        )}
+        {!isHost && isLive && (
+          <Pressable testID="open-gift-sheet" onPress={() => setGiftOpen(true)} style={[s.send, { backgroundColor: COIN, borderWidth: 0 }]}>
+            <Icon name="gift" size={20} color="#000000" />
+          </Pressable>
+        )}
         <Pressable testID="stream-chat-send" onPress={send} style={s.send}><Icon name="send" size={18} color={WHITE} /></Pressable>
       </View>
+      {isLive && lv?.paused && !isHost && (
+        <View testID="stream-paused-overlay" style={[s.video, s.paused]}>
+          <Icon name={lv.paused_reason === "background" ? "pause-circle" : "shield-checkmark"} size={56} color={WHITE} />
+          <Text style={s.pausedTitle}>{lv.paused_reason === "background" ? "Stream paused" : "Paused for safety"}</Text>
+          <Text style={s.pausedSub}>{lv.paused_reason === "background" ? `${st?.host.name} stepped away. Hang tight, they will be right back.` : "This live is paused for a moment."}</Text>
+        </View>
+      )}
+      {isLive && isHost && lv?.paused_reason === "minor_detected" && (
+        <View testID="minor-pause-overlay" style={[s.video, s.paused]}>
+          <Icon name="shield-checkmark" size={56} color={WHITE} />
+          <Text style={s.pausedTitle}>Live paused for child safety</Text>
+          <Text style={s.pausedSub}>A child appeared on camera for more than 30 seconds, so viewers cannot see your video right now. Resume when you are ready.</Text>
+          <Pressable testID="resume-live-button" style={s.resumeBtn} onPress={resume}><Text style={s.resumeText}>Resume live</Text></Pressable>
+        </View>
+      )}
+      {isLive && isHost && lv?.paused_reason === "nudity_warning" && (
+        <View testID="nudity-warning-overlay" style={[s.video, s.paused]}>
+          <Icon name="warning" size={56} color={COIN} />
+          <Text style={s.pausedTitle}>Warning: nudity detected</Text>
+          <Text style={s.pausedSub}>Nudity is not allowed on TapIn. Your live is paused and your account will be banned for 24 hours. A second strike means a permanent ban.</Text>
+        </View>
+      )}
+      <GiftSheet visible={giftOpen} onClose={() => setGiftOpen(false)} gifts={catalog.data?.gifts ?? []} balance={user?.role === "admin" ? Infinity : wallet.data?.coins ?? 0}
+        onSend={sendGift} onGetCoins={() => { setGiftOpen(false); router.push("/wallet"); }} />
     </KeyboardAvoidingView>
   );
 }
@@ -105,20 +306,34 @@ export default function StreamScreen() {
 const useStyles = makeStyles((c) => ({
   root: { flex: 1, backgroundColor: "#000000" },
   video: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0 },
+  paused: { backgroundColor: "rgba(0,0,0,0.7)", alignItems: "center", justifyContent: "center", gap: spacing.sm, padding: spacing.xl },
+  pausedTitle: { color: WHITE, fontFamily: font, fontWeight: "800", fontSize: 20 },
+  pausedSub: { color: "rgba(255,255,255,0.8)", fontFamily: font, fontSize: 14, textAlign: "center" },
+  resumeBtn: { marginTop: spacing.md, backgroundColor: WHITE, borderRadius: radius.pill, paddingHorizontal: spacing.xl, height: 48, justifyContent: "center" },
+  resumeText: { color: "#000000", fontFamily: font, fontWeight: "800", fontSize: 15 },
+  quick: { flexDirection: "row", alignItems: "center", gap: 4, height: 44, paddingHorizontal: spacing.md, borderRadius: 22, backgroundColor: COIN },
+  quickText: { color: "#000000", fontFamily: font, fontWeight: "900", fontSize: 15 },
   top: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: spacing.lg },
   host: { flexDirection: "row", alignItems: "center", gap: spacing.sm, flexShrink: 1 },
   hostName: { color: WHITE, fontFamily: font, fontWeight: "800", fontSize: 15 },
   title: { color: "rgba(255,255,255,0.85)", fontFamily: font, fontSize: 12 },
-  badges: { flexDirection: "row", alignItems: "center", gap: spacing.sm, paddingHorizontal: spacing.lg, marginTop: spacing.sm },
+  badges: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: spacing.sm, paddingHorizontal: spacing.lg, marginTop: spacing.sm },
   ended: { color: WHITE, fontFamily: font, fontWeight: "700", backgroundColor: c.scrim, paddingHorizontal: spacing.sm, borderRadius: radius.sm },
-  cat: { backgroundColor: "rgba(255,255,255,0.18)", borderRadius: radius.sm, paddingHorizontal: spacing.sm, paddingVertical: 2 },
+  cat: { backgroundColor: "rgba(255,255,255,0.18)", borderRadius: radius.sm, paddingHorizontal: spacing.sm, paddingVertical: 2, maxWidth: 160 },
   catText: { color: WHITE, fontFamily: font, fontSize: 11, fontWeight: "600" },
-  endBtn: { marginLeft: "auto", backgroundColor: c.live, borderRadius: radius.pill, paddingHorizontal: spacing.lg, height: 32, justifyContent: "center" },
+  hostCtrls: { flexDirection: "row", alignItems: "center", gap: spacing.sm, paddingHorizontal: spacing.lg, marginTop: spacing.sm },
+  ctrl: { minWidth: 44, height: 44, borderRadius: 22, backgroundColor: "rgba(255,255,255,0.18)", alignItems: "center", justifyContent: "center" },
+  ctrlWide: { flexDirection: "row", gap: spacing.xs, paddingHorizontal: spacing.md },
+  ctrlOn: { backgroundColor: "rgba(255,255,255,0.4)" },
+  ctrlText: { color: WHITE, fontFamily: font, fontWeight: "700", fontSize: 12 },
+  endBtn: { marginLeft: "auto", backgroundColor: c.live, borderRadius: radius.pill, paddingHorizontal: spacing.xl, height: 44, justifyContent: "center" },
   endText: { color: c.onLive, fontFamily: font, fontWeight: "800" },
-  chat: { maxHeight: 240, flexGrow: 0 },
+  chat: { maxHeight: 200, flexGrow: 0 },
   chatText: { color: WHITE, fontFamily: font, fontSize: 14, lineHeight: 20, textShadowColor: "rgba(0,0,0,0.6)", textShadowRadius: 4 },
   chatName: { color: WHITE, fontWeight: "800" },
+  filters: { paddingTop: spacing.md, gap: spacing.sm },
+  filterHint: { color: "rgba(255,255,255,0.75)", fontFamily: font, fontSize: 11, paddingHorizontal: spacing.lg },
   bar: { flexDirection: "row", alignItems: "center", gap: spacing.sm, paddingHorizontal: spacing.lg, paddingTop: spacing.md },
-  input: { flex: 1, height: 44, borderRadius: 22, backgroundColor: "rgba(255,255,255,0.16)", paddingHorizontal: spacing.lg, color: WHITE, fontFamily: font, fontSize: 15 },
+  input: { flex: 1, minWidth: 0, height: 44, borderRadius: 22, backgroundColor: "rgba(255,255,255,0.16)", paddingHorizontal: spacing.lg, color: WHITE, fontFamily: font, fontSize: 15 },
   send: { width: 44, height: 44, borderRadius: 22, backgroundColor: c.brand, borderWidth: 1, borderColor: "rgba(255,255,255,0.4)", alignItems: "center", justifyContent: "center" },
 }));

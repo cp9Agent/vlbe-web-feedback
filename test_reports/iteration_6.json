@@ -1,0 +1,41 @@
+{
+  "summary": "Iteration 6 covered the ghost admin, the admin wallet (10% of cash-outs), the stream gift_sound setting, the nudity resume 409, and the UI for the admin wallet card, the host gift-sound toggle, the viewer gift animation and audio, dark-mode settings and gift grid alignment. Backend: 13/13 pytest pass. Frontend: 6/6 flows pass with no console errors. The audio was checked by hooking HTMLMediaElement.play: it is called once per gift when sound is on and 0 times after the host sets gift_sound=false. No deprecated Expo packages: expo-audio is used, and expo-av is not present.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/wallet/payout", "issue": "The 10% admin fee is credited when the payout is requested (status pending), not when it is paid. There is no approve/reject endpoint, so a rejected or failed payout has no way to reverse the admin fee or refund the streamer's diamonds."},
+      {"endpoint": "POST /api/wallet/payout", "issue": "The check for a pending payout (find_one) and the diamond decrement are separate steps. Two parallel requests from a streamer who has 2x the diamonds could create two pending payouts. Use a unique partial index on payouts {user_id, status:'pending'}."},
+      {"endpoint": "safety LLM (frame moderation)", "issue": "The backend.err.log shows 'safety llm failed: unsupported image' at 09:36–09:41. These came from the main agent's own tests with invalid frames, before this run. Check that bad or blank frames fail safely."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Wallet (admin)", "issues": ["The admin-wallet-card is below the coin packs and the terms text, so the admin has to scroll past the purchase UI to see it. Put it at the top for role=admin.", "Plural bug: the text reads '1 cash-outs in review'.", "AdminWalletCard returns null while loading or on error, so there is no loading or error state."]},
+      {"screen": "Gift sheet", "issues": ["Row heights are uneven: rows with the 'LEGENDARY' label are 120px and the others are 108px. Give cells a fixed height or reserve space for the label."]},
+      {"screen": "Stream host controls", "issues": ["host-gift-sound-toggle has no accessibilityLabel or accessibilityState (icon only)."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter6_admin_wallet_giftsound.py", "/app/backend/tests/prep_iter6_ui.py", "/app/test_reports/pytest/pytest_iter6.xml"],
+  "action_items": [
+    "LOW: Add a payout approve/reject flow (admin). On reject, reverse the admin_wallet fee and refund the diamonds. Or credit the fee only when the payout is approved.",
+    "LOW: Add a unique partial index on payouts (user_id) where status='pending' to stop parallel requests from creating two pending payouts.",
+    "LOW: Show AdminWalletCard at the top of the Wallet screen for admins, add loading and error states, and fix the 'cash-outs' plural.",
+    "LOW: Make gift-cell heights the same in the gift sheet.",
+    "LOW: Add accessibilityLabel to host-gift-sound-toggle."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 1233 lines (over 700). Split it into routers (auth, wallet/admin, streams, gifts, moderation).",
+    "giftSound.ts: the whoosh→fanfare setTimeout is never cleared. This is harmless but can play after the component unmounts.",
+    "BigGift reads the sound flag at mount. If the host mutes during an animation, the sound already playing continues. This is acceptable.",
+    "In GiftLayer, the bigs filter is tier >= 1, so every gift is shown fullscreen. Confirm this is intended."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter6_admin_wallet_giftsound.py", "/app/backend/tests/prep_iter6_ui.py"],
+  "success_rate": {"backend": "100% (13/13)", "frontend": "100% (6/6 flows)"},
+  "seed_data_creation": "Created TEST_ streamer/viewer users, one TEST_ui6 user with a 20000-diamond payout, and maya's TEST_ui sound live stream. All of these were deleted. admin_wallet 'platform' was reset to 0/0, and admin_ledger and payouts are empty. Maya's 3 test roses to leo's stream were reverted: stream_gifts and transactions deleted, coins, diamonds and gift_total restored, and gift_sound unset on live_d31f2d824102.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: cd /app/backend; set -a; . /app/frontend/.env; . ./.env; set +a; pytest tests/test_iter6_admin_wallet_giftsound.py. It runs under xdist and cleans up after itself, including the admin wallet reset. Python urllib calls to the public URL get 403 from ingress; use requests or Playwright page.request. Leo's stream is live_d31f2d824102. Maya had no live stream at the start of this run. To check audio in headless mode, hook HTMLMediaElement.prototype.play with an init script and count calls."
+}

@@ -1,5 +1,6 @@
-import { useQueryClient } from "@tanstack/react-query";
+import { useQueryClient, useQuery } from "@tanstack/react-query";
 import * as Haptics from "expo-haptics";
+import { CameraView, useCameraPermissions, useMicrophonePermissions } from "expo-camera";
 import { Image } from "expo-image";
 import { useRouter } from "expo-router";
 import { useState } from "react";
@@ -7,7 +8,9 @@ import { Linking, Platform, Pressable, ScrollView, Text, TextInput, View } from 
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { api, Stream, uploadImage } from "@/src/api";
+import { api, Stream, StreamerInfo, uploadImage } from "@/src/api";
+import { FilterOverlay, FilterPicker } from "@/src/components/filters";
+import { PermissionCard } from "@/src/components/PermissionCard";
 import { Button, Header, Icon, IconButton, pickImage, toast } from "@/src/components/ui";
 import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 
@@ -24,6 +27,13 @@ export default function GoLive() {
   const [asset, setAsset] = useState<any>(null);
   const [blocked, setBlocked] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [cam, reqCam] = useCameraPermissions();
+  const [mic, reqMic] = useMicrophonePermissions();
+  const [facing, setFacing] = useState<"front" | "back">("front");
+  const [goalTitle, setGoalTitle] = useState("");
+  const [goalTarget, setGoalTarget] = useState("");
+  const [startFilter, setStartFilter] = useState("none");
+  const me = useQuery({ queryKey: ["streamer-me"], queryFn: () => api<StreamerInfo>("/streamer/me") });
 
   const choose = async () => {
     const r = await pickImage([4, 5]);
@@ -36,7 +46,8 @@ export default function GoLive() {
     setBusy(true);
     try {
       const cover = asset ? await uploadImage(asset) : null;
-      const st = await api<Stream>("/streams", { method: "POST", body: { title, category: cat, cover } });
+      const goal = goalTarget && goalTitle.trim() ? { goal_title: goalTitle.trim(), goal_target: parseInt(goalTarget, 10) } : {};
+      const st = await api<Stream>("/streams", { method: "POST", body: { title, category: cat, cover, filter: startFilter, ...goal } });
       if (Platform.OS !== "web") Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
       qc.invalidateQueries({ queryKey: ["streams"] });
       router.replace(`/stream/${st.stream_id}` as any);
@@ -60,6 +71,33 @@ export default function GoLive() {
             </Pressable>
           ))}
         </ScrollView>
+        <Text style={s.label}>Camera & mic</Text>
+        {cam?.granted ? (
+          <View testID="camera-preview" style={s.preview}>
+            <CameraView style={{ flex: 1 }} facing={facing} />
+            <FilterOverlay id={startFilter} />
+            <Pressable testID="flip-camera-button" style={s.flip} onPress={() => setFacing(facing === "front" ? "back" : "front")}>
+              <Icon name="camera-reverse-outline" size={22} color="#FFFFFF" />
+            </Pressable>
+          </View>
+        ) : (
+          <PermissionCard testID="camera-permission-card" icon="videocam-outline" title="Show your camera" perm={cam} request={reqCam}
+            reason="TapIn uses your camera so viewers can see you while you're live." />
+        )}
+        {cam?.granted && (mic?.granted ? (
+          <View testID="mic-ready" style={s.ready}><Icon name="mic" size={18} color={colors.success} /><Text style={s.readyText}>Camera and microphone ready</Text></View>
+        ) : (
+          <PermissionCard testID="mic-permission-card" icon="mic-outline" title="Let viewers hear you" perm={mic} request={reqMic}
+            reason="TapIn uses your microphone so your voice comes through on stream." />
+        ))}
+        <Text style={s.label}>Filters · streamer level {me.data?.streamer_level ?? 1}</Text>
+        <View style={s.filterBox}>
+          <FilterPicker value={startFilter} level={me.data?.streamer_level ?? 1}
+            onChange={(fid, locked, need) => (locked ? toast(`Reach streamer level ${need} to unlock`) : setStartFilter(fid))} />
+        </View>
+        <Text style={s.label}>Stream goal (optional)</Text>
+        <TextInput testID="goal-title-input" style={s.input} placeholder="e.g. New mic fund" placeholderTextColor={colors.muted} value={goalTitle} onChangeText={setGoalTitle} maxLength={40} />
+        <TextInput testID="goal-target-input" style={s.input} placeholder="Coin target, e.g. 5000" placeholderTextColor={colors.muted} value={goalTarget} onChangeText={(v) => setGoalTarget(v.replace(/[^0-9]/g, ""))} keyboardType="number-pad" />
         <Text style={s.label}>Cover image (optional)</Text>
         <Pressable testID="stream-cover-picker" onPress={choose} style={s.cover}>
           {asset ? <Image source={{ uri: asset.uri }} style={{ width: "100%", height: "100%" }} contentFit="cover" /> : (
@@ -83,5 +121,10 @@ const useStyles = makeStyles((c) => ({
   chipText: { fontFamily: font, fontWeight: "600", fontSize: 14, color: c.onSurfaceTertiary },
   chipTextOn: { color: c.onBrandPrimary },
   cover: { height: 180, borderRadius: radius.lg, backgroundColor: c.surfaceTertiary, alignItems: "center", justifyContent: "center", gap: spacing.sm, overflow: "hidden" },
+  preview: { height: 260, borderRadius: radius.lg, overflow: "hidden", backgroundColor: c.surfaceInverse },
+  flip: { position: "absolute", right: spacing.md, bottom: spacing.md, width: 44, height: 44, borderRadius: 22, backgroundColor: c.scrim, alignItems: "center", justifyContent: "center" },
+  ready: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
+  filterBox: { backgroundColor: c.surfaceInverse, borderRadius: radius.lg, paddingVertical: spacing.md, marginHorizontal: -spacing.xs },
+  readyText: { fontFamily: font, fontSize: 13, color: c.muted },
   coverText: { fontFamily: font, fontSize: 14, color: c.muted },
 }));

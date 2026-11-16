@@ -1,0 +1,169 @@
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useLocalSearchParams, useRouter } from "expo-router";
+import * as WebBrowser from "expo-web-browser";
+import { useEffect, useState } from "react";
+import { Platform, Pressable, ScrollView, Text, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+
+import { api, BASE } from "@/src/api";
+import { CashOutCard } from "@/src/components/CashOutCard";
+import { AdminWalletCard } from "@/src/components/AdminWalletCard";
+import { useAuth } from "@/src/auth";
+import { Coin } from "@/src/components/gifts";
+import { Header, Icon, IconButton, Loading, timeAgo, toast } from "@/src/components/ui";
+import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
+
+type Pack = { id: string; coins: number; bonus: number; usd: number };
+type Wallet = {
+  coins: number; level: number; gifted_total: number; diamonds_earned: number; diamonds_balance: number; cash_value: number;
+  min_payout_diamonds: number; transactions: { tx_id: string; type: string; amount: number; created_at: string }[];
+  payouts: { payout_id: string; usd: number; status: string; created_at: string }[];
+};
+const TX_LABEL: Record<string, string> = { purchase: "Coins purchased", gift_sent: "Gift sent", gift_received: "Gift received (diamonds)", payout_request: "Cash-out requested" };
+
+export default function WalletScreen() {
+  const s = useStyles();
+  const { colors } = useTheme();
+  const router = useRouter();
+  const insets = useSafeAreaInsets();
+  const qc = useQueryClient();
+  const params = useLocalSearchParams<{ order_id?: string; canceled?: string }>();
+  const { user } = useAuth();
+  const w = useQuery({ queryKey: ["wallet"], queryFn: () => api<Wallet>("/wallet") });
+  const cat = useQuery({ queryKey: ["catalog-full"], queryFn: () => api<{ packs: Pack[]; terms: string }>("/gifts/catalog") });
+  const [agree, setAgree] = useState(false);
+  const [buying, setBuying] = useState<string | null>(null);
+  const [pending, setPending] = useState<string | null>(params.order_id && !params.canceled ? params.order_id : null);
+
+  useEffect(() => {
+    if (params.canceled) toast("Checkout canceled");
+  }, [params.canceled]);
+
+  useEffect(() => {
+    if (!pending) return;
+    let tries = 0;
+    const t = setInterval(async () => {
+      tries++;
+      try {
+        const r = await api<{ status: string; coins_added: number }>(`/payments/status/${pending}`);
+        if (r.status === "paid") {
+          clearInterval(t);
+          setPending(null);
+          toast(`${r.coins_added.toLocaleString()} coins added!`);
+          qc.invalidateQueries({ queryKey: ["wallet"] });
+        } else if (r.status === "expired" || tries > 40) {
+          clearInterval(t);
+          setPending(null);
+          if (r.status === "expired") toast("Payment expired");
+        }
+      } catch {}
+    }, 2500);
+    return () => clearInterval(t);
+  }, [pending, qc]);
+
+  const buy = async (p: Pack) => {
+    if (!agree) return toast("Please confirm that all sales are final");
+    setBuying(p.id);
+    try {
+      const returnUrl = Platform.OS === "web" ? `${window.location.origin}/wallet` : `${BASE}/api/payments/return`;
+      const r = await api<{ order_id: string; checkout_url: string }>("/payments/checkout", { method: "POST", body: { pack_id: p.id, return_url: returnUrl, accept_terms: true } });
+      if (Platform.OS === "web") {
+        window.location.href = r.checkout_url;
+        return;
+      }
+      setPending(r.order_id);
+      await WebBrowser.openBrowserAsync(r.checkout_url);
+    } catch (e: any) {
+      toast(e.message);
+    }
+    setBuying(null);
+  };
+
+  if (w.isLoading) return <View style={s.root}><Loading /></View>;
+  const d = w.data;
+
+  return (
+    <View style={s.root}>
+      <Header title="Wallet" left={<IconButton testID="back-button" name="chevron-back" onPress={() => router.back()} />} />
+      <ScrollView contentContainerStyle={{ padding: spacing.lg, gap: spacing.lg, paddingBottom: insets.bottom + spacing.xl }}>
+        <View style={s.hero}>
+          <Text style={s.heroLabel}>Coin balance</Text>
+          <View style={s.heroRow}><Coin size={28} /><Text testID="wallet-coin-balance" style={s.heroNum}>{(d?.coins ?? 0).toLocaleString()}</Text></View>
+          <Text style={s.heroSub}>Supporter level {d?.level} · {d?.gifted_total.toLocaleString()} coins gifted</Text>
+          {pending && <Text testID="payment-pending" style={s.pending}>Confirming your payment…</Text>}
+        </View>
+
+        <Text style={s.section}>Get coins</Text>
+        <View style={s.packs}>
+          {(cat.data?.packs ?? []).map((p) => (
+            <Pressable key={p.id} testID={`coin-pack-${p.id}`} disabled={!!buying} onPress={() => buy(p)} style={({ pressed }) => [s.pack, pressed && { opacity: 0.8 }]}>
+              <Coin size={24} />
+              <Text style={s.packCoins}>{(p.coins + p.bonus).toLocaleString()}</Text>
+              {p.bonus > 0 ? <Text style={s.bonus}>+{p.bonus} bonus</Text> : <Text style={s.bonusNone}> </Text>}
+              <View style={s.price}><Text style={s.priceText}>{buying === p.id ? "…" : `$${p.usd.toFixed(2)}`}</Text></View>
+            </Pressable>
+          ))}
+        </View>
+        <Pressable testID="terms-checkbox" onPress={() => setAgree(!agree)} style={s.terms}>
+          <View style={[s.box, agree && s.boxOn]}>{agree && <Icon name="checkmark" size={16} color={colors.onBrandPrimary} />}</View>
+          <Text style={s.termsText}><Text style={s.bold}>All sales are final. </Text>{cat.data?.terms.replace("All sales are final. ", "")}</Text>
+        </Pressable>
+        <Text style={s.payNote}>Secure checkout by Stripe. Pay with card or Cash App Pay.</Text>
+
+        {user?.role === "admin" && <AdminWalletCard />}
+        <Text style={s.section}>Streamer earnings</Text>
+        <View style={s.card}>
+          <View style={s.row}><Icon name="diamond" size={20} color={colors.info} /><Text testID="wallet-diamonds" style={s.cardNum}>{(d?.diamonds_balance ?? 0).toLocaleString()} diamonds</Text></View>
+          <Text style={s.cardSub}>Worth about ${d?.cash_value.toFixed(2)} before the 10% TapIn platform fee · Lifetime {d?.diamonds_earned.toLocaleString()} earned</Text>
+          <CashOutCard />
+          <Text style={s.cardSub}>Cash-outs are reviewed for fraud and paid out by the TapIn team within 7 business days.</Text>
+          {d?.payouts.map((p) => (
+            <Text key={p.payout_id} style={s.cardSub}>${p.usd.toFixed(2)} · {p.status} · {timeAgo(p.created_at)} ago</Text>
+          ))}
+        </View>
+
+        <Text style={s.section}>Activity</Text>
+        <View testID="wallet-activity" style={s.card}>
+          {!d?.transactions.length && <Text style={s.cardSub}>No activity yet.</Text>}
+          {d?.transactions.map((t) => (
+            <View key={t.tx_id} style={s.tx}>
+              <Text style={s.txLabel}>{TX_LABEL[t.type] ?? t.type}</Text>
+              <Text style={[s.txAmt, { color: t.amount >= 0 ? colors.success : colors.onSurface }]}>{t.amount > 0 ? "+" : ""}{t.amount.toLocaleString()}</Text>
+            </View>
+          ))}
+        </View>
+      </ScrollView>
+    </View>
+  );
+}
+
+const useStyles = makeStyles((c) => ({
+  root: { flex: 1, backgroundColor: c.surface },
+  hero: { backgroundColor: c.surfaceInverse, borderRadius: radius.lg, padding: spacing.xl, gap: spacing.xs },
+  heroLabel: { color: c.onSurfaceInverse, opacity: 0.7, fontFamily: font, fontSize: 13 },
+  heroRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
+  heroNum: { color: c.onSurfaceInverse, fontFamily: font, fontWeight: "800", fontSize: 36 },
+  heroSub: { color: c.onSurfaceInverse, opacity: 0.7, fontFamily: font, fontSize: 12 },
+  pending: { color: c.onSurfaceInverse, fontFamily: font, fontWeight: "700", fontSize: 13, marginTop: spacing.sm },
+  section: { fontFamily: font, fontWeight: "800", fontSize: 13, color: c.muted, textTransform: "uppercase", letterSpacing: 0.6, marginBottom: -spacing.sm },
+  packs: { flexDirection: "row", flexWrap: "wrap", gap: spacing.md },
+  pack: { width: "47%", flexGrow: 1, backgroundColor: c.surfaceSecondary, borderRadius: radius.lg, borderWidth: 1, borderColor: c.border, padding: spacing.lg, alignItems: "center", gap: 4 },
+  packCoins: { fontFamily: font, fontWeight: "800", fontSize: 20, color: c.onSurface },
+  bonus: { fontFamily: font, fontWeight: "700", fontSize: 12, color: c.success },
+  bonusNone: { fontSize: 12 },
+  price: { marginTop: spacing.xs, backgroundColor: c.brandPrimary, borderRadius: radius.pill, paddingHorizontal: spacing.lg, height: 34, justifyContent: "center" },
+  priceText: { color: c.onBrandPrimary, fontFamily: font, fontWeight: "800", fontSize: 14 },
+  terms: { flexDirection: "row", gap: spacing.md, alignItems: "flex-start" },
+  box: { width: 24, height: 24, borderRadius: 6, borderWidth: 1.5, borderColor: c.borderStrong, alignItems: "center", justifyContent: "center", marginTop: 2 },
+  boxOn: { backgroundColor: c.brandPrimary, borderColor: c.brandPrimary },
+  termsText: { flex: 1, fontFamily: font, fontSize: 12, color: c.muted, lineHeight: 17 },
+  bold: { fontWeight: "800", color: c.onSurface },
+  payNote: { fontFamily: font, fontSize: 12, color: c.muted, marginTop: -spacing.sm },
+  card: { backgroundColor: c.surfaceSecondary, borderRadius: radius.lg, borderWidth: 1, borderColor: c.border, padding: spacing.lg, gap: spacing.sm },
+  row: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
+  cardNum: { fontFamily: font, fontWeight: "800", fontSize: 18, color: c.onSurface },
+  cardSub: { fontFamily: font, fontSize: 12, color: c.muted },
+  tx: { flexDirection: "row", justifyContent: "space-between", paddingVertical: spacing.xs },
+  txLabel: { fontFamily: font, fontSize: 14, color: c.onSurface },
+  txAmt: { fontFamily: font, fontSize: 14, fontWeight: "700" },
+}));

@@ -1,0 +1,224 @@
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useRouter } from "expo-router";
+import { useEffect, useState } from "react";
+import { Modal, Platform, Pressable, ScrollView, Share, Switch, Text, TextInput, View } from "react-native";
+import { KeyboardAvoidingView } from "react-native-keyboard-controller";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+
+import { api, authHeader, BASE, clearToken, User } from "@/src/api";
+import { useAuth } from "@/src/auth";
+import { Avatar, Button, Header, Icon, IconButton, toast } from "@/src/components/ui";
+import { font, makeStyles, radius, setColorScheme, spacing, useTheme } from "@/src/theme";
+import { storage } from "@/src/utils/storage";
+
+const MODES = [
+  { id: "system", label: "System", icon: "phone-portrait-outline" },
+  { id: "light", label: "Light", icon: "sunny-outline" },
+  { id: "dark", label: "Dark", icon: "moon-outline" },
+] as const;
+
+const PROTECTIONS = [
+  ["lock-closed-outline", "Passwords are hashed with Argon2 and never stored in plain text."],
+  ["key-outline", "Your sign-in token is kept in your phone's secure keychain."],
+  ["chatbubbles-outline", "Private messages are visible only to you and the person you chat with."],
+  ["card-outline", "Card and Cash App details are handled by Stripe and never touch TapIn servers."],
+  ["shield-checkmark-outline", "Sign-in locks for 15 minutes after 5 wrong passwords to stop break-ins."],
+  ["eye-outline", "AI safety checks protect kids and block hate, threats, nudity and solicitation."],
+  ["download-outline", "You can download or permanently erase your data at any time."],
+] as const;
+
+export default function Settings() {
+  const s = useStyles();
+  const { colors } = useTheme();
+  const router = useRouter();
+  const insets = useSafeAreaInsets();
+  const { logout, user, refresh } = useAuth();
+  const setPref = async (k: string, v: boolean) => {
+    try {
+      await api("/me", { method: "PATCH", body: { [k]: v } });
+      await refresh();
+    } catch (e: any) {
+      toast(e.message);
+    }
+  };
+  const [mode, setMode] = useState<string>("system");
+  const qc = useQueryClient();
+  const blocks = useQuery({ queryKey: ["blocks"], queryFn: () => api<{ user: User; chat: boolean; call: boolean }[]>("/blocks") });
+  const unblock = async (uid: string) => {
+    try {
+      await api(`/blocks/${uid}`, { method: "DELETE" });
+      blocks.refetch();
+      qc.invalidateQueries({ queryKey: ["contact", uid] });
+      toast("Unblocked");
+    } catch (e: any) {
+      toast(e.message);
+    }
+  };
+  const [confirm, setConfirm] = useState(false);
+  const [typed, setTyped] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    storage.getItem("theme_pref", "system").then((v) => setMode(String(v ?? "system")));
+  }, []);
+
+  const pick = async (m: string) => {
+    setMode(m);
+    await storage.setItem("theme_pref", m);
+    setColorScheme(m === "system" ? null : (m as "light" | "dark"));
+  };
+
+  const exportData = async () => {
+    try {
+      const res = await fetch(`${BASE}/api/me/export`, { headers: authHeader() });
+      if (!res.ok) throw new Error("Could not export your data");
+      const body = await res.text();
+      if (Platform.OS === "web") {
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(new Blob([body], { type: "application/json" }));
+        a.download = "tapin-my-data.json";
+        a.click();
+        return toast("Your data was downloaded");
+      }
+      await Share.share({ message: body, title: "My TapIn data" });
+    } catch (e: any) {
+      toast(e.message);
+    }
+  };
+
+  const del = async () => {
+    setBusy(true);
+    try {
+      await api("/me", { method: "DELETE" });
+      await clearToken();
+      setConfirm(false);
+      await logout();
+    } catch (e: any) {
+      toast(e.message);
+    }
+    setBusy(false);
+  };
+
+  return (
+    <View style={s.root}>
+      <Header title="Settings" left={<IconButton testID="back-button" name="chevron-back" onPress={() => router.back()} />} />
+      <ScrollView contentContainerStyle={{ padding: spacing.lg, gap: spacing.lg, paddingBottom: insets.bottom + spacing.xl }}>
+        <Text style={s.section}>Appearance</Text>
+        <View style={s.segment}>
+          {MODES.map((m) => (
+            <Pressable key={m.id} testID={`theme-${m.id}`} onPress={() => pick(m.id)} style={[s.seg, mode === m.id && s.segOn]}>
+              <Icon name={m.icon} size={18} color={mode === m.id ? colors.surface : colors.onSurface} />
+              <Text style={[s.segText, mode === m.id && { color: colors.surface }]}>{m.label}</Text>
+            </Pressable>
+          ))}
+        </View>
+
+        <Text style={s.section}>Comments on my posts</Text>
+        <View style={s.card}>
+          {([["comments_enabled", "Allow comments"], ["photo_comments", "Allow picture comments"], ["gif_comments", "Allow GIF comments"],
+            ["voice_comments", "Allow voice note comments"]] as const).map(([k, label]) => (
+            <View key={k} style={s.toggleRow}>
+              <Text style={s.rowText}>{label}</Text>
+              <Switch testID={`setting-${k}`} value={(user as any)?.[k] !== false} onValueChange={(v) => setPref(k, v)}
+                trackColor={{ true: colors.success, false: colors.borderStrong }} />
+            </View>
+          ))}
+        </View>
+
+        <Text style={s.section}>Comments I see</Text>
+        <View style={s.card}>
+          {([["hide_photo_comments", "Show pictures in comments"], ["hide_gif_comments", "Show GIFs in comments"],
+            ["hide_voice_comments", "Show voice notes in comments"]] as const).map(([k, label]) => (
+            <View key={k} style={s.toggleRow}>
+              <Text style={s.rowText}>{label}</Text>
+              <Switch testID={`setting-${k}`} value={!(user as any)?.[k]} onValueChange={(v) => setPref(k, !v)}
+                trackColor={{ true: colors.success, false: colors.borderStrong }} />
+            </View>
+          ))}
+        </View>
+
+        <Text style={s.section}>Connected apps</Text>
+        <Pressable testID="open-import-button" style={[s.card, s.linkRow]} onPress={() => router.push("/import" as any)}>
+          <Icon name="logo-instagram" size={20} color={colors.onSurface} />
+          <Icon name="logo-facebook" size={20} color={colors.onSurface} />
+          <Text style={[s.rowText, { color: colors.onSurface, fontWeight: "700" }]}>Bring over photos, videos & reels</Text>
+          <Icon name="chevron-forward" size={18} color={colors.muted} />
+        </Pressable>
+
+        <Text style={s.section}>Blocked</Text>
+        <View testID="blocked-list" style={s.card}>
+          {(blocks.data ?? []).length === 0 && <Text style={s.rowText}>You haven't blocked anyone.</Text>}
+          {(blocks.data ?? []).map((b) => (
+            <View key={b.user.user_id} testID={`blocked-row-${b.user.user_id}`} style={s.linkRow}>
+              <Avatar uri={b.user.avatar} name={b.user.name} size={36} />
+              <View style={{ flex: 1 }}>
+                <Text style={[s.rowText, { color: colors.onSurface, fontWeight: "700" }]}>{b.user.name}</Text>
+                <Text style={s.small}>{[b.chat && "Messages", b.call && "Calls"].filter(Boolean).join(" & ")} blocked</Text>
+              </View>
+              <Pressable testID={`unblock-${b.user.user_id}`} style={s.unblock} onPress={() => unblock(b.user.user_id)}>
+                <Text style={s.unblockText}>Unblock</Text>
+              </Pressable>
+            </View>
+          ))}
+        </View>
+
+        <Text style={s.section}>Privacy & data protection</Text>
+        <View style={s.card}>
+          {PROTECTIONS.map(([icon, text]) => (
+            <View key={text} style={s.row}><Icon name={icon} size={18} color={colors.success} /><Text style={s.rowText}>{text}</Text></View>
+          ))}
+          <Button testID="export-data-button" title="Download my data" variant="secondary" icon="download-outline" onPress={exportData} />
+        </View>
+
+        <Text style={s.section}>Account</Text>
+        {user?.role === "admin" && <Button testID="open-admin-button" title="Admin control" icon="shield-half-outline" onPress={() => router.push("/admin" as any)} />}
+        <Button testID="logout-button" title="Log out" variant="secondary" icon="log-out-outline" onPress={logout} />
+        <Pressable testID="delete-profile-button" onPress={() => { setTyped(""); setConfirm(true); }} style={s.danger}>
+          <Icon name="trash-outline" size={18} color={colors.error} />
+          <Text style={s.dangerText}>Delete profile</Text>
+        </Pressable>
+        <Text style={s.small}>Deleting your profile permanently erases your account, posts, messages, streams, coins and earnings from TapIn. This cannot be undone.</Text>
+      </ScrollView>
+
+      <Modal visible={confirm} transparent animationType="slide" onRequestClose={() => setConfirm(false)}>
+        <Pressable style={s.backdrop} onPress={() => setConfirm(false)} />
+        <KeyboardAvoidingView behavior="padding" style={s.sheetWrap}>
+          <View testID="delete-confirm-sheet" style={[s.sheet, { paddingBottom: insets.bottom + spacing.lg }]}>
+            <Text style={s.sheetTitle}>Delete your profile?</Text>
+            <Text style={s.small}>All your data will be erased for good, including unused coins and diamonds (all sales are final). Type DELETE to confirm.</Text>
+            <TextInput testID="delete-confirm-input" style={s.input} value={typed} onChangeText={setTyped} autoCapitalize="characters" placeholder="DELETE" placeholderTextColor={colors.muted} />
+            <Pressable testID="delete-confirm-button" disabled={typed !== "DELETE" || busy} onPress={del} style={[s.delBtn, (typed !== "DELETE" || busy) && { opacity: 0.4 }]}>
+              <Text style={s.delText}>{busy ? "Deleting…" : "Permanently delete"}</Text>
+            </Pressable>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
+    </View>
+  );
+}
+
+const useStyles = makeStyles((c) => ({
+  root: { flex: 1, backgroundColor: c.surface },
+  section: { fontFamily: font, fontWeight: "800", fontSize: 13, color: c.muted, textTransform: "uppercase", letterSpacing: 0.6, marginBottom: -spacing.sm },
+  segment: { flexDirection: "row", backgroundColor: c.surfaceTertiary, borderRadius: radius.pill, padding: 4 },
+  seg: { flex: 1, height: 44, borderRadius: radius.pill, flexDirection: "row", gap: 6, alignItems: "center", justifyContent: "center" },
+  segOn: { backgroundColor: c.onSurface },
+  segText: { fontFamily: font, fontWeight: "700", fontSize: 14, color: c.onSurface },
+  card: { backgroundColor: c.surfaceSecondary, borderRadius: radius.lg, borderWidth: 1, borderColor: c.border, padding: spacing.lg, gap: spacing.md },
+  row: { flexDirection: "row", gap: spacing.md, alignItems: "flex-start" },
+  toggleRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", minHeight: 44 },
+  linkRow: { flexDirection: "row", alignItems: "center", gap: spacing.md },
+  unblock: { height: 36, paddingHorizontal: spacing.md, borderRadius: radius.pill, borderWidth: 1, borderColor: c.borderStrong, justifyContent: "center" },
+  unblockText: { fontFamily: font, fontWeight: "700", fontSize: 13, color: c.onSurface },
+  rowText: { flex: 1, fontFamily: font, fontSize: 13, color: c.onSurfaceSecondary, lineHeight: 18 },
+  danger: { flexDirection: "row", gap: spacing.sm, alignItems: "center", justifyContent: "center", height: 50, borderRadius: radius.pill, borderWidth: 1, borderColor: c.error },
+  dangerText: { fontFamily: font, fontWeight: "700", fontSize: 15, color: c.error },
+  small: { fontFamily: font, fontSize: 12, color: c.muted, lineHeight: 17 },
+  backdrop: { flex: 1, backgroundColor: c.scrim },
+  sheetWrap: { position: "absolute", left: 0, right: 0, bottom: 0 },
+  sheet: { backgroundColor: c.surface, borderTopLeftRadius: radius.lg, borderTopRightRadius: radius.lg, padding: spacing.xl, gap: spacing.md },
+  sheetTitle: { fontFamily: font, fontWeight: "800", fontSize: 20, color: c.onSurface },
+  input: { height: 50, borderRadius: radius.md, backgroundColor: c.surfaceTertiary, paddingHorizontal: spacing.lg, fontFamily: font, fontSize: 15, color: c.onSurface },
+  delBtn: { height: 50, borderRadius: radius.pill, backgroundColor: c.error, alignItems: "center", justifyContent: "center" },
+  delText: { color: c.onError, fontFamily: font, fontWeight: "800", fontSize: 15 },
+}));

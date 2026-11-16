@@ -1,6 +1,6 @@
 // Design tokens (keys match the "color" block of /app/design_guidelines.json).
 // Plain key = background, `on` key = text/icon on top of it.
-import { useMemo } from "react";
+import { useMemo, useSyncExternalStore } from "react";
 import { Appearance, StyleSheet, useColorScheme } from "react-native";
 
 export type ColorScheme = "light" | "dark";
@@ -79,15 +79,22 @@ export const defaultScheme = "light" satisfies ColorScheme;
 
 export const themes: { light: ThemeColors; dark?: ThemeColors } = { light, dark };
 
+// In-app override (Settings > Appearance). Works on web too, where Appearance.setColorScheme is a no-op.
+let override: ColorScheme | null = null;
+const listeners = new Set<() => void>();
+const subscribe = (fn: () => void) => { listeners.add(fn); return () => { listeners.delete(fn); }; };
+
 export function setColorScheme(scheme: ColorScheme | null) {
+  override = scheme;
+  listeners.forEach((fn) => fn());
   Appearance.setColorScheme?.(scheme ?? "unspecified");
 }
 
-setColorScheme?.(themes.dark ? null : defaultScheme);
-
 export function useTheme(): { scheme: ColorScheme; colors: ThemeColors } {
   const system = useColorScheme();
-  const scheme: ColorScheme = (system === "light" || system === "dark") && themes[system] ? system : defaultScheme;
+  const forced = useSyncExternalStore(subscribe, () => override, () => override);
+  const pick = forced ?? system;
+  const scheme: ColorScheme = (pick === "light" || pick === "dark") && themes[pick] ? pick : defaultScheme;
   return { scheme, colors: themes[scheme] ?? themes.light };
 }
 

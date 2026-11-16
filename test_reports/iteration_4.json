@@ -1,0 +1,48 @@
+{
+  "summary": "Iteration 4: backend 14 new pytest tests (moderation hate/threat/gaming, nudity temp-ban state machine, payout, export, delete-account, login lockout, regressions) - 13/14 pass; old regression suite 23/23 pass when run serially. Frontend (390x844): Settings opens from Profile gear, delete profile flow works end-to-end with a UI-registered TEST_ user (confirm disabled until DELETE, then redirected to login, login 401, user removed from DB), cash-out card shown with disabled button below minimum, minor-pause overlay + resume work, gift sheet closes / banner animation / quick-combo x2 works, banned login shows 'banned until' message, final-warning modal + ack works after reload. FAILURES: (1) the nudity_warning pause gets cleared by the host heartbeat within about 2s, so the warning overlay flashes and disappears; (2) Dark mode does nothing in the web preview; (3) the final-warning modal does not show right after a fresh login; (4) Download my data on web only shows 'Share is not supported in this browser'; (5) the stream bottom bar overflows when quick-combo is visible and clips the send button. No deprecated Expo packages detected (no expo-av / expo-barcode-scanner / expo-background-fetch).",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/streams/{sid}/heartbeat", "issue": "Heartbeat clears every pause except minor_detected (server.py:679), so it also clears paused_reason='nudity_warning'. The host app sends a heartbeat every 5s, so the warning pause ends within seconds. I reproduced this with pytest and in the UI: the DB went from nudity_warning to None in 2s and the overlay was visible for about 1s. Once the pause is cleared, the next frame scan sees paused_reason != nudity_warning and can start a second nudity_strike task. /pause (line 695) and /resume (line 686) can also overwrite or clear nudity_warning. Fix: treat nudity_warning like minor_detected in heartbeat, pause and resume.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "nudity_strike (server.py:198-210)", "issue": "The 1-day ban is applied after an in-process asyncio.sleep(30). If the backend restarts or reloads during those 30s, the ban is never applied. Consider persisting warning_until on the stream or user and applying the ban from the sweep, frame or heartbeat path."},
+      {"endpoint": "POST /api/auth/login", "issue": "The response user (public_user) has no 'notice' field, so the frontend cannot show the final warning right after login (see frontend integration issue)."},
+      {"endpoint": "POST /api/auth/login lockout", "issue": "Lockout is keyed only by email. Anyone can lock a real user out for 15 minutes by sending 5 wrong passwords (denial of service). Consider keying by email+IP."},
+      {"endpoint": "check_text", "issue": "If the LLM call fails, hate and threat texts are not blocked; only STRONG_RE solicitation is caught. This is fail-open; confirm it is intended."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Settings theme switch", "issue": "Tapping theme-dark updates only the segmented control; the app stays light (white background). Cause: theme.ts:83 uses Appearance.setColorScheme, which does nothing on react-native-web, and useTheme reads useColorScheme(). It probably works on native, but it is broken in the web preview. Fix: keep the theme override in an app-level store or context (e.g. zustand or React context, saved to storage) that useTheme reads first, falling back to the system scheme.", "testID": "theme-dark", "priority": "MEDIUM"},
+      {"component": "Stream bottom bar (viewer)", "issue": "When quick-combo-button appears, the row overflows at 390px width and stream-chat-send is pushed partly off-screen to the right (seen in screenshot). The web TextInput needs minWidth: 0 (app/stream/[id].tsx:318, s.input) or a smaller row gap.", "testID": "stream-chat-send", "priority": "MEDIUM"},
+      {"component": "Settings export", "issue": "On web, export-data-button shows the toast 'Share is not supported in this browser' and no data is delivered (no crash). Add a web fallback that downloads a Blob or anchor file (settings.tsx:54).", "testID": "export-data-button", "priority": "LOW"}
+    ],
+    "integration_issues": [
+      {"flow": "Nudity final warning after ban ends", "issue": "After a fresh login, final-warning-modal is NOT shown. auth.tsx:75 sets the user from the login response, which has no notice field. The modal appears only after a reload or app restart, when /auth/me runs. Fix: call refresh() (/auth/me) after login or register, or return notice in the login response.", "affected_testIDs": ["final-warning-modal", "final-warning-ack"]},
+      {"flow": "Host nudity warning overlay", "issue": "nudity-warning-overlay shows for about 1s and then disappears because the host heartbeat clears the pause (backend HIGH issue).", "affected_testIDs": ["nudity-warning-overlay"]}
+    ],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_moderation_privacy.py", "/app/backend/tests/test_live_gifts_safety.py", "/app/test_reports/pytest/pytest_iter4.xml"],
+  "action_items": [
+    "HIGH: In heartbeat (server.py:679), pause (695) and resume (686), do not clear or overwrite paused_reason='nudity_warning'. Also stop scan_frame from starting a duplicate nudity_strike while a warning is active.",
+    "HIGH: Show the final warning right after login: call refresh()/auth/me after login in src/auth.tsx, or include notice in the /auth/login and /auth/register responses.",
+    "MEDIUM: Make the dark/light override work on web: add an app-level theme state that useTheme() reads, instead of relying only on Appearance.setColorScheme.",
+    "MEDIUM: Fix the stream bottom-bar overflow when quick-combo is visible (minWidth: 0 on the chat TextInput).",
+    "LOW: Add a web download fallback for export-data-button.",
+    "LOW: Persist the nudity 30s-to-ban transition so it survives a backend restart; consider an email+IP lockout key."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 1178 lines; split it into routers (auth, moderation, streams, wallet, privacy).",
+    "Payout, export and delete-account logic is correct; DELETE /me wipes posts/messages/follows/streams/sessions and anonymizes orders. Verified in the DB.",
+    "Old test_live_gifts_safety.py has order-dependent tests (TestFiltersLevels depends on TestGifts). With pytest.ini '-n --dist loadscope', running it together with other files can split the classes across workers and fail; run it with -n 0."
+  ],
+  "updated_files": ["/app/backend/tests/test_moderation_privacy.py"],
+  "success_rate": {"backend": "93% (13/14 new; 23/23 regression serial)", "frontend": "~75% (8 flows tested; dark mode, immediate final warning, nudity overlay persistence failing; export web no-op)"},
+  "seed_data_creation": "Only TEST_ users and streams, all cleaned up by id. The UI gift test sent 2 Roses from maya to leo's seeded stream (maya coins 1750->1748, leo stream gift_total 250->252). A TEST stream was briefly created for maya and then deleted. I saw a pre-existing 'TEST post' on maya's feed that I did not create.",
+  "retest_needed": true,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Simulate nudity and minor states via Mongo (streams.paused_reason, users.banned_until / pending_notice). Never run moderation tests on demo accounts. Run test_live_gifts_safety.py with '-n 0' (order-dependent). In localStorage the token key is 'auth_token'. leo's seeded Gaming stream is live_d31f2d824102.",
+  "rca_of_issue": "Nudity overlay: the host sends a heartbeat every 5s (stream/[id].tsx:62-64) and the server's heartbeat unconditionally resets paused/paused_reason unless the reason is minor_detected. Final warning: auth.tsx login() calls setUser(r.user) from /auth/login, which returns public_user() without notice; the modal checks user.notice. Dark mode: RN-web's Appearance.setColorScheme does nothing, so useColorScheme() still returns the browser preference."
+}

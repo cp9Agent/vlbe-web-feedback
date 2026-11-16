@@ -1,0 +1,44 @@
+{
+  "summary": "Iteration 8: backend pytest 14/14 passed after 1 fix (test_iter8_admin_subs.py: ghost admin invisibility, admin users/ban/unban/end-live/payouts paid+rejected with refund and fee reversal, free admin test gifts, owner/admin post delete, subscriptions setup/subscribe/renew/402/chat sub flag, comment upload-path validation, share og:image absolute URL). UI at 390px: all 4 iteration-7 UI fixes pass (comment bar has no overflow and the send button is visible; block sheet defaults both toggles ON and Save blocks both; caller backing out of a ringing call ends it so the callee's incoming list is empty; /post/new opened directly then Share goes to '/'). Admin screen works (open-admin-button only for admin; users/live/payouts tabs; ban, then unban; end live; free test gift shows a '∞' balance; chat name shows 'TapIn Team'; admin deletes another user's post). Subscriptions UI works (setup card saves, a price of 5 shows a 400 toast, subscribe-button opens subscribe-sheet, confirm changes the label to 'Subscribed · until …', ★ chat-sub-badge appears in live chat). BUG FOUND AND FIXED: Admin Ban from the UI returned 422 because the frontend POSTs with no body and the backend required the AdminBanIn body.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/admin/users/{uid}/ban", "issue": "FIXED BY TESTER: returned 422 when the request had no JSON body, which is how admin.tsx run() sends it. The Ban button did nothing in the UI. Changed the signature to body: Optional[AdminBanIn] = None.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "GET /api/users/{adminId}/posts", "issue": "Ghost leak: a normal user gets the admin's posts (200, 1 post) when they know the admin id. GET /posts/{adminPostId} and POST /users/{adminId}/follow also skip the ghost check. Also, if the admin goes live, their stream shows in /streams with the host 'TapIn Admin'."},
+      {"endpoint": "POST /api/admin/payouts/{id}/{action}", "issue": "Not atomic: it calls find_one(status=pending) and then update_one without a status filter. Two concurrent rejects could refund diamonds twice. Use find_one_and_update({payout_id, status:'pending'})."},
+      {"endpoint": "POST /api/admin/users/{uid}/unban", "issue": "Returns 200 {banned:false} for a uid that doesn't exist (no 404)."},
+      {"endpoint": "POST/GET /api/streams/{sid}/chat", "issue": "The response doesn't include the 'sub' flag; only /streams/{sid}/live has it."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "PostCard delete", "issue": "Tapping the trash icon deletes the post permanently right away, with no confirm dialog. This is risky for owners and for the admin. Also, del() calls router.back() whenever canGoBack() is true, even from the home feed. When the detail screen is opened directly (no history) it stays on the deleted post's screen; it should router.replace('/').", "testID": "post-delete-*", "priority": "MEDIUM"},
+      {"component": "Admin screen guard / error state", "issue": "A non-admin (or an expired session) opening /admin directly sees the Admin control UI with an empty list. The API returns 401/403 and the error is swallowed. Redirect when role !== 'admin' and show error/loading states.", "testID": "admin-user-list", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Admin control", "issues": ["Ban/Unban/End/Paid/Reject buttons are 36px tall, below the 44px touch target", "No confirm before Reject payout, which refunds and cannot be undone"]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter8_admin_subs.py", "/app/backend/tests/prep_iter8_ui.py", "/app/test_reports/pytest/pytest_iter8.xml"],
+  "action_items": [
+    "Keep the admin_ban fix (Optional body). Alternatively, send body {} from admin.tsx",
+    "Add a confirm before post delete in PostCard. Navigate back only when on the post detail screen (onDeleted prop), and fall back to router.replace('/')",
+    "Hide ghost data in GET /users/{uid}/posts and GET /posts/{pid} for non-admins; block follow/message to ghost users",
+    "Make admin payout actions atomic (find_one_and_update with status:'pending')",
+    "Guard /admin route for non-admins and add error/loading states; raise admin action buttons to 44px"
+  ],
+  "critical_code_review_comments": [
+    "server.py is still ~1890 lines; split it into routers (admin, subscriptions, posts, streams, calls)",
+    "The iter7 regression test (test_iter7_comments_requests_calls.py) uses non-owned comment image/audio values ('uploads/x.m4a', an Unsplash URL). These now correctly return 400, so update that test to upload first."
+  ],
+  "updated_files": ["/app/backend/server.py (admin_ban body optional)", "/app/backend/tests/test_iter8_admin_subs.py", "/app/backend/tests/prep_iter8_ui.py"],
+  "success_rate": {"backend": "100% (14/14 after fix)", "frontend": "~93% (all flows pass; delete-confirm UX and admin guard issues open)"},
+  "seed_data_creation": "Only TEST_ users/posts/streams/payouts created and deleted by id. The admin wallet was restored to 0.00. Leo's subscription (20 coins) and Maya's subscription to Leo are untouched.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Admin login: aremasin@gmail.com / 8643543188 (username arelmasin). role comes from /auth/me, not from the login response user. Register responses don't include email. When you set coins/diamonds via mongo on a fresh user, also set coins, because ensure_wallet overwrites wallet fields when coins is missing. Run pytest with -n 0 (xdist splits module fixtures). On web, unmount effects only fire on in-app navigation (page.go_back after router.push), not page.goto. Post-delete testIDs are duplicated when detail is stacked over the feed; use .last. Clear localStorage before login because the browser may have a stale session.",
+  "rca_of_issue": "Admin Ban 422: admin.tsx run() calls api(path, {method:'POST'}) with no body, but admin_ban declared body: AdminBanIn, which FastAPI treats as a required body. Fixed by making it Optional; the fix was verified in the UI (Ban, then Unban works) and by pytest."
+}

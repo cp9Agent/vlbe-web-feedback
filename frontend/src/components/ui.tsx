@@ -120,11 +120,11 @@ export function ToastHost() {
 
 // ---- Image picking with permission handling ----
 export type PickResult = { asset?: ImagePicker.ImagePickerAsset; blocked?: boolean };
-export async function pickImage(aspect?: [number, number]): Promise<PickResult> {
+export async function pickImage(aspect?: [number, number], kinds: ImagePicker.MediaType[] = ["images"], edit = true): Promise<PickResult> {
   let perm = await ImagePicker.getMediaLibraryPermissionsAsync();
   if (!perm.granted && perm.canAskAgain) perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
   if (!perm.granted) return { blocked: !perm.canAskAgain };
-  const r = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], allowsEditing: true, aspect, quality: 0.7 });
+  const r = await ImagePicker.launchImageLibraryAsync({ mediaTypes: kinds, allowsEditing: edit && !kinds.includes("videos"), aspect, quality: 0.7, videoMaxDuration: 180 });
   return r.canceled ? {} : { asset: r.assets[0] };
 }
 

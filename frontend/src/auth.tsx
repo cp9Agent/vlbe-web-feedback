@@ -30,7 +30,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     try {
       const r = await api<{ token: string; user: User }>("/auth/session", { method: "POST", body: { session_id: sid } });
       await saveToken(r.token);
-      setUser(r.user);
+      await refresh();
       if (Platform.OS === "web") {
         const clean = window.location.href.replace(/([?#&])session_id=[^&#]+&?/, "$1").replace(/[?#&]$/, "");
         window.history.replaceState(window.history.state, "", clean);
@@ -72,7 +72,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const login = async (email: string, password: string) => {
     const r = await api<{ token: string; user: User }>("/auth/login", { method: "POST", body: { email, password } });
     await saveToken(r.token);
-    setUser(r.user);
+    await refresh();
   };
   const register = async (name: string, email: string, password: string) => {
     const r = await api<{ token: string; user: User }>("/auth/register", { method: "POST", body: { name, email, password } });
