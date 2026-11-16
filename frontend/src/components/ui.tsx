@@ -129,11 +129,11 @@ export async function pickImage(aspect?: [number, number]): Promise<PickResult> 
 }
 
 const useStyles = makeStyles((c) => ({
-  ring: { borderWidth: 2, borderColor: c.brandPrimary },
+  ring: { borderWidth: 2, borderColor: c.onSurface },
   initials: { backgroundColor: c.brandSecondary, alignItems: "center", justifyContent: "center" },
   initialsText: { color: c.onBrandSecondary, fontFamily: font, fontWeight: "700" },
   dot: { position: "absolute", right: 0, bottom: 0, borderWidth: 2, borderColor: c.surface },
-  dotOn: { backgroundColor: c.brandPrimary },
+  dotOn: { backgroundColor: c.success },
   dotOff: { backgroundColor: c.borderStrong },
   btn: { height: 50, borderRadius: radius.pill, paddingHorizontal: spacing.xl, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: spacing.sm },
   btnPrimary: { backgroundColor: c.brandPrimary },

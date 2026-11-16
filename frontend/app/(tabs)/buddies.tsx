@@ -105,7 +105,7 @@ const useStyles = makeStyles((c) => ({
   root: { flex: 1, backgroundColor: c.surface },
   top: { padding: spacing.lg, gap: spacing.md },
   awayChip: { flexDirection: "row", alignItems: "center", gap: spacing.sm, backgroundColor: c.brandTertiary, borderRadius: radius.pill, paddingHorizontal: spacing.lg, height: 40 },
-  onDot: { width: 10, height: 10, borderRadius: 5, backgroundColor: c.brandPrimary },
+  onDot: { width: 10, height: 10, borderRadius: 5, backgroundColor: c.success },
   awayText: { flex: 1, fontFamily: font, fontSize: 13, color: c.onBrandTertiary, fontStyle: "italic" },
   search: { flexDirection: "row", alignItems: "center", gap: spacing.sm, backgroundColor: c.surfaceTertiary, borderRadius: radius.md, paddingHorizontal: spacing.md, height: 44 },
   searchInput: { flex: 1, fontFamily: font, fontSize: 15, color: c.onSurface, height: 44 },

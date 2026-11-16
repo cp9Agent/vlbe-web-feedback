@@ -96,7 +96,7 @@ export default function StreamScreen() {
       />
       <View style={[s.bar, { paddingBottom: insets.bottom + spacing.sm }]}>
         <TextInput testID="stream-chat-input" style={s.input} placeholder="Send a message" placeholderTextColor="rgba(255,255,255,0.6)" value={text} onChangeText={setText} onSubmitEditing={send} editable={!!st?.is_live} />
-        <Pressable testID="stream-chat-send" onPress={send} style={s.send}><Icon name="send" size={18} color="#000000" /></Pressable>
+        <Pressable testID="stream-chat-send" onPress={send} style={s.send}><Icon name="send" size={18} color={WHITE} /></Pressable>
       </View>
     </KeyboardAvoidingView>
   );
@@ -117,8 +117,8 @@ const useStyles = makeStyles((c) => ({
   endText: { color: c.onLive, fontFamily: font, fontWeight: "800" },
   chat: { maxHeight: 240, flexGrow: 0 },
   chatText: { color: WHITE, fontFamily: font, fontSize: 14, lineHeight: 20, textShadowColor: "rgba(0,0,0,0.6)", textShadowRadius: 4 },
-  chatName: { color: c.brand, fontWeight: "800" },
+  chatName: { color: WHITE, fontWeight: "800" },
   bar: { flexDirection: "row", alignItems: "center", gap: spacing.sm, paddingHorizontal: spacing.lg, paddingTop: spacing.md },
   input: { flex: 1, height: 44, borderRadius: 22, backgroundColor: "rgba(255,255,255,0.16)", paddingHorizontal: spacing.lg, color: WHITE, fontFamily: font, fontSize: 15 },
-  send: { width: 44, height: 44, borderRadius: 22, backgroundColor: c.brand, alignItems: "center", justifyContent: "center" },
+  send: { width: 44, height: 44, borderRadius: 22, backgroundColor: c.brand, borderWidth: 1, borderColor: "rgba(255,255,255,0.4)", alignItems: "center", justifyContent: "center" },
 }));
