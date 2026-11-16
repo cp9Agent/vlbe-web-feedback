@@ -1,0 +1,103 @@
+import * as Linking from "expo-linking";
+import * as WebBrowser from "expo-web-browser";
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { Platform } from "react-native";
+
+import { api, clearToken, loadToken, saveToken, setUnauthorizedHandler, User } from "@/src/api";
+
+WebBrowser.maybeCompleteAuthSession();
+
+type Ctx = {
+  user: User | null | undefined;
+  login: (email: string, password: string) => Promise<void>;
+  register: (name: string, email: string, password: string) => Promise<void>;
+  googleLogin: () => Promise<void>;
+  logout: () => Promise<void>;
+  refresh: () => Promise<void>;
+};
+const AuthCtx = createContext<Ctx>({} as Ctx);
+export const useAuth = () => useContext(AuthCtx);
+
+const sidFrom = (url?: string | null) => url?.match(/[?#&]session_id=([^&#]+)/)?.[1];
+
+export function AuthProvider({ children }: { children: React.ReactNode }) {
+  const [user, setUser] = useState<User | null | undefined>(undefined);
+  const used = useRef(new Set<string>());
+
+  const exchange = useCallback(async (sid: string) => {
+    if (used.current.has(sid)) return;
+    used.current.add(sid);
+    try {
+      const r = await api<{ token: string; user: User }>("/auth/session", { method: "POST", body: { session_id: sid } });
+      await saveToken(r.token);
+      setUser(r.user);
+      if (Platform.OS === "web") {
+        const clean = window.location.href.replace(/([?#&])session_id=[^&#]+&?/, "$1").replace(/[?#&]$/, "");
+        window.history.replaceState(window.history.state, "", clean);
+      }
+    } catch {
+      setUser((u) => u ?? null);
+    }
+  }, []);
+
+  const refresh = useCallback(async () => {
+    try {
+      setUser(await api<User>("/auth/me"));
+    } catch {
+      setUser(null);
+    }
+  }, []);
+
+  useEffect(() => {
+    setUnauthorizedHandler(() => setUser(null));
+    (async () => {
+      if (Platform.OS === "web") {
+        const sid = sidFrom(window.location.href);
+        if (sid) return exchange(sid);
+      } else {
+        const sid = sidFrom(await Linking.getInitialURL());
+        if (sid) return exchange(sid);
+      }
+      if (await loadToken()) await refresh();
+      else setUser(null);
+    })();
+    if (Platform.OS === "web") return;
+    const sub = Linking.addEventListener("url", (e) => {
+      const sid = sidFrom(e.url);
+      if (sid) exchange(sid);
+    });
+    return () => sub.remove();
+  }, [exchange, refresh]);
+
+  const login = async (email: string, password: string) => {
+    const r = await api<{ token: string; user: User }>("/auth/login", { method: "POST", body: { email, password } });
+    await saveToken(r.token);
+    setUser(r.user);
+  };
+  const register = async (name: string, email: string, password: string) => {
+    const r = await api<{ token: string; user: User }>("/auth/register", { method: "POST", body: { name, email, password } });
+    await saveToken(r.token);
+    setUser(r.user);
+  };
+  const googleLogin = async () => {
+    const redirectUrl = Platform.OS === "web" ? window.location.origin + "/" : Linking.createURL("");
+    const authUrl = `https://auth.emergentagent.com/?redirect=${encodeURIComponent(redirectUrl)}`;
+    if (Platform.OS === "web") {
+      window.location.href = authUrl;
+      return;
+    }
+    let captured: string | null = null;
+    const sub = Linking.addEventListener("url", (e) => (captured = e.url));
+    const res = await WebBrowser.openAuthSessionAsync(authUrl, redirectUrl);
+    sub.remove();
+    const url = (res.type === "success" ? res.url : null) || captured || (await Linking.getInitialURL());
+    const sid = sidFrom(url);
+    if (sid) await exchange(sid);
+  };
+  const logout = async () => {
+    await clearToken();
+    setUser(null);
+  };
+
+  return <AuthCtx.Provider value={{ user, login, register, googleLogin, logout, refresh }}>{children}</AuthCtx.Provider>;
+}

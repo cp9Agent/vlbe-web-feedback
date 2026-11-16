@@ -1,0 +1,191 @@
+{
+  "app_name": "BuddyStream",
+  "personality": "1 iOS-Native Clean with 7 Dark-First influences for Live streaming",
+  "personality_one_liner": "A clean, modern social feed that transforms into an immersive, moody live streaming and retro-inspired chat experience.",
+  "color": {
+    "light": {
+      "surface": "#FFFFFF",
+      "onSurface": "#111827",
+      "surfaceSecondary": "#F9FAFB",
+      "onSurfaceSecondary": "#374151",
+      "surfaceTertiary": "#F3F4F6",
+      "onSurfaceTertiary": "#4B5563",
+      "surfaceInverse": "#0D0D12",
+      "onSurfaceInverse": "#FFFFFF",
+      "muted": "#6B7280",
+      "brand": "#FFCC00",
+      "onBrand": "#000000",
+      "brandPrimary": "#FFCC00",
+      "onBrandPrimary": "#000000",
+      "brandSecondary": "#FFF4CC",
+      "onBrandSecondary": "#B28F00",
+      "brandTertiary": "#FFF9E5",
+      "onBrandTertiary": "#806600",
+      "success": "#15803D",
+      "onSuccess": "#FFFFFF",
+      "warning": "#B45309",
+      "onWarning": "#FFFFFF",
+      "error": "#B91C1C",
+      "onError": "#FFFFFF",
+      "info": "#1D4ED8",
+      "onInfo": "#FFFFFF",
+      "border": "#E5E7EB",
+      "borderStrong": "#D1D5DB",
+      "divider": "#F3F4F6"
+    },
+    "dark": {
+      "surface": "#0D0D12",
+      "onSurface": "#F9FAFB",
+      "surfaceSecondary": "#1C1C24",
+      "onSurfaceSecondary": "#D1D5DB",
+      "surfaceTertiary": "#282833",
+      "onSurfaceTertiary": "#9CA3AF",
+      "surfaceInverse": "#FFFFFF",
+      "onSurfaceInverse": "#111827",
+      "muted": "#6B7280",
+      "brand": "#FFCC00",
+      "onBrand": "#000000",
+      "brandPrimary": "#FFD633",
+      "onBrandPrimary": "#000000",
+      "brandSecondary": "#332900",
+      "onBrandSecondary": "#FFCC00",
+      "brandTertiary": "#1A1400",
+      "onBrandTertiary": "#FFE066",
+      "success": "#22C55E",
+      "onSuccess": "#000000",
+      "warning": "#F59E0B",
+      "onWarning": "#000000",
+      "error": "#EF4444",
+      "onError": "#FFFFFF",
+      "info": "#3B82F6",
+      "onInfo": "#FFFFFF",
+      "border": "#282833",
+      "borderStrong": "#3F3F46",
+      "divider": "#1F1F2E"
+    }
+  },
+  "typography": {
+    "displayFontFamily": "Plus Jakarta Sans",
+    "textFontFamily": "Plus Jakarta Sans",
+    "scale": {
+      "sm": 12,
+      "base": 14,
+      "lg": 16,
+      "xl": 20,
+      "2xl": 24
+    }
+  },
+  "spacing": {
+    "rule": "Generous vertical breathing room for feeds, tighter modular padding for buddy lists and live streams.",
+    "xs": 4,
+    "sm": 8,
+    "md": 12,
+    "lg": 16,
+    "xl": 24,
+    "2xl": 32,
+    "3xl": 48
+  },
+  "radius_tokens": {
+    "sm": 6,
+    "md": 12,
+    "lg": 20,
+    "pill": 999
+  },
+  "shadow_tier": 1,
+  "navigation": "bottom_tabs",
+  "icon_set": "Phosphor",
+  "glassmorphism": {
+    "enabled": true,
+    "do's": [
+      "Use frosted glass over photo feed headers when scrolling.",
+      "Use glassmorphism for bottom tab bar and live stream chat overlays.",
+      "Apply translucent tinted base beneath glass overlays to guarantee readability."
+    ],
+    "dont's": [
+      "Don't apply glass to chat message bubbles or generic body cards.",
+      "Don't blur forms or standard photo feed list items."
+    ]
+  },
+  "platform_libraries": {
+    "glass": {
+      "ios": "expo-glass-effect",
+      "android": "expo-blur",
+      "low_end_android_fallback": "solid surfaceSecondary"
+    },
+    "image": "expo-image",
+    "blur": "expo-blur",
+    "bottom_sheet": "@gorhom/bottom-sheet",
+    "animation": "react-native-reanimated",
+    "gesture": "react-native-gesture-handler"
+  },
+  "screens": [
+    {
+      "name": "HomeFeed",
+      "purpose": "Instagram-style photo feed combined with top stories row.",
+      "states": {
+        "loading": "Skeleton UI for photo cards.",
+        "empty": "Illustration of a camera with 'Follow friends to see posts'.",
+        "error": "Error message with a retry button."
+      },
+      "layout": "Vertical ScrollView. Top area: horizontal stories list. Below: vertical list of edge-to-edge photo cards. Header includes a 'Create Post' (+) button."
+    },
+    {
+      "name": "LiveStreams",
+      "purpose": "Twitch-like discovery for live broadcasting rooms.",
+      "states": {
+        "loading": "Grid skeletons.",
+        "empty": "Illustration of a microphone/camera with 'No streams live'.",
+        "error": "Failed to load streams with retry CTA."
+      },
+      "layout": "2-column grid of live streams. Thumbnails with a red 'LIVE' badge. Clicking opens a full-screen vertical player with a glassmorphic chat overlay at the bottom."
+    },
+    {
+      "name": "BuddyList",
+      "purpose": "1:1 Chat with AIM retro nod: grouped lists, online statuses, and away messages.",
+      "states": {
+        "loading": "List row skeletons.",
+        "empty": "Empty contact list illustration.",
+        "error": "Failed to load buddies."
+      },
+      "layout": "SectionList grouped by 'Buddies', 'Family', 'Offline'. Rows show avatar, name, and away message in muted text. Online indicator uses brand primary (Retro Yellow)."
+    },
+    {
+      "name": "Profile",
+      "purpose": "User profile with follow counts and grid of uploaded photos.",
+      "states": {
+        "loading": "Profile header skeleton.",
+        "empty": "No posts yet.",
+        "error": "Could not load profile."
+      },
+      "layout": "Header with avatar, stats, Follow button. Bottom half is a 3-column square photo grid."
+    }
+  ],
+  "images": {
+    "stream_gaming": {
+      "url": "https://images.unsplash.com/photo-1542751371-adc38448a05e?crop=entropy&cs=srgb&fm=jpg&ixid=M3w3NDk1NzZ8MHwxfHNlYXJjaHwxfHxnYW1pbmclMjBsaXZlJTIwc3RyZWFtfGVufDB8fHx8MTc5NDgxODI2MXww&ixlib=rb-4.1.0&q=85",
+      "alt": "Person playing a video game stream"
+    },
+    "post_urban": {
+      "url": "https://images.unsplash.com/photo-1697507803481-5724f26a7b50?crop=entropy&cs=srgb&fm=jpg&ixid=M3w8NjA1OTN8MHwxfHNlYXJjaHwxfHx1cmJhbiUyMHN0cmVldCUyMHN0eWxlJTIwcG9ydHJhaXR8ZW58MHx8fHwxNzk0ODE4MjYxfDA&ixlib=rb-4.1.0&q=85",
+      "alt": "Woman in urban street style"
+    },
+    "post_nature": {
+      "url": "https://images.unsplash.com/photo-1531603845872-e4a07041f521?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjAzOTB8MHwxfHNlYXJjaHwxfHxuYXR1cmUlMjBzdW5zZXQlMjBwaG90b2dyYXBoeXxlbnwwfHx8fDE3OTQ4MTgyNjF8MA&ixlib=rb-4.1.0&q=85",
+      "alt": "Sunset wheat field photography"
+    }
+  },
+  "instructions_to_main_agent": [
+    "Modify /app/frontend/src/theme.ts to include the 'dark' key in 'themes' exactly matching the structure defined in the JSON. Populate both light and dark using the exact hex values provided.",
+    "Do NOT use pure blue or purple. Use the brand color (Retro Gold/Yellow) for primary accents like the AIM 'Online' dot, CTA buttons, and Live badges.",
+    "Implement the 'Buddy List' chat tab using a SectionList, categorizing users. Add away messages below names in muted text.",
+    "For the photo feed, implement double-tap to like. Provide a 'Create Post' modal triggered from a '+' button in the HomeFeed header.",
+    "For the Live streams tab, build a 2-column grid. The Stream detail screen should be full screen with a gradient-to-dark scrim at the bottom to ensure live chat readability.",
+    "Apply iOS-native style rounded corners (md/lg radius) to cards, but keep photo feed images edge-to-edge if appropriate, or padded natively."
+  ],
+  "haptics": {
+    "tab_press": "light",
+    "double_tap_like": "medium",
+    "send_chat": "light",
+    "go_live_button": "heavy"
+  }
+}

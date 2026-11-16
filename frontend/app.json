@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "frontend",
+    "name": "BuddyStream",
     "slug": "frontend",
     "version": "1.0.0",
     "orientation": "portrait",
@@ -9,7 +9,10 @@
     "userInterfaceStyle": "automatic",
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.emergent.socialglow.wfyyco"
+      "bundleIdentifier": "com.emergent.socialglow.wfyyco",
+      "infoPlist": {
+        "NSPhotoLibraryUsageDescription": "Share photos with your buddies"
+      }
     },
     "android": {
       "adaptiveIcon": {
@@ -38,7 +41,14 @@
       "expo-image",
       "expo-secure-store",
       "expo-web-browser",
-      "expo-status-bar"
+      "expo-status-bar",
+      "@react-native-vector-icons/ionicons",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Share photos with your buddies"
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true

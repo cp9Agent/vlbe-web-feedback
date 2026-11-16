@@ -1,0 +1,87 @@
+import { useQueryClient } from "@tanstack/react-query";
+import * as Haptics from "expo-haptics";
+import { Image } from "expo-image";
+import { useRouter } from "expo-router";
+import { useState } from "react";
+import { Linking, Platform, Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+
+import { api, Stream, uploadImage } from "@/src/api";
+import { Button, Header, Icon, IconButton, pickImage, toast } from "@/src/components/ui";
+import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
+
+const CATS = ["Just Chatting", "Gaming", "Music", "IRL", "Art", "Sports", "Cooking"];
+
+export default function GoLive() {
+  const s = useStyles();
+  const { colors } = useTheme();
+  const router = useRouter();
+  const insets = useSafeAreaInsets();
+  const qc = useQueryClient();
+  const [title, setTitle] = useState("");
+  const [cat, setCat] = useState(CATS[0]);
+  const [asset, setAsset] = useState<any>(null);
+  const [blocked, setBlocked] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  const choose = async () => {
+    const r = await pickImage([4, 5]);
+    setBlocked(!!r.blocked);
+    if (r.asset) setAsset(r.asset);
+  };
+
+  const start = async () => {
+    if (!title.trim()) return toast("Give your stream a title");
+    setBusy(true);
+    try {
+      const cover = asset ? await uploadImage(asset) : null;
+      const st = await api<Stream>("/streams", { method: "POST", body: { title, category: cat, cover } });
+      if (Platform.OS !== "web") Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
+      qc.invalidateQueries({ queryKey: ["streams"] });
+      router.replace(`/stream/${st.stream_id}` as any);
+    } catch (e: any) {
+      toast(e.message);
+    }
+    setBusy(false);
+  };
+
+  return (
+    <View style={s.root}>
+      <Header title="Go Live" left={<IconButton testID="close-button" name="close" onPress={() => router.back()} />} />
+      <KeyboardAwareScrollView bottomOffset={24} contentContainerStyle={{ padding: spacing.lg, gap: spacing.lg, paddingBottom: insets.bottom + spacing.xl }}>
+        <Text style={s.label}>Stream title</Text>
+        <TextInput testID="stream-title-input" style={s.input} placeholder="What are you streaming?" placeholderTextColor={colors.muted} value={title} onChangeText={setTitle} maxLength={80} />
+        <Text style={s.label}>Category</Text>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ height: 56, marginHorizontal: -spacing.lg }} contentContainerStyle={s.chips}>
+          {CATS.map((c) => (
+            <Pressable key={c} testID={`category-chip-${c}`} onPress={() => setCat(c)} style={[s.chip, cat === c && s.chipOn]}>
+              <Text style={[s.chipText, cat === c && s.chipTextOn]}>{c}</Text>
+            </Pressable>
+          ))}
+        </ScrollView>
+        <Text style={s.label}>Cover image (optional)</Text>
+        <Pressable testID="stream-cover-picker" onPress={choose} style={s.cover}>
+          {asset ? <Image source={{ uri: asset.uri }} style={{ width: "100%", height: "100%" }} contentFit="cover" /> : (
+            <><Icon name="image-outline" size={28} color={colors.muted} /><Text style={s.coverText}>Add a cover</Text></>
+          )}
+        </Pressable>
+        {blocked && <Button testID="open-settings-button" title="Enable photo access in Settings" variant="secondary" onPress={() => Linking.openSettings()} />}
+        <Button testID="start-stream-button" title="Start streaming" icon="radio" loading={busy} onPress={start} />
+      </KeyboardAwareScrollView>
+    </View>
+  );
+}
+
+const useStyles = makeStyles((c) => ({
+  root: { flex: 1, backgroundColor: c.surface },
+  label: { fontFamily: font, fontWeight: "700", fontSize: 13, color: c.muted, textTransform: "uppercase", letterSpacing: 0.6, marginBottom: -spacing.sm },
+  input: { height: 52, borderRadius: radius.md, backgroundColor: c.surfaceTertiary, paddingHorizontal: spacing.lg, fontFamily: font, fontSize: 15, color: c.onSurface },
+  chips: { paddingHorizontal: spacing.lg, gap: spacing.sm, alignItems: "center" },
+  chip: { height: 36, flexShrink: 0, borderRadius: radius.pill, paddingHorizontal: spacing.lg, justifyContent: "center", backgroundColor: c.surfaceTertiary, borderWidth: 1, borderColor: c.surfaceTertiary },
+  chipOn: { backgroundColor: c.brandPrimary, borderColor: c.brandPrimary },
+  chipText: { fontFamily: font, fontWeight: "600", fontSize: 14, color: c.onSurfaceTertiary },
+  chipTextOn: { color: c.onBrandPrimary },
+  cover: { height: 180, borderRadius: radius.lg, backgroundColor: c.surfaceTertiary, alignItems: "center", justifyContent: "center", gap: spacing.sm, overflow: "hidden" },
+  coverText: { fontFamily: font, fontSize: 14, color: c.muted },
+}));
