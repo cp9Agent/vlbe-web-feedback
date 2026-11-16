@@ -9,6 +9,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { api, Comment, imgSrc, Post, uploadImage } from "@/src/api";
 import { GifPicker } from "@/src/components/GifPicker";
 import { PostCard } from "@/src/components/PostCard";
+import { StyledName } from "@/src/components/NameText";
 import { Avatar, Header, Icon, IconButton, Loading, pickImage, timeAgo, toast } from "@/src/components/ui";
 import { Recording, VoiceBubble, VoiceRecorder } from "@/src/components/VoiceNote";
 import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
@@ -27,7 +28,8 @@ export default function PostDetail() {
   const [gifOpen, setGifOpen] = useState(false);
   const [sending, setSending] = useState(false);
   const post = useQuery({ queryKey: ["post", id], queryFn: () => api<Post>(`/posts/${id}`) });
-  const comments = useQuery({ queryKey: ["comments", id], queryFn: () => api<Comment[]>(`/posts/${id}/comments`), refetchInterval: 8000 });
+  const [sort, setSort] = useState<"best" | "new">("best");
+  const comments = useQuery({ queryKey: ["comments", id, sort], queryFn: () => api<Comment[]>(`/posts/${id}/comments?sort=${sort}`), refetchInterval: 8000 });
   const opts = post.data?.comment_opts ?? { comments: true, photo: true, gif: true, voice: true };
 
   const attachPhoto = async () => {
@@ -49,7 +51,8 @@ export default function PostDetail() {
       const c = await api<Comment>(`/posts/${id}/comments`, { method: "POST", body });
       setText("");
       setAtt(null);
-      qc.setQueryData<Comment[]>(["comments", id], (o) => [...(o ?? []), c]);
+      qc.setQueryData<Comment[]>(["comments", id, sort], (o) => (sort === "new" ? [...(o ?? []), c] : [c, ...(o ?? [])]));
+      if (c.audio) setTimeout(() => qc.invalidateQueries({ queryKey: ["comments", id] }), 6000); // transcript arrives shortly
       qc.invalidateQueries({ queryKey: ["feed"] });
     } catch (e: any) {
       toast(e.message);
@@ -74,7 +77,20 @@ export default function PostDetail() {
           testID="comments-list"
           data={comments.data ?? []}
           keyExtractor={(c) => c.comment_id}
-          ListHeaderComponent={post.data ? <PostCard post={post.data} onDeleted={() => (router.canGoBack() ? router.back() : router.replace("/"))} /> : undefined}
+          ListHeaderComponent={post.data ? (
+            <View>
+              <PostCard post={post.data} onDeleted={() => (router.canGoBack() ? router.back() : router.replace("/"))} />
+              {(comments.data ?? []).length > 1 && (
+                <View style={s.sortRow}>
+                  {(["best", "new"] as const).map((k) => (
+                    <Pressable key={k} testID={`comments-sort-${k}`} onPress={() => setSort(k)} style={[s.sortChip, sort === k && { backgroundColor: colors.accent4 }]}>
+                      <Text style={[s.sortText, sort === k && { color: colors.onAccent }]}>{k === "best" ? "★ Best first" : "Newest"}</Text>
+                    </Pressable>
+                  ))}
+                </View>
+              )}
+            </View>
+          ) : undefined}
           contentContainerStyle={{ paddingBottom: spacing.lg }}
           ListEmptyComponent={<Text style={s.none}>{opts.comments ? "No comments yet. Start the conversation." : "Comments are turned off for this post."}</Text>}
           renderItem={({ item }) => (
@@ -83,10 +99,12 @@ export default function PostDetail() {
                 <Avatar uri={item.author.avatar} name={item.author.name} size={32} />
               </Pressable>
               <View style={{ flex: 1 }}>
-                <Text style={s.text}><Text style={s.bold}>{item.author.username} </Text>{item.text}</Text>
+                <Text style={s.text}><StyledName st={item.author.style} style={s.bold}>{item.author.username} </StyledName>{item.text}</Text>
+                {!!item.best && sort === "best" && <Text testID={`comment-best-${item.comment_id}`} style={s.best}>★ TOP COMMENT</Text>}
                 {!!item.image && <Image testID={`comment-image-${item.comment_id}`} source={imgSrc(item.image)} style={s.cImg} contentFit="cover" />}
                 {!!item.gif && <Image testID={`comment-gif-${item.comment_id}`} source={imgSrc(item.gif)} style={s.cImg} contentFit="cover" autoplay />}
                 {!!item.audio && <VoiceBubble testID={`comment-voice-${item.comment_id}`} src={item.audio} ms={item.audio_ms} />}
+                {!!item.transcript && <Text testID={`comment-transcript-${item.comment_id}`} style={s.transcript}>“{item.transcript}”</Text>}
                 <Text style={s.time}>{timeAgo(item.created_at)}</Text>
               </View>
             </View>
@@ -130,6 +148,11 @@ const useStyles = makeStyles((c) => ({
   comment: { flexDirection: "row", gap: spacing.md, paddingHorizontal: spacing.lg, paddingVertical: spacing.sm },
   text: { fontFamily: font, fontSize: 14, color: c.onSurface, lineHeight: 20 },
   bold: { fontWeight: "700" },
+  best: { fontFamily: font, fontWeight: "900", fontSize: 10, color: c.onSurfaceSecondary, marginTop: 2 },
+  transcript: { fontFamily: font, fontStyle: "italic", fontSize: 13, color: c.onSurfaceSecondary, marginTop: 4, lineHeight: 18 },
+  sortRow: { flexDirection: "row", gap: spacing.sm, paddingHorizontal: spacing.lg, marginBottom: spacing.sm },
+  sortChip: { minHeight: 36, paddingHorizontal: spacing.md, justifyContent: "center", borderWidth: 2, borderColor: c.onSurface, borderRadius: 18 },
+  sortText: { fontFamily: font, fontWeight: "800", fontSize: 12, color: c.onSurface },
   time: { fontFamily: font, fontSize: 12, color: c.muted, marginTop: 2 },
   barWrap: { borderTopWidth: 0.5, borderTopColor: c.border, backgroundColor: c.surface, paddingTop: spacing.sm },
   bar: { flexDirection: "row", alignItems: "center", gap: 2, paddingHorizontal: spacing.md },

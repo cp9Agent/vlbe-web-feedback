@@ -1,0 +1,46 @@
+{
+  "summary": "Iteration 14 tested: repost backend rules (19 pytest, 17 pass) and UI at 390px light+dark, banner upload/remove, live chat colored bubbles, graffiti wordmark, PostCard regression (like/unlike, share, comment, delete). 3 bugs found: (1) the repost button count goes up by 2 in the UI after one repost, (2) the repost count on an intermediate repost never goes back down when a repost of it is deleted, (3) a user can repost their own post by reposting someone else's repost of it. Everything else works. No deprecated Expo packages found.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/posts/{pid}/repost", "issue": "Users can repost their own original by reposting someone else's repost of it. A reposts B's repost of A's post and gets 200, so a 'Reposted from @A' copy lands on A's own page. Cause: server.py:694 `if root_author == user_id and not p.get('repost_of')` skips the check when pid is a repost. Fix: `if root_author == user['user_id']: raise 400`.", "priority": "HIGH"},
+      {"endpoint": "POST /api/posts/{pid}/repost + DELETE /api/posts/{pid}", "issue": "Intermediate repost counts drift. Reposting a repost increments both the repost and the root (server.py:701 update_many on {pid, root_id}), but deleting decrements only the root (server.py:1917). The intermediate repost's repost_count stays inflated forever (tested: 2 when it should be 0). Fix: increment only root_id, or store the parent id and decrement it on delete.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "data", "issue": "Demo data drift (not caused by T1): Maya's post post_56c189a1ac90 has repost_count=1 but there are 0 repost docs in the DB, so the feed shows '1'. Probably left over from E1 testing, made worse by the decrement gaps above. Reset it to 0."},
+      {"endpoint": "POST /api/posts/{pid}/repost", "issue": "No unique index on (user_id, repost_of), so concurrent double-taps could create duplicate reposts (race with find_one then insert)."},
+      {"endpoint": "DELETE /api/posts/{pid}", "issue": "Deleting a root post leaves orphan reposts that still point to the deleted post_id."},
+      {"endpoint": "GET feed/posts", "issue": "hydrate_posts does not return a 'reposted' flag for the viewer, so the UI cannot show the reposted state after a reload. Tapping again only shows a 409 toast."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "PostCard repost button", "issue": "Repost count goes up by 2 after one repost. Reproduced: Maya's post went 0 -> 2 (server has 1), stays 2 after the feed refetch, and only shows correctly after a remount. Cause: PostCard.tsx:123 label = post.repost_count + (reposted ? 1 : 0); invalidateQueries(['feed']) refetches post.repost_count=1 while local reposted=true adds 1 more. Fix: keep a local count state like likes (setCount from the response), or drop the +1 once the server count changes.", "testID": "post-repost-{pid}", "priority": "HIGH"},
+      {"component": "PostCard repost button on own posts", "issue": "The repost button shows on your own original posts. Tapping it only gives a 400 'You can't repost your own post' toast. Hide or disable it for own originals.", "testID": "post-repost-{pid}", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Home (dark)", "issues": ["The 'Reposted from @x' label is muted rgb(107,114,128) 12px on a near-black card, about 3.9:1 contrast, below AA 4.5:1. Use a lighter muted color in dark mode or onSurface with opacity."]},
+      {"screen": "Profile", "issues": ["Repost tiles in the profile grid have no repost indicator, so they look like the user's own photos.", "'My page' button text wraps to 2 lines at 390px (pre-existing)."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter14_repost_banner.py", "/app/backend/tests/prep_iter14_ui.py", "/app/test_reports/pytest/pytest_iter14.xml"],
+  "action_items": [
+    "server.py:694 - block reposting when root_author == current user, even if pid is a repost (should return 400)",
+    "server.py:701/1917 - make repost_count increment and decrement symmetric (increment only the root, or track the parent and decrement it on delete)",
+    "PostCard.tsx:123 - fix the double count after repost (use local count state set from the server, not repost_count + reposted)",
+    "Optional: return a viewer 'reposted' flag in hydrate_posts; hide the repost button on own originals; reset demo post_56c189a1ac90 repost_count to 0; add a unique index on posts(user_id, repost_of) with a partial filter on repost_of existing; improve dark-mode repost label contrast"
+  ],
+  "critical_code_review_comments": [
+    "server.py is 2096 lines; split into routers (posts, streams, admin, auth).",
+    "update_me banner check: `(rec.get('content_type') or 'image/')` treats files with no content_type as images; default to '' instead.",
+    "Repost copies image/caption at repost time; if the root caption is later moderated or edited, the reposts keep the old copy."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter14_repost_banner.py", "/app/backend/tests/prep_iter14_ui.py"],
+  "success_rate": {"backend": "89% (17/19)", "frontend": "~90% (all flows work; repost count display bug)"},
+  "seed_data_creation": "TEST_ users (r14a/b/c, ui14) created and removed by id with their posts, files, follows and stream_chat messages. My UI repost of Maya's post_d788b0e3375b was deleted and its count is back to 0. No repost docs left.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: set -a; . backend/.env; . frontend/.env; pytest backend/tests/test_iter14_repost_banner.py -n 0. prep_iter14_ui.py prep creates TEST_ui14 following Maya+Leo; cleanup <uid>. Maya's stream live_d159dd30c92a is ended; Leo's live_d31f2d824102 is live (use it for chat). Banner pick works on web via page.expect_file_chooser. Dark mode via page.emulate_media(color_scheme='dark').",
+  "rca_of_issue": "Double count: PostCard keeps `reposted` local state and adds it to post.repost_count, then invalidates the feed. The refetched post already includes the increment and the component is not remounted (same key), so it shows +1 twice. Intermediate drift: repost() increments {pid, root_id} but delete_post decrements only repost_of (the root)."
+}

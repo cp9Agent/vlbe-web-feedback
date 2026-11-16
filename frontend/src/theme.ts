@@ -1,7 +1,7 @@
 // Design tokens (keys match the "color" block of /app/design_guidelines.json).
 // Plain key = background, `on` key = text/icon on top of it.
 import { useMemo, useSyncExternalStore } from "react";
-import { Appearance, StyleSheet, useColorScheme } from "react-native";
+import { Appearance, Platform, StyleSheet, useColorScheme } from "react-native";
 
 export type ColorScheme = "light" | "dark";
 
@@ -37,6 +37,15 @@ const light = {
   live: "#EF4444",
   onLive: "#FFFFFF",
   scrim: "rgba(0,0,0,0.55)",
+  accent1: "#7CC400",
+  accent2: "#E85D00",
+  accent3: "#E0207F",
+  accent4: "#F2C200",
+  accent5: "#00A6DB",
+  onAccent: "#000000",
+  offsetShadow: "#111827",
+  gradientA: "#C6FF00",
+  gradientB: "#FF2E93",
 };
 
 export type ThemeColors = typeof light;
@@ -73,6 +82,15 @@ const dark: ThemeColors = {
   live: "#EF4444",
   onLive: "#FFFFFF",
   scrim: "rgba(0,0,0,0.55)",
+  accent1: "#9FD600",
+  accent2: "#E8650F",
+  accent3: "#E0207F",
+  accent4: "#E6C800",
+  accent5: "#00BCD9",
+  onAccent: "#000000",
+  offsetShadow: "#9FD600",
+  gradientA: "#C6FF00",
+  gradientB: "#FF2E93",
 };
 
 export const defaultScheme = "light" satisfies ColorScheme;
@@ -110,3 +128,5 @@ export function makeStyles<T extends StyleSheet.NamedStyles<T> | StyleSheet.Name
 export const spacing = { xs: 4, sm: 8, md: 12, lg: 16, xl: 24, xxl: 32 };
 export const radius = { sm: 6, md: 12, lg: 20, pill: 999 };
 export const font = "PJS";
+export const graffiti = "Graffiti";
+export const mono = Platform.select({ ios: "Menlo", android: "monospace", default: "ui-monospace, Menlo, Consolas, monospace" });

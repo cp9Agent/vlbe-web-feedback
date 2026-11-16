@@ -2,7 +2,12 @@ import { useQuery } from "@tanstack/react-query";
 import { Image } from "expo-image";
 import { LinearGradient } from "expo-linear-gradient";
 import { useRouter } from "expo-router";
-import { Dimensions, FlatList, Pressable, RefreshControl, Text, View } from "react-native";
+
+import { useAuth } from "@/src/auth";
+import { useState } from "react";
+import { Dimensions, FlatList, Platform, Pressable, RefreshControl, Text, View } from "react-native";
+
+import { LivePreview, useHoverPeek } from "@/src/components/LivePreview";
 import Animated, { FadeInDown } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -26,13 +31,17 @@ export function LiveBadge({ viewers }: { viewers?: number }) {
 export default function Live() {
   const s = useStyles();
   const router = useRouter();
+  const { user } = useAuth();
   const insets = useSafeAreaInsets();
   const bottomChrome = usesNativeTabs ? insets.bottom : 0;
+  const [peek, setPeek] = useState<Stream | null>(null);
+  const hover = useHoverPeek<Stream>(setPeek);
   const q = useQuery({ queryKey: ["streams"], queryFn: () => api<Stream[]>("/streams"), refetchInterval: 15000 });
 
   return (
     <View style={s.root}>
-      <Header large title="Live" right={<Button testID="go-live-button" title="Go Live" icon="radio" onPress={() => router.push("/stream/new")} style={{ height: 40, paddingHorizontal: spacing.lg, marginRight: spacing.sm }} />} />
+      <LivePreview stream={peek} onClose={() => setPeek(null)} />
+      <Header large title="Live" right={user?.is_minor ? undefined : <Button testID="go-live-button" title="Go Live" icon="radio" onPress={() => router.push("/stream/new")} style={{ height: 40, paddingHorizontal: spacing.lg, marginRight: spacing.sm }} />} />
       {q.isLoading ? <Loading /> : (
         <FlatList
           testID="live-streams-grid"
@@ -47,7 +56,8 @@ export default function Live() {
             : <Empty icon="videocam-outline" title="No streams live" subtitle="Be the first to go live!" />}
           renderItem={({ item, index }) => (
             <Animated.View entering={FadeInDown.delay(index * 60)}>
-              <Pressable testID={`stream-card-${item.stream_id}`} style={({ pressed }) => [s.card, { opacity: pressed ? 0.85 : 1 }]} onPress={() => router.push(`/stream/${item.stream_id}` as any)}>
+              <Pressable testID={`stream-card-${item.stream_id}`} style={({ pressed }) => [s.card, { opacity: pressed ? 0.85 : 1 }]} onPress={() => { hover.cancel(); router.push(`/stream/${item.stream_id}` as any); }}
+                onLongPress={() => setPeek(item)} delayLongPress={350} onHoverIn={Platform.OS === "web" ? () => hover.onHoverIn(item) : undefined} onHoverOut={hover.onHoverOut}>
                 <View>
                   {item.cover ? <Image source={imgSrc(item.cover)} style={s.thumb} contentFit="cover" transition={200} /> : <View style={[s.thumb, s.thumbFallback]} />}
                   <LinearGradient colors={["transparent", "rgba(0,0,0,0.6)"]} style={s.thumbScrim} />

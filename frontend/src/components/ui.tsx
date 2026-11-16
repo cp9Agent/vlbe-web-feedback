@@ -2,12 +2,12 @@ import { Ionicons, IoniconsIconName } from "@react-native-vector-icons/ionicons"
 import { Image } from "expo-image";
 import * as ImagePicker from "expo-image-picker";
 import { useEffect, useState } from "react";
-import { ActivityIndicator, Pressable, Text, View, ViewStyle } from "react-native";
+import { ActivityIndicator, Pressable, StyleProp, Text, View, ViewStyle } from "react-native";
 import Animated, { FadeInDown, FadeOutUp } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { imgSrc } from "@/src/api";
-import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
+import { font, graffiti, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 
 export function Icon({ name, size = 24, color }: { name: IoniconsIconName; size?: number; color?: string }) {
   const { colors } = useTheme();
@@ -33,15 +33,16 @@ export function Avatar({ uri, name, size = 40, online, ring, testID }: { uri?: s
 
 export function Button({ title, onPress, variant = "primary", loading, disabled, icon, testID, style }: {
   title: string; onPress: () => void; variant?: "primary" | "secondary" | "ghost"; loading?: boolean; disabled?: boolean;
-  icon?: IoniconsIconName; testID?: string; style?: ViewStyle;
+  icon?: IoniconsIconName; testID?: string; style?: StyleProp<ViewStyle>;
 }) {
   const s = useStyles();
   const { colors } = useTheme();
-  const fg = variant === "primary" ? colors.onBrandPrimary : colors.onSurface;
+  const fg = variant === "primary" ? colors.onAccent : colors.onSurface;
   return (
     <Pressable testID={testID} onPress={onPress} disabled={disabled || loading}
       style={({ pressed }) => [s.btn, variant === "primary" ? s.btnPrimary : variant === "secondary" ? s.btnSecondary : null,
-        { opacity: disabled ? 0.5 : pressed ? 0.8 : 1, transform: [{ scale: pressed ? 0.98 : 1 }] }, style]}>
+        variant !== "ghost" && { boxShadow: pressed ? "0px 0px 0px " + colors.onSurface : `3px 3px 0px ${colors.onSurface}` } as any,
+        { opacity: disabled ? 0.5 : 1, transform: [{ translateX: pressed && variant !== "ghost" ? 3 : 0 }, { translateY: pressed && variant !== "ghost" ? 3 : 0 }] }, style]}>
       {loading ? <ActivityIndicator color={fg} /> : (
         <>
           {icon && <Ionicons name={icon} size={18} color={fg} />}
@@ -135,13 +136,13 @@ const useStyles = makeStyles((c) => ({
   dot: { position: "absolute", right: 0, bottom: 0, borderWidth: 2, borderColor: c.surface },
   dotOn: { backgroundColor: c.success },
   dotOff: { backgroundColor: c.borderStrong },
-  btn: { height: 50, borderRadius: radius.pill, paddingHorizontal: spacing.xl, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: spacing.sm },
-  btnPrimary: { backgroundColor: c.brandPrimary },
-  btnSecondary: { backgroundColor: c.surfaceTertiary },
+  btn: { height: 50, borderRadius: radius.sm, paddingHorizontal: spacing.xl, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: spacing.sm },
+  btnPrimary: { backgroundColor: c.accent1, borderWidth: 2, borderColor: c.onSurface },
+  btnSecondary: { backgroundColor: c.surface, borderWidth: 2, borderColor: c.onSurface },
   btnText: { fontFamily: font, fontWeight: "700", fontSize: 15 },
-  header: { flexDirection: "row", alignItems: "center", paddingHorizontal: spacing.sm, paddingBottom: spacing.sm, backgroundColor: c.surface, borderBottomWidth: 0.5, borderBottomColor: c.border },
+  header: { flexDirection: "row", alignItems: "center", paddingHorizontal: spacing.sm, paddingBottom: spacing.sm, backgroundColor: c.surface, borderBottomWidth: 3, borderBottomColor: c.onSurface },
   headerTitle: { fontFamily: font, fontWeight: "700", fontSize: 17, color: c.onSurface },
-  headerLarge: { fontFamily: font, fontWeight: "800", fontSize: 26, color: c.onSurface, letterSpacing: -0.5 },
+  headerLarge: { fontFamily: graffiti, fontSize: 34, color: c.accent4, letterSpacing: 1, textShadowColor: c.onSurface, textShadowOffset: { width: 3, height: 3 }, textShadowRadius: 1, transform: [{ rotate: "-3deg" }] },
   row: { flexDirection: "row", alignItems: "center" },
   empty: { alignItems: "center", padding: spacing.xxl, gap: spacing.sm },
   emptyIcon: { width: 72, height: 72, borderRadius: 36, backgroundColor: c.brandSecondary, alignItems: "center", justifyContent: "center", marginBottom: spacing.sm },

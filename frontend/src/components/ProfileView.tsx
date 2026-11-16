@@ -2,16 +2,19 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Image } from "expo-image";
 import { useRouter } from "expo-router";
 import { useState } from "react";
-import { Dimensions, FlatList, Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
+import { Alert, Dimensions, FlatList, Platform, Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
 
-import { api, imgSrc, Post, StreamerInfo, User } from "@/src/api";
+import { api, imgSrc, PageStyle, Post, StreamerInfo, User } from "@/src/api";
+import { useAuth } from "@/src/auth";
 import { CashOutCard } from "@/src/components/CashOutCard";
 import { BlockSheet } from "@/src/components/Contacts";
+import { MySpaceSections, pageInk, ThemeBackdrop } from "@/src/components/MySpace";
+import { StyledHandle, StyledName } from "@/src/components/NameText";
 import { SubscribeButton, SubscriptionSetup } from "@/src/components/Subscriptions";
 import { Avatar, Button, Empty, Icon, Loading, toast } from "@/src/components/ui";
 import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 
-type Profile = User & StreamerInfo & { followers: number; following: number; posts_count: number; is_following: boolean; is_me: boolean };
+type Profile = User & StreamerInfo & { page_style?: PageStyle; profile_theme?: string; mood?: string; followers: number; following: number; posts_count: number; is_following: boolean; is_me: boolean };
 const TILE = (Dimensions.get("window").width - 4) / 3;
 
 export function ProfileView({ uid, bottomPad = 0 }: { uid: string; bottomPad?: number }) {
@@ -20,13 +23,20 @@ export function ProfileView({ uid, bottomPad = 0 }: { uid: string; bottomPad?: n
   const [blockOpen, setBlockOpen] = useState(false);
   const router = useRouter();
   const qc = useQueryClient();
+  const { user: me } = useAuth();
   const [busy, setBusy] = useState(false);
   const prof = useQuery({ queryKey: ["user", uid], queryFn: () => api<Profile>(`/users/${uid}`) });
   const posts = useQuery({ queryKey: ["user-posts", uid], queryFn: () => api<Post[]>(`/users/${uid}/posts`) });
+  const [tab, setTab] = useState<"post" | "video" | "live">("post");
+  const shown = (posts.data ?? []).filter((x) => (x.kind ?? (x.media_type === "video" ? "video" : "post")) === tab);
 
   if (prof.isLoading) return <Loading />;
   if (!prof.data) return <Empty icon="alert-circle-outline" title="Could not load profile" action={<Button title="Retry" onPress={() => prof.refetch()} />} />;
   const p = prof.data;
+  const ps = p.page_style ?? {};
+  const ink = pageInk(p.profile_theme, ps);
+  const bc = ps.border_color ? { borderColor: ps.border_color } : null;
+  const btn = ps.button_color ? { backgroundColor: ps.button_color, borderColor: ps.border_color ?? colors.onSurface } : undefined;
 
   const follow = async () => {
     setBusy(true);
@@ -41,25 +51,8 @@ export function ProfileView({ uid, bottomPad = 0 }: { uid: string; bottomPad?: n
     setBusy(false);
   };
 
-  const header = (
-    <View style={s.header}>
-      <View style={s.top}>
-        <Avatar testID="profile-avatar" uri={p.avatar} name={p.name} size={84} online={p.online} />
-        <View style={s.stats}>
-          {[["posts", p.posts_count], ["followers", p.followers], ["following", p.following]].map(([k, v]) => (
-            <View key={k} style={s.stat}>
-              <Text testID={`profile-${k}-count`} style={s.statNum}>{v}</Text>
-              <Text style={s.statLabel}>{k}</Text>
-            </View>
-          ))}
-        </View>
-      </View>
-      <Text testID="profile-name" style={s.name}>{p.name}</Text>
-      <Text style={s.username}>@{p.username}</Text>
-      {!!p.bio && <Text style={s.bio}>{p.bio}</Text>}
-      {!!p.away_message && (
-        <View style={s.away}><Text testID="profile-away-message" style={s.awayText}>“{p.away_message}”</Text></View>
-      )}
+  const badgesNode = (
+    <View>
       <View testID="streamer-level" style={s.levelRow}>
         <View style={s.levelPill}><Icon name="radio" size={12} color={colors.onBrandPrimary} /><Text style={s.levelText}>Streamer Lv {p.streamer_level}</Text></View>
         <Text style={s.levelSub}>{p.diamonds_earned.toLocaleString()} / {p.next_level_at.toLocaleString()} diamonds to next level</Text>
@@ -75,37 +68,85 @@ export function ProfileView({ uid, bottomPad = 0 }: { uid: string; bottomPad?: n
           </View>
         ))}
       </ScrollView>
+    </View>
+  );
+
+  const header = (
+    <View style={s.header}>
+      <View style={s.heroWrap}>
+      <View style={[s.heroShadow, { backgroundColor: ps.button_color || colors.accent3 }, bc]} />
+      <ThemeBackdrop theme={p.profile_theme} ps={ps}>
+      {!!(p as any).banner && <Image testID="profile-banner" source={imgSrc((p as any).banner)} style={s.banner} contentFit="cover" />}
+      <View style={[s.hero, bc, !!(p as any).banner && { borderTopWidth: 0 }]}>
+      <View style={s.top}>
+        <Avatar testID="profile-avatar" uri={p.avatar} name={p.name} size={84} online={p.online} />
+        <View style={s.stats}>
+          {[["posts", p.posts_count], ["followers", p.followers], ["following", p.following]].map(([k, v]) => (
+            <Pressable key={k} testID={`profile-${k}-button`} style={s.stat} disabled={k === "posts"}
+              onPress={() => router.push(`/user/follows?id=${uid}&tab=${k}` as any)}>
+              <Text testID={`profile-${k}-count`} style={[s.statNum, { color: ink }]}>{v}</Text>
+              <Text style={[s.statLabel, { color: ink, opacity: 0.8 }]}>{k}</Text>
+            </Pressable>
+          ))}
+        </View>
+      </View>
+      <StyledName testID="profile-name" st={ps} style={[s.name, { color: ink }]}>{p.name}</StyledName>
+      <Text style={[s.username, { color: ink }]}><StyledHandle testID="profile-handle" st={ps} style={{ opacity: ps.handle_color ? 1 : 0.8 }}>@{p.username}</StyledHandle>{p.mood ? `  ·  mood: ${p.mood}` : ""}</Text>
+      {!!(p as any).family_name && <Text testID="profile-family-name" style={[s.family, { color: ink }]}>👪 {(p as any).family_name} family</Text>}
+      {!!p.bio && <Text style={[s.bio, { color: ink }]}>{p.bio}</Text>}
+      {!!p.away_message && (
+        <View style={s.away}><Text testID="profile-away-message" style={s.awayText}>“{p.away_message}”</Text></View>
+      )}
+      </View>
+      </ThemeBackdrop>
+      </View>
       <View style={s.actions}>
         {p.is_me ? (
           <>
-            <Button testID="edit-profile-button" title="Edit profile" variant="secondary" style={{ flex: 1 }} onPress={() => router.push("/edit-profile")} />
-            <Button testID="wallet-button" title="Wallet" variant="secondary" icon="wallet-outline" onPress={() => router.push("/wallet")} />
+            <Button testID="edit-profile-button" title="Edit" icon="create-outline" variant="secondary" style={[{ flex: 1 }, btn]} onPress={() => router.push("/edit-profile")} />
+            <Button testID="customize-page-button" title="Page" variant="secondary" icon="color-palette-outline" style={[{ flex: 1 }, btn]} onPress={() => router.push("/edit-page" as any)} />
+            {!me?.is_minor && <Button testID="wallet-button" title="" variant="secondary" icon="wallet-outline" onPress={() => router.push("/wallet")} />}
           </>
         ) : (
           <>
-            <Button testID="follow-button" title={p.is_following ? "Following" : "Follow"} variant={p.is_following ? "secondary" : "primary"} loading={busy} style={{ flex: 1 }} onPress={follow} />
-            <Button testID="message-button" title="Message" variant="secondary" icon="chatbubble-ellipses-outline" style={{ flex: 1 }} onPress={() => router.push(`/chat/${uid}` as any)} />
+            <Button testID="follow-button" title={p.is_following ? "Following" : "Follow"} variant={p.is_following ? "secondary" : "primary"} loading={busy} style={[{ flex: 1 }, btn]} onPress={follow} />
+            <Button testID="message-button" title="Message" variant="secondary" icon="chatbubble-ellipses-outline" style={[{ flex: 1 }, btn]} onPress={() => router.push(`/chat/${uid}` as any)} />
             <Button testID="block-button" title="" variant="secondary" icon="ban-outline" onPress={() => setBlockOpen(true)} />
           </>
         )}
       </View>
-      {p.is_me && <CashOutCard />}
-      {p.is_me ? <SubscriptionSetup info={p as any} uid={uid} /> : <SubscribeButton info={p as any} uid={uid} name={p.name} />}
+      <MySpaceSections p={p as any} badges={me?.is_minor ? undefined : badgesNode} />
+      {!me?.is_minor && p.is_me && <CashOutCard />}
+      {me?.is_minor ? null : p.is_me ? <SubscriptionSetup info={p as any} uid={uid} /> : <SubscribeButton info={p as any} uid={uid} name={p.name} />}
       {!p.is_me && <BlockSheet user={p} visible={blockOpen} onClose={() => setBlockOpen(false)} />}
+      {!p.is_me && (
+        <Pressable testID="report-age-button" style={s.reportAge} onPress={() => reportAge(uid)}>
+          <Icon name="flag-outline" size={14} color={colors.muted} />
+          <Text style={s.reportAgeText}>Report: pretending to be a different age</Text>
+        </Pressable>
+      )}
+      <View style={s.tabs}>
+        {([["post", "Posts", "grid"], ["video", "Reels", "film"], ["live", "Lives", "radio"]] as const).map(([k, label, icon]) => (
+          <Pressable key={k} testID={`profile-tab-${k}`} onPress={() => setTab(k)} style={[s.tabBtn, tab === k && { backgroundColor: ps.button_color || colors.accent4 }]}>
+            <Icon name={icon} size={16} color={tab === k ? colors.onAccent : colors.onSurface} />
+            <Text style={[s.tabText, tab === k && { color: colors.onAccent }]}>{label}</Text>
+          </Pressable>
+        ))}
+      </View>
     </View>
   );
 
   return (
     <FlatList
       testID="profile-posts-grid"
-      data={posts.data ?? []}
+      data={shown}
       numColumns={3}
       keyExtractor={(i) => i.post_id}
       ListHeaderComponent={header}
       columnWrapperStyle={{ gap: 2 }}
       contentContainerStyle={{ gap: 2, paddingBottom: bottomPad + spacing.xl }}
       refreshControl={<RefreshControl refreshing={prof.isRefetching} onRefresh={() => { prof.refetch(); posts.refetch(); }} />}
-      ListEmptyComponent={posts.isLoading ? <Loading /> : <Empty icon="camera-outline" title="No posts yet" />}
+      ListEmptyComponent={posts.isLoading ? <Loading /> : <Empty icon={tab === "live" ? "radio-outline" : tab === "video" ? "film-outline" : "camera-outline"} title={tab === "live" ? "No saved lives yet" : tab === "video" ? "No reels yet" : "No posts yet"} />}
       renderItem={({ item }) => (
         <Pressable testID={`grid-post-${item.post_id}`} onPress={() => router.push(`/post/${item.post_id}` as any)}>
           {item.media_type === "video" ? (
@@ -113,6 +154,8 @@ export function ProfileView({ uid, bottomPad = 0 }: { uid: string; bottomPad?: n
               <Icon name="play-circle" size={36} color={colors.onSurface} />
             </View>
           ) : <Image source={imgSrc(item.image)} style={s.tile} contentFit="cover" transition={150} />}
+          {item.kind === "live" && <View testID={`grid-live-${item.post_id}`} style={[s.srcDot, { backgroundColor: colors.live }]}><Icon name="radio" size={14} color={colors.onLive} /></View>}
+          {!!item.repost_of && <View style={[s.srcDot, { left: 6, right: undefined }]}><Icon name="repeat" size={14} color={colors.onSurface} /></View>}
           {!!item.source && <View style={s.srcDot}><Icon name={item.source === "instagram" ? "logo-instagram" : "logo-facebook"} size={14} color={colors.onSurface} /></View>}
         </Pressable>
       )}
@@ -120,7 +163,21 @@ export function ProfileView({ uid, bottomPad = 0 }: { uid: string; bottomPad?: n
   );
 }
 
+function reportAge(uid: string) {
+  const go = async () => {
+    try { await api(`/users/${uid}/report-age`, { method: "POST", body: {} }); toast("Thanks. TapIn will review this report."); } catch (e: any) { toast(e.message); }
+  };
+  if (Platform.OS === "web") return window.confirm("Report this person for pretending to be a child or an adult?") && go();
+  Alert.alert("Report age?", "Report this person for pretending to be a child or an adult? TapIn reviews every report.", [{ text: "Cancel", style: "cancel" }, { text: "Report", style: "destructive", onPress: go }]);
+}
+
 const useStyles = makeStyles((c) => ({
+  family: { fontFamily: font, fontWeight: "900", fontSize: 13, marginTop: 2 },
+  reportAge: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 44, marginTop: spacing.sm },
+  reportAgeText: { fontFamily: font, fontSize: 12, color: c.muted },
+  tabs: { flexDirection: "row", gap: spacing.sm, marginTop: spacing.lg },
+  tabBtn: { flex: 1, height: 44, flexDirection: "row", gap: 6, alignItems: "center", justifyContent: "center", borderWidth: 3, borderColor: c.onSurface, borderRadius: 14 },
+  tabText: { fontFamily: font, fontWeight: "900", fontSize: 13, color: c.onSurface },
   header: { padding: spacing.lg, gap: spacing.xs, marginBottom: spacing.sm },
   top: { flexDirection: "row", alignItems: "center", gap: spacing.xl, marginBottom: spacing.md },
   stats: { flex: 1, flexDirection: "row", justifyContent: "space-around" },
@@ -142,6 +199,10 @@ const useStyles = makeStyles((c) => ({
   badgeIcon: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center" },
   badgeName: { fontFamily: font, fontWeight: "700", fontSize: 10, color: c.onSurface },
   badgeLv: { fontFamily: font, fontSize: 9, color: c.muted },
+  banner: { height: 130, borderWidth: 2, borderBottomWidth: 0, borderColor: c.onSurface },
+  heroWrap: { paddingRight: 6, paddingBottom: 6, marginBottom: spacing.md },
+  heroShadow: { position: "absolute", top: 6, left: 6, right: 0, bottom: 0, borderWidth: 2, borderColor: c.onSurface },
+  hero: { padding: spacing.lg, borderWidth: 2, borderColor: c.onSurface, gap: 2 },
   tile: { width: TILE, height: TILE, backgroundColor: c.surfaceTertiary },
   srcDot: { position: "absolute", top: 6, right: 6, backgroundColor: c.surface, borderRadius: 10, padding: 3 },
 }));

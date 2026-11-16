@@ -1,8 +1,12 @@
+import time
+import io
 import asyncio
 import os
 import logging
 import uuid
 import re
+import base64
+from collections import defaultdict, deque
 from contextlib import suppress
 from pathlib import Path
 from datetime import datetime, timezone, timedelta
@@ -135,6 +139,7 @@ BAN_MSGS = {
     "threat": "Your account has been permanently blocked for threatening to harm or kill someone.",
     "nudity": "Your account has been permanently banned for repeated nudity on camera.",
     "admin": "Your account has been permanently banned by TapIn for violating our community rules.",
+    "age_fraud": "Your account has been permanently banned for pretending to be a different age. This has been reported to the authorities.",
 }
 BLOCK_MSG = BAN_MSGS["solicitation"]
 SOLICIT_RE = re.compile(
@@ -163,7 +168,7 @@ async def llm_ask(system: str, text: str, image_b64: Optional[str] = None) -> Op
 
 async def ban_user(uid: str, reason: str, detail: dict):
     await db.users.update_one({"user_id": uid}, {"$set": {"suspended": True, "suspended_reason": reason, "suspended_at": now()}})
-    await db.streams.update_many({"user_id": uid, "is_live": True}, {"$set": {"is_live": False, "ended_reason": "account_blocked"}})
+    await db.streams.update_many({"user_id": uid, "is_live": True}, {"$set": {"is_live": False, "ended_reason": "account_blocked", "ended_at": now()}})
     await db.user_sessions.delete_many({"user_id": uid})
     await db.moderation_events.insert_one({"user_id": uid, "type": reason, **detail, "created_at": now()})
 
@@ -219,7 +224,7 @@ async def apply_nudity_bans():
         uid = s["user_id"]
         await db.streams.update_one({"stream_id": s["stream_id"]}, {"$set": {"nudity_handled": True}})
         await db.users.update_one({"user_id": uid}, {"$set": {"nudity_strikes": 1, "banned_until": now() + timedelta(days=1), "pending_notice": "nudity_final_warning"}})
-        await db.streams.update_many({"user_id": uid, "is_live": True}, {"$set": {"is_live": False, "ended_reason": "nudity_ban"}})
+        await db.streams.update_many({"user_id": uid, "is_live": True}, {"$set": {"is_live": False, "ended_reason": "nudity_ban", "ended_at": now()}})
         await db.user_sessions.delete_many({"user_id": uid})
 
 
@@ -283,7 +288,63 @@ def public_user(u: dict) -> dict:
         "user_id": u["user_id"], "name": u.get("name", ""), "username": u.get("username", ""),
         "avatar": u.get("avatar"), "bio": u.get("bio", ""), "away_message": u.get("away_message", ""),
         "online": online, "last_seen": iso(last), **({"ghost": True} if u.get("ghost") else {}),
+        "style": name_style(u),
     }
+
+
+NAME_KEYS = ("name_color", "handle_color", "name_font", "name_glow", "glow_color")
+
+
+def name_style(u: dict) -> Optional[dict]:
+    """The name/@ look a user picked; shown everywhere unless they keep it to their own page."""
+    st = u.get("style") or {}
+    if st.get("everywhere") is False:
+        return None
+    out = {k: st[k] for k in NAME_KEYS if st.get(k)}
+    return out or None
+
+
+# ---------------- Age groups (18+ and 13-17 never see each other) ----------------
+from datetime import date as _date  # noqa: E402
+MIN_AGE = 13
+ADULT_AGE = 18
+
+
+def age_on(bd: str, today: Optional[_date] = None) -> int:
+    b = _date.fromisoformat(bd)
+    t = today or now().date()
+    return t.year - b.year - ((t.month, t.day) < (b.month, b.day))
+
+
+def adult_cutoff() -> str:
+    """Birthdates on or before this ISO date are 18+."""
+    t = now().date()
+    try:
+        return t.replace(year=t.year - ADULT_AGE).isoformat()
+    except ValueError:  # Feb 29
+        return t.replace(year=t.year - ADULT_AGE, day=28).isoformat()
+
+
+def is_minor(u: dict) -> bool:
+    return bool(u.get("birthdate")) and u["birthdate"] > adult_cutoff()
+
+
+async def hidden_for(user: dict) -> list:
+    """User ids this viewer must never see: the hidden admin, the other age group, and anyone without a birthday yet."""
+    if user.get("role") == "admin":
+        return []
+    bd = user.get("birthdate")
+    cut = adult_cutoff()
+    other = [{"birthdate": {"$in": [None, ""]}}, {"birthdate": {"$exists": False}}, {"ghost": True}]
+    if bd:
+        other.append({"birthdate": {"$gt": cut}} if bd <= cut else {"birthdate": {"$lte": cut}})
+    else:
+        other.append({"birthdate": {"$exists": True}})
+    return [u["user_id"] async for u in db.users.find({"$or": other, "user_id": {"$ne": user["user_id"]}}, {"user_id": 1})]
+
+
+async def can_see(user: dict, uid: str) -> bool:
+    return uid == user["user_id"] or uid not in await hidden_for(user)
 
 
 # ---------------- Auth ----------------
@@ -332,6 +393,16 @@ class RegisterIn(BaseModel):
     email: EmailStr
     password: str
     name: str
+    birthdate: _date
+
+
+def check_birthdate(bd: _date) -> str:
+    if bd >= now().date() or bd.year < 1900:
+        raise HTTPException(400, "Enter your real birthday")
+    iso = bd.isoformat()
+    if age_on(iso) < MIN_AGE:
+        raise HTTPException(400, f"You must be at least {MIN_AGE} to use TapIn")
+    return iso
 
 
 class LoginIn(BaseModel):
@@ -350,13 +421,14 @@ async def register(body: RegisterIn):
         raise HTTPException(400, "Password must be at least 6 characters")
     if not body.name.strip():
         raise HTTPException(400, "Name is required")
+    bd = check_birthdate(body.birthdate)
     if await db.users.find_one({"email": email}):
         raise HTTPException(409, "Email is already registered")
-    user = {"user_id": new_id("user"), "email": email, "name": body.name.strip(),
+    user = {"user_id": new_id("user"), "email": email, "name": body.name.strip(), "birthdate": bd,
             "username": await unique_username(email.split("@")[0]), "password_hash": pwd.hash(body.password),
             "avatar": None, "bio": "", "away_message": "", "last_seen": now(), "created_at": now()}
     await db.users.insert_one(user)
-    return {"token": issue_token(user["user_id"]), "user": public_user(user)}
+    return {"token": issue_token(user["user_id"]), "user": {**public_user(user), "email": email, "role": "user", "is_minor": is_minor(user), "needs_birthday": False}}
 
 
 @api.post("/auth/login")
@@ -405,11 +477,12 @@ async def google_session(body: SessionIn):
 @api.get("/auth/me")
 async def me(user=Depends(current_user)):
     return {**public_user(user), "email": user["email"], "notice": user.get("pending_notice"), "role": user.get("role", "user"),
+            "needs_birthday": not user.get("birthdate") and user.get("role") != "admin", "is_minor": is_minor(user),
             **{k: user.get(k, d) for k, d in PREFS.items()}}
 
 
 # owner controls (what others may leave on my posts) + viewer controls (what I see)
-PREFS = {"comments_enabled": True, "photo_comments": True, "gif_comments": True, "voice_comments": True,
+PREFS = {"tutorial": "", "comments_enabled": True, "photo_comments": True, "gif_comments": True, "voice_comments": True,
          "hide_gif_comments": False, "hide_photo_comments": False, "hide_voice_comments": False}
 
 
@@ -450,7 +523,7 @@ async def delete_account(user=Depends(current_user)):
                    ("payouts", {"user_id": uid}), ("user_sessions", {"user_id": uid}), ("moderation_events", {"user_id": uid}),
                    ("meta_connections", {"user_id": uid}), ("blocks", {"$or": [{"blocker_id": uid}, {"blocked_id": uid}]}),
                    ("contact_perms", {"$or": [{"owner_id": uid}, {"other_id": uid}]}), ("calls", {"$or": [{"caller_id": uid}, {"callee_id": uid}]}),
-                   ("subscriptions", {"$or": [{"subscriber_id": uid}, {"streamer_id": uid}]})):
+                   ("subscriptions", {"$or": [{"subscriber_id": uid}, {"streamer_id": uid}]}), ("ai_buddy", {"user_id": uid}), ("age_reports", {"$or": [{"target_id": uid}, {"reporter_id": uid}]})):
         await db[col].delete_many(f)
     await db.files.update_many({"owner_id": uid}, {"$set": {"is_deleted": True, "owner_id": None}})
     await db.orders.update_many({"user_id": uid}, {"$set": {"user_id": None, "ip": None, "user_agent": None, "anonymized": True}})
@@ -471,12 +544,98 @@ class ProfileIn(BaseModel):
     hide_gif_comments: Optional[bool] = None
     hide_photo_comments: Optional[bool] = None
     hide_voice_comments: Optional[bool] = None
+    # MySpace-style profile page
+    headline: Optional[str] = None
+    mood: Optional[str] = None
+    about_me: Optional[str] = None
+    want_to_meet: Optional[str] = None
+    profile_theme: Optional[str] = None
+    top_friends: Optional[list[str]] = None
+    song: Optional[dict] = None  # {path, title, artist} or {} to remove
+    banner: Optional[str] = None  # uploaded image path, "" to remove
+    tutorial: Optional[str] = None  # done | skipped
+    style: Optional[dict] = None  # name/@ colours, fonts, page background, card colours, section layout
+    tts_voice: Optional[str] = None
+    family_name: Optional[str] = None  # streamer's subscriber family, "" to remove
+
+
+PROFILE_THEMES = ("midnight", "bubblegum", "toxic", "sunset", "ocean", "glitter")
+HEX_RE = re.compile(r"^#[0-9A-Fa-f]{6}$")
+NAME_FONTS = ("default", "graffiti", "bungee", "pacifico", "pixel", "bangers", "neon", "lobster")
+PAGE_SECTIONS = ("song", "status", "about", "meet", "top8", "badges")
+STYLE_COLORS = ("name_color", "handle_color", "glow_color", "bg_color", "bg_color2", "card_color", "border_color", "button_color", "text_color")
+
+
+async def clean_style(s: dict, uid: str) -> dict:
+    out: dict = {}
+    for k in STYLE_COLORS:
+        v = s.get(k)
+        if v:
+            if not isinstance(v, str) or not HEX_RE.match(v):
+                raise HTTPException(400, f"Pick a valid colour for {k.replace('_', ' ')}")
+            out[k] = v.upper()
+    if s.get("name_font") in NAME_FONTS and s["name_font"] != "default":
+        out["name_font"] = s["name_font"]
+    if s.get("name_glow"):
+        out["name_glow"] = True
+    bg = s.get("bg_type") or "theme"
+    if bg not in ("theme", "solid", "gradient", "photo"):
+        raise HTTPException(400, "Unknown background type")
+    out["bg_type"] = bg
+    if bg == "photo":
+        img = s.get("bg_image")
+        rec = img and await db.files.find_one({"storage_path": img, "owner_id": uid}, {"_id": 0, "content_type": 1})
+        if not rec or not (rec.get("content_type") or "image/").startswith("image/"):
+            raise HTTPException(400, "Upload a background photo first")
+        out["bg_image"] = img
+    order = [x for x in dict.fromkeys(s.get("sections_order") or []) if x in PAGE_SECTIONS]
+    out["sections_order"] = order + [x for x in PAGE_SECTIONS if x not in order]
+    out["hidden_sections"] = [x for x in dict.fromkeys(s.get("hidden_sections") or []) if x in PAGE_SECTIONS]
+    out["everywhere"] = s.get("everywhere", True) is not False
+    return out
 
 
 @api.patch("/me")
 async def update_me(body: ProfileIn, user=Depends(current_user)):
     upd = {k: v for k, v in body.model_dump().items() if v is not None}
-    await check_text(user, upd.get("name"), upd.get("username"), upd.get("bio"), upd.get("away_message"), where="profile")
+    if "family_name" in upd and is_minor(user):
+        raise HTTPException(403, "This isn't available for users under 18.")
+    if "family_name" in upd:
+        upd["family_name"] = re.sub(r"\s+", " ", upd["family_name"]).strip()[:24]
+    await check_text(user, upd.get("family_name"), upd.get("name"), upd.get("username"), upd.get("bio"), upd.get("away_message"), upd.get("headline"), upd.get("mood"),
+                     upd.get("about_me"), upd.get("want_to_meet"), where="profile")
+    for k, n in (("headline", 80), ("mood", 40), ("about_me", 1500), ("want_to_meet", 600)):
+        if k in upd:
+            upd[k] = upd[k].strip()[:n]
+    if "tutorial" in upd and upd["tutorial"] not in ("done", "skipped", "reset"):
+        raise HTTPException(400, "Bad tutorial state")
+    if upd.get("tutorial") == "reset":
+        upd["tutorial"] = ""
+    if "profile_theme" in upd and upd["profile_theme"] not in PROFILE_THEMES:
+        raise HTTPException(400, "Unknown profile theme")
+    if "style" in upd:
+        upd["style"] = await clean_style(upd["style"], user["user_id"])
+    if "tts_voice" in upd and upd["tts_voice"] not in VOICES:
+        raise HTTPException(400, "Unknown voice")
+    if "top_friends" in upd:
+        ids = list(dict.fromkeys(upd["top_friends"]))[:8]
+        fol = set(await following_ids(user["user_id"]))
+        ok = {u["user_id"] async for u in db.users.find({"user_id": {"$in": [i for i in ids if i in fol]}, "ghost": {"$ne": True}}, {"user_id": 1})}
+        upd["top_friends"] = [i for i in ids if i in ok and i != user["user_id"]]
+    if "banner" in upd and upd["banner"]:
+        rec = await db.files.find_one({"storage_path": upd["banner"], "owner_id": user["user_id"]}, {"_id": 0, "content_type": 1})
+        if not rec or not (rec.get("content_type") or "image/").startswith("image/"):
+            raise HTTPException(400, "Upload a banner image first")
+    if "song" in upd:
+        sg = upd["song"] or {}
+        if sg.get("path"):
+            rec = await db.files.find_one({"storage_path": sg["path"], "owner_id": user["user_id"]}, {"_id": 0, "content_type": 1})
+            if not rec or not (rec.get("content_type") or "").startswith("audio/"):
+                raise HTTPException(400, "Upload an audio file for your theme song")
+            await check_text(user, sg.get("title"), sg.get("artist"), where="profile")
+            upd["song"] = {"path": sg["path"], "title": str(sg.get("title") or "My theme song")[:80], "artist": str(sg.get("artist") or "")[:60]}
+        else:
+            upd["song"] = None
     if "username" in upd:
         un = upd["username"].strip().lstrip("@").lower()
         if not re.fullmatch(r"[a-z0-9_.]{3,20}", un):
@@ -490,12 +649,82 @@ async def update_me(body: ProfileIn, user=Depends(current_user)):
     return public_user(u)
 
 
+class BirthdayIn(BaseModel):
+    birthdate: _date
+
+
+@api.post("/me/birthday")
+async def set_birthday(body: BirthdayIn, user=Depends(current_user)):
+    if user.get("birthdate"):
+        raise HTTPException(409, "Your birthday is already set. Contact TapIn support to change it.")
+    bd = check_birthdate(body.birthdate)
+    await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"birthdate": bd}})
+    return {"ok": True, "is_minor": bd > adult_cutoff()}
+
+
+async def admin_only(user=Depends(current_user)):
+    if user.get("role") != "admin":
+        raise HTTPException(403, "Admins only")
+    return user
+
+
+async def adult_user(user=Depends(current_user)):
+    if is_minor(user):
+        raise HTTPException(403, "This isn't available for users under 18.")
+    return user
+
+
+class AgeReportIn(BaseModel):
+    note: str = ""
+
+
+@api.post("/users/{uid}/report-age")
+async def report_age(uid: str, body: AgeReportIn, user=Depends(current_user)):
+    if uid == user["user_id"] or not await can_see(user, uid):
+        raise HTTPException(404, "User not found")
+    if await db.age_reports.find_one({"target_id": uid, "reporter_id": user["user_id"], "status": "open"}, {"_id": 1}):
+        return {"ok": True, "already": True}
+    await db.age_reports.insert_one({"id": new_id("agr"), "target_id": uid, "reporter_id": user["user_id"], "note": body.note.strip()[:500],
+                                     "status": "open", "created_at": now()})
+    return {"ok": True}
+
+
+@api.get("/admin/age-reports")
+async def age_reports(user=Depends(admin_only)):
+    rs = await db.age_reports.find({}, {"_id": 0}).sort("created_at", -1).limit(100).to_list(100)
+    ids = list({r["target_id"] for r in rs} | {r["reporter_id"] for r in rs})
+    us = {u["user_id"]: u async for u in db.users.find({"user_id": {"$in": ids}}, {"_id": 0})}
+    out = []
+    for r in rs:
+        t = us.get(r["target_id"]) or {}
+        out.append({**r, "created_at": iso(r["created_at"]), "target": {"user_id": r["target_id"], "name": t.get("name"), "username": t.get("username"),
+                    "email": t.get("email"), "birthdate": t.get("birthdate"), "suspended": bool(t.get("suspended"))},
+                    "reporter": (us.get(r["reporter_id"]) or {}).get("username")})
+    return out
+
+
+@api.post("/admin/age-reports/{rid}/{action}")
+async def age_report_action(rid: str, action: str, user=Depends(admin_only)):
+    r = await db.age_reports.find_one({"id": rid}, {"_id": 0})
+    if not r or action not in ("ban", "dismiss"):
+        raise HTTPException(404, "Report not found")
+    if action == "ban":
+        await ban_user(r["target_id"], "age_fraud", {"by": user["user_id"], "report": rid})
+        t = await db.users.find_one({"user_id": r["target_id"]}, {"_id": 0, "password_hash": 0}) or {}
+        # Evidence record kept for the admin to file with the authorities (e.g. NCMEC CyberTipline / local police).
+        await db.authority_reports.insert_one({"id": new_id("auth"), "report_id": rid, "user_id": r["target_id"], "email": t.get("email"),
+                                               "username": t.get("username"), "birthdate": t.get("birthdate"), "reason": "Misrepresenting age",
+                                               "status": "to_file", "created_at": now()})
+    await db.age_reports.update_many({"target_id": r["target_id"], "status": "open"}, {"$set": {"status": "banned" if action == "ban" else "dismissed"}})
+    return {"ok": True}
+
+
 # ---------------- Files ----------------
 @api.post("/upload")
 async def upload(file: UploadFile = File(...), user=Depends(current_user)):
     data = await file.read()
     ctype = file.content_type or "image/jpeg"
-    limit = 60 if ctype.startswith("video/") else 10
+    limit = 60 if ctype.startswith("video/") else 20 if ctype.startswith("audio/") else 10
     if len(data) > limit * 1024 * 1024:
         raise HTTPException(413, f"File too large (max {limit}MB)")
     ext = (file.filename or "img.jpg").rsplit(".", 1)[-1].lower()[:5] or "jpg"
@@ -524,13 +753,27 @@ async def download(path: str, token: Optional[str] = None, authorization: Annota
 
 
 # ---------------- Users / follows ----------------
+@api.get("/users/{uid}/follows")
+async def follow_list(uid: str, kind: str = Query("followers", pattern="^(followers|following)$"), user=Depends(current_user)):
+    target = await db.users.find_one({"user_id": uid}, {"_id": 0, "user_id": 1, "ghost": 1})
+    if target is None or (target.get("ghost") and uid != user["user_id"] and user.get("role") != "admin"):
+        raise HTTPException(404, "User not found")
+    mine, theirs = ("following_id", "follower_id") if kind == "followers" else ("follower_id", "following_id")
+    ids = [f[theirs] async for f in db.follows.find({mine: uid}, {"_id": 0}).sort("created_at", -1).limit(500)]
+    hide = user.get("role") != "admin"
+    my_following = set(await following_ids(user["user_id"]))
+    hid = await hidden_for(user)
+    us = {u["user_id"]: u async for u in db.users.find({"user_id": {"$in": ids, "$nin": hid}, **({"ghost": {"$ne": True}} if hide else {})}, {"_id": 0})}
+    return [{**public_user(us[i]), "is_following": i in my_following, "is_me": i == user["user_id"]} for i in ids if i in us]
+
+
 async def following_ids(uid: str) -> list:
     return [f["following_id"] async for f in db.follows.find({"follower_id": uid}, {"_id": 0})]
 
 
 @api.get("/users")
 async def list_users(q: str = "", user=Depends(current_user)):
-    filt = {"user_id": {"$ne": user["user_id"]}, "ghost": {"$ne": True}}
+    filt = {"user_id": {"$nin": [user["user_id"], *(await hidden_for(user))]}, "ghost": {"$ne": True}}
     if q:
         filt["$or"] = [{"name": {"$regex": re.escape(q), "$options": "i"}}, {"username": {"$regex": re.escape(q), "$options": "i"}}]
     users = await db.users.find(filt, {"_id": 0}).limit(100).to_list(100)
@@ -539,23 +782,57 @@ async def list_users(q: str = "", user=Depends(current_user)):
 
 
 @api.get("/users/{uid}")
-async def get_user(uid: str, user=Depends(current_user)):
+async def get_user(uid: str, family_of: Optional[str] = None, user=Depends(current_user)):
     u = await db.users.find_one({"user_id": uid}, {"_id": 0})
-    if not u or (u.get("ghost") and uid != user["user_id"] and user.get("role") != "admin"):
+    if not u or not await can_see(user, uid):
         raise HTTPException(404, "User not found")
-    return {**public_user(u),
+    return {**public_user(u), "can_security": uid in (user.get("security_ids") or []),
             "followers": await db.follows.count_documents({"following_id": uid}),
             "following": await db.follows.count_documents({"follower_id": uid}),
             "posts_count": await db.posts.count_documents({"user_id": uid}),
             "is_following": bool(await db.follows.find_one({"follower_id": user["user_id"], "following_id": uid})),
-            "is_me": uid == user["user_id"], **(await streamer_info(u)), **(await sub_info(u, user["user_id"]))}
+            "is_me": uid == user["user_id"], **(await streamer_info(u)), **(await sub_info(u, user["user_id"])),
+            "headline": u.get("headline", ""), "mood": u.get("mood", ""), "about_me": u.get("about_me", ""), "want_to_meet": u.get("want_to_meet", ""),
+            "profile_theme": u.get("profile_theme", "midnight"), "song": u.get("song"), "banner": u.get("banner") or None,
+            "page_style": u.get("style") or {}, "family_name": u.get("family_name") or "",
+            "family": await family_tag(uid, family_of),
+            "top_friends": await top_friends_out(u),
+            "profile_views": await count_view(uid, user)}
+
+
+async def family_tag(uid: str, host_id: Optional[str]) -> Optional[str]:
+    """Family name shown under a viewer's name on a live: they subscribe to the host and the host has a family."""
+    if not host_id or uid == host_id:
+        return None
+    host = await db.users.find_one({"user_id": host_id}, {"_id": 0, "family_name": 1}) or {}
+    if not host.get("family_name"):
+        return None
+    sub = await db.subscriptions.find_one({"subscriber_id": uid, "streamer_id": host_id, "expires_at": {"$gt": now()}}, {"_id": 1})
+    return host["family_name"] if sub else None
+
+
+async def top_friends_out(u: dict) -> list:
+    fol = set(await following_ids(u["user_id"]))
+    ids = [i for i in u.get("top_friends", []) if i in fol]
+    found = {f["user_id"]: public_user(f) async for f in db.users.find({"user_id": {"$in": ids}, "ghost": {"$ne": True}}, {"_id": 0})}
+    return [found[i] for i in ids if i in found]
+
+
+async def count_view(uid: str, viewer: dict) -> int:
+    """One view per visitor every 6 hours; own and hidden-admin visits don't count."""
+    if uid != viewer["user_id"] and not viewer.get("ghost"):
+        r = await db.profile_views.update_one({"target": uid, "viewer": viewer["user_id"], "at": {"$gt": now() - timedelta(hours=6)}},
+                                              {"$setOnInsert": {"at": now()}}, upsert=True)
+        if r.upserted_id:
+            await db.users.update_one({"user_id": uid}, {"$inc": {"profile_views": 1}})
+    return (await db.users.find_one({"user_id": uid}, {"profile_views": 1}) or {}).get("profile_views", 0)
 
 
 @api.post("/users/{uid}/follow")
 async def toggle_follow(uid: str, user=Depends(current_user)):
     if uid == user["user_id"]:
         raise HTTPException(400, "Cannot follow yourself")
-    if not await db.users.find_one({"user_id": uid, "ghost": {"$ne": True}}):
+    if not await db.users.find_one({"user_id": uid, "ghost": {"$ne": True}}) or not await can_see(user, uid):
         raise HTTPException(404, "User not found")
     q = {"follower_id": user["user_id"], "following_id": uid}
     if await db.follows.find_one(q):
@@ -577,10 +854,13 @@ SOURCES = ("instagram", "facebook")
 
 
 async def hydrate_posts(posts: list, me_id: str) -> list:
-    uids = list({p["user_id"] for p in posts})
+    uids = list({p["user_id"] for p in posts} | {p["repost_author_id"] for p in posts if p.get("repost_author_id")})
     users = {u["user_id"]: public_user(u) async for u in db.users.find({"user_id": {"$in": uids}}, {"_id": 0})}
     return [{"post_id": p["post_id"], "image": p["image"], "caption": p.get("caption", ""), "created_at": iso(p["created_at"]),
-             "media_type": p.get("media_type", "image"), "source": p.get("source"),
+             "media_type": p.get("media_type", "image"), "source": p.get("source"), "repost_count": p.get("repost_count", 0),
+             "repost_of": ({"post_id": p["repost_of"], "author": users.get(p.get("repost_author_id"))} if p.get("repost_of") else None),
+             "reposted": me_id in p.get("reposters", []), "kind": p.get("kind", "video" if p.get("media_type") == "video" else "post"),
+             "live": p.get("live"), "topic": p.get("topic"),
              "like_count": len(p.get("likes", [])), "liked": me_id in p.get("likes", []),
              "comment_count": p.get("comment_count", 0), "author": users.get(p["user_id"])} for p in posts]
 
@@ -599,6 +879,8 @@ async def create_post(body: PostIn, user=Depends(current_user)):
         raise HTTPException(400, "Image is required")
     await check_text(user, body.caption, where="post")
     p = await insert_post(user, body.image, body.caption, body.media_type, body.source)
+    if body.caption.strip():
+        bg(tag_post(p["post_id"], body.caption))
     return (await hydrate_posts([p], user["user_id"]))[0]
 
 
@@ -606,10 +888,427 @@ async def ghost_ids() -> list:
     return [u["user_id"] async for u in db.users.find({"ghost": True}, {"user_id": 1})]
 
 
+# ---------------- AI helpers (Gemini text + Nano Banana images, Emergent LLM key) ----------------
+class AIWriteIn(BaseModel):
+    kind: str  # caption | bio | title
+    hint: str = ""
+    model: str = "claude"  # claude | gpt | gemini
+
+
+# Text AI models the user can pick (Emergent LLM key)
+AI_MODELS = {"claude": ("anthropic", "claude-sonnet-5-5"), "gpt": ("openai", "gpt-5.6-terra"), "gemini": ("gemini", "gemini-3.1-pro-preview")}
+
+
+_ai_rate: dict = defaultdict(deque)
+
+
+def ai_limit(uid: str, n: int = 20):
+    q, t = _ai_rate[uid], now().timestamp()
+    while q and t - q[0] > 3600:
+        q.popleft()
+    if len(q) >= n:
+        raise HTTPException(429, "You've used the AI helper a lot this hour. Try again later.")
+    q.append(t)
+
+
+@api.post("/ai/write")
+async def ai_write(body: AIWriteIn, user=Depends(current_user)):
+    from emergentintegrations.llm.chat import LlmChat, UserMessage, TextDelta, StreamDone
+    if body.kind not in ("caption", "bio", "title"):
+        raise HTTPException(400, "Unknown kind")
+    if body.model not in AI_MODELS:
+        raise HTTPException(400, "Unknown AI model")
+    ai_limit(user["user_id"])
+    await check_text(user, body.hint, where="ai")
+    limits = {"caption": "under 150 characters, with 1-3 fitting emojis and up to 3 hashtags", "bio": "under 150 characters, fun and personal",
+              "title": "under 60 characters, catchy, for a live stream"}
+    chat = LlmChat(api_key=os.environ["EMERGENT_LLM_KEY"], session_id=new_id("aiw"),
+                   system_message="You write short social media text for TapIn, a live-streaming social app. Reply with ONLY the text, no quotes.").with_model(*AI_MODELS[body.model])
+    out = ""
+    try:
+        async for ev in chat.stream_message(UserMessage(text=f"Write a {body.kind} {limits[body.kind]}. About: {body.hint.strip()[:300] or 'something fun'}")):
+            if isinstance(ev, TextDelta):
+                out += ev.content
+            elif isinstance(ev, StreamDone):
+                break
+    except Exception:
+        raise HTTPException(503, "AI helper is busy, try again")
+    return {"text": out.strip().strip('"')[:300]}
+
+
+class AIImageIn(BaseModel):
+    prompt: str
+    purpose: str = "post"  # post | banner | cover
+
+
+@api.post("/ai/image")
+async def ai_image(body: AIImageIn, user=Depends(current_user)):
+    from emergentintegrations.llm.chat import LlmChat, UserMessage
+    if not body.prompt.strip():
+        raise HTTPException(400, "Describe the image")
+    ai_limit(user["user_id"], 10)
+    await check_text(user, body.prompt, where="ai")
+    shape = {"banner": "wide 3:1 banner", "cover": "vertical 4:5 cover", "post": "square"}.get(body.purpose, "square")
+    chat = LlmChat(api_key=os.environ["EMERGENT_LLM_KEY"], session_id=new_id("aii"), system_message="You create vivid, safe, original artwork.")
+    chat.with_model("gemini", "gemini-3-pro-image-preview").with_params(modalities=["image", "text"])
+    try:
+        _, imgs = await chat.send_message_multimodal_response(UserMessage(text=f"Create a {shape} image, no text or watermarks, family friendly: {body.prompt.strip()[:400]}"))
+        data = base64.b64decode(imgs[0]["data"])
+    except Exception:
+        raise HTTPException(503, "Couldn't make that image, try another idea")
+    path = f"{APP_NAME}/uploads/{user['user_id']}/{uuid.uuid4().hex}.png"
+    res = await run_in_threadpool(put_object, path, data, "image/png")
+    await db.files.insert_one({"storage_path": res["path"], "owner_id": user["user_id"], "content_type": "image/png", "created_at": now(), "is_deleted": False})
+    return {"path": res["path"]}
+
+
+# ---------------- Background helpers ----------------
+_bg_tasks: set = set()
+
+
+def bg(coro):
+    """Fire-and-forget a coroutine; keeps a reference so it isn't garbage collected."""
+    t = asyncio.create_task(coro)
+    _bg_tasks.add(t)
+    t.add_done_callback(_bg_tasks.discard)
+
+
+# ---------------- Jev fast decisions (Emergent LLM key) ----------------
+from jev import jev_ask  # noqa: E402
+from typesafe_sdk import Choice, Noul, Score  # noqa: E402
+
+POST_TOPICS = {"food": "Food, cooking, drinks, restaurants", "gaming": "Video games, esports, streaming games", "music": "Music, singing, concerts, instruments",
+               "fashion": "Fashion, outfits, beauty, makeup", "fitness": "Fitness, sports, workouts", "travel": "Travel, places, nature, outdoors",
+               "pets": "Pets and animals", "art": "Art, drawing, photography, design", "funny": "Memes, jokes, funny moments",
+               "life": "Everyday life, selfies, friends, feelings, anything else"}
+STREAM_CATEGORIES = {"Just Chatting": "Talking with viewers, hanging out, Q&A", "Gaming": "Playing video games", "Music": "Singing, DJ, playing music",
+                     "IRL": "Out and about, real life, travel, vlogs", "Art": "Drawing, painting, crafts, design", "Sports": "Sports, workouts, fitness",
+                     "Cooking": "Cooking, baking, food"}
+
+
+async def tag_post(pid: str, caption: str):
+    r = await jev_ask({"caption": caption[:500]}, {"topic": Choice(instructions="What is this social media post mainly about?", criteria=POST_TOPICS)})
+    if r:
+        await db.posts.update_one({"post_id": pid}, {"$set": {"topic": r.choices["topic"].choice}})
+
+
+async def flag_request(owner: str, sender: str, text: str):
+    r = await jev_ask({"first_message_from_stranger": text[:600]},
+                      {"spam": Noul(instructions="Is this message spam, a scam, phishing, crypto/money bait, or an unsolicited ad?")})
+    if r:
+        await db.contact_perms.update_one({"owner_id": owner, "other_id": sender, "kind": "chat"}, {"$set": {"spam": r.nouls["spam"].noul >= 0.8}})
+
+
+async def check_chat_spam(cid: str, sid: str, uid: str, text: str):
+    recent = [c["text"] async for c in db.stream_chat.find({"stream_id": sid, "user_id": uid, "id": {"$ne": cid}}, {"_id": 0, "text": 1}).sort("created_at", -1).limit(4)]
+    r = await jev_ask({"message": text, "same_person_recent_messages": recent},
+                      {"spam": Noul(instructions="Is this live-stream chat message spam: repeated junk, flooding, keyboard mashing, self-promotion or link spam?")})
+    if r and r.nouls["spam"].noul >= 0.85:
+        await db.stream_chat.update_one({"id": cid}, {"$set": {"hidden": True}})
+
+
+async def review_comment(cid: str):
+    c = await db.comments.find_one({"comment_id": cid}, {"_id": 0})
+    if not c:
+        return
+    text = c.get("text", "")
+    if c.get("audio"):
+        try:
+            data, _ = await run_in_threadpool(get_object, c["audio"])
+            tr = await transcribe_bytes(data, c["audio"].rsplit(".", 1)[-1])
+            if tr:
+                await db.comments.update_one({"comment_id": cid}, {"$set": {"transcript": tr}})
+                text = f"{text} {tr}".strip()
+        except Exception as e:
+            logger.warning("voice transcript failed: %s", e)
+    if not text:
+        return
+    post = await db.posts.find_one({"post_id": c["post_id"]}, {"_id": 0, "caption": 1}) or {}
+    r = await jev_ask({"post_caption": post.get("caption", "")[:300], "comment": text[:500]},
+                      {"quality": Score(instructions="How valuable is this comment to other readers of the post?",
+                                        criteria=["spam or rude", "low effort", "okay", "good, relevant", "great, thoughtful or funny"])})
+    if r:
+        await db.comments.update_one({"comment_id": cid}, {"$set": {"quality": round(r.scores["quality"].score, 2)}})
+
+
+class CategoryIn(BaseModel):
+    title: str
+
+
+@api.post("/ai/category")
+async def ai_category(body: CategoryIn, user=Depends(current_user)):
+    if not body.title.strip():
+        raise HTTPException(400, "Type a title first")
+    r = await jev_ask({"live_stream_title": body.title.strip()[:120]},
+                      {"category": Choice(instructions="Which category fits this live stream best?", criteria=STREAM_CATEGORIES)})
+    if not r:
+        raise HTTPException(503, "Couldn't pick a category right now")
+    ch = r.choices["category"]
+    return {"category": ch.choice, "confidence": ch.confidence}
+
+
+@api.get("/topics")
+async def topics(user=Depends(current_user)):
+    return [{"id": k, "label": k.capitalize()} for k in POST_TOPICS]
+
+
+# ---------------- Speech to text (Emergent managed, gpt-4o-mini-transcribe) ----------------
+async def transcribe_bytes(data: bytes, ext: str = "m4a") -> str:
+    import tempfile
+    from emergentintegrations.llm.openai import OpenAISpeechToText
+    if len(data) < 2048:
+        return ""
+    ext = ext if ext in ("mp3", "mp4", "mpeg", "mpga", "m4a", "wav", "webm") else "m4a"
+    with tempfile.NamedTemporaryFile(suffix=f".{ext}") as f:
+        f.write(data)
+        f.flush()
+        with open(f.name, "rb") as fh:
+            resp = await OpenAISpeechToText(api_key=os.environ["EMERGENT_LLM_KEY"]).transcribe(
+                file=fh, model="gpt-4o-mini-transcribe", response_format="json", temperature=0.0)
+    return (getattr(resp, "text", "") or "").strip()
+
+
+@api.post("/stt")
+async def stt(file: UploadFile = File(...), user=Depends(current_user)):
+    data = await file.read()
+    if len(data) > 25 * 1024 * 1024:
+        raise HTTPException(413, "Recording too long")
+    ai_limit(f"stt:{user['user_id']}", 120)
+    ext = (file.filename or "rec.m4a").rsplit(".", 1)[-1].lower()
+    if ext not in ("mp3", "mp4", "mpeg", "mpga", "m4a", "wav", "webm"):
+        ext = "webm" if "webm" in (file.content_type or "") else "m4a"
+    try:
+        text = await transcribe_bytes(data, ext)
+    except Exception as e:
+        logger.warning("stt failed: %s", e)
+        raise HTTPException(503, "Couldn't hear that, try again")
+    return {"text": text}
+
+
+# ---------------- Text to speech (ElevenLabs) ----------------
+VOICES = {"rachel": "21m00Tcm4TlvDq8ikWAM", "adam": "pNInz6obpgDQGcFmaJgB", "bella": "EXAVITQu4vr4xnSDxMaL", "josh": "TxGEqnHWrfWFTfGW9XjX"}
+
+
+@api.get("/tts")
+async def tts(text: str, voice: Optional[str] = None, token: Optional[str] = None, authorization: Annotated[Optional[str], Header()] = None):
+    import hashlib
+    tok = authorization[7:] if authorization and authorization.startswith("Bearer ") else token
+    u = await resolve_token(tok) if tok else None
+    if not u:
+        raise HTTPException(401, "Not authenticated")
+    key = os.environ.get("ELEVENLABS_API_KEY", "").strip()
+    if not key:
+        raise HTTPException(503, "Voices aren't set up yet")
+    text = text.strip()[:400]
+    if not text:
+        raise HTTPException(400, "Nothing to read")
+    vid = VOICES.get(voice or u.get("tts_voice") or "rachel", VOICES["rachel"])
+    h = hashlib.sha1(f"{vid}:{text}".encode()).hexdigest()
+    hit = await db.tts_cache.find_one({"key": h}, {"_id": 0, "path": 1})
+    if hit:
+        content, _ = await run_in_threadpool(get_object, hit["path"])
+        return Response(content=content, media_type="audio/mpeg", headers={"Cache-Control": "private, max-age=86400"})
+    ai_limit(f"tts:{u['user_id']}", 300)
+    from elevenlabs.client import AsyncElevenLabs
+    try:
+        client = AsyncElevenLabs(api_key=key, timeout=30.0)
+        audio = b""
+        async for chunk in client.text_to_speech.convert(text=text, voice_id=vid, model_id="eleven_multilingual_v2"):
+            audio += chunk
+    except Exception as e:
+        logger.warning("tts failed: %s", e)
+        raise HTTPException(503, "Couldn't read that aloud right now")
+    path = f"{APP_NAME}/tts/{h}.mp3"
+    with suppress(Exception):
+        await run_in_threadpool(put_object, path, audio, "audio/mpeg")
+        await db.tts_cache.update_one({"key": h}, {"$set": {"key": h, "path": path, "created_at": now()}}, upsert=True)
+    return Response(content=audio, media_type="audio/mpeg", headers={"Cache-Control": "private, max-age=86400"})
+
+
+@api.get("/tts/voices")
+async def tts_voices(user=Depends(current_user)):
+    return {"ready": bool(os.environ.get("ELEVENLABS_API_KEY", "").strip()), "voices": list(VOICES), "current": user.get("tts_voice") or "rachel"}
+
+
+# ---------------- AI chat buddy (Claude / ChatGPT / Gemini / Perplexity) ----------------
+BUDDY_MODELS = (*AI_MODELS, "perplexity")
+BUDDY_SYSTEM = ("You are TapIn Buddy, a friendly, upbeat AI pal inside TapIn, a social and live-streaming app. Keep replies short and casual "
+                "(1-4 sentences unless asked for more), use the occasional emoji, plain text only (no markdown), help with stream ideas, captions, and life chat. Never pretend to be human.")
+
+
+class BuddyIn(BaseModel):
+    text: str
+    model: str = "claude"
+
+
+def sse(kind: str, payload) -> bytes:
+    import json
+    return f"event: {kind}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n".encode()
+
+
+@api.get("/ai/buddy")
+async def buddy_history(user=Depends(current_user)):
+    ms = await db.ai_buddy.find({"user_id": user["user_id"]}, {"_id": 0, "user_id": 0}).sort("created_at", -1).limit(60).to_list(60)
+    return [{**m, "created_at": iso(m["created_at"])} for m in reversed(ms)]
+
+
+@api.delete("/ai/buddy")
+async def buddy_clear(user=Depends(current_user)):
+    await db.ai_buddy.delete_many({"user_id": user["user_id"]})
+    return {"ok": True}
+
+
+async def perplexity_stream(history: list):
+    import json
+    key = os.environ.get("PERPLEXITY_API_KEY", "").strip()
+    if not key:
+        raise RuntimeError("Perplexity isn't set up yet. Pick another AI for now.")
+    body = {"model": "sonar", "messages": history, "stream": True, "web_search_options": {"search_context_size": "low"}}
+    headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json", "Accept": "text/event-stream"}
+    async with httpx.AsyncClient(timeout=httpx.Timeout(connect=10, read=60, write=30, pool=30)) as cl:
+        async with cl.stream("POST", "https://api.perplexity.ai/chat/completions", headers=headers, json=body) as r:
+            if r.status_code >= 400:
+                raise RuntimeError("Perplexity couldn't answer right now.")
+            buf, cites = "", []
+            async for raw in r.aiter_text():
+                buf += raw
+                while "\n\n" in buf:
+                    block, buf = buf.split("\n\n", 1)
+                    data = next((ln[5:].strip() for ln in block.splitlines() if ln.startswith("data:")), None)
+                    if not data or data == "[DONE]":
+                        continue
+                    with suppress(json.JSONDecodeError):
+                        ch = json.loads(data)
+                        cites = ch.get("citations") or cites
+                        t = ((ch.get("choices") or [{}])[0].get("delta") or {}).get("content") or ""
+                        if t:
+                            yield t, None
+            yield "", [c for c in cites if isinstance(c, str) and c.startswith(("http://", "https://"))][:6]
+
+
+@api.post("/ai/buddy")
+async def buddy_send(body: BuddyIn, user=Depends(current_user)):
+    from fastapi.responses import StreamingResponse
+    from emergentintegrations.llm.chat import LlmChat, UserMessage, TextDelta, StreamDone
+    text = body.text.strip()[:2000]
+    if not text:
+        raise HTTPException(400, "Say something first")
+    if body.model not in BUDDY_MODELS:
+        raise HTTPException(400, "Unknown AI model")
+    ai_limit(f"buddy:{user['user_id']}", 60)
+    await check_text(user, text, where="ai")
+    uid = user["user_id"]
+    past = await db.ai_buddy.find({"user_id": uid}, {"_id": 0, "role": 1, "content": 1}).sort("created_at", -1).limit(16).to_list(16)
+    past = [{"role": m["role"], "content": m["content"]} for m in reversed(past)]
+    mine_id = new_id("aib")
+    await db.ai_buddy.insert_one({"id": mine_id, "user_id": uid, "role": "user", "content": text, "model": body.model, "created_at": now()})
+
+    async def gen():
+        out, cites = "", []
+        try:
+            if body.model == "perplexity":
+                hist = [{"role": "system", "content": BUDDY_SYSTEM}]
+                for m in past + [{"role": "user", "content": text}]:  # perplexity needs alternating turns
+                    if hist[-1]["role"] == m["role"]:
+                        hist[-1] = {"role": m["role"], "content": hist[-1]["content"] + "\n" + m["content"]}
+                    else:
+                        hist.append(m)
+                async for t, c in perplexity_stream(hist):
+                    if t:
+                        out += t
+                        yield sse("token", {"text": t})
+                    if c is not None:
+                        cites = c
+            else:
+                chat = LlmChat(api_key=os.environ["EMERGENT_LLM_KEY"], session_id=new_id("bud"), system_message=BUDDY_SYSTEM,
+                               initial_messages=[{"role": "system", "content": BUDDY_SYSTEM}, *past]).with_model(*AI_MODELS[body.model])
+                async for ev in chat.stream_message(UserMessage(text=text)):
+                    if isinstance(ev, TextDelta):
+                        out += ev.content
+                        yield sse("token", {"text": ev.content})
+                    elif isinstance(ev, StreamDone):
+                        break
+        except Exception as e:
+            logger.warning("buddy failed (%s): %s", body.model, e)
+            msg = str(e) if isinstance(e, RuntimeError) else "Your buddy is busy right now, try again."
+            await db.ai_buddy.delete_one({"id": mine_id})  # don't keep messages that got no reply
+            yield sse("error", {"message": msg})
+            return
+        m = {"id": new_id("aib"), "user_id": uid, "role": "assistant", "content": out.strip(), "model": body.model, "citations": cites, "created_at": now()}
+        if m["content"]:
+            await db.ai_buddy.insert_one(dict(m))
+        yield sse("done", {"id": m["id"], "citations": cites})
+
+    return StreamingResponse(gen(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+class SaveLiveIn(BaseModel):
+    caption: str = ""
+
+
+@api.post("/streams/{sid}/save")
+async def save_live(sid: str, body: SaveLiveIn, user=Depends(current_user)):
+    st = await db.streams.find_one({"stream_id": sid, "user_id": user["user_id"]}, {"_id": 0})
+    if not st:
+        raise HTTPException(404, "Stream not found")
+    if st.get("is_live"):
+        raise HTTPException(409, "End your live first")
+    if await db.posts.find_one({"user_id": user["user_id"], "live.stream_id": sid}, {"_id": 1}):
+        raise HTTPException(409, "This live is already on your page")
+    image = st.get("cover")
+    if not image:
+        fr = await db.stream_frames.find_one({"stream_id": sid}, {"_id": 0, "data": 1})
+        if fr and fr.get("data"):
+            path = f"{APP_NAME}/uploads/{user['user_id']}/{uuid.uuid4().hex}.jpg"
+            res = await run_in_threadpool(put_object, path, bytes(fr["data"]), "image/jpeg")
+            await db.files.insert_one({"storage_path": res["path"], "owner_id": user["user_id"], "content_type": "image/jpeg", "created_at": now(), "is_deleted": False})
+            image = res["path"]
+    if not image:
+        raise HTTPException(400, "This live has no cover or snapshot to show")
+    await check_text(user, body.caption, where="post")
+    started = st.get("created_at")
+    ended = st.get("ended_at") or now()
+    mins = int(((_aware(ended) - _aware(started)).total_seconds() // 60) if started else 0)
+    live = {"stream_id": sid, "title": st.get("title", ""), "category": st.get("category"), "peak_viewers": st.get("peak_viewers", st.get("viewers", 0)),
+            "gift_total": st.get("gift_total", 0), "likes": st.get("likes", 0), "minutes": max(mins, 0)}
+    p = await insert_post(user, image, body.caption or st.get("title", ""), "image", None, {"kind": "live", "live": live})
+    return (await hydrate_posts([p], user["user_id"]))[0]
+
+
+class RepostIn(BaseModel):
+    caption: str = ""
+
+
+@api.post("/posts/{pid}/repost")
+async def repost(pid: str, body: RepostIn, user=Depends(current_user)):
+    p = await db.posts.find_one({"post_id": pid}, {"_id": 0})
+    if not p or not await can_see(user, p["user_id"]) or not await can_see(user, p.get("repost_author_id") or p["user_id"]):
+        raise HTTPException(404, "Post not found")
+    root_id = p.get("repost_of") or pid
+    root_author = p.get("repost_author_id") or p["user_id"]
+    if root_author == user["user_id"]:
+        raise HTTPException(400, "You can't repost your own post")
+    if await db.posts.find_one({"user_id": user["user_id"], "repost_of": root_id}, {"_id": 1}):
+        raise HTTPException(409, "You already reposted this")
+    await check_text(user, body.caption, where="post")
+    r = await db.posts.update_one({"post_id": root_id, "reposters": {"$ne": user["user_id"]}}, {"$addToSet": {"reposters": user["user_id"]}})
+    if not r.modified_count:
+        raise HTTPException(409, "You already reposted this")
+    np = await insert_post(user, p["image"], body.caption or p.get("caption", ""), p.get("media_type", "image"), p.get("source"),
+                           {"repost_of": root_id, "repost_author_id": root_author, "kind": p.get("kind", "post"), "live": p.get("live")})
+    await db.posts.update_one({"post_id": root_id}, {"$inc": {"repost_count": 1}})
+    return (await hydrate_posts([np], user["user_id"]))[0]
+
+
 @api.get("/feed")
-async def feed(user=Depends(current_user)):
+async def feed(topic: Optional[str] = None, user=Depends(current_user)):
+    hidden = await hidden_for(user)
+    if topic:
+        if topic not in POST_TOPICS:
+            raise HTTPException(400, "Unknown topic")
+        posts = await db.posts.find({"topic": topic, "user_id": {"$nin": hidden}}, {"_id": 0}).sort("created_at", -1).limit(50).to_list(50)
+        return await hydrate_posts(posts, user["user_id"])
     ids = await following_ids(user["user_id"]) + [user["user_id"]]
-    hidden = [] if user.get("ghost") else await ghost_ids()
     posts = await db.posts.find({"user_id": {"$in": ids, "$nin": hidden}}, {"_id": 0}).sort("created_at", -1).limit(50).to_list(50)
     if len(posts) < 5:  # discover: fill with recent posts from everyone
         seen = {p["post_id"] for p in posts}
@@ -620,7 +1319,7 @@ async def feed(user=Depends(current_user)):
 
 @api.get("/users/{uid}/posts")
 async def user_posts(uid: str, user=Depends(current_user)):
-    if uid != user["user_id"] and user.get("role") != "admin" and uid in await ghost_ids():
+    if not await can_see(user, uid):
         return []
     posts = await db.posts.find({"user_id": uid}, {"_id": 0}).sort("created_at", -1).limit(60).to_list(60)
     return await hydrate_posts(posts, user["user_id"])
@@ -632,7 +1331,7 @@ async def get_post(pid: str, request: Request, user=Depends(current_user)):
     if not p:
         raise HTTPException(404, "Post not found")
     owner = await db.users.find_one({"user_id": p["user_id"]}, {"_id": 0}) or {}
-    if owner.get("ghost") and owner.get("user_id") != user["user_id"] and user.get("role") != "admin":
+    if not await can_see(user, p["user_id"]):
         raise HTTPException(404, "Post not found")
     opts = {k: owner.get(f"{k}_comments", True) is not False for k in ("photo", "gif", "voice")}
     return {**(await hydrate_posts([p], user["user_id"]))[0], "comment_opts": {"comments": owner.get("comments_enabled", True) is not False, **opts},
@@ -647,8 +1346,8 @@ def public_base(req: Request) -> str:
 
 @api.post("/posts/{pid}/like")
 async def like(pid: str, user=Depends(current_user)):
-    p = await db.posts.find_one({"post_id": pid}, {"_id": 0, "likes": 1})
-    if not p:
+    p = await db.posts.find_one({"post_id": pid}, {"_id": 0, "likes": 1, "user_id": 1})
+    if not p or not await can_see(user, p["user_id"]):
         raise HTTPException(404, "Post not found")
     liked = user["user_id"] in p.get("likes", [])
     await db.posts.update_one({"post_id": pid}, {"$pull" if liked else "$addToSet": {"likes": user["user_id"]}})
@@ -660,9 +1359,12 @@ class TextIn(BaseModel):
 
 
 @api.get("/posts/{pid}/comments")
-async def comments(pid: str, user=Depends(current_user)):
+async def comments(pid: str, sort: str = Query("best", pattern="^(best|new)$"), user=Depends(current_user)):
     cs = await db.comments.find({"post_id": pid}, {"_id": 0}).sort("created_at", 1).limit(200).to_list(200)
-    uids = list({c["user_id"] for c in cs})
+    if sort == "best":  # Jev quality score first (unscored count as "okay"), newest-first within a tie
+        cs.sort(key=lambda c: (-(c.get("quality") if c.get("quality") is not None else 2), -_aware(c["created_at"]).timestamp()))
+    hid = await hidden_for(user)
+    uids = [i for i in {c["user_id"] for c in cs} if i not in hid]
     users = {u["user_id"]: public_user(u) async for u in db.users.find({"user_id": {"$in": uids}}, {"_id": 0})}
     out = []
     for c in cs:
@@ -680,7 +1382,8 @@ async def comments(pid: str, user=Depends(current_user)):
 
 def comment_out(c: dict, author) -> dict:
     return {"comment_id": c["comment_id"], "text": c.get("text", ""), "image": c.get("image"), "gif": c.get("gif"),
-            "audio": c.get("audio"), "audio_ms": c.get("audio_ms"), "created_at": iso(c["created_at"]), "author": author}
+            "audio": c.get("audio"), "audio_ms": c.get("audio_ms"), "transcript": c.get("transcript"), "best": (c.get("quality") or 0) >= 2.75,
+            "created_at": iso(c["created_at"]), "author": author}
 
 
 class CommentIn(BaseModel):
@@ -704,7 +1407,7 @@ async def add_comment(pid: str, body: CommentIn, user=Depends(current_user)):
         if path and not await db.files.find_one({"storage_path": path, "owner_id": user["user_id"]}, {"_id": 1}):
             raise HTTPException(400, "Upload the file first")
     post = await db.posts.find_one({"post_id": pid}, {"_id": 0, "user_id": 1})
-    if not post:
+    if not post or not await can_see(user, post["user_id"]):
         raise HTTPException(404, "Post not found")
     owner = await db.users.find_one({"user_id": post["user_id"]}, {"_id": 0}) or {}
     if owner.get("comments_enabled") is False:
@@ -717,6 +1420,7 @@ async def add_comment(pid: str, body: CommentIn, user=Depends(current_user)):
          "gif": body.gif, "audio": body.audio, "audio_ms": max(0, min(body.audio_ms or 0, 120_000)) if body.audio else None, "created_at": now()}
     await db.comments.insert_one(dict(c))
     await db.posts.update_one({"post_id": pid}, {"$inc": {"comment_count": 1}})
+    bg(review_comment(c["comment_id"]))
     return comment_out(c, public_user(user))
 
 
@@ -937,13 +1641,17 @@ async def conversations(user=Depends(current_user)):
                 {"$group": {"_id": "$conv_id", "last": {"$first": "$$ROOT"}}}, {"$sort": {"last.created_at": -1}}, {"$limit": 50}]
     rows = await db.messages.aggregate(pipeline).to_list(50)
     other_ids = [r["last"]["recipient_id"] if r["last"]["sender_id"] == uid else r["last"]["sender_id"] for r in rows]
-    users = {u["user_id"]: public_user(u) async for u in db.users.find({"user_id": {"$in": other_ids}, "ghost": {"$ne": True}}, {"_id": 0})}
-    pending = {p["other_id"] async for p in db.contact_perms.find({"owner_id": uid, "kind": "chat", "status": "pending"}, {"other_id": 1})}
-    return [{"user": users.get(oid), "last_message": msg_out(r["last"]), "request": oid in pending} for r, oid in zip(rows, other_ids) if users.get(oid)]
+    hid = await hidden_for(user)
+    users = {u["user_id"]: public_user(u) async for u in db.users.find({"user_id": {"$in": other_ids, "$nin": hid}, "ghost": {"$ne": True}}, {"_id": 0})}
+    pending = {p["other_id"]: p.get("spam", False) async for p in db.contact_perms.find({"owner_id": uid, "kind": "chat", "status": "pending"}, {"other_id": 1, "spam": 1})}
+    return [{"user": users.get(oid), "last_message": msg_out(r["last"]), "request": oid in pending, "spam": bool(pending.get(oid))}
+            for r, oid in zip(rows, other_ids) if users.get(oid)]
 
 
 @api.get("/messages/{other_id}")
 async def get_messages(other_id: str, after: Optional[str] = None, user=Depends(current_user)):
+    if not await can_see(user, other_id):
+        raise HTTPException(404, "User not found")
     q = {"conv_id": conv_id(user["user_id"], other_id)}
     if after:
         q["created_at"] = {"$gt": datetime.fromisoformat(after)}
@@ -956,7 +1664,7 @@ async def send_message(other_id: str, body: TextIn, user=Depends(current_user)):
     if not body.text.strip():
         raise HTTPException(400, "Message is empty")
     other = await db.users.find_one({"user_id": other_id}, {"_id": 0})
-    if not other:
+    if not other or not await can_see(user, other_id):
         raise HTTPException(404, "User not found")
     me = user["user_id"]
     if await is_blocked(me, other_id, "chat"):
@@ -973,6 +1681,8 @@ async def send_message(other_id: str, body: TextIn, user=Depends(current_user)):
     m = {"message_id": new_id("msg"), "conv_id": conv_id(me, other_id), "sender_id": me,
          "recipient_id": other_id, "text": body.text.strip()[:2000], "created_at": now()}
     await db.messages.insert_one(dict(m))
+    if st is None:
+        bg(flag_request(other_id, me, m["text"]))
     return {**msg_out(m), "request": st is None}
 
 
@@ -1098,7 +1808,7 @@ async def start_call(body: CallIn, user=Depends(current_user)):
     if them == me:
         raise HTTPException(400, "You can't call yourself")
     other = await db.users.find_one({"user_id": them}, {"_id": 0})
-    if not other:
+    if not other or not await can_see(user, them):
         raise HTTPException(404, "User not found")
     if not await db.follows.find_one({"follower_id": me, "following_id": them}):
         raise HTTPException(403, f"Follow {other.get('name', 'them')} to call them.")
@@ -1178,6 +1888,8 @@ async def livekit_token(body: LKTokenIn, user=Depends(current_user)):
         if not s:
             raise HTTPException(404, "This stream is not live")
         publish = s["user_id"] == me
+        if publish:
+            ensure_safety_monitor(body.id, me)
     else:
         raise HTTPException(400, "Unknown room")
     from livekit import api as lk
@@ -1186,9 +1898,64 @@ async def livekit_token(body: LKTokenIn, user=Depends(current_user)):
     return {"server_url": cfg[2], "token": tok.to_jwt(), "publish": publish}
 
 
+# Server-side safety: a hidden TapIn participant watches each LiveKit live and scans a frame every few seconds.
+_monitors: dict = {}
+SCAN_EVERY = 5
+
+
+def ensure_safety_monitor(sid: str, host_id: str):
+    t = _monitors.get(sid)
+    if t and not t.done():
+        return
+    _monitors[sid] = asyncio.create_task(safety_monitor(sid, host_id))
+
+
+async def safety_monitor(sid: str, host_id: str):
+    from livekit import rtc, api as lk
+    from PIL import Image
+    cfg = livekit_cfg()
+    if not cfg:
+        return
+    jwt = (lk.AccessToken(cfg[0], cfg[1]).with_identity(f"safety_{sid}").with_name("TapIn Safety").with_ttl(timedelta(hours=12))
+           .with_grants(lk.VideoGrants(room_join=True, room=f"stream_{sid}", can_publish=False, can_subscribe=True, hidden=True))).to_jwt()
+    room = rtc.Room()
+
+    async def consume(track):
+        last = 0.0
+        async for ev in rtc.VideoStream(track):
+            t = time.monotonic()
+            if t - last < SCAN_EVERY:
+                continue
+            last = t
+            try:
+                f = ev.frame.convert(rtc.VideoBufferType.RGBA)
+                img = Image.frombytes("RGBA", (f.width, f.height), bytes(f.data)).convert("RGB")
+                img.thumbnail((480, 480))
+                buf = io.BytesIO()
+                img.save(buf, "JPEG", quality=60)
+                asyncio.create_task(scan_frame(sid, buf.getvalue()))
+            except Exception as e:
+                logger.error("safety frame failed: %s", type(e).__name__)
+
+    @room.on("track_subscribed")
+    def _on_track(track, pub, participant):
+        if track.kind == rtc.TrackKind.KIND_VIDEO and participant.identity == host_id:
+            asyncio.create_task(consume(track))
+
+    try:
+        await room.connect(cfg[2], jwt)
+        while await db.streams.find_one({"stream_id": sid, "is_live": True}, {"_id": 1}):
+            await asyncio.sleep(10)
+    except Exception as e:
+        logger.error("safety monitor %s stopped: %s", sid, type(e).__name__)
+    finally:
+        await room.disconnect()
+        _monitors.pop(sid, None)
+
+
 def livekit_cfg():
     k, s_, u = (os.environ.get(n, "").strip() for n in ("LIVEKIT_API_KEY", "LIVEKIT_API_SECRET", "LIVEKIT_URL"))
-    return (k, s_, u) if k and s_ and u else None
+    return (k, s_, u) if k and s_ and u.startswith(("wss://", "https://")) and k.startswith("API") else None
 
 
 # ---------------- Live streams ----------------
@@ -1205,9 +1972,9 @@ async def sweep_streams():
     """End streams whose host app closed: no heartbeat for 30s while live, or paused for over 5 minutes."""
     await apply_nudity_bans()
     await db.streams.update_many({"is_live": True, "paused": {"$ne": True}, "last_heartbeat": {"$lt": now() - timedelta(seconds=30)}},
-                                 {"$set": {"is_live": False, "ended_reason": "app_closed"}})
+                                 {"$set": {"is_live": False, "ended_reason": "app_closed", "ended_at": now()}})
     await db.streams.update_many({"is_live": True, "paused": True, "paused_reason": {"$ne": "nudity_warning"}, "paused_at": {"$lt": now() - timedelta(minutes=5)}},
-                                 {"$set": {"is_live": False, "ended_reason": "paused_timeout"}})
+                                 {"$set": {"is_live": False, "ended_reason": "paused_timeout", "ended_at": now()}})
 
 
 @api.post("/streams/{sid}/heartbeat")
@@ -1252,18 +2019,18 @@ async def stream_out(s, users=None):
 @api.get("/streams")
 async def list_streams(user=Depends(current_user)):
     await sweep_streams()
-    hidden = [] if user.get("role") == "admin" else await ghost_ids()
+    hidden = await hidden_for(user)
     ss = await db.streams.find({"is_live": True, "user_id": {"$nin": hidden}}, {"_id": 0}).sort("viewers", -1).limit(50).to_list(50)
     users = {u["user_id"]: public_user(u) async for u in db.users.find({"user_id": {"$in": [s["user_id"] for s in ss]}}, {"_id": 0})}
     return [await stream_out(s, users) for s in ss]
 
 
 @api.post("/streams")
-async def go_live(body: StreamIn, user=Depends(current_user)):
+async def go_live(body: StreamIn, user=Depends(adult_user)):
     if not body.title.strip():
         raise HTTPException(400, "Title is required")
     await check_text(user, body.title, body.goal_title, where="stream_title", gaming=body.category == "Gaming")
-    await db.streams.update_many({"user_id": user["user_id"], "is_live": True}, {"$set": {"is_live": False}})
+    await db.streams.update_many({"user_id": user["user_id"], "is_live": True}, {"$set": {"is_live": False, "ended_at": now()}})
     s = {"stream_id": new_id("live"), "user_id": user["user_id"], "title": body.title.strip()[:80], "category": body.category,
          "cover": body.cover, "is_live": True, "viewers": 0, "created_at": now(), "last_heartbeat": now(), "paused": False}
     if body.goal_target and body.goal_target >= 10 and (body.goal_title or "").strip():
@@ -1277,10 +2044,14 @@ async def go_live(body: StreamIn, user=Depends(current_user)):
 @api.get("/streams/{sid}")
 async def get_stream(sid: str, join: bool = False, user=Depends(current_user)):
     if join:
-        await db.streams.update_one({"stream_id": sid, "user_id": {"$ne": user["user_id"]}}, {"$inc": {"viewers": 1}})
+        r = await db.streams.find_one_and_update({"stream_id": sid, "user_id": {"$ne": user["user_id"]}, "kicked": {"$ne": user["user_id"]}}, {"$inc": {"viewers": 1}},
+                                                 projection={"viewers": 1}, return_document=True)
+        if r:
+            await db.streams.update_one({"stream_id": sid}, {"$max": {"peak_viewers": r["viewers"]}})
     s = await db.streams.find_one({"stream_id": sid}, {"_id": 0})
-    if not s:
+    if not s or not await can_see(user, s["user_id"]):
         raise HTTPException(404, "Stream not found")
+    check_not_kicked(s, user["user_id"])
     return await stream_out(s)
 
 
@@ -1292,7 +2063,7 @@ async def leave_stream(sid: str, user=Depends(current_user)):
 
 @api.post("/streams/{sid}/end")
 async def end_stream(sid: str, user=Depends(current_user)):
-    r = await db.streams.update_one({"stream_id": sid, "user_id": user["user_id"]}, {"$set": {"is_live": False}})
+    r = await db.streams.update_one({"stream_id": sid, "user_id": user["user_id"]}, {"$set": {"is_live": False, "ended_at": now()}})
     if not r.matched_count:
         raise HTTPException(404, "Stream not found")
     return {"ok": True}
@@ -1300,7 +2071,11 @@ async def end_stream(sid: str, user=Depends(current_user)):
 
 @api.get("/streams/{sid}/chat")
 async def stream_chat(sid: str, user=Depends(current_user)):
-    cs = await db.stream_chat.find({"stream_id": sid}, {"_id": 0}).sort("created_at", -1).limit(60).to_list(60)
+    st = await db.streams.find_one({"stream_id": sid}, {"_id": 0, "user_id": 1, "kicked": 1})
+    if not st or not await can_see(user, st["user_id"]):
+        raise HTTPException(404, "Stream not found")
+    check_not_kicked(st, user["user_id"])
+    cs = await db.stream_chat.find({"stream_id": sid, "$or": [{"hidden": {"$ne": True}}, {"user_id": user["user_id"]}]}, {"_id": 0}).sort("created_at", -1).limit(60).to_list(60)
     return [{"id": c["id"], "name": c["name"], "text": c["text"], "created_at": iso(c["created_at"])} for c in reversed(cs)]
 
 
@@ -1308,7 +2083,10 @@ async def stream_chat(sid: str, user=Depends(current_user)):
 async def post_stream_chat(sid: str, body: TextIn, user=Depends(current_user)):
     if not body.text.strip():
         raise HTTPException(400, "Message is empty")
-    st = await db.streams.find_one({"stream_id": sid}, {"_id": 0, "category": 1, "user_id": 1, "subs_only_chat": 1})
+    st = await db.streams.find_one({"stream_id": sid}, {"_id": 0, "category": 1, "user_id": 1, "subs_only_chat": 1, "kicked": 1})
+    if not st or not await can_see(user, st["user_id"]):
+        raise HTTPException(404, "Stream not found")
+    check_not_kicked(st, user["user_id"])
     if (st or {}).get("subs_only_chat") and st["user_id"] != user["user_id"] and user.get("role") != "admin" and not await db.subscriptions.find_one(
             {"subscriber_id": user["user_id"], "streamer_id": st["user_id"], "expires_at": {"$gt": now()}}, {"_id": 1}):
         raise HTTPException(403, "Chat is for subscribers only right now. Subscribe to join in!")
@@ -1316,9 +2094,212 @@ async def post_stream_chat(sid: str, body: TextIn, user=Depends(current_user)):
     host = (await db.streams.find_one({"stream_id": sid}, {"_id": 0, "user_id": 1}) or {}).get("user_id")
     is_sub = bool(await db.subscriptions.find_one({"subscriber_id": user["user_id"], "streamer_id": host, "expires_at": {"$gt": now()}}, {"_id": 1}))
     c = {"id": new_id("sc"), "stream_id": sid, "user_id": user["user_id"], "sub": is_sub, "name": "TapIn Team" if user.get("ghost") else (user.get("username") or user["name"]),
-         "text": body.text.strip()[:300], "created_at": now()}
+         "ns": None if user.get("ghost") else name_style(user), "text": body.text.strip()[:300], "created_at": now()}
     await db.stream_chat.insert_one(dict(c))
+    bg(check_chat_spam(c["id"], sid, user["user_id"], c["text"]))
     return {"id": c["id"], "name": c["name"], "text": c["text"], "created_at": iso(c["created_at"])}
+
+
+# ---------------- Guest boxes, security team & kicks ----------------
+MAX_GUESTS = 5
+
+
+async def stream_role(st: dict, user: dict) -> str:
+    uid = user["user_id"]
+    if st["user_id"] == uid:
+        return "host"
+    host = await db.users.find_one({"user_id": st["user_id"]}, {"_id": 0, "security_ids": 1}) or {}
+    if uid in (host.get("security_ids") or []) or user.get("role") == "admin":
+        return "security"
+    if any(g["user_id"] == uid for g in st.get("guests", [])):
+        return "guest"
+    return "viewer"
+
+
+async def live_stream_or_404(sid: str) -> dict:
+    st = await db.streams.find_one({"stream_id": sid, "is_live": True}, {"_id": 0})
+    if not st:
+        raise HTTPException(404, "Live stream not found")
+    return st
+
+
+async def mod_stream(sid: str, user: dict) -> dict:
+    st = await live_stream_or_404(sid)
+    if await stream_role(st, user) not in ("host", "security"):
+        raise HTTPException(403, "Only the streamer or their security team can do that")
+    return st
+
+
+def check_not_kicked(st: dict, uid: str):
+    if uid in (st.get("kicked") or []):
+        raise HTTPException(403, "You were removed from this live")
+
+
+@api.post("/users/{uid}/security")
+async def toggle_security(uid: str, user=Depends(current_user)):
+    """Streamer adds/removes someone from their security team."""
+    if uid == user["user_id"] or not await can_see(user, uid):
+        raise HTTPException(404, "User not found")
+    on = uid not in (user.get("security_ids") or [])
+    await db.users.update_one({"user_id": user["user_id"]}, {"$addToSet" if on else "$pull": {"security_ids": uid}})
+    return {"security": on}
+
+
+@api.post("/streams/{sid}/guests/request")
+async def guest_request(sid: str, user=Depends(adult_user)):
+    st = await live_stream_or_404(sid)
+    check_not_kicked(st, user["user_id"])
+    if st["user_id"] == user["user_id"]:
+        raise HTTPException(400, "You're the host")
+    if len(st.get("guests", [])) >= MAX_GUESTS:
+        raise HTTPException(409, "All 5 guest boxes are full")
+    if user["user_id"] in (st.get("guest_invites") or []):
+        return await guest_join(sid, user)
+    await db.streams.update_one({"stream_id": sid}, {"$addToSet": {"guest_requests": user["user_id"]}})
+    return {"requested": True}
+
+
+class GuestPickIn(BaseModel):
+    user_id: str
+
+
+@api.post("/streams/{sid}/guests/invite")
+async def guest_invite(sid: str, body: GuestPickIn, user=Depends(current_user)):
+    st = await live_stream_or_404(sid)
+    if st["user_id"] != user["user_id"]:
+        raise HTTPException(403, "Only the streamer can invite guests")
+    target = await db.users.find_one({"user_id": body.user_id}, {"_id": 0})
+    if not target or not await can_see(user, body.user_id):
+        raise HTTPException(404, "User not found")
+    if is_minor(target):
+        raise HTTPException(403, "Users under 18 can't join guest boxes")
+    if body.user_id in (st.get("guest_requests") or []):  # they already asked: accepting = joining
+        return await guest_accept(sid, body, user)
+    await db.streams.update_one({"stream_id": sid}, {"$addToSet": {"guest_invites": body.user_id}})
+    return {"invited": True}
+
+
+@api.post("/streams/{sid}/guests/accept")
+async def guest_accept(sid: str, body: GuestPickIn, user=Depends(current_user)):
+    st = await live_stream_or_404(sid)
+    if st["user_id"] != user["user_id"]:
+        raise HTTPException(403, "Only the streamer can accept guests")
+    if body.user_id not in (st.get("guest_requests") or []):
+        raise HTTPException(404, "No request from that person")
+    r = await db.streams.update_one({"stream_id": sid, f"guests.{MAX_GUESTS - 1}": {"$exists": False}, "guests.user_id": {"$ne": body.user_id}},
+                                    {"$push": {"guests": {"user_id": body.user_id, "muted": False, "joined_at": now()}}, "$pull": {"guest_requests": body.user_id}})
+    if not r.modified_count:
+        raise HTTPException(409, "All 5 guest boxes are full")
+    return {"accepted": True}
+
+
+@api.post("/streams/{sid}/guests/decline")
+async def guest_decline(sid: str, body: GuestPickIn, user=Depends(current_user)):
+    await mod_stream(sid, user)
+    await db.streams.update_one({"stream_id": sid}, {"$pull": {"guest_requests": body.user_id}})
+    return {"ok": True}
+
+
+@api.post("/streams/{sid}/guests/join")
+async def guest_join(sid: str, user=Depends(adult_user)):
+    st = await live_stream_or_404(sid)
+    check_not_kicked(st, user["user_id"])
+    if user["user_id"] not in (st.get("guest_invites") or []):
+        raise HTTPException(403, "You haven't been invited")
+    r = await db.streams.update_one({"stream_id": sid, f"guests.{MAX_GUESTS - 1}": {"$exists": False}, "guests.user_id": {"$ne": user["user_id"]}},
+                                    {"$push": {"guests": {"user_id": user["user_id"], "muted": False, "joined_at": now()}},
+                                     "$pull": {"guest_invites": user["user_id"], "guest_requests": user["user_id"]}})
+    if not r.modified_count:
+        raise HTTPException(409, "All 5 guest boxes are full")
+    return {"joined": True}
+
+
+@api.post("/streams/{sid}/guests/leave")
+async def guest_leave(sid: str, user=Depends(current_user)):
+    await db.streams.update_one({"stream_id": sid}, {"$pull": {"guests": {"user_id": user["user_id"]}, "guest_invites": user["user_id"], "guest_requests": user["user_id"]}})
+    await db.guest_frames.delete_one({"stream_id": sid, "user_id": user["user_id"]})
+    return {"ok": True}
+
+
+@api.post("/streams/{sid}/guests/{uid}/kick")
+async def guest_kick(sid: str, uid: str, user=Depends(current_user)):
+    await mod_stream(sid, user)
+    await db.streams.update_one({"stream_id": sid}, {"$pull": {"guests": {"user_id": uid}}})
+    await db.guest_frames.delete_one({"stream_id": sid, "user_id": uid})
+    return {"ok": True}
+
+
+class MuteIn(BaseModel):
+    muted: bool
+
+
+@api.post("/streams/{sid}/guests/{uid}/mute")
+async def guest_mute(sid: str, uid: str, body: MuteIn, user=Depends(current_user)):
+    await mod_stream(sid, user)
+    r = await db.streams.update_one({"stream_id": sid, "guests.user_id": uid}, {"$set": {"guests.$.muted": body.muted}})
+    if not r.matched_count:
+        raise HTTPException(404, "That guest isn't in a box")
+    return {"muted": body.muted}
+
+
+@api.post("/streams/{sid}/kick")
+async def kick_viewer(sid: str, body: GuestPickIn, user=Depends(current_user)):
+    st = await mod_stream(sid, user)
+    if body.user_id == st["user_id"]:
+        raise HTTPException(400, "You can't kick the streamer")
+    host = await db.users.find_one({"user_id": st["user_id"]}, {"_id": 0, "security_ids": 1}) or {}
+    if st["user_id"] != user["user_id"] and body.user_id in (host.get("security_ids") or []):
+        raise HTTPException(403, "Only the streamer can kick security")
+    await db.streams.update_one({"stream_id": sid}, {"$addToSet": {"kicked": body.user_id},
+                                                    "$pull": {"guests": {"user_id": body.user_id}, "guest_requests": body.user_id, "guest_invites": body.user_id}})
+    await db.guest_frames.delete_one({"stream_id": sid, "user_id": body.user_id})
+    return {"kicked": True}
+
+
+@api.post("/streams/{sid}/guest-frame")
+async def push_guest_frame(sid: str, file: UploadFile = File(...), user=Depends(current_user)):
+    data = await file.read()
+    if len(data) > 300 * 1024:
+        raise HTTPException(413, "Frame too large")
+    st = await live_stream_or_404(sid)
+    if not any(g["user_id"] == user["user_id"] for g in st.get("guests", [])):
+        raise HTTPException(403, "You're not in a guest box")
+    from bson.binary import Binary
+    r = await db.guest_frames.find_one_and_update({"stream_id": sid, "user_id": user["user_id"]},
+                                                  {"$set": {"data": Binary(data), "updated_at": now()}, "$inc": {"seq": 1}},
+                                                  upsert=True, return_document=True, projection={"seq": 1, "_id": 0})
+    return {"seq": r["seq"]}
+
+
+@api.get("/streams/{sid}/guest-frame/{uid}")
+async def get_guest_frame(sid: str, uid: str, token: Optional[str] = None, authorization: Annotated[Optional[str], Header()] = None):
+    tok = authorization[7:] if authorization and authorization.startswith("Bearer ") else token
+    viewer = await resolve_token(tok) if tok else None
+    if not viewer:
+        raise HTTPException(401, "Not authenticated")
+    await frame_access(sid, viewer)
+    f = await db.guest_frames.find_one({"stream_id": sid, "user_id": uid}, {"_id": 0})
+    if not f:
+        raise HTTPException(404, "No video yet")
+    return Response(content=bytes(f["data"]), media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
+async def frame_access(sid: str, viewer: dict):
+    st = await db.streams.find_one({"stream_id": sid}, {"_id": 0, "user_id": 1, "kicked": 1})
+    if not st or not await can_see(viewer, st["user_id"]):
+        raise HTTPException(404, "Stream not found")
+    check_not_kicked(st, viewer["user_id"])
+
+
+async def guest_state(s: dict, user: dict, role: str) -> dict:
+    gids = [g["user_id"] for g in s.get("guests", [])]
+    req = (s.get("guest_requests") or []) if role in ("host", "security") else []
+    us = {u["user_id"]: u async for u in db.users.find({"user_id": {"$in": gids + req}}, {"_id": 0, "user_id": 1, "name": 1, "username": 1, "avatar": 1})}
+    seqs = {f["user_id"]: f.get("seq", 0) async for f in db.guest_frames.find({"stream_id": s["stream_id"]}, {"_id": 0, "user_id": 1, "seq": 1})}
+    card = lambda i: {"user_id": i, "name": us.get(i, {}).get("name", ""), "username": us.get(i, {}).get("username", ""), "avatar": us.get(i, {}).get("avatar")}  # noqa: E731
+    return {"guests": [{**card(g["user_id"]), "muted": g.get("muted", False), "frame_seq": seqs.get(g["user_id"], 0)} for g in s.get("guests", []) if g["user_id"] in us],
+            "guest_requests": [card(i) for i in req if i in us], "my_role": role,
+            "invited": user["user_id"] in (s.get("guest_invites") or []), "requested": user["user_id"] in (s.get("guest_requests") or [])}
 
 
 # ---------------- Live video frames (camera snapshots) ----------------
@@ -1346,8 +2327,10 @@ async def push_frame(sid: str, file: UploadFile = File(...), user=Depends(curren
 @api.get("/streams/{sid}/frame")
 async def get_frame(sid: str, token: Optional[str] = None, authorization: Annotated[Optional[str], Header()] = None):
     tok = authorization[7:] if authorization and authorization.startswith("Bearer ") else token
-    if not tok or not await resolve_token(tok):
+    viewer = await resolve_token(tok) if tok else None
+    if not viewer:
         raise HTTPException(401, "Not authenticated")
+    await frame_access(sid, viewer)
     if await db.streams.find_one({"stream_id": sid, "paused": True}, {"_id": 1}):
         raise HTTPException(423, "Stream paused")
     f = await db.stream_frames.find_one({"stream_id": sid}, {"_id": 0})
@@ -1484,7 +2467,7 @@ class CheckoutIn(BaseModel):
 
 
 @api.post("/payments/checkout")
-async def checkout(body: CheckoutIn, user=Depends(current_user), user_agent: Annotated[Optional[str], Header()] = None,
+async def checkout(body: CheckoutIn, user=Depends(adult_user), user_agent: Annotated[Optional[str], Header()] = None,
                    x_forwarded_for: Annotated[Optional[str], Header()] = None):
     pack = PACK_MAP.get(body.pack_id)
     if not pack:
@@ -1571,7 +2554,7 @@ class GiftIn(BaseModel):
 
 
 @api.post("/streams/{sid}/gift")
-async def send_gift(sid: str, body: GiftIn, user=Depends(current_user)):
+async def send_gift(sid: str, body: GiftIn, user=Depends(adult_user)):
     g = GIFT_MAP.get(body.gift_id)
     if not g:
         raise HTTPException(400, "Unknown gift")
@@ -1639,9 +2622,11 @@ async def set_goal(sid: str, body: GoalIn, user=Depends(current_user)):
 async def stream_live(sid: str, since: Optional[str] = None, user=Depends(current_user)):
     await sweep_streams()
     s = await db.streams.find_one({"stream_id": sid}, {"_id": 0})
-    if not s:
+    if not s or not await can_see(user, s["user_id"]):
         raise HTTPException(404, "Stream not found")
-    cs = await db.stream_chat.find({"stream_id": sid}, {"_id": 0}).sort("created_at", -1).limit(60).to_list(60)
+    check_not_kicked(s, user["user_id"])
+    role = await stream_role(s, user)
+    cs = await db.stream_chat.find({"stream_id": sid, "$or": [{"hidden": {"$ne": True}}, {"user_id": user["user_id"]}]}, {"_id": 0}).sort("created_at", -1).limit(60).to_list(60)
     gq = {"stream_id": sid}
     if since:
         try:
@@ -1656,7 +2641,8 @@ async def stream_live(sid: str, since: Optional[str] = None, user=Depends(curren
         "is_live": s["is_live"], "viewers": s.get("viewers", 0), "frame_seq": s.get("frame_seq", 0), "gift_total": s.get("gift_total", 0),
         "gift_sound": s.get("gift_sound", True), "gift_anim": s.get("gift_anim", True), "subs_only_chat": s.get("subs_only_chat", False), "likes": s.get("likes", 0), "filter": s.get("filter", "none"), "paused": bool(s.get("paused")), "paused_reason": s.get("paused_reason"),
         "goal": {"title": s["goal_title"], "target": s["goal_target"], "progress": s.get("goal_progress", 0)} if s.get("goal_target") else None,
-        "chat": [{"id": c["id"], "name": c["name"], "text": c["text"], "sub": c.get("sub", False), "created_at": iso(c["created_at"])} for c in reversed(cs)],
+        "chat": [{"id": c["id"], "user_id": c.get("user_id"), "name": c["name"], "text": c["text"], "sub": c.get("sub", False), "ns": c.get("ns"), "created_at": iso(c["created_at"])} for c in reversed(cs)],
+        **(await guest_state(s, user, role)),
         "gifts": [{**{k: v for k, v in gk.items() if k != "created_at"}, "created_at": iso(gk["created_at"])} for gk in reversed(gifts)],
         "top_gifters": [{"user_id": t["_id"], "name": t["name"], "avatar": t["avatar"], "coins": t["coins"]} for t in top],
         "server_time": iso(now().replace(tzinfo=None)),
@@ -1669,7 +2655,7 @@ class PayoutIn(BaseModel):
 
 
 @api.post("/wallet/payout")
-async def request_payout(body: PayoutIn, user=Depends(current_user)):
+async def request_payout(body: PayoutIn, user=Depends(adult_user)):
     if len(body.destination.strip()) < 3:
         raise HTTPException(400, "Add your Cash App $cashtag or PayPal email for the payout")
     if body.diamonds < MIN_PAYOUT_DIAMONDS:
@@ -1708,10 +2694,6 @@ async def admin_wallet(user=Depends(current_user)):
 
 
 # ---------------- Admin control (ghost admin only) ----------------
-async def admin_only(user=Depends(current_user)):
-    if user.get("role") != "admin":
-        raise HTTPException(403, "Admins only")
-    return user
 
 
 @api.get("/admin/users")
@@ -1748,18 +2730,20 @@ async def admin_unban(uid: str, user=Depends(admin_only)):
 
 @api.post("/admin/streams/{sid}/end")
 async def admin_end_stream(sid: str, user=Depends(admin_only)):
-    await db.streams.update_one({"stream_id": sid}, {"$set": {"is_live": False, "ended_reason": "admin"}})
+    await db.streams.update_one({"stream_id": sid}, {"$set": {"is_live": False, "ended_reason": "admin", "ended_at": now()}})
     return {"ok": True}
 
 
 @api.delete("/posts/{pid}")
 async def delete_post(pid: str, user=Depends(current_user)):
-    p = await db.posts.find_one({"post_id": pid}, {"_id": 0, "user_id": 1})
+    p = await db.posts.find_one({"post_id": pid}, {"_id": 0, "user_id": 1, "repost_of": 1})
     if not p:
         raise HTTPException(404, "Post not found")
     if p["user_id"] != user["user_id"] and user.get("role") != "admin":
         raise HTTPException(403, "You can't delete this post")
     await db.posts.delete_one({"post_id": pid})
+    if p.get("repost_of"):
+        await db.posts.update_one({"post_id": p["repost_of"], "repost_count": {"$gt": 0}}, {"$inc": {"repost_count": -1}, "$pull": {"reposters": p["user_id"]}})
     await db.comments.delete_many({"post_id": pid})
     return {"deleted": True}
 
@@ -1796,7 +2780,7 @@ class SubSetupIn(BaseModel):
 
 
 @api.put("/me/subscription")
-async def setup_subscription(body: SubSetupIn, user=Depends(current_user)):
+async def setup_subscription(body: SubSetupIn, user=Depends(adult_user)):
     if body.enabled and not 10 <= body.price_coins <= 100_000:
         raise HTTPException(400, "Set a monthly price between 10 and 100,000 coins")
     await check_text(user, body.perks, where="sub_perks")
@@ -1812,7 +2796,7 @@ async def sub_info(u: dict, viewer: str) -> dict:
 
 
 @api.post("/users/{uid}/subscribe")
-async def subscribe(uid: str, user=Depends(current_user)):
+async def subscribe(uid: str, user=Depends(adult_user)):
     me = user["user_id"]
     s = await db.users.find_one({"user_id": uid}, {"_id": 0})
     if not s or uid == me or (s.get("ghost") and user.get("role") != "admin"):
@@ -1912,13 +2896,14 @@ async def startup():
     await db.users.update_many({"username": "arelmasin", "email": {"$ne": admin_email}}, {"$set": {"username": f"user_{uuid.uuid4().hex[:6]}"}})
     await db.users.update_one({"email": admin_email}, {"$set": {"username": "arelmasin", "role": "admin", "ghost": True}})
     await db.admin_wallet.update_one({"_id": "platform"}, {"$setOnInsert": {"balance_usd": 0, "lifetime_usd": 0}}, upsert=True)
+    await db.users.update_many({"email": {"$regex": "@buddystream\\.app$"}, "birthdate": {"$exists": False}}, {"$set": {"birthdate": "1996-05-20"}})
     if await db.users.find_one({"email": "maya@buddystream.app"}):
         return
     for i, (name, uname, avatar, away, posts, stream) in enumerate(SEED):
         uid = new_id("user")
         await db.users.insert_one({"user_id": uid, "email": f"{uname}@buddystream.app", "name": name, "username": uname,
                                    "password_hash": pwd.hash("demo1234"), "avatar": f"{U}{avatar}?w=200&q=80", "bio": f"Hi, I'm {name.split()[0]}!",
-                                   "away_message": away, "last_seen": now() if i < 2 else now() - timedelta(hours=3), "created_at": now()})
+                                   "away_message": away, "birthdate": "1996-05-20", "last_seen": now() if i < 2 else now() - timedelta(hours=3), "created_at": now()})
         for j, (img, cap) in enumerate(posts):
             await db.posts.insert_one({"post_id": new_id("post"), "user_id": uid, "image": f"{U}{img}?w=1080&q=80", "caption": cap,
                                        "likes": [], "comment_count": 0, "created_at": now() - timedelta(hours=i * 3 + j)})

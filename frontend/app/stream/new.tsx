@@ -3,12 +3,14 @@ import * as Haptics from "expo-haptics";
 import { CameraView, useCameraPermissions, useMicrophonePermissions } from "expo-camera";
 import { Image } from "expo-image";
 import { useRouter } from "expo-router";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Linking, Platform, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { api, Stream, StreamerInfo, uploadImage } from "@/src/api";
+import { api, imgSrc, Stream, StreamerInfo, uploadImage } from "@/src/api";
+import { useAuth } from "@/src/auth";
+import { AIImageButton, AIWriteButton } from "@/src/components/AI";
 import { FilterOverlay, FilterPicker } from "@/src/components/filters";
 import { PermissionCard } from "@/src/components/PermissionCard";
 import { Button, Header, Icon, IconButton, pickImage, toast } from "@/src/components/ui";
@@ -33,7 +35,26 @@ export default function GoLive() {
   const [goalTitle, setGoalTitle] = useState("");
   const [goalTarget, setGoalTarget] = useState("");
   const [startFilter, setStartFilter] = useState("none");
+  const [aiCover, setAiCover] = useState<string | null>(null);
+  const [manualCat, setManualCat] = useState(false);
+  const [autoCat, setAutoCat] = useState(false);
+  const picked = useRef("");
+  // Jev picks the category from the title unless the streamer chose one themselves
+  const autoPick = async (t: string) => {
+    if (manualCat || !t.trim() || picked.current === t.trim()) return;
+    picked.current = t.trim();
+    try {
+      const r = await api<{ category: string }>("/ai/category", { method: "POST", body: { title: t } });
+      if (CATS.includes(r.category)) { setCat(r.category); setAutoCat(true); }
+    } catch {}
+  };
   const me = useQuery({ queryKey: ["streamer-me"], queryFn: () => api<StreamerInfo>("/streamer/me") });
+  const { user } = useAuth();
+  // first-time streamers take the quick tour first (they can skip it)
+  useEffect(() => {
+    if (user?.is_minor) { toast("Going live is for members 18 and over"); router.replace("/"); return; }
+    if (user && !(user as any).tutorial) router.replace("/tutorial?next=stream" as any);
+  }, [user, router]);
 
   const choose = async () => {
     const r = await pickImage([4, 5]);
@@ -45,7 +66,7 @@ export default function GoLive() {
     if (!title.trim()) return toast("Give your stream a title");
     setBusy(true);
     try {
-      const cover = asset ? await uploadImage(asset) : null;
+      const cover = asset ? await uploadImage(asset) : aiCover;
       const goal = goalTarget && goalTitle.trim() ? { goal_title: goalTitle.trim(), goal_target: parseInt(goalTarget, 10) } : {};
       const st = await api<Stream>("/streams", { method: "POST", body: { title, category: cat, cover, filter: startFilter, ...goal } });
       if (Platform.OS !== "web") Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
@@ -61,12 +82,19 @@ export default function GoLive() {
     <View style={s.root}>
       <Header title="Go Live" left={<IconButton testID="close-button" name="close" onPress={() => router.back()} />} />
       <KeyboardAwareScrollView bottomOffset={24} contentContainerStyle={{ padding: spacing.lg, gap: spacing.lg, paddingBottom: insets.bottom + spacing.xl }}>
-        <Text style={s.label}>Stream title</Text>
-        <TextInput testID="stream-title-input" style={s.input} placeholder="What are you streaming?" placeholderTextColor={colors.muted} value={title} onChangeText={setTitle} maxLength={80} />
-        <Text style={s.label}>Category</Text>
+        <View style={s.aiRow}>
+          <Text style={s.label}>Stream title</Text>
+          <AIWriteButton kind="title" current={title} onText={(t) => { setTitle(t.slice(0, 80)); autoPick(t); }} />
+        </View>
+        <TextInput testID="stream-title-input" style={s.input} placeholder="What are you streaming?" placeholderTextColor={colors.muted} value={title} onChangeText={setTitle}
+          onBlur={() => autoPick(title)} maxLength={80} />
+        <View style={s.aiRow}>
+          <Text style={s.label}>Category</Text>
+          {autoCat && <Text testID="category-auto-label" style={s.autoText}>✨ AUTO-PICKED</Text>}
+        </View>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ height: 56, marginHorizontal: -spacing.lg }} contentContainerStyle={s.chips}>
           {CATS.map((c) => (
-            <Pressable key={c} testID={`category-chip-${c}`} onPress={() => setCat(c)} style={[s.chip, cat === c && s.chipOn]}>
+            <Pressable key={c} testID={`category-chip-${c}`} onPress={() => { setCat(c); setManualCat(true); setAutoCat(false); }} style={[s.chip, cat === c && s.chipOn]}>
               <Text style={[s.chipText, cat === c && s.chipTextOn]}>{c}</Text>
             </Pressable>
           ))}
@@ -98,9 +126,13 @@ export default function GoLive() {
         <Text style={s.label}>Stream goal (optional)</Text>
         <TextInput testID="goal-title-input" style={s.input} placeholder="e.g. New mic fund" placeholderTextColor={colors.muted} value={goalTitle} onChangeText={setGoalTitle} maxLength={40} />
         <TextInput testID="goal-target-input" style={s.input} placeholder="Coin target, e.g. 5000" placeholderTextColor={colors.muted} value={goalTarget} onChangeText={(v) => setGoalTarget(v.replace(/[^0-9]/g, ""))} keyboardType="number-pad" />
-        <Text style={s.label}>Cover image (optional)</Text>
+        <View style={s.aiRow}>
+          <Text style={s.label}>Cover image (optional)</Text>
+          <AIImageButton purpose="cover" label="AI cover" onImage={(p) => { setAiCover(p); setAsset(null); }} />
+        </View>
         <Pressable testID="stream-cover-picker" onPress={choose} style={s.cover}>
-          {asset ? <Image source={{ uri: asset.uri }} style={{ width: "100%", height: "100%" }} contentFit="cover" /> : (
+          {asset ? <Image source={{ uri: asset.uri }} style={{ width: "100%", height: "100%" }} contentFit="cover" />
+            : aiCover ? <Image testID="stream-ai-cover" source={imgSrc(aiCover)} style={{ width: "100%", height: "100%" }} contentFit="cover" /> : (
             <><Icon name="image-outline" size={28} color={colors.muted} /><Text style={s.coverText}>Add a cover</Text></>
           )}
         </Pressable>
@@ -127,4 +159,6 @@ const useStyles = makeStyles((c) => ({
   filterBox: { backgroundColor: c.surfaceInverse, borderRadius: radius.lg, paddingVertical: spacing.md, marginHorizontal: -spacing.xs },
   readyText: { fontFamily: font, fontSize: 13, color: c.muted },
   coverText: { fontFamily: font, fontSize: 14, color: c.muted },
+  aiRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: spacing.sm },
+  autoText: { fontFamily: font, fontWeight: "900", fontSize: 11, color: c.onSurfaceSecondary, marginBottom: -spacing.sm },
 }));

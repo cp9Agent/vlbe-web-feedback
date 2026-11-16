@@ -5,7 +5,7 @@ import { manipulateAsync, SaveFormat } from "expo-image-manipulator";
 import { LinearGradient } from "expo-linear-gradient";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
-import { AppState, FlatList, Platform, Pressable, Text, TextInput, View } from "react-native";
+import { Alert, AppState, FlatList, Platform, Pressable, Text, TextInput, View } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -15,11 +15,17 @@ import { FilterOverlay, FilterPicker } from "@/src/components/filters";
 import { COIN, GiftLayer, GiftSheet, GoalBar, TopGifters } from "@/src/components/gifts";
 import { LiveLikes } from "@/src/components/LiveLikes";
 import { LiveRoom } from "@/src/components/LiveRoom";
+import { SubscribeButton } from "@/src/components/Subscriptions";
 import { Avatar, Icon, IconButton, Loading, toast } from "@/src/components/ui";
+import { nameTextStyle } from "@/src/components/NameText";
+import { ChatUserSheet, GuestBoxes, GuestPanel } from "@/src/components/LiveCrew";
+import { enqueueSpeak, stopSpeaking } from "@/src/speech";
 import { font, makeStyles, radius, spacing } from "@/src/theme";
 import { uploadForm } from "@/src/utils/upload";
 import { LiveBadge } from "../(tabs)/live";
 
+// Live chat bubble colors sit over video, so they stay the same in light and dark mode.
+const CHAT_COLORS = ["#9FD600", "#E0207F", "#00BCD9", "#E6C800", "#E8650F", "#B98CFF", "#3DDC97"];
 const WHITE = "#FFFFFF"; // overlay text on video stays white in both themes
 
 export default function StreamScreen() {
@@ -49,7 +55,16 @@ export default function StreamScreen() {
     queryFn: () => { const j = !joined.current; joined.current = true; return api<Stream>(`/streams/${id}${j ? "?join=true" : ""}`); },
     refetchInterval: 10000,
   });
-  const live = useQuery({ queryKey: ["live", id], queryFn: () => api<LiveState>(`/streams/${id}/live`), refetchInterval: 1200 });
+  const live = useQuery({ queryKey: ["live", id], queryFn: () => api<LiveState>(`/streams/${id}/live`), refetchInterval: 1200, retry: false });
+  const [chatUser, setChatUser] = useState<{ user_id: string; name: string } | null>(null);
+  // Kicked by the streamer or their security team: leave the live.
+  useEffect(() => {
+    const m = (live.error as any)?.message ?? (stream.error as any)?.message;
+    if (m && m.includes("removed from this live")) {
+      toast(m);
+      if (router.canGoBack()) router.back(); else router.replace("/");
+    }
+  }, [live.error, stream.error, router]);
   const catalog = useQuery({ queryKey: ["catalog"], queryFn: () => api<{ gifts: Gift[] }>("/gifts/catalog"), staleTime: Infinity });
   const wallet = useQuery({ queryKey: ["wallet"], queryFn: () => api<{ coins: number }>("/wallet") });
   const me = useQuery({ queryKey: ["streamer-me"], queryFn: () => api<StreamerInfo>("/streamer/me") });
@@ -85,11 +100,29 @@ export default function StreamScreen() {
   const isHost = st?.host.user_id === user?.user_id;
   const isLive = lv?.is_live ?? st?.is_live;
   const activeFilter = filter ?? lv?.filter ?? "none";
+  const [hostMedia, setHostMedia] = useState<"connecting" | "connected" | "unavailable">(Platform.OS === "web" ? "unavailable" : "connecting");
+  const lkHost = !!(isHost && isLive && (st as any)?.media_ready && hostMedia !== "unavailable");
   const broadcasting = isHost && isLive && cam?.granted;
+  const hostProfile = useQuery({ queryKey: ["user", st?.host.user_id], queryFn: () => api<any>(`/users/${st!.host.user_id}`), enabled: !!st && !isHost && !!lv?.subs_only_chat });
+
+  // Host option: read new chat messages aloud (ElevenLabs voice)
+  const [readAloud, setReadAloud] = useState(false);
+  const heard = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    const chat = lv?.chat ?? [];
+    if (!readAloud) { heard.current = null; return; }
+    if (!heard.current) { heard.current = new Set(chat.map((c) => c.id)); return; } // only messages after turning it on
+    for (const c of chat) {
+      if (heard.current.has(c.id)) continue;
+      heard.current.add(c.id);
+      if (c.name !== user?.username) enqueueSpeak(`${c.name} says ${c.text}`);
+    }
+  }, [lv?.chat, readAloud, user?.username]);
+  useEffect(() => () => stopSpeaking(), []);
 
   // Host: send a small camera snapshot about once a second so viewers see what's happening.
   useEffect(() => {
-    if (!broadcasting || !camReady) return;
+    if (!broadcasting || !camReady || lkHost) return;
     let busy = false;
     const t = setInterval(async () => {
       if (busy || !camRef.current) return;
@@ -105,7 +138,7 @@ export default function StreamScreen() {
       busy = false;
     }, 1000);
     return () => clearInterval(t);
-  }, [broadcasting, camReady, id]);
+  }, [broadcasting, camReady, id, lkHost]);
 
   const frameSeq = lv?.frame_seq ?? 0;
   const currentFrame = frameSeq > 0 ? frameUrl(id, frameSeq) : null;
@@ -180,9 +213,24 @@ export default function StreamScreen() {
   const end = async () => {
     await api(`/streams/${id}/end`, { method: "POST" }).catch(() => {});
     qc.invalidateQueries({ queryKey: ["streams"] });
-    toast("Stream ended");
-    if (router.canGoBack()) router.back();
-    else router.replace("/live");
+    const leave = () => (router.canGoBack() ? router.back() : router.replace("/"));
+    const save = async () => {
+      try {
+        await api(`/streams/${id}/save`, { method: "POST", body: {} });
+        toast("Your live is on your page");
+        qc.invalidateQueries({ queryKey: ["user-posts"] });
+        qc.invalidateQueries({ queryKey: ["feed"] });
+      } catch (e: any) {
+        toast(e.message);
+      }
+      leave();
+    };
+    if (Platform.OS === "web") {
+      if (window.confirm("Stream ended. Post this live to your page?")) return save();
+      return leave();
+    }
+    Alert.alert("Stream ended", "Post this live to your page so followers can see it?", [
+      { text: "Not now", style: "cancel", onPress: leave }, { text: "Post it", onPress: save }]);
   };
 
   if (stream.isLoading) return <View style={s.root}><Loading /></View>;
@@ -191,7 +239,9 @@ export default function StreamScreen() {
 
   return (
     <KeyboardAvoidingView behavior="padding" style={s.root}>
-      {broadcasting ? (
+      {broadcasting && lkHost ? (
+        <LiveRoom roomType="stream" id={id} video cameraOff={!!lv?.paused} front={facing === "front"} style={s.video} onStatus={setHostMedia} />
+      ) : broadcasting ? (
         <View testID="host-camera-view" style={s.video}>
           <CameraView ref={camRef} style={{ flex: 1 }} facing={facing} onCameraReady={() => setCamReady(true)} animateShutter={false} />
         </View>
@@ -199,6 +249,7 @@ export default function StreamScreen() {
         <Image testID="stream-video-frame" source={{ uri: currentFrame }} placeholder={prevFrame ? { uri: prevFrame } : undefined}
           placeholderContentFit="cover" style={s.video} contentFit="cover" transition={0} cachePolicy="none" />
       ) : st?.cover ? <Image source={imgSrc(st.cover)} style={s.video} contentFit="cover" /> : <View style={s.video} />}
+      {isLive && !isHost && (st as any)?.media_ready && !lv?.paused && <LiveRoom roomType="stream" id={id} video style={s.video} />}
       {isLive && <FilterOverlay id={activeFilter} />}
       <LinearGradient pointerEvents="none" colors={["rgba(0,0,0,0.55)", "transparent", "transparent", "rgba(0,0,0,0.85)"]} locations={[0, 0.25, 0.45, 1]} style={s.video} />
 
@@ -214,6 +265,19 @@ export default function StreamScreen() {
       </View>
       <View style={s.badges}>
         {isLive ? <LiveBadge viewers={lv?.viewers ?? st?.viewers} /> : <Text testID="stream-ended" style={s.ended}>Stream ended</Text>}
+        {!isLive && isHost && (
+          <Pressable testID="stream-save-to-page" style={[s.ended, { backgroundColor: COIN }]} onPress={async () => {
+            try {
+              await api(`/streams/${id}/save`, { method: "POST", body: {} });
+              toast("Your live is on your page");
+              qc.invalidateQueries({ queryKey: ["user-posts"] });
+            } catch (e: any) {
+              toast(e.message);
+            }
+          }}>
+            <Text style={{ color: "#000000", fontFamily: font, fontWeight: "800" }}>Post to my page</Text>
+          </Pressable>
+        )}
         <View style={s.cat}><Text numberOfLines={1} style={s.catText}>{st?.category}</Text></View>
         {!!lv?.gift_total && <View style={s.cat}><Text testID="stream-gift-total" style={[s.catText, { color: COIN }]}>{lv.gift_total.toLocaleString()} coins</Text></View>}
       </View>
@@ -237,6 +301,9 @@ export default function StreamScreen() {
           <Pressable testID="host-subs-only-toggle" style={[s.ctrl, lv?.subs_only_chat && s.ctrlOn]} onPress={() => toggleSetting("subs_only_chat")}>
             <Icon name={lv?.subs_only_chat ? "star" : "star-outline"} size={20} color={lv?.subs_only_chat ? COIN : WHITE} />
           </Pressable>
+          <Pressable testID="host-read-chat-toggle" style={[s.ctrl, readAloud && s.ctrlOn]} onPress={() => { if (readAloud) stopSpeaking(); setReadAloud(!readAloud); toast(readAloud ? "Stopped reading chat aloud" : "Reading new chat messages aloud"); }}>
+            <Icon name={readAloud ? "chatbubble-ellipses" : "chatbubble-ellipses-outline"} size={20} color={readAloud ? COIN : WHITE} />
+          </Pressable>
           <Pressable testID="host-filters-button" style={[s.ctrl, filtersOpen && s.ctrlOn]} onPress={() => setFiltersOpen(!filtersOpen)}>
             <Icon name="color-wand-outline" size={20} color={WHITE} />
           </Pressable>
@@ -245,11 +312,14 @@ export default function StreamScreen() {
       )}
       <TopGifters list={lv?.top_gifters ?? []} />
       <GoalBar goal={lv?.goal ?? null} />
+      <GuestBoxes sid={id} lv={lv} myId={user?.user_id} camGranted={!!cam?.granted} askCam={reqCam} />
 
       <View style={{ flex: 1 }} />
       <GiftLayer events={events} gifts={catalog.data?.gifts ?? []} ready={!!lv && !!catalog.data} sound={lv?.gift_sound !== false} animate={lv?.gift_anim !== false} />
       {isLive && <LiveLikes sid={id} likes={lv?.likes ?? 0} canLike={!isHost} />}
-      {isLive && (st as any)?.media_ready && !lv?.paused && <LiveRoom roomType="stream" id={id} video={false} />}
+      <GuestPanel sid={id} lv={lv} isMinor={user?.is_minor} />
+      <ChatUserSheet sid={id} target={chatUser} lv={lv} hostId={st?.host.user_id} onClose={() => setChatUser(null)} />
+
       <FlatList
         ref={list}
         testID="stream-chat-list"
@@ -259,12 +329,26 @@ export default function StreamScreen() {
         onContentSizeChange={() => list.current?.scrollToEnd({ animated: true })}
         contentContainerStyle={{ paddingHorizontal: spacing.lg, gap: spacing.xs }}
         ListEmptyComponent={<Text style={s.chatText}>Welcome to the chat! Say hello.</Text>}
-        renderItem={({ item }) => <Text style={s.chatText}>{item.sub && <Text testID="chat-sub-badge" style={{ color: COIN }}>★ </Text>}<Text style={s.chatName}>{item.name}: </Text>{item.text}</Text>}
+        renderItem={({ item }) => {
+          const c = CHAT_COLORS[[...item.name].reduce((h, ch) => h + ch.charCodeAt(0), 0) % CHAT_COLORS.length];
+          return (
+            <Pressable testID={`stream-chat-msg-${item.id}`} disabled={!item.user_id || item.user_id === user?.user_id}
+              onPress={() => setChatUser({ user_id: item.user_id!, name: item.name })} style={[s.chatBubble, { backgroundColor: c }]}>
+              <Text style={s.chatBubbleText}>{item.sub && <Text testID="chat-sub-badge">★ </Text>}<Text style={[{ fontWeight: "900" }, nameTextStyle(item.ns)]}>{item.name}: </Text>{item.text}</Text>
+            </Pressable>
+          );
+        }}
       />
       {isHost && filtersOpen && (
         <View testID="filter-picker" style={s.filters}>
           <Text style={s.filterHint}>Streamer level {me.data?.streamer_level ?? 1} · {(me.data?.streamer_level ?? 1) >= 12 ? "all filters unlocked" : "level up to unlock rare filters"}</Text>
           <FilterPicker value={activeFilter} level={me.data?.streamer_level ?? 1} onChange={pickFilter} />
+        </View>
+      )}
+      {lv?.subs_only_chat && !isHost && hostProfile.data && !hostProfile.data.is_subscribed && (
+        <View testID="subs-only-prompt" style={{ paddingHorizontal: spacing.lg, paddingBottom: spacing.sm }}>
+          {hostProfile.data.sub_enabled && !user?.is_minor ? <SubscribeButton info={hostProfile.data} uid={st!.host.user_id} name={st!.host.name} />
+            : <Text style={s.chatText}>★ Chat is for subscribers only right now.</Text>}
         </View>
       )}
       <View style={[s.bar, { paddingBottom: insets.bottom + spacing.sm }]}>
@@ -275,7 +359,7 @@ export default function StreamScreen() {
             <Text style={s.quickText}>x{quick.n + 1}</Text>
           </Pressable>
         )}
-        {!isHost && isLive && (
+        {!isHost && isLive && !user?.is_minor && (
           <Pressable testID="open-gift-sheet" onPress={() => setGiftOpen(true)} style={[s.send, { backgroundColor: COIN, borderWidth: 0 }]}>
             <Icon name="gift" size={20} color="#000000" />
           </Pressable>
@@ -336,6 +420,8 @@ const useStyles = makeStyles((c) => ({
   endBtn: { marginLeft: "auto", backgroundColor: c.live, borderRadius: radius.pill, paddingHorizontal: spacing.xl, height: 44, justifyContent: "center" },
   endText: { color: c.onLive, fontFamily: font, fontWeight: "800" },
   chat: { maxHeight: 200, flexGrow: 0 },
+  chatBubble: { alignSelf: "flex-start", maxWidth: "92%", borderRadius: 14, borderWidth: 2, borderColor: "#000000", paddingHorizontal: 10, paddingVertical: 4, marginBottom: 4 },
+  chatBubbleText: { color: "#000000", fontFamily: font, fontSize: 14, lineHeight: 19, fontWeight: "600" },
   chatText: { color: WHITE, fontFamily: font, fontSize: 14, lineHeight: 20, textShadowColor: "rgba(0,0,0,0.6)", textShadowRadius: 4 },
   chatName: { color: WHITE, fontWeight: "800" },
   filters: { paddingTop: spacing.md, gap: spacing.sm },

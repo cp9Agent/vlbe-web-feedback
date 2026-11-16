@@ -1,0 +1,45 @@
+{
+  "summary": "Iteration 12 (MySpace page + color pop) tested at 390px. Backend: new suite test_iter12_myspace_profile.py passed 13 of 15. The 2 failures are real: (1) GET /api/users/{uid} returns top_friends in database order instead of the order the user picked, and (2) PATCH /api/me accepts users you don't follow in top_friends. Everything else passed: text fields saved, trimmed and truncated (80/40); bad theme returns 400 and the old theme is kept; self, ghost, unknown and duplicate ids are filtered out of top_friends and the list is capped at 8; an audio upload can be set as the song and a visitor gets it back via GET and /files with an audio/* content type; a song path the user doesn't own returns 400; title defaults to 'My theme song'; song {} removes it; audio over 20MB returns 413; profile_views goes up only for visitors; unauthenticated PATCH returns 401. Older suites (iter11 + iter7) passed 13 of 16; the 3 iter7 comment failures only happen under xdist and pass when run alone, as in iter11. Frontend: the edit-page flow works end to end with a fresh user who follows Leo and Maya: the toxic theme, all 4 text fields, picking a WAV through the file chooser (title prefilled), artist, Top 8 picks (#1 leo, #2 maya) and save all work, the 'Your page is updated!' toast shows, and the hero switches from profile-theme-midnight to profile-theme-toxic. The STATUS, ABOUT, MEET and TOP 2 boxes and profile-song-player all render. A visitor sees the player and autoplay started (pause icon showing on load); profile-song-toggle is 48x48 and pausing works; PROFILE VIEWS showed 1 and then 2 on the second visit. Reopening the editor prefills every field. Remove song plus deselecting a Top friend then saving removes the player and updates Top friends. No horizontal overflow (scrollWidth 390) on home or the editor, in light and dark mode. Tickets, online chips, the PostCard sticker shadow and the panel blocks are readable in both modes. Regressions pass: like goes 0→1→0 (pink when on, blocks 44px tall), copy link toast, share doesn't crash, comment opens /post/{id}, the followers list works, and top-live-1 opens the stream screen. No deprecated Expo packages and no react-native SafeAreaView found.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/users/{uid}", "issue": "top_friends comes from db.users.find({'user_id': {'$in': ids}}), which returns database order, so the rank the user picked is lost. Reproduced: picked #1 leo, #2 maya; the profile shows Maya then Leo, and reopening the editor shows '#2 leo, #1 maya'. Fix: reorder the results by the stored ids list. server.py:599"},
+      {"endpoint": "PATCH /api/me (top_friends)", "issue": "The spec says only followed users are allowed, but the backend only checks that the user exists and isn't a ghost (server.py:501). Any user_id can be put in Top 8, and people you unfollow stay in it. Fix: intersect with following_ids(user_id)."},
+      {"endpoint": "PATCH /api/me (song)", "issue": "The song path is checked for ownership but not for content_type, so an image or video the user uploaded can be set as the theme song. Fix: also require db.files content_type to start with 'audio/'."},
+      {"endpoint": "GET /api/users/{uid} (profile_views)", "issue": "Views go up on every GET by a non-owner, including react-query refetches (default staleTime 0, refetch on focus and remount) and visits by the ghost admin. The count will run high. Consider de-duplicating per viewer per day, or skipping refetches and the admin."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "ThemeSong (MySpace.tsx:36-45)", "issue": "Nothing pauses the song when the screen loses focus. Expo-router stack keeps the previous profile mounted, so tapping a Top 8 friend (top-friend-*) or opening a chat leaves the first song playing, and it overlaps the friend's own song. Confirmed: 1 profile-song-player was still mounted after pushing to Maya's page. Fix: use useIsFocused/useFocusEffect to pause on blur.", "testID": "profile-song-player", "priority": "MEDIUM"},
+      {"component": "edit-page Top 8 (edit-page.tsx:36)", "issue": "Because of the backend ordering bug, the #N rank labels shuffle after saving and reopening.", "testID": "page-top-{uid}", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Profile (own) at 390px", "issues": ["The 'Edit profile' and 'My page' labels wrap onto 2 lines in the 3-button row; shorten the labels or use icon-only buttons", "Badge labels are truncated ('Crowd Ple…', 'Trendsette' cut off at the right edge)"]},
+      {"screen": "Stream viewer", "issues": ["In the top info row, the yellow pill after 'Music' has yellow text on a grey/yellow background and is hard to read"]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter12_myspace_profile.py", "/app/backend/tests/prep_iter12_ui.py", "/app/test_reports/pytest/pytest_iter12.xml"],
+  "action_items": [
+    "server.py:599: return top_friends in the stored order, e.g. build a dict by user_id and map over u['top_friends']",
+    "server.py:499-502: only accept top_friends the user follows (intersect with following_ids)",
+    "server.py:505-507: also check that the song file's content_type starts with 'audio/'",
+    "MySpace.tsx ThemeSong: pause the player on screen blur (useIsFocused/useFocusEffect) so songs don't keep playing or overlap after navigating forward",
+    "Optional: de-duplicate profile_views per viewer, or skip react-query refetches and the ghost admin",
+    "Optional: fix the profile action row wrapping at 390px"
+  ],
+  "critical_code_review_comments": [
+    "edit-page.tsx loads the form only once (the 'loaded' flag). If cached prof.data is stale when the screen opens, the form shows old values and Save overwrites newer server data. Low risk.",
+    "MySpaceSections only shows PROFILE VIEWS when headline or mood is set, so users without them never see their view count.",
+    "server.py is 2048 lines; consider splitting it into routers."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter12_myspace_profile.py", "/app/backend/tests/prep_iter12_ui.py"],
+  "success_rate": {"backend": "87% (13/15 new; 2 failures are real bugs)", "frontend": "95% (all flows work; Top 8 order and the song not pausing on blur are open)"},
+  "seed_data_creation": "Fresh TEST_ users (msA/msB from pytest, ui12a/ui12b for UI) and their uploaded file records were created and then deleted by id. The UI follow of Maya/Leo was removed during cleanup. Maya's sunset theme and headline are untouched; her profile_views went up by about 1 from the visitor test (expected behaviour). Like toggles were reverted (0→1→0).",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run pytest without xdist (-p no:xdist) for iter7 comments; those tests are xdist-flaky. To test the song upload in the UI, use prep_iter12_ui.py prep (it writes /tmp/test_song.wav and creates user A, who follows Maya and Leo, plus visitor B), then page.expect_file_chooser on page-song-pick. Expo-audio on web doesn't add <audio> to the DOM, so check playback through the toggle icon (pause icon) or the progress fill.",
+  "rca_of_issue": "Top 8 order: Mongo $in queries don't keep the order of the input array. Song keeps playing after navigation: expo-router Stack keeps earlier screens mounted, and ThemeSong only releases the player on unmount."
+}

@@ -1,0 +1,46 @@
+{
+  "summary": "Iteration 17: tested profile style editor (colour wheel, fonts, glow, background, card/border/button colours, section order/hide, the 'everywhere' switch), AI writer (Claude/GPT/Gemini), TapIn Buddy SSE (claude/gpt/gemini plus Perplexity's friendly error), AI image (Nano Banana), Jev decisions (live category, post topics with feed filter, comment quality with best sort, message-request spam flag, live chat spam hiding), STT, TTS 503, and the iter16 leftover (ended_at and save). Backend: 25/26 passed. The one failure: a good, relevant comment scored 2.82 and was not flagged as 'best' because the cutoff is >=3. Frontend at 390px: all requested flows work end to end. Found only minor UX and contrast issues. No deprecated Expo packages detected (uses expo-audio). No SafeAreaView issues detected.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/posts/{pid}/comments (best flag)", "issue": "best = quality >= 3, but the Jev Score is an expected value. A clearly good comment scored 2.82, and direct probes gave 3.0 and 3.58, so good comments land right at the cutoff and the flag is flaky. Suggest best = score >= 2.75, or use the argmax probability level >= 3. Ordering in sort=best is correct."},
+      {"endpoint": "POST /api/ai/buddy", "issue": "The user turn is saved before the reply. When the model errors (Perplexity not set up, or 'busy'), the orphan user message stays in history. The UI then shows repeated user bubbles ('hello', 'hello'), and these get merged into later context. Suggest deleting or marking the user turn on error, or saving it only on done."},
+      {"endpoint": "GET /api/tts", "issue": "Accepts the JWT in a ?token= query string, so it can leak into proxy and access logs. Acceptable for <audio src>, but consider a short-lived signed token."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "MySpace sections (profile boxes)", "issue": "With a dark card_color (e.g. #222233) and text_color left on Default, the body text inside the boxes stays dark: status headline, about-me text and the top-friend name. It is almost unreadable. Text colour should auto-contrast against card_color when text_color is unset.", "testID": "profile-section-status / profile-section-about / profile-section-top8", "priority": "MEDIUM"},
+      {"component": "Buddies list", "issue": "A message-request sender also appears under 'Discover people'. This duplicates the user and the testID buddy-row-{uid} (2 elements).", "testID": "buddy-row-*", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "ai-buddy", "issues": ["Replies show raw markdown asterisks (*Whisking It All*). Render the markdown or strip it.", "The model chips wrap: Perplexity drops to a second row at 390px."]},
+      {"screen": "profile (own)", "issues": ["The 'My page' button label wraps to 2 lines at 390px."]},
+      {"screen": "stream/[id] host", "issues": ["The host control row wraps: the filter (wand) button drops to a second row after host-read-chat-toggle was added."]},
+      {"screen": "stream/new", "issues": ["After 'Use this' in the AI title writer, the category is not re-picked (auto-pick runs only on blur). The title changed to pizza but Gaming stayed selected."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter17_style_ai_jev.py", "/app/backend/tests/prep_iter17_ui.py", "/app/backend/tests/make_speech.py", "/app/backend/tests/jev_probe_iter17.py", "/app/test_reports/pytest/pytest_iter17.xml"],
+  "action_items": [
+    "Make the 'best' comment cutoff tolerant of the expected-value score (e.g. >= 2.75, or use the probabilities argmax).",
+    "Buddy: don't keep orphan user turns when the reply errors, so failed sends don't stack up.",
+    "MySpace boxes: auto-contrast the text against card_color when text_color is unset.",
+    "Buddies: remove a pending-request user from the Discover section (also fixes the duplicate testID).",
+    "Minor polish: render or strip markdown in buddy replies; fix the 'My page' button wrap and the host control wrap at 390px; re-run category auto-pick after the AI title is applied."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 2563 lines (over 700). Split the AI/Jev/speech/style code into modules (jev.py already exists).",
+    "Live chat 'ns' is a snapshot taken at send time, so older messages keep the old name style after a user changes it. Acceptable, but worth noting.",
+    "POST /api/stt has no content-type check; any file up to 25MB is accepted and sent to transcription (rate-limited to 120 per hour).",
+    "Seed demo user maya@buddystream.app now has a custom style (pink Bungee name, gradient, badges hidden). The testing agent did not set it. If the main agent did not intend this, revert it."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter17_style_ai_jev.py", "/app/backend/tests/prep_iter17_ui.py", "/app/backend/tests/make_speech.py", "/app/backend/tests/jev_probe_iter17.py"],
+  "success_rate": {"backend": "96% (25/26)", "frontend": "100% of requested flows functional (minor UX issues only)"},
+  "seed_data_creation": "Only TEST_ users made through register (i17a/b/c, i17ui, i17fan, i17spam) plus their posts and streams. All were deleted with DELETE /api/me by their own tokens. Verified 0 leftovers.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: set -a; . backend/.env; . frontend/.env; set +a; python3 backend/tests/make_speech.py (creates /tmp/speech.mp3 for the STT test); pytest backend/tests/test_iter17_style_ai_jev.py -n 0 (tests share module state, so xdist must be off). UI prep: python3 backend/tests/prep_iter17_ui.py prep (prints email, tokens, pid), then 'cleanup <tokens>'. Colour wheel: fill '[data-testid=color-wheel-sheet] input' with a hex and press Enter, then click color-wheel-done. Bottom sheets slide in: wait about 1.5s before clicking ai-image-generate. AI image takes about 17s. Jev background decisions finish in about 2-8s. PostCard style lives at post.author.style (not post.user).",
+  "rca_of_issue": "The best-flag failure: review_comment stores r.scores['quality'].score, the probability-weighted mean over levels 0-4. A comment rated mostly 'good, relevant' with some 'okay' mass gets 2.8-2.99, which is below the hard >=3 cutoff in comment_out."
+}

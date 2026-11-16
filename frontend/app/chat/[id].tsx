@@ -10,6 +10,7 @@ import { api, Message, User } from "@/src/api";
 import { useAuth } from "@/src/auth";
 import { startCall } from "@/src/components/CallWatcher";
 import { useContact } from "@/src/components/Contacts";
+import { MicButton } from "@/src/components/MicButton";
 import { Avatar, Button, Empty, Icon, IconButton, Loading, toast } from "@/src/components/ui";
 import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 
@@ -121,6 +122,7 @@ export default function Chat() {
         </View>
       ) : (
       <View style={[s.inputBar, { paddingBottom: insets.bottom + spacing.sm }]}>
+        <MicButton testID="chat-mic-button" onText={(t) => setText((o) => (o ? `${o} ${t}` : t))} />
         <TextInput testID="chat-message-input" style={s.input} placeholder="Message…" placeholderTextColor={colors.muted} value={text} onChangeText={setText} multiline />
         <Pressable testID="chat-send-button" onPress={send} disabled={!text.trim()} style={[s.send, !text.trim() && { opacity: 0.4 }]}>
           <Icon name="arrow-up" size={20} color={colors.onBrandPrimary} />

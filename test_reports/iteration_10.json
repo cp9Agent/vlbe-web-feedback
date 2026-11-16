@@ -1,0 +1,48 @@
+{
+  "summary": "Iteration 10. Backend: tests/test_iter10_subscribe_from_chat_livekit.py passed 14 of 14. POST /api/livekit/token returns 503 'Live audio/video isn't set up yet' for a viewer, for the host (stream) and for an accepted call, and 401 without auth. GET /streams/{sid}, GET /streams and GET /calls/{id} all return media_ready=false. A new user gets 50 coins. With subs-only chat on, an unsubscribed user gets 403. After subscribing (balance drops by 20, is_subscribed=true) the same user can chat, and the message has sub=true. A user with too few coins gets 402. Stripe checkout returns 503 'Payments are temporarily unavailable', not 500. UI at 390px (web): Leo's host-subs-only-toggle (44x44) turns subs-only on and shows the 'Chat is now subscribers only' toast. The host sees host-camera-view (snapshot camera) with no LiveKit crash, and the host control row now fits at 390px. A fresh viewer sees the '★ Subscribers-only chat' placeholder and subs-only-prompt > subscribe-button 'Subscribe · 20 coins/mo'. Sending a message is blocked with the 403 toast, and the input text is kept. subscribe-sheet opens with the perks and the price. subscribe-confirm closes the sheet, the prompt disappears, the chat message posts with a ★ sub badge, and the gift sheet balance updates to 30. The toggle was turned off at the end. Regression passed: feed, post detail with comments, gift sheet and the call screen (call-media-pending, no page errors). The iteration-9 root-route bug is fixed: a logged-out user on '/' now goes to /login. One design issue: the subscribe prompt covers the last chat lines.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "safety_monitor (server.py:1193-1245)", "issue": "_monitors lives only in memory. After a backend restart, the monitor only starts again when the host asks for a new token. The client fetches the token once per mount and the TTL is 30 minutes, so a LiveKit live can run with no safety scans after a restart. Also, if room.connect fails, nothing gets scanned and there is no fallback (the host has stopped uploading snapshots)."},
+      {"endpoint": "livekit_cfg (server.py:1248)", "issue": "Requires the key to start with 'API'. That is correct for LiveKit Cloud, but valid keys from a self-hosted LiveKit server would be treated as not configured."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "stream/[id] (viewer, subs-only chat on)", "issues": [
+        "The subs-only-prompt is position:absolute (bottom:52, left:0, right:0) and covers the chat list. At 390px the prompt spans y 734-792 and the chat list y 760-780, so the latest chat lines ('Welcome to the chat!' or the newest message) are hidden behind the Subscribe button.",
+        "The Subscribe button goes edge to edge (x=0, width=390) with no 16px side margin, unlike the input row. It also has 0px gap to the chat input (its bottom is at 792, the input top is at 792)."
+      ]},
+      {"screen": "stream/[id] (viewer)", "issues": ["If the host turns on subs-only chat but has sub_enabled=false, the subs-only-prompt View renders empty (SubscribeButton returns null). The viewer gets no way to subscribe and no explanation, just the 403 toast."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iter10_subscribe_from_chat_livekit.py",
+    "/app/backend/tests/prep_iter10_ui.py",
+    "/app/test_reports/pytest/pytest_iter10.xml"
+  ],
+  "action_items": [
+    "In stream/[id].tsx, render subs-only-prompt in normal layout flow above the input bar (or add matching bottom padding to the chat list) with paddingHorizontal spacing.lg and marginBottom spacing.sm, so it no longer covers chat messages or touches the screen edges and the input.",
+    "When subs_only_chat is on and the host has no subscription offer, show a short 'Chat is for subscribers only' note instead of an empty prompt, or stop hosts from turning on subs-only without sub_enabled.",
+    "Before enabling real LiveKit keys: web viewers cannot see LiveKit-hosted lives. A native host on LiveKit stops snapshot uploads (lkHost), and the web LiveRoom renders nothing, so web viewers only see the cover, and has_video (from frame_seq) stays false. Keep a low-rate snapshot upload (for example every 3-5s) for web viewers and the feed.",
+    "Make the safety monitor survive restarts: in sweep_streams, re-run ensure_safety_monitor for live streams whose hosts use LiveKit, and fall back to snapshot scanning if the monitor can't connect."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 2000 lines (well over the 700-line guideline). Split it into routers (streams, livekit, payments, subscriptions, moderation).",
+    "Each subscription doc is keyed only by (subscriber_id, streamer_id) and has no id field. The ref passed to ledger is a fresh new_id that is not saved on the subscription.",
+    "The native LiveRoom falls back cleanly: a failed require, a 503 token or onError all set the status to 'unavailable', and the host then uses the CameraView snapshots. This logic looks correct."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iter10_subscribe_from_chat_livekit.py (new)",
+    "/app/backend/tests/prep_iter10_ui.py (new)"
+  ],
+  "success_rate": {"backend": "100% (14/14)", "frontend": "100% of flows passed (1 design issue)"},
+  "seed_data_creation": "Created TEST_ users: pytest viewer and poor user, UI viewer test_ui10v_*, and the iter9 prep users N/A/C for the call screen. All were deleted by ID together with their subscription docs (by _id), transactions, stream_chat and calls. Leo's diamonds were credited 20 per subscription and reverted each time (still 781). Leo's stream live_d31f2d824102 was reset to subs_only_chat=false and is_live=true, and last_heartbeat was unset. Side effect: the web host session uploaded fake-camera frames to Leo's stream (frame_seq is now 26), so viewers now see a green test-pattern frame instead of the earlier frame. The demo account Sam was not used.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Leo's stream is live_d31f2d824102. Leo has sub_enabled with sub_price=20; Maya (user_0c8bc5e6bf38) is his only subscriber. New users get 50 coins, enough to subscribe to Leo. If you open Leo's stream as host, the heartbeat sets last_heartbeat; afterwards run 'python3 tests/prep_iter10_ui.py restore' (it unsets last_heartbeat and resets subs-only). Clean up the UI viewer with 'prep_iter10_ui.py cleanup <uid> <subs_made>', which reverts Leo's diamonds. pytest.ini uses xdist with --dist loadscope, so keep dependent tests in one class. In headless Chromium, ctx.grant_permissions(['camera']) gives a fake camera, so host-camera-view renders. Use .jpeg names for screenshots taken with quality.",
+  "rca_of_issue": ""
+}

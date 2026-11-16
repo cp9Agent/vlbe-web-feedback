@@ -19,11 +19,13 @@ export function SubscriptionSetup({ info, uid }: { info: SubInfo; uid: string })
   const [on, setOn] = useState(info.sub_enabled);
   const [price, setPrice] = useState(String(info.sub_price));
   const [perks, setPerks] = useState(info.sub_perks);
+  const [family, setFamily] = useState((info as any).family_name ?? "");
   const [busy, setBusy] = useState(false);
   const save = async (enabled = on) => {
     setBusy(true);
     try {
       await api("/me/subscription", { method: "PUT", body: { enabled, price_coins: parseInt(price, 10) || 0, perks } });
+      if (enabled) await api("/me", { method: "PATCH", body: { family_name: family } });
       qc.invalidateQueries({ queryKey: ["user", uid] });
       toast(enabled ? "Subscription saved" : "Subscriptions turned off");
     } catch (e: any) {
@@ -48,6 +50,8 @@ export function SubscriptionSetup({ info, uid }: { info: SubInfo; uid: string })
             </View>
           </View>
           <TextInput testID="sub-perks-input" style={s.input} value={perks} onChangeText={setPerks} maxLength={200} placeholder="Perks (e.g. sub badge in chat, shout-outs)" placeholderTextColor={colors.muted} />
+          <TextInput testID="family-name-input" style={s.input} value={family} onChangeText={setFamily} maxLength={24} placeholder="Family name for your subscribers (e.g. Night Owls)" placeholderTextColor={colors.muted} />
+          <Text style={s.muted}>Your subscribers show this family name under their name when someone views them from your live.</Text>
           <Text style={s.muted}>You earn 1 diamond per coin. TapIn keeps 10% when you cash out.</Text>
           <Button testID="sub-save-button" title="Save subscription" loading={busy} onPress={() => save(true)} />
         </>

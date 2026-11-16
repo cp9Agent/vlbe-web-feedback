@@ -9,6 +9,7 @@ import { KeyboardProvider } from "react-native-keyboard-controller";
 
 import { api } from "@/src/api";
 import { AuthProvider, useAuth } from "@/src/auth";
+import { BirthdayGate } from "@/src/components/Birthday";
 import { CallWatcher } from "@/src/components/CallWatcher";
 import { ErrorBoundary } from "@/src/components/error-boundary";
 import { Button, Loading, ToastHost } from "@/src/components/ui";
@@ -25,6 +26,7 @@ function Gate() {
     storage.getItem("theme_pref", "system" as string).then((v) => { if (v === "light" || v === "dark") setColorScheme(v); });
   }, []);
   if (user === undefined) return <View style={{ flex: 1, backgroundColor: colors.surface }}><Loading /></View>;
+  if (user?.needs_birthday) return <BirthdayGate />;
   const ack = async () => { await api("/me/ack-notice", { method: "POST" }).catch(() => {}); refresh(); };
   return (
     <>
@@ -41,9 +43,13 @@ function Gate() {
           <Stack.Screen name="call/[id]" options={{ animation: "fade", gestureEnabled: false }} />
           <Stack.Screen name="chat/[id]" />
           <Stack.Screen name="user/[id]" />
+          <Stack.Screen name="user/follows" />
+          <Stack.Screen name="edit-page" options={{ presentation: "modal" }} />
+          <Stack.Screen name="tutorial" options={{ gestureEnabled: false }} />
           <Stack.Screen name="post/[id]" />
           <Stack.Screen name="import" />
           <Stack.Screen name="admin" />
+          <Stack.Screen name="ai-buddy" />
         </Stack.Protected>
         <Stack.Protected guard={!user}>
           <Stack.Screen name="login" />
@@ -67,7 +73,12 @@ function Gate() {
 }
 
 export default function RootLayout() {
-  const [loaded] = useFonts({ PJS: require("../assets/fonts/PJS.ttf") });
+  const [loaded] = useFonts({
+    PJS: require("../assets/fonts/PJS.ttf"), Graffiti: require("../assets/fonts/Graffiti.ttf"),
+    Bungee: require("../assets/fonts/Bungee-Regular.ttf"), Pacifico: require("../assets/fonts/Pacifico-Regular.ttf"),
+    PressStart: require("../assets/fonts/PressStart2P-Regular.ttf"), Bangers: require("../assets/fonts/Bangers-Regular.ttf"),
+    Monoton: require("../assets/fonts/Monoton-Regular.ttf"), Lobster: require("../assets/fonts/Lobster-Regular.ttf"),
+  });
   return (
     <GestureHandlerRootView style={styles.root}>
       <ErrorBoundary>

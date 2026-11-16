@@ -1,5 +1,4 @@
 import { useQueryClient } from "@tanstack/react-query";
-import * as Clipboard from "expo-clipboard";
 import * as Haptics from "expo-haptics";
 import { Image } from "expo-image";
 import { useRouter } from "expo-router";
@@ -10,7 +9,10 @@ import Animated, { useAnimatedStyle, useSharedValue, withSequence, withSpring, w
 import { api, imgSrc, Post, shareUrl } from "@/src/api";
 import { useAuth } from "@/src/auth";
 import { PostVideo, SourceBadge } from "@/src/components/Media";
-import { Avatar, Icon, IconButton, timeAgo, toast } from "@/src/components/ui";
+import { Pop } from "@/src/components/Pop";
+import { Avatar, Icon, timeAgo, toast } from "@/src/components/ui";
+import { StyledHandle, StyledName } from "@/src/components/NameText";
+import { speak } from "@/src/speech";
 import { font, makeStyles, spacing, useTheme } from "@/src/theme";
 
 export function PostCard({ post, onDeleted }: { post: Post; onDeleted?: () => void }) {
@@ -56,9 +58,19 @@ export function PostCard({ post, onDeleted }: { post: Post; onDeleted?: () => vo
       await Share.share({ message: `${post.author.name} on TapIn: ${post.caption || "Check out this post"}\n${link}`, url: link });
     } catch {}
   };
-  const copy = async () => {
-    await Clipboard.setStringAsync(link);
-    toast("Link copied");
+  const [reposted, setReposted] = useState(!!post.reposted);
+  const [reposts, setReposts] = useState(post.repost_count ?? 0);
+  const doRepost = async () => {
+    try {
+      await api(`/posts/${post.post_id}/repost`, { method: "POST", body: {} });
+      setReposted(true);
+      setReposts((n) => n + 1);
+      toast("Reposted to your page");
+      qc.invalidateQueries({ queryKey: ["feed"] });
+      qc.invalidateQueries({ queryKey: ["user-posts"] });
+    } catch (e: any) {
+      toast(e.message);
+    }
   };
   const del = () => {
     const go = async () => {
@@ -78,57 +90,93 @@ export function PostCard({ post, onDeleted }: { post: Post; onDeleted?: () => vo
 
   const a = post.author;
   const video = post.media_type === "video";
+  const mine = a.user_id === user?.user_id || user?.role === "admin";
+  const tint = SHADOWS[post.post_id.charCodeAt(post.post_id.length - 1) % SHADOWS.length](colors);
   return (
-    <View testID={`post-card-${post.post_id}`} style={s.card}>
-      <Pressable testID={`post-author-${post.post_id}`} style={s.head} onPress={() => router.push(`/user/${a.user_id}` as any)}>
-        <Avatar uri={a.avatar} name={a.name} size={36} />
-        <View style={{ flex: 1 }}>
-          <Text style={s.name}>{a.name}</Text>
-          <Text style={s.meta}>@{a.username} · {timeAgo(post.created_at)}</Text>
-        </View>
-        <SourceBadge source={post.source} testID={`post-source-${post.post_id}`} />
-        {(a.user_id === user?.user_id || user?.role === "admin") && (
-          <IconButton testID={`post-delete-${post.post_id}`} name="trash-outline" size={20} onPress={del} />
+    <View testID={`post-card-${post.post_id}`} style={s.outer}>
+      <View style={[s.cardShadow, { backgroundColor: tint }]} />
+      <View style={s.card}>
+        {!!post.repost_of && (
+          <Text testID={`post-repost-label-${post.post_id}`} style={s.repostLabel}>🔁 Reposted from @{post.repost_of.author?.username ?? "someone"}</Text>
         )}
-      </Pressable>
-      {video ? <PostVideo testID={`post-video-${post.post_id}`} path={post.image} style={s.image} /> : (
-        <Pressable testID={`post-image-${post.post_id}`} onPress={onImagePress}>
-          <Image source={imgSrc(post.image)} style={s.image} contentFit="cover" transition={200} />
-          <Animated.View pointerEvents="none" style={[s.bigHeart, heartStyle]}>
-            <Icon name="heart" size={96} color={colors.surface} />
-          </Animated.View>
+        <Pressable testID={`post-author-${post.post_id}`} style={s.head} onPress={() => router.push(`/user/${a.user_id}` as any)}>
+          <Avatar uri={a.avatar} name={a.name} size={40} online={a.online} />
+          <View style={{ flex: 1 }}>
+            <StyledName st={a.style} numberOfLines={1} style={s.name}>{a.name}</StyledName>
+            <StyledHandle st={a.style} style={s.handle}>@{a.username}</StyledHandle>
+          </View>
+          <View style={[s.timeChip, { backgroundColor: tint }]}><Text style={s.time}>{timeAgo(post.created_at)}</Text></View>
         </Pressable>
-      )}
-      <View style={s.actions}>
-        <IconButton testID={`post-like-${post.post_id}`} name={liked ? "heart" : "heart-outline"} color={liked ? colors.live : colors.onSurface} onPress={() => toggle()} />
-        <IconButton testID={`post-comment-${post.post_id}`} name="chatbubble-outline" onPress={() => router.push(`/post/${post.post_id}` as any)} />
-        <IconButton testID={`post-message-${post.post_id}`} name="paper-plane-outline" onPress={() => router.push(`/chat/${a.user_id}` as any)} />
-        <View style={{ flex: 1 }} />
-        <IconButton testID={`post-copy-link-${post.post_id}`} name="link-outline" onPress={copy} />
-        <IconButton testID={`post-share-${post.post_id}`} name="share-social-outline" onPress={share} />
-      </View>
-      <View style={s.body}>
-        <Text testID={`post-likes-${post.post_id}`} style={s.likes}>{count} {count === 1 ? "like" : "likes"}</Text>
-        {!!post.caption && <Text style={s.caption}><Text style={s.name}>{a.username} </Text>{post.caption}</Text>}
-        {post.comment_count > 0 && (
-          <Pressable onPress={() => router.push(`/post/${post.post_id}` as any)}>
-            <Text style={s.meta}>View all {post.comment_count} comments</Text>
-          </Pressable>
+        <View style={s.frame}>
+          {video ? <PostVideo testID={`post-video-${post.post_id}`} path={post.image} style={s.image} /> : (
+            <Pressable testID={`post-image-${post.post_id}`} onPress={onImagePress}>
+              <Image source={imgSrc(post.image)} style={s.image} contentFit="cover" transition={200} />
+              <Animated.View pointerEvents="none" style={[s.bigHeart, heartStyle]}>
+                <Icon name="heart" size={96} color={colors.accent3} />
+              </Animated.View>
+            </Pressable>
+          )}
+          {!!post.source && <View style={s.srcTag}><SourceBadge source={post.source} testID={`post-source-${post.post_id}`} /></View>}
+        </View>
+        {post.kind === "live" && post.live && (
+          <View testID={`post-live-replay-${post.post_id}`} style={[s.liveStrip, { backgroundColor: colors.live }]}>
+            <Text style={s.liveStripText}>● LIVE RECAP · {post.live.minutes} min · 👀 {post.live.peak_viewers} · ❤ {post.live.likes} · 🪙 {post.live.gift_total}</Text>
+          </View>
         )}
+        {!!post.caption && <Text style={s.caption}>{post.caption}</Text>}
+        {!!post.topic && <View testID={`post-topic-${post.post_id}`} style={s.topic}><Text style={s.topicText}>#{post.topic}</Text></View>}
+        <View style={s.panel}>
+          <Block id={`post-like-${post.post_id}`} icon={liked ? "heart" : "heart-outline"} label={`${count}`} on={liked} bg={colors.accent3} onPress={() => toggle()} />
+          <Block id={`post-comment-${post.post_id}`} icon="chatbubble" label={`${post.comment_count}`} bg={colors.accent5} onPress={() => router.push(`/post/${post.post_id}` as any)} />
+          {!!post.caption && <Block id={`post-speak-${post.post_id}`} icon="volume-high" label="" onPress={() => speak(`${a.name} says: ${post.caption}`)} />}
+          {a.user_id !== user?.user_id && <Block id={`post-message-${post.post_id}`} icon="paper-plane" label="" bg={colors.accent4} onPress={() => router.push(`/chat/${a.user_id}` as any)} />}
+          <Block id={`post-share-${post.post_id}`} icon="share-social" label="" bg={colors.accent1} onPress={share} />
+          {(post.repost_of?.author?.user_id ?? a.user_id) !== user?.user_id && (
+            <Block id={`post-repost-${post.post_id}`} icon="repeat" label={`${reposts}`} on={reposted} bg={colors.accent2} onPress={() => (reposted ? toast("Already on your page") : doRepost())} />
+          )}
+          <View style={{ flex: 1 }} />
+          {mine && <Block id={`post-delete-${post.post_id}`} icon="trash-outline" label="" onPress={del} />}
+        </View>
+        <Text testID={`post-likes-${post.post_id}`} style={s.stats}>{count} {count === 1 ? "like" : "likes"} · {post.comment_count} {post.comment_count === 1 ? "comment" : "comments"}</Text>
       </View>
     </View>
   );
 }
 
+const SHADOWS = [(c: any) => c.accent1, (c: any) => c.accent3, (c: any) => c.accent5, (c: any) => c.accent4, (c: any) => c.accent2];
+
+function Block({ id, label, onPress, on, icon, bg }: { id: string; label: string; onPress: () => void; on?: boolean; icon: any; bg?: string }) {
+  const s = useStyles();
+  const { colors } = useTheme();
+  return (
+    <Pop testID={id} onPress={onPress} radius={14} depth={3} style={[s.block, { backgroundColor: on ? colors.accent3 : bg ?? colors.surface }]}>
+      <Icon name={icon} size={18} color={on || bg ? colors.onAccent : colors.onSurface} />
+      {!!label && <Text style={s.blockText}>{label}</Text>}
+    </Pop>
+  );
+}
+
 const useStyles = makeStyles((c) => ({
-  card: { backgroundColor: c.surface, marginBottom: spacing.lg },
-  head: { flexDirection: "row", alignItems: "center", gap: spacing.md, paddingHorizontal: spacing.lg, paddingVertical: spacing.md },
-  name: { fontFamily: font, fontWeight: "700", fontSize: 14, color: c.onSurface },
-  meta: { fontFamily: font, fontSize: 12, color: c.muted, marginTop: 2 },
-  image: { width: "100%", aspectRatio: 1, backgroundColor: c.surfaceTertiary },
+  outer: { marginHorizontal: spacing.lg, marginBottom: spacing.xl, paddingRight: 7, paddingBottom: 7 },
+  cardShadow: { position: "absolute", top: 7, left: 7, right: 0, bottom: 0, borderRadius: 24, borderWidth: 3, borderColor: c.onSurface },
+  card: { backgroundColor: c.surface, borderRadius: 24, borderWidth: 3, borderColor: c.onSurface, padding: spacing.md, gap: spacing.md },
+  head: { flexDirection: "row", alignItems: "center", gap: spacing.md },
+  name: { fontFamily: font, fontWeight: "900", fontSize: 16, color: c.onSurface },
+  handle: { fontFamily: font, fontSize: 12, color: c.muted },
+  timeChip: { borderRadius: 12, borderWidth: 2, borderColor: c.onSurface, paddingHorizontal: 8, paddingVertical: 2 },
+  time: { fontFamily: font, fontWeight: "800", fontSize: 11, color: c.onAccent },
+  frame: { borderRadius: 18, borderWidth: 3, borderColor: c.onSurface, overflow: "hidden", backgroundColor: c.surfaceTertiary },
+  image: { width: "100%", aspectRatio: 1 },
+  srcTag: { position: "absolute", top: spacing.sm, left: spacing.sm },
   bigHeart: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0, alignItems: "center", justifyContent: "center" },
-  actions: { flexDirection: "row", paddingHorizontal: spacing.sm },
-  body: { paddingHorizontal: spacing.lg, gap: spacing.xs },
-  likes: { fontFamily: font, fontWeight: "700", fontSize: 14, color: c.onSurface },
-  caption: { fontFamily: font, fontSize: 14, color: c.onSurface, lineHeight: 20 },
+  caption: { fontFamily: font, fontSize: 15, color: c.onSurface, lineHeight: 21 },
+  panel: { flexDirection: "row", alignItems: "center", gap: 4, flexWrap: "wrap" },
+  block: { minWidth: 44, height: 44, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 4, paddingHorizontal: 8 },
+  blockText: { fontFamily: font, fontWeight: "900", fontSize: 13, color: c.onAccent },
+  repostLabel: { fontFamily: font, fontWeight: "800", fontSize: 12, color: c.onSurfaceSecondary, marginBottom: -4 },
+  liveStrip: { borderRadius: 12, borderWidth: 2, borderColor: c.onSurface, paddingHorizontal: 10, paddingVertical: 6 },
+  liveStripText: { fontFamily: font, fontWeight: "900", fontSize: 12, color: c.onLive },
+  stats: { fontFamily: font, fontSize: 12, fontWeight: "600", color: c.muted },
+  topic: { alignSelf: "flex-start", borderWidth: 2, borderColor: c.onSurface, borderRadius: 10, paddingHorizontal: 8, paddingVertical: 2, backgroundColor: c.surfaceSecondary, marginTop: -4 },
+  topicText: { fontFamily: font, fontWeight: "800", fontSize: 11, color: c.onSurface },
 }));

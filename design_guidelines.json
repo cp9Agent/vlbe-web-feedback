@@ -1,72 +1,70 @@
 {
   "app_name": "TapIn",
-  "personality": "1 iOS-Native Clean with 7 Dark-First influences for Live streaming",
-  "personality_one_liner": "A clean, modern social feed that transforms into an immersive, moody live streaming and retro-inspired chat experience.",
+  "personality": "5 Brutalist Mobile fused with 4 Tactile/Playful (Y2K Pop-Brutalism)",
+  "personality_one_liner": "A high-energy, unapologetic Neo-Brutalist social space with thick sticker borders, vivid Y2K neon accents, and hard offset shadows that break out of the boring mobile mold.",
   "color": {
-    "light": {
-      "surface": "#FFFFFF",
-      "onSurface": "#111827",
-      "surfaceSecondary": "#F9FAFB",
-      "onSurfaceSecondary": "#374151",
-      "surfaceTertiary": "#F3F4F6",
-      "onSurfaceTertiary": "#4B5563",
-      "surfaceInverse": "#0D0D12",
-      "onSurfaceInverse": "#FFFFFF",
-      "muted": "#6B7280",
-      "brand": "#000000",
-      "onBrand": "#000000",
-      "brandPrimary": "#000000",
-      "onBrandPrimary": "#000000",
-      "brandSecondary": "#FFF4CC",
-      "onBrandSecondary": "#B28F00",
-      "brandTertiary": "#FFF9E5",
-      "onBrandTertiary": "#806600",
-      "success": "#15803D",
-      "onSuccess": "#FFFFFF",
-      "warning": "#B45309",
-      "onWarning": "#FFFFFF",
-      "error": "#B91C1C",
-      "onError": "#FFFFFF",
-      "info": "#1D4ED8",
-      "onInfo": "#FFFFFF",
-      "border": "#E5E7EB",
-      "borderStrong": "#D1D5DB",
-      "divider": "#F3F4F6"
-    },
-    "dark": {
-      "surface": "#0D0D12",
-      "onSurface": "#F9FAFB",
-      "surfaceSecondary": "#1C1C24",
-      "onSurfaceSecondary": "#D1D5DB",
-      "surfaceTertiary": "#282833",
-      "onSurfaceTertiary": "#9CA3AF",
-      "surfaceInverse": "#FFFFFF",
-      "onSurfaceInverse": "#111827",
-      "muted": "#6B7280",
-      "brand": "#000000",
-      "onBrand": "#000000",
-      "brandPrimary": "#2A2A33",
-      "onBrandPrimary": "#000000",
-      "brandSecondary": "#332900",
-      "onBrandSecondary": "#000000",
-      "brandTertiary": "#1A1400",
-      "onBrandTertiary": "#FFE066",
-      "success": "#22C55E",
-      "onSuccess": "#000000",
-      "warning": "#F59E0B",
-      "onWarning": "#000000",
-      "error": "#EF4444",
-      "onError": "#FFFFFF",
-      "info": "#3B82F6",
-      "onInfo": "#FFFFFF",
-      "border": "#282833",
-      "borderStrong": "#3F3F46",
-      "divider": "#1F1F2E"
-    }
+    "surface": "#FFFFFF",
+    "onSurface": "#000000",
+    "surfaceSecondary": "#F4F4F4",
+    "onSurfaceSecondary": "#000000",
+    "surfaceTertiary": "#EAEAEA",
+    "onSurfaceTertiary": "#000000",
+    "surfaceInverse": "#151515",
+    "onSurfaceInverse": "#D4FF00",
+    
+    "brand": "#D4FF00",
+    "onBrand": "#000000",
+    "brandPrimary": "#D4FF00",
+    "onBrandPrimary": "#000000",
+    "brandSecondary": "#FF5E00",
+    "onBrandSecondary": "#000000",
+    "brandTertiary": "#FFEA00",
+    "onBrandTertiary": "#000000",
+    
+    "success": "#00FF66",
+    "onSuccess": "#000000",
+    "warning": "#FFEA00",
+    "onWarning": "#000000",
+    "error": "#FF003C",
+    "onError": "#FFFFFF",
+    "info": "#FFFFFF",
+    "onInfo": "#000000",
+    
+    "border": "#000000",
+    "borderStrong": "#000000",
+    "divider": "#000000",
+    "muted": "#555555",
+
+    "accent1": "#D4FF00",
+    "accent2": "#FF5E00",
+    "accent3": "#FF003C",
+    "accent4": "#FFEA00",
+    
+    "gradientA_start": "#D4FF00",
+    "gradientA_end": "#FFEA00",
+    "gradientB_start": "#FF5E00",
+    "gradientB_end": "#FF003C",
+
+    "offsetShadow": "#000000"
+  },
+  "dark_color_overrides": {
+    "surface": "#121212",
+    "onSurface": "#FFFFFF",
+    "surfaceSecondary": "#1C1C1C",
+    "onSurfaceSecondary": "#FFFFFF",
+    "surfaceTertiary": "#262626",
+    "onSurfaceTertiary": "#FFFFFF",
+    "surfaceInverse": "#FFFFFF",
+    "onSurfaceInverse": "#000000",
+    "border": "#FFFFFF",
+    "borderStrong": "#FFFFFF",
+    "divider": "#FFFFFF",
+    "muted": "#AAAAAA",
+    "offsetShadow": "#D4FF00" 
   },
   "typography": {
-    "displayFontFamily": "Plus Jakarta Sans",
-    "textFontFamily": "Plus Jakarta Sans",
+    "displayFontFamily": "SpaceGrotesk-Bold",
+    "textFontFamily": "SpaceGrotesk-Regular",
     "scale": {
       "sm": 12,
       "base": 14,
@@ -76,7 +74,7 @@
     }
   },
   "spacing": {
-    "rule": "Generous vertical breathing room for feeds, tighter modular padding for buddy lists and live streams.",
+    "rule": "Aggressive, intentional padding to support thick borders and prevent clutter.",
     "xs": 4,
     "sm": 8,
     "md": 12,
@@ -86,106 +84,68 @@
     "3xl": 48
   },
   "radius_tokens": {
-    "sm": 6,
-    "md": 12,
-    "lg": 20,
+    "sm": 0,
+    "md": 4,
+    "lg": 8,
     "pill": 999
   },
-  "shadow_tier": 1,
+  "shadow_tier": "3",
   "navigation": "bottom_tabs",
   "icon_set": "Phosphor",
   "glassmorphism": {
-    "enabled": true,
-    "do's": [
-      "Use frosted glass over photo feed headers when scrolling.",
-      "Use glassmorphism for bottom tab bar and live stream chat overlays.",
-      "Apply translucent tinted base beneath glass overlays to guarantee readability."
-    ],
-    "dont's": [
-      "Don't apply glass to chat message bubbles or generic body cards.",
-      "Don't blur forms or standard photo feed list items."
-    ]
+    "enabled": "false",
+    "do's": ["Use hard offset shadows instead of blur"],
+    "dont's": ["No soft blurred glass panels, no gradients that fade to transparent. Solid colors only."]
   },
   "platform_libraries": {
     "glass": {
-      "ios": "expo-glass-effect",
-      "android": "expo-blur",
-      "low_end_android_fallback": "solid surfaceSecondary"
+      "ios": "none",
+      "android": "none",
+      "low_end_android_fallback": "solid"
     },
     "image": "expo-image",
-    "blur": "expo-blur",
     "bottom_sheet": "@gorhom/bottom-sheet",
     "animation": "react-native-reanimated",
     "gesture": "react-native-gesture-handler"
   },
+  "color_pop": {
+    "border_system": "All major UI elements must have a solid 2px-3px border (borderStrong). Elements with a 'lifted' state get a hard zero-blur offset shadow (e.g., box-shadow: 4px 4px 0px offsetShadow). On press, transform the element to translate(4px, 4px) and reduce shadow to 0px to simulate physical sticker clicks.",
+    "postcard": "Thick bordered control panel. The main card wrapper requires a 3px border and a hard offset shadow (offsetShadow). Interactive controls inside the PostCard (like/share) use neon accents (accent1 or accent3) as solid background fills with black icons when active.",
+    "top_10_live_tickets": "Sticker-like banner tickets. Rank 1 gets gradientA (Lime/Yellow), Rank 2 gets a solid accent4 fill (Yellow), Rank 3 gets accent2 (Orange). Remaining ranks alternate between accent1 and accent4. All tickets have 2px borders and hard offset shadows.",
+    "online_strip": "Retro AIM-style marquee strip. The container itself should have a thick top and bottom border. Inside, user bubbles are solid colored (using accent1, accent2, accent4) with thick 2px borders and contrasting black text.",
+    "tab_bar": "Floating pill design. The outer container has a 3px border and hard offset shadow. The active tab indicator is a saturated pill background (accent1) with a 2px border, framing the icon in thick contrast.",
+    "primary_buttons": "Solid fill using accent1 (Lime) or accent3 (Red). 3px border. Hard offset shadow (4px 4px 0 offsetShadow). On press animation: instantly collapse the shadow and translate the button to fill the gap (80ms duration)."
+  },
   "screens": [
     {
-      "name": "HomeFeed",
-      "purpose": "Instagram-style photo feed combined with top stories row.",
+      "name": "Home",
+      "purpose": "A high-energy feed featuring live streams, Top 10 creator tickets, and a retro online strip.",
       "states": {
-        "loading": "Skeleton UI for photo cards.",
-        "empty": "Illustration of a camera with 'Follow friends to see posts'.",
-        "error": "Error message with a retry button."
+        "loading": "Centered hard-bordered spinner.",
+        "empty": "A sticker-style illustration with 3px outlines, a short message, and a thick-bordered primary CTA.",
+        "error": "Loud, high-contrast error message (accent3) with a solid-bordered 'Retry' button."
       },
-      "layout": "Vertical ScrollView. Top area: horizontal stories list. Below: vertical list of edge-to-edge photo cards. Header includes a 'Create Post' (+) button."
-    },
-    {
-      "name": "LiveStreams",
-      "purpose": "Twitch-like discovery for live broadcasting rooms.",
-      "states": {
-        "loading": "Grid skeletons.",
-        "empty": "Illustration of a microphone/camera with 'No streams live'.",
-        "error": "Failed to load streams with retry CTA."
-      },
-      "layout": "2-column grid of live streams. Thumbnails with a red 'LIVE' badge. Clicking opens a full-screen vertical player with a glassmorphic chat overlay at the bottom."
-    },
-    {
-      "name": "BuddyList",
-      "purpose": "1:1 Chat with AIM retro nod: grouped lists, online statuses, and away messages.",
-      "states": {
-        "loading": "List row skeletons.",
-        "empty": "Empty contact list illustration.",
-        "error": "Failed to load buddies."
-      },
-      "layout": "SectionList grouped by 'Buddies', 'Family', 'Offline'. Rows show avatar, name, and away message in muted text. Online indicator uses brand primary (Retro Yellow)."
-    },
-    {
-      "name": "Profile",
-      "purpose": "User profile with follow counts and grid of uploaded photos.",
-      "states": {
-        "loading": "Profile header skeleton.",
-        "empty": "No posts yet.",
-        "error": "Could not load profile."
-      },
-      "layout": "Header with avatar, stats, Follow button. Bottom half is a 3-column square photo grid."
+      "layout": "Sticky AIM-style online strip at the top, followed by horizontal scrolling Top 10 Live tickets (heavy stickers). Below that, vertical scrolling PostCards with hard offset shadows. Floating tab bar pinned at bottom."
     }
   ],
   "images": {
-    "stream_gaming": {
-      "url": "https://images.unsplash.com/photo-1542751371-adc38448a05e?crop=entropy&cs=srgb&fm=jpg&ixid=M3w3NDk1NzZ8MHwxfHNlYXJjaHwxfHxnYW1pbmclMjBsaXZlJTIwc3RyZWFtfGVufDB8fHx8MTc5NDgxODI2MXww&ixlib=rb-4.1.0&q=85",
-      "alt": "Person playing a video game stream"
+    "gift_3d_star": {
+      "url": "https://images.unsplash.com/photo-1547521420-4328f6f9b272?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NTYxODl8MHwxfHNlYXJjaHwxfHwzZCUyMGdsb3NzeSUyMHN0YXJ8ZW58MHx8fHwxNzk0ODI5NTA4fDA&ixlib=rb-4.1.0&q=85",
+      "alt": "3d glossy neon star gift"
     },
-    "post_urban": {
-      "url": "https://images.unsplash.com/photo-1697507803481-5724f26a7b50?crop=entropy&cs=srgb&fm=jpg&ixid=M3w8NjA1OTN8MHwxfHNlYXJjaHwxfHx1cmJhbiUyMHN0cmVldCUyMHN0eWxlJTIwcG9ydHJhaXR8ZW58MHx8fHwxNzk0ODE4MjYxfDA&ixlib=rb-4.1.0&q=85",
-      "alt": "Woman in urban street style"
-    },
-    "post_nature": {
-      "url": "https://images.unsplash.com/photo-1531603845872-e4a07041f521?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjAzOTB8MHwxfHNlYXJjaHwxfHxuYXR1cmUlMjBzdW5zZXQlMjBwaG90b2dyYXBoeXxlbnwwfHx8fDE3OTQ4MTgyNjF8MA&ixlib=rb-4.1.0&q=85",
-      "alt": "Sunset wheat field photography"
+    "gift_3d_heart": {
+      "url": "https://images.unsplash.com/photo-1723401697770-d69c9955dfff?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjAzOTB8MHwxfHNlYXJjaHwxfHwzZCUyMGdsb3NzeSUyMGhlYXJ0fGVufDB8fHx8MTc5NDgyOTUwOHww&ixlib=rb-4.1.0&q=85",
+      "alt": "3d glossy heart gift"
     }
   },
   "instructions_to_main_agent": [
-    "Modify /app/frontend/src/theme.ts to include the 'dark' key in 'themes' exactly matching the structure defined in the JSON. Populate both light and dark using the exact hex values provided.",
-    "Do NOT use pure blue or purple. Use the brand color (Retro Gold/Yellow) for primary accents like the AIM 'Online' dot, CTA buttons, and Live badges.",
-    "Implement the 'Buddy List' chat tab using a SectionList, categorizing users. Add away messages below names in muted text.",
-    "For the photo feed, implement double-tap to like. Provide a 'Create Post' modal triggered from a '+' button in the HomeFeed header.",
-    "For the Live streams tab, build a 2-column grid. The Stream detail screen should be full screen with a gradient-to-dark scrim at the bottom to ensure live chat readability.",
-    "Apply iOS-native style rounded corners (md/lg radius) to cards, but keep photo feed images edge-to-edge if appropriate, or padded natively."
-  ],
-  "haptics": {
-    "tab_press": "light",
-    "double_tap_like": "medium",
-    "send_chat": "light",
-    "go_live_button": "heavy"
-  }
+    "Inject the new 'color_pop' accents (accent1-4, gradientA/B) and dark overrides directly into the /app/frontend/src/theme.ts file without wiping out standard tokens.",
+    "Implement the Neo-Brutalist border system: 2-3px solid strokes on Cards, Buttons, and Tab Bar.",
+    "Apply 'hard offset shadows' (4px offset, zero blur) using the new 'offsetShadow' token. In light mode, this is solid Black. In dark mode, this is Electric Lime (#D4FF00).",
+    "On press/interaction, animate the element collapsing into its offset shadow (translate X/Y by 4px and reduce shadow distance to 0) using react-native-reanimated for an 80ms tactile 'sticker' click.",
+    "Redesign the PostCard with the thick bordered control panel and offset shadow wrap.",
+    "Build the Top 10 Live banner tickets with the rank-based color rules (1: gradientA, 2: accent4, 3: accent2).",
+    "Update the Online Strip to an AIM-style marquee with solid borders and vibrant bubbles.",
+    "Do NOT use blues, purples, indigos, or blur effects (glassmorphism). Adhere to flat colors and rigid strokes."
+  ]
 }

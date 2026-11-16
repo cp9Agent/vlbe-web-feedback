@@ -1,0 +1,50 @@
+{
+  "summary": "Iteration 18: tested guest boxes (request, accept, decline, invite, join, leave, mute, kick, max 5, guest-frame), the security team (toggle, mute and kick allowed, can't kick other security, non-mods get 403), kicking viewers (403 'You were removed from this live' on /live, /streams/{sid}?join, chat and guest request), the /live payload (guests, guest_requests for host/security only, my_role, invited, requested, chat user_id), age rules (register needs a birthdate, under 13 gets 400, missing gets 422, /auth/me returns is_minor and needs_birthday, /me/birthday works once then 409), separating teens and adults across users, profiles, feed, posts, comments, messages, calls and streams, the teen 403s (go live, checkout, payout, subscription setup and subscribe, gift, guest request), and age-fraud reports (report, admin list, ban with login blocked by the age_fraud message, dismiss). Backend: 27 of 29 pass. Frontend at 390px passed every requested flow: signup birthday input and age rules, under-13 error, birthday gate (rejects under 13, then lets you in), host-read-chat-toggle on and off with toasts, two contexts (host and leo) for guest-request-button, guest-requests and guest-accept, guest-box with leo's live camera snapshot on the host side, guest-mute (mic-off icon shows), tapping a stream chat message opens live-user-sheet (profile, security, kick; invite is hidden because leo is already in a box), the 'Make security' / 'Remove from security' toggle, and kick (leo gets the toast and goes back to home). report-age-button gave a toast, and the admin Age tab worked for both dismiss and 'Ban & report'. Iteration 17 regressions all pass: best comment cutoff is 2.75, card text uses contrastInk, a failed buddy reply leaves no stored user message (checked on the API with Perplexity), Discover excludes message-request senders, the buddy UI strips markdown, and the 'Page' button is renamed. No deprecated Expo packages detected (uses expo-camera). No SafeAreaView issues detected (the sheet uses useSafeAreaInsets).",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/streams/{sid}/chat", "issue": "Teens can post into adult live chat: there is no can_see check on the host, only the kicked check. A 15-year-old token posted to an 18+ stream and got 200. server.py:2058-2073", "priority": "HIGH"},
+      {"endpoint": "POST /api/posts/{pid}/comments", "issue": "Teens can comment on adult posts (and adults on teen posts): there is no can_see(user, post.user_id) check. A teen comment on maya's post returned 200. The adult's comment list hides it, but the post owner gets the interaction and the comment_count goes up. server.py:1381-1395", "priority": "HIGH"},
+      {"endpoint": "GET /api/streams/{sid}/chat", "issue": "There is no age check and no kicked check. A teen can read adult live chat (200), and a kicked viewer can still read the chat (200) while /live correctly returns 403. server.py:2051-2054", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "GET /api/messages/{other_id}", "issue": "There is no can_see check, so it returns 200 across age groups. An old teen↔adult conversation (for example from before the birthday gate) would still be readable. Return 404 when not can_see."},
+      {"endpoint": "GET /api/streams/{sid}/frame and /guest-frame/{uid}", "issue": "These only check that the token is valid. There is no age check and no kicked check, so a teen or kicked user who knows the sid can fetch the video snapshots."},
+      {"endpoint": "DELETE /api/me", "issue": "Deleting an account doesn't decrement comment_count on other people's posts, and it leaves age_reports where the user was the target. The admin Age tab then shows empty cards ('@ · born ?')."},
+      {"endpoint": "POST /api/users/{uid}/report-age", "issue": "There is no dedupe or rate limit, so one user can file unlimited reports against the same person."},
+      {"endpoint": "POST /api/streams/{sid}/guests/{uid}/mute", "issue": "Mute only sets a flag and shows an icon. Guest video is snapshots only with no audio path, so mute has no real effect yet. Flagging this so nobody assumes audio is muted."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {"flow": "Teen UI", "issue": "The frontend only uses is_minor in GuestPanel. A teen still sees the Go Live tile, coin packs, the cash-out card and the payout input, and only gets the 403 toast 'This isn't available for users under 18.' when they try. Hide or disable these (and gift and subscribe buttons) when user.is_minor.", "affected_testIDs": ["start-stream-button", "coin-pack-coins_100", "cash-out-card", "profile-cash-out-button", "open-gift-sheet"]}
+    ],
+    "design_issues": [
+      {"screen": "Birthday gate", "issues": ["After an under-13 rejection the user can just type an older year and get in. Consider locking or a cooldown after an under-13 attempt (policy decision)."]},
+      {"screen": "Profile", "issues": ["report-age-button files the report straight away with no confirm and no note field. The backend accepts a note, but the UI always sends {}."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter18_guests_age.py", "/app/backend/tests/prep_iter18_ui.py", "/app/backend/tests/probe_iter18_leaks.py", "/app/test_reports/pytest/pytest_iter18.xml"],
+  "action_items": [
+    "Add a can_see(user, host_id) check to POST /streams/{sid}/chat and to GET /streams/{sid}/chat. Also add check_not_kicked to GET /streams/{sid}/chat.",
+    "Add a can_see(user, post.user_id) check (404) to POST /posts/{pid}/comments, and also to likes and reposts if they lack it.",
+    "Return 404 from GET /messages/{other_id} when not can_see.",
+    "Add age and kicked checks to the /streams/{sid}/frame and /guest-frame/{uid} image endpoints (resolve the user, then can_see and check_not_kicked).",
+    "Frontend: hide or disable Go Live, coin packs, cash-out, gifts and subscription UI when user.is_minor.",
+    "On DELETE /me, clean up age_reports for the deleted user, or have the admin list skip missing targets."
+  ],
+  "critical_code_review_comments": [
+    "server.py is about 2,890 lines; split it into routers (auth/age, streams/guests, posts, messages, admin).",
+    "hidden_for() runs a full users scan on every can_see call. kick_viewer, toggle_security, invite and others call it per request. Cache it per request or replace it with a birthdate comparison on the target.",
+    "guest_request: a user who is already a guest can still be added to guest_requests (there is no 'already in a box' check).",
+    "toggle_security has no is_minor or self-host checks. Teens can build a security list, which is harmless but pointless."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter18_guests_age.py (new)", "/app/backend/tests/prep_iter18_ui.py (new)", "/app/backend/tests/probe_iter18_leaks.py (new)"],
+  "success_rate": {"backend": "93% (27/29; plus 1 comment bug confirmed and not asserted, to avoid writing to demo data)", "frontend": "100% of requested flows"},
+  "seed_data_creation": "Created TEST_ users with test_*@example.com emails via /auth/register and deleted them via DELETE /me by token. These couldn't be deleted because they are banned for age_fraud (intentional ban test): 3 test_fraud_* accounts from pytest runs and test_uigate_0f8423@example.com from the UI ban. Their age_reports and authority_reports remain. I restored maya's latest post comment_count (post_56c189a1ac90, 2→1) after an early test run's teen comment was removed by account deletion. No demo users were banned. maya's style was not touched. leo has no security_ids. The TEST host streams are ended.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: set -a; . frontend/.env; set +a; pytest backend/tests/test_iter18_guests_age.py -n 0 (shared module state). API-only streams get auto-ended by sweep_streams after 30s without a heartbeat, so the TestGuests fixture pushes a host frame before each test. UI: python3 backend/tests/prep_iter18_ui.py prep (needs backend/.env too) creates an adult host and a no-birthday user; 'cleanup <tokens>' afterwards. Going live in the UI works in headless Chromium with grant_permissions(['camera','microphone']) (fake camera). Use a second context via page.context.browser.new_context() for the viewer. leo's user_id is user_372b1f5ac9bb. Use .jpeg paths for screenshots with quality. Admin confirm uses window.confirm, so accept dialogs.",
+  "rca_of_issue": "Age separation is enforced through hidden_for/can_see in the read endpoints, but several write and secondary-read endpoints never call it: stream chat POST and GET, comment POST, message history GET, and the frame endpoints. The flaky pytest failures (1 of 4 runs) were caused by sweep_streams ending heartbeat-less test streams after 30s. That is not an app bug and is fixed in the test."
+}

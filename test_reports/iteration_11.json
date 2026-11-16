@@ -1,0 +1,43 @@
+{
+  "summary": "Iteration 11 tested at 390px: the TOP 10 LIVE banner, the TAP.IN header clock, the AIM online strip, the redesigned PostCard, the followers/following screens and the subs-only prompt layout. All requested flows work. Backend: the new iter11 suite passed 4/4 (follows endpoint, follow toggle counts, ghost admin hidden, 404/422/401, streams shape). The full regression run passed 142 of 149. The 7 failures come from older test files that no longer match intended behaviour, not from bugs: the gift catalog has 14 items where the test expects 8, posts now require an uploaded image, the settings endpoint returns 400 where the test expects 422, and 2 tests fail only under xdist. Frontend: the banner lists ava (990) then leo (560), sorted by viewers; top-live-1 opens /stream/live_71176361b2f8 and ALL opens /live. The clock ticks. The online strip lists online users, excludes the ghost admin, and has no overflow on home (scrollWidth 390). PostCard: like toggles 0 to 1 to 0 in both the block and post-likes; copy link shows a 'Link copied' toast; share does not crash; comment opens /post/{id}; all panel blocks are 44px tall. Followers/following: works for another user's profile (Maya) and for your own. Following someone from a list updates that user's count, follow-button updates Maya's count to 2, the is_me row has no toggle, unfollowing from your own Following list drops the count from 2 to 1, and the empty states show. Subs-only prompt: on Leo's stream, with Leo hosting and the toggle on, the prompt sits in normal layout above the input with 16px side padding, shows 'Subscribe · 20 coins/mo', and changes the placeholder. On Ava's stream (she has no subscription offer; subs_only was set briefly in the DB and then removed) it shows '★ Chat is for subscribers only right now.' Turning the toggle off removes the prompt. No deprecated Expo packages found.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/users/{uid}/follows", "issue": "Hard limit of 500 with no pagination. Fine for now."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "PostCard Block", "issue": "When pressed, the block background turns onSurface (dark) but the icon and label stay onSurface unless 'on', so they disappear while pressed (dark on dark). Reference: src/components/PostCard.tsx:83-85", "testID": "post-comment-*/post-share-*/post-message-*", "priority": "low"},
+      {"component": "Stream screen", "issue": "The viewer stream page has a horizontal overflow on web (scrollWidth 412 at a 390 viewport) caused by an absolutely positioned View with alignItems center. Probably pre-existing (floating hearts/gift layer), not part of the subs prompt.", "testID": "stream-chat-input", "priority": "low"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Home/PostCard", "issues": ["The last panel block (delete or copy-link) keeps borderRightWidth 1 inside the panel's own border, giving a doubled 2px right edge. Drop the border on the last block.", "The '■ ONLINE' marker in the PostCard handle (and in follows rows) is a grey text glyph, while the online strip uses a green square. Inconsistent."]},
+      {"screen": "Follows", "issues": ["The header says only 'Followers'/'Following' without whose list it is (e.g. '@maya · Followers').", "There is no error state: a failed request shows the 'No followers yet' empty state."]},
+      {"screen": "Stream (no-offer prompt)", "issues": ["The white '★ Chat is for subscribers only right now.' text has no shadow or backdrop, so contrast is low on bright covers (e.g. Ava's)."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter11_follows_toplive.py", "/app/backend/tests/prep_iter11_ui.py", "/app/test_reports/pytest/pytest_iter11.xml", "/app/test_reports/pytest/pytest_results.xml"],
+  "action_items": [
+    "PostCard.tsx Block: make icon and text colour use the surface colour when pressed as well as when on (e.g. use the Pressable children function), so pressed blocks don't turn solid black.",
+    "PostCard panel: remove borderRight from the last block.",
+    "follows.tsx: add an isError state with Retry, and guard follows-toggle against double taps (busy state).",
+    "Optional: give the subs-only no-offer text a textShadow or dark pill for contrast.",
+    "Optional: find the 22px horizontal overflow on /stream/[id] on web.",
+    "Update stale regression tests: test_live_gifts_safety.py::test_catalog expects 8 gifts (now 14); test_iter7 comment tests create posts with a remote image URL (now needs an upload); test_iter6 test_settings_validation expects 422 (now 400)."
+  ],
+  "critical_code_review_comments": [
+    "PostCard defines the Block component inside render, so it is a new component type every render and all blocks remount on each like. Move Block out of PostCard or render the Pressables inline.",
+    "follows.tsx toggle updates only the current tab's cache and invalidates ['user']. The other tab's cached list can be stale until refetched (staleTime). Minor.",
+    "The backend follows endpoint correctly 404s for ghost/unknown users, hides the ghost from non-admins, and excludes _id/email/password."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter11_follows_toplive.py", "/app/backend/tests/prep_iter11_ui.py"],
+  "success_rate": {"backend": "100% of new tests (4/4); regression 142/149 (7 outdated tests, not bugs)", "frontend": "100% of requested flows passed (2 low-priority UI bugs, several design nits)"},
+  "seed_data_creation": "TEST_ users created and deleted by ID, along with their follows. Ava's stream subs_only_chat was set temporarily and then removed. Leo's stream is restored (is_live true, subs_only false, last_heartbeat unset). The user 'test_user_03c830' and other test_user_* accounts left by older suites (test_buddystream.py / test_live_gifts_safety.py) are still online in the DB. Not created by this iteration.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Live streams: Ava live_71176361b2f8 (no sub offer) and Leo live_d31f2d824102 (sub 20 coins). Maya is not live. Demo users have 0 follows. Use prep_iter11_ui.py prep|cleanup <uids>|restore. Stacked expo-router screens keep hidden duplicates of testIDs (e.g. back-button), so use ':visible'. A non-ghost user 'Admin' (arelmasin@gmail.com, @user_34ee88) exists separately from the ghost admin aremasin@gmail.com and shows in the online strip. Don't touch it.",
+  "rca_of_issue": ""
+}

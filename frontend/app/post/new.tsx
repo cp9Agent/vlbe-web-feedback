@@ -8,7 +8,9 @@ import { Linking, Pressable, Text, TextInput, View } from "react-native";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { api, uploadImage } from "@/src/api";
+import { api, imgSrc, uploadImage } from "@/src/api";
+import { AIImageButton, AIWriteButton } from "@/src/components/AI";
+import { MicButton } from "@/src/components/MicButton";
 import { PermissionCard } from "@/src/components/PermissionCard";
 import { Button, Header, Icon, IconButton, pickImage, toast } from "@/src/components/ui";
 import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
@@ -34,6 +36,7 @@ export default function NewPost() {
   const [cam, reqCam] = useCameraPermissions();
   const [askCam, setAskCam] = useState(false);
   const isVideo = asset?.type === "video";
+  const [aiPath, setAiPath] = useState<string | null>(null);
 
   const snap = async () => {
     const r = await ImagePicker.launchCameraAsync({ mediaTypes: ["images"], allowsEditing: true, aspect: [1, 1], quality: 0.7 });
@@ -43,14 +46,14 @@ export default function NewPost() {
   const choose = async () => {
     const r = await pickImage([1, 1], ["images", "videos"]);
     setBlocked(!!r.blocked);
-    if (r.asset) setAsset(r.asset);
+    if (r.asset) { setAsset(r.asset); setAiPath(null); }
   };
 
   const share = async () => {
-    if (!asset) return toast("Pick a photo or video first");
+    if (!asset && !aiPath) return toast("Pick a photo or video first");
     setBusy(true);
     try {
-      const path = await uploadImage({ uri: asset.uri, fileName: asset.fileName ?? (isVideo ? "video.mp4" : "photo.jpg"), mimeType: asset.mimeType ?? (isVideo ? "video/mp4" : "image/jpeg") });
+      const path = aiPath && !asset ? aiPath : await uploadImage({ uri: asset!.uri, fileName: asset!.fileName ?? (isVideo ? "video.mp4" : "photo.jpg"), mimeType: asset!.mimeType ?? (isVideo ? "video/mp4" : "image/jpeg") });
       await api("/posts", { method: "POST", body: { image: path, caption, media_type: isVideo ? "video" : "image", source: source || null } });
       qc.invalidateQueries({ queryKey: ["feed"] });
       qc.invalidateQueries({ queryKey: ["user-posts"] });
@@ -69,7 +72,7 @@ export default function NewPost() {
       <Header title="New post" left={<IconButton testID="close-button" name="close" onPress={() => router.back()} />} />
       <KeyboardAwareScrollView bottomOffset={24} contentContainerStyle={{ padding: spacing.lg, gap: spacing.lg, paddingBottom: insets.bottom + spacing.xl }}>
         <Pressable testID="pick-image-button" style={s.picker} onPress={choose}>
-          {asset && !isVideo ? <Image source={{ uri: asset.uri }} style={s.preview} contentFit="cover" /> : asset ? (
+          {asset && !isVideo ? <Image source={{ uri: asset.uri }} style={s.preview} contentFit="cover" /> : aiPath && !asset ? <Image testID="ai-art-preview" source={imgSrc(aiPath)} style={s.preview} contentFit="cover" /> : asset ? (
             <View testID="video-selected" style={s.placeholder}>
               <Icon name="videocam" size={40} color={colors.onSurface} />
               <Text style={s.phText}>Video ready{asset.duration ? ` · ${Math.round(asset.duration / 1000)}s` : ""}</Text>
@@ -89,6 +92,7 @@ export default function NewPost() {
             <Button testID="open-settings-button" title="Open Settings" variant="secondary" onPress={() => Linking.openSettings()} />
           </View>
         )}
+        <AIImageButton purpose="post" label="Make post art with AI" onImage={(p) => { setAiPath(p); setAsset(null); }} />
         <Button testID="take-photo-button" title="Take a photo" variant="secondary" icon="camera-outline" onPress={() => (cam?.granted ? snap() : setAskCam(true))} />
         {askCam && (
           <PermissionCard testID="camera-permission-card" icon="camera-outline" title="Use your camera" perm={cam}
@@ -106,8 +110,12 @@ export default function NewPost() {
             ))}
           </View>
         </View>
+        <View style={s.aiRow}>
+          <AIWriteButton kind="caption" current={caption} onText={setCaption} />
+          <MicButton testID="caption-mic" size={36} onText={(t) => setCaption((c) => (c ? `${c} ${t}` : t))} />
+        </View>
         <TextInput testID="post-caption-input" style={s.caption} placeholder="Write a caption…" placeholderTextColor={colors.muted} value={caption} onChangeText={setCaption} multiline maxLength={2200} />
-        <Button testID="share-post-button" title="Share" icon="paper-plane" loading={busy} disabled={!asset} onPress={share} />
+        <Button testID="share-post-button" title="Share" icon="paper-plane" loading={busy} disabled={!asset && !aiPath} onPress={share} />
       </KeyboardAwareScrollView>
     </View>
   );
@@ -124,6 +132,7 @@ const useStyles = makeStyles((c) => ({
   blockedText: { fontFamily: font, fontSize: 14, color: c.onBrandTertiary },
   label: { fontFamily: font, fontWeight: "700", fontSize: 13, color: c.muted },
   chips: { flexDirection: "row", gap: spacing.sm, flexWrap: "wrap" },
+  aiRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: -spacing.sm },
   chip: { flexDirection: "row", alignItems: "center", gap: 6, height: 40, paddingHorizontal: spacing.md, borderRadius: radius.pill, borderWidth: 1, borderColor: c.border },
   chipOn: { backgroundColor: c.onSurface, borderColor: c.onSurface },
   chipText: { fontFamily: font, fontWeight: "700", fontSize: 13, color: c.onSurface },

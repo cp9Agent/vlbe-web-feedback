@@ -10,7 +10,7 @@ WebBrowser.maybeCompleteAuthSession();
 type Ctx = {
   user: User | null | undefined;
   login: (email: string, password: string) => Promise<void>;
-  register: (name: string, email: string, password: string) => Promise<void>;
+  register: (name: string, email: string, password: string, birthdate: string) => Promise<void>;
   googleLogin: () => Promise<void>;
   logout: () => Promise<void>;
   refresh: () => Promise<void>;
@@ -74,10 +74,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     await saveToken(r.token);
     await refresh();
   };
-  const register = async (name: string, email: string, password: string) => {
-    const r = await api<{ token: string; user: User }>("/auth/register", { method: "POST", body: { name, email, password } });
+  const register = async (name: string, email: string, password: string, birthdate: string) => {
+    const r = await api<{ token: string; user: User }>("/auth/register", { method: "POST", body: { name, email, password, birthdate } });
     await saveToken(r.token);
     setUser(r.user);
+    refresh();
   };
   const googleLogin = async () => {
     const redirectUrl = Platform.OS === "web" ? window.location.origin + "/" : Linking.createURL("");

@@ -8,11 +8,12 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { api, Message, User } from "@/src/api";
 import { useAuth } from "@/src/auth";
 import { Avatar, Button, Empty, Header, Icon, Loading, timeAgo, toast } from "@/src/components/ui";
+import { StyledName } from "@/src/components/NameText";
 import { usesNativeTabs } from "@/src/navigation";
 import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 
-type Conv = { user: User; last_message: Message; request?: boolean };
-type Row = { user: User; sub: string; time?: string };
+type Conv = { user: User; last_message: Message; request?: boolean; spam?: boolean };
+type Row = { user: User; sub: string; time?: string; spam?: boolean };
 
 export default function Buddies() {
   const s = useStyles();
@@ -30,13 +31,13 @@ export default function Buddies() {
   const match = (u: User) => !q || `${u.name} ${u.username}`.toLowerCase().includes(q.toLowerCase());
   const all = (users.data ?? []).filter(match);
   const toRow = (u: User): Row => ({ user: u, sub: u.away_message || (u.online ? "Online" : u.last_seen ? `Last seen ${timeAgo(u.last_seen)} ago` : "Offline") });
-  const convRow = (c: Conv) => ({ user: c.user, sub: (c.last_message.sender_id === user?.user_id ? "You: " : "") + c.last_message.text, time: timeAgo(c.last_message.created_at) });
+  const convRow = (c: Conv) => ({ user: c.user, spam: c.spam, sub: (c.last_message.sender_id === user?.user_id ? "You: " : "") + c.last_message.text, time: timeAgo(c.last_message.created_at) });
   const sections = [
     { title: "Message requests", data: (convs.data ?? []).filter((c) => c.request && match(c.user)).map(convRow) },
     { title: "Recent chats", data: (convs.data ?? []).filter((c) => !c.request && match(c.user)).map(convRow) },
-    { title: "Buddies online", data: all.filter((u) => u.is_following && u.online).map(toRow) },
-    { title: "Buddies offline", data: all.filter((u) => u.is_following && !u.online).map(toRow) },
-    { title: "Discover people", data: all.filter((u) => !u.is_following).map(toRow) },
+    { title: "Online now", data: all.filter((u) => u.is_following && u.online).map(toRow) },
+    { title: "Offline", data: all.filter((u) => u.is_following && !u.online).map(toRow) },
+    { title: "Discover people", data: all.filter((u) => !u.is_following && !(convs.data ?? []).some((c) => c.request && c.user.user_id === u.user_id)).map(toRow) },
   ].filter((sec) => sec.data.length);
 
   const saveAway = async () => {
@@ -52,7 +53,7 @@ export default function Buddies() {
 
   return (
     <View style={s.root}>
-      <Header large title="Buddies" />
+      <Header large title="Interactions" />
       <View style={s.top}>
         <Pressable testID="away-message-button" style={s.awayChip} onPress={() => { setAway(user?.away_message ?? ""); setAwayOpen(true); }}>
           <View style={s.onDot} />
@@ -61,8 +62,16 @@ export default function Buddies() {
         </Pressable>
         <View style={s.search}>
           <Icon name="search" size={18} color={colors.muted} />
-          <TextInput testID="buddies-search-input" style={s.searchInput} placeholder="Search buddies" placeholderTextColor={colors.muted} value={q} onChangeText={setQ} />
+          <TextInput testID="buddies-search-input" style={s.searchInput} placeholder="Search people" placeholderTextColor={colors.muted} value={q} onChangeText={setQ} />
         </View>
+        <Pressable testID="ai-buddy-row" style={s.aiRow} onPress={() => router.push("/ai-buddy" as any)}>
+          <View style={s.aiIcon}><Icon name="sparkles" size={22} color={colors.onAccent} /></View>
+          <View style={{ flex: 1 }}>
+            <Text style={s.aiName}>TapIn Buddy</Text>
+            <Text numberOfLines={1} style={s.aiSub}>AI pal · Claude, ChatGPT, Gemini or Perplexity</Text>
+          </View>
+          <Icon name="chevron-forward" size={18} color={colors.onAccent} />
+        </Pressable>
       </View>
       {users.isLoading ? <Loading /> : (
         <SectionList
@@ -78,7 +87,8 @@ export default function Buddies() {
             <Pressable testID={`buddy-row-${item.user.user_id}`} style={({ pressed }) => [s.row, pressed && { backgroundColor: colors.surfaceSecondary }]} onPress={() => router.push(`/chat/${item.user.user_id}` as any)}>
               <Avatar uri={item.user.avatar} name={item.user.name} size={48} online={item.user.online} />
               <View style={{ flex: 1 }}>
-                <Text style={s.name}>{item.user.name}</Text>
+                <StyledName st={item.user.style} style={s.name}>{item.user.name}</StyledName>
+                {item.spam && <Text testID={`buddy-spam-${item.user.user_id}`} style={s.spam}>⚠ Looks like spam or a scam — be careful</Text>}
                 <Text numberOfLines={1} style={s.sub}>{item.sub}</Text>
               </View>
               {item.time && <Text style={s.time}>{item.time}</Text>}
@@ -116,6 +126,11 @@ const useStyles = makeStyles((c) => ({
   name: { fontFamily: font, fontWeight: "700", fontSize: 15, color: c.onSurface },
   sub: { fontFamily: font, fontSize: 13, color: c.muted, marginTop: 2 },
   time: { fontFamily: font, fontSize: 12, color: c.muted },
+  spam: { fontFamily: font, fontWeight: "800", fontSize: 11, color: c.live, marginTop: 2 },
+  aiRow: { flexDirection: "row", alignItems: "center", gap: spacing.md, minHeight: 60, paddingHorizontal: spacing.md, borderWidth: 2, borderColor: c.onSurface, backgroundColor: c.accent5, borderRadius: radius.md },
+  aiIcon: { width: 40, height: 40, borderRadius: 20, borderWidth: 2, borderColor: c.onAccent, alignItems: "center", justifyContent: "center", backgroundColor: c.accent4 },
+  aiName: { fontFamily: font, fontWeight: "900", fontSize: 15, color: c.onAccent },
+  aiSub: { fontFamily: font, fontSize: 12, color: c.onAccent },
   backdrop: { flex: 1, backgroundColor: c.scrim },
   sheetWrap: { position: "absolute", left: 0, right: 0, bottom: 0 },
   sheet: { backgroundColor: c.surface, borderTopLeftRadius: radius.lg, borderTopRightRadius: radius.lg, padding: spacing.xl, gap: spacing.md },

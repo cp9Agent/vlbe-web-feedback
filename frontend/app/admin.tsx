@@ -12,7 +12,7 @@ import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 
 type AdminUser = User & { suspended: boolean; suspended_reason?: string | null; coins: number; diamonds_balance: number };
 type Payout = { payout_id: string; username?: string; diamonds: number; usd: number; platform_fee_usd: number; destination: string; status: string };
-const TABS = ["Users", "Live", "Payouts"] as const;
+const TABS = ["Users", "Live", "Payouts", "Age"] as const;
 
 const confirm = (msg: string, go: () => void) => {
   if (Platform.OS === "web") return window.confirm(msg) && go();
@@ -31,6 +31,7 @@ export default function Admin() {
   const users = useQuery({ queryKey: ["admin-users", q], queryFn: () => api<AdminUser[]>(`/admin/users?q=${encodeURIComponent(q)}`), enabled: tab === "Users" });
   const streams = useQuery({ queryKey: ["streams"], queryFn: () => api<Stream[]>("/streams"), enabled: tab === "Live" });
   const payouts = useQuery({ queryKey: ["admin-payouts"], queryFn: () => api<Payout[]>("/admin/payouts"), enabled: tab === "Payouts" });
+  const ageReports = useQuery({ queryKey: ["admin-age"], queryFn: () => api<any[]>("/admin/age-reports"), enabled: tab === "Age" });
 
   const run = async (path: string, done: string, refetch: () => void) => {
     try {
@@ -130,6 +131,33 @@ export default function Admin() {
                   </Pressable>
                   <Pressable testID={`admin-reject-${item.payout_id}`} style={[s.btn, { borderColor: colors.error }]} onPress={() => run(`/admin/payouts/${item.payout_id}/rejected`, "Rejected and refunded", payouts.refetch)}>
                     <Text style={[s.btnText, { color: colors.error }]}>Reject</Text>
+                  </Pressable>
+                </View>
+              )}
+            </View>
+          )}
+        />
+      )}
+      {tab === "Age" && (
+        <FlatList
+          testID="admin-age-list"
+          data={ageReports.data ?? []}
+          keyExtractor={(r) => r.id}
+          contentContainerStyle={{ padding: spacing.lg, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl }}
+          ListHeaderComponent={<Text style={s.muted}>Reports of people pretending to be a child or an adult. "Ban & report" permanently bans them and saves an evidence record (email, username, birthday) for you to file with the authorities, e.g. the NCMEC CyberTipline or local police.</Text>}
+          ListEmptyComponent={<Text style={s.muted}>No age reports.</Text>}
+          renderItem={({ item }) => (
+            <View testID={`admin-age-${item.id}`} style={{ gap: 6, borderWidth: 2, borderColor: colors.onSurface, padding: spacing.md }}>
+              <Text style={s.name}>@{item.target.username} · born {item.target.birthdate ?? "?"}</Text>
+              <Text style={s.muted}>{item.target.email} · reported by @{item.reporter} · {item.status}</Text>
+              {!!item.note && <Text style={s.muted}>“{item.note}”</Text>}
+              {item.status === "open" && (
+                <View style={{ flexDirection: "row", gap: spacing.sm }}>
+                  <Pressable testID={`admin-age-ban-${item.id}`} style={[s.btn, { borderColor: colors.error }]} onPress={() => run(`/admin/age-reports/${item.id}/ban`, "Banned. Evidence saved for the authorities.", ageReports.refetch)}>
+                    <Text style={[s.btnText, { color: colors.error }]}>Ban & report</Text>
+                  </Pressable>
+                  <Pressable testID={`admin-age-dismiss-${item.id}`} style={s.btn} onPress={() => run(`/admin/age-reports/${item.id}/dismiss`, "Dismissed", ageReports.refetch)}>
+                    <Text style={s.btnText}>Dismiss</Text>
                   </Pressable>
                 </View>
               )}

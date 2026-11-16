@@ -1,0 +1,38 @@
+{
+  "summary": "Iteration 19 retested the iteration 18 fixes. Backend: the new test_iter19_age_kick_fixes.py passes 19 of 21. Every requested fix passes: stream chat POST and GET return 404 for a teen on an adult's live and 403 for a kicked viewer; comment POST returns 404 across age groups in both directions; GET /messages/{other_id} returns 404 across age groups; /frame and /guest-frame return 404 for a teen and 403 for a kicked viewer, and 401 with no token; report-age sent twice returns already:true, and the admin list holds exactly one report; DELETE /me now cleans up age_reports. The 2 failures are endpoints that were never fixed: POST /posts/{pid}/like and POST /posts/{pid}/repost still let a teen like or repost an adult's post (both return 200). The iteration 18 regression suite passes 29 of 29, including guest request, accept, kick and security. Frontend at 390x844: a teen who logs in, or reloads, gets no quick-go-live, no go-live-button, no wallet-button, cash-out-card or subscription-setup on their profile, and no subscribe-button on another teen's profile. BUG: right after signing up as a teen in the UI (birthdate 2011-03-03), Home still shows quick-go-live. The cause is that /auth/register returns public_user(), which has no is_minor field, and auth.tsx register() calls setUser(r.user) instead of refresh(). Adult regression passed: maya sees Go Live on Home and on the Live tab, plus wallet, cash-out and subscription setup. On a TEST live, open-gift-sheet opens the gift sheet, and guest-request-button sends a request that the host accepted through the API (maya appeared in guests). The teen-on-teen live test was skipped because teens can't go live. No deprecated Expo packages detected. No SafeAreaView issues detected.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/posts/{pid}/like", "issue": "There is no can_see check, so a teen can like an adult's post (200). Reference: server.py:1330"},
+      {"endpoint": "POST /api/posts/{pid}/repost", "issue": "There is no can_see check, so a teen can repost an adult's post (200). The adult's content then shows up in the teen's feed and pages, which leaks it into the teen group. Reference: server.py:1265"},
+      {"endpoint": "POST /api/auth/register", "issue": "The response user is public_user(), with no is_minor, needs_birthday or tutorial fields. That makes the frontend state wrong after signup. Reference: server.py:431"}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "QuickActions (Home), right after signup", "issue": "A teen who just registered sees the Go Live quick action until the app reloads, because register() in src/auth.tsx:80 calls setUser(r.user), and that object has no is_minor. The same cause means the tutorial gate is skipped after signup. Fix: call await refresh() instead of setUser(r.user), or return me() from /auth/register.", "testID": "quick-go-live", "priority": "HIGH"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Profile (teen)", "issues": ["The 'Streamer Lv 1 · 0 / 20 diamonds to next level' badge row is still shown to teens, even though teens can't earn diamonds or go live", "A teen can still open /wallet by deep link and see the coin packs and the Streamer Earnings card. Checkout and payout return 403 on the backend, but the screen should be guarded", "A teen can still open /stream/new by deep link (it goes through the tutorial first). The backend returns 403 and the screen only shows a toast. The tutorial copy also describes Going Live and gifts to teens"]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter19_age_kick_fixes.py", "/app/backend/tests/test_iter18_guests_age.py", "/app/test_reports/pytest/pytest_iter19.xml"],
+  "action_items": [
+    "HIGH: In src/auth.tsx register(), replace setUser(r.user) with await refresh(), or have /auth/register return await me(user), so that is_minor and tutorial are present immediately after signup.",
+    "Add a can_see(user, post.user_id) check (404) to POST /posts/{pid}/like and POST /posts/{pid}/repost.",
+    "Minor: guard /wallet and /stream/new for user.is_minor, for example with a redirect or a 'not available for 13-17' message. Hide the streamer level and diamonds row for teens."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 2908 lines; split it into routers (auth, posts, streams, guests, payments, admin).",
+    "post_stream_chat re-fetches the stream host with a second find_one (server.py:2077), even though st already has user_id."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter19_age_kick_fixes.py (new)"],
+  "success_rate": {"backend": "95% (19/21 new + 29/29 regression)", "frontend": "90% (all teen and adult checks pass except Go Live shown right after teen signup)"},
+  "seed_data_creation": "TEST_ users (host, viewer, teen, teen2, uiteen, uiteen2, uihost) and TEST streams and posts were created, then removed via DELETE /me and stream end. The test age report was dismissed by admin, and the test's teen repost was deleted. As demo user maya, the UI test sent a guest request on the TEST stream, which the host accepted and then removed. No demo data was modified beyond that.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: set -a; . frontend/.env; set +a; pytest backend/tests/test_iter19_age_kick_fixes.py -n 0 -v (the env var is EXPO_PUBLIC_BACKEND_URL). To reproduce the signup bug: sign up via auth-toggle-mode with signup-birthday-input 2011-03-03, then check that quick-go-live is absent on Home without reloading. Demo users have an empty tutorial, so tapping Go Live sends them to /tutorial?next=stream; this is expected.",
+  "rca_of_issue": "The teen Go Live leak after signup happens because the /auth/register response is public_user() (no is_minor), and auth.tsx register() stores it directly. Login calls refresh(), which hits /auth/me and gets is_minor, so the bug only shows up in the signup session until a reload."
+}

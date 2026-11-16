@@ -1,0 +1,43 @@
+{
+  "summary": "Iteration 13 (home redesign with Pop 3D press, abstract background, plus retest of iteration 12 bugs) tested at 390px in light and dark mode. Backend: the new suite test_iter13_top8_song_views.py and the updated iter12 suite pass 24 of 24, and the iter10/iter11 regression suites pass 18 of 18. All 5 iteration 12 bugs are fixed: (1) Top 8 comes back in the order the user saved, checked with 3 different orders. (2) People you don't follow are dropped when saving (and aren't stored in the DB); someone you unfollow later disappears on read, for both the owner and visitors. (3) Setting a PNG upload as the theme song returns 400 'Upload an audio file...' and no song is saved. (4) A visitor's views count once per 6 hours: repeat visits don't add a view, a second visitor does, the hidden admin doesn't, and a visit counts again after the 6-hour window. (5) In the UI the theme song autoplays on A's profile; tapping the top-friend Leo opens /user/leo and the audio element is paused (checked by watching HTMLMediaElement.paused); after going back it stays paused and PROFILE VIEWS stays at 1. Home works: home-abstract-bg renders (rgb(13,13,18) in dark mode); quick-go-live, quick-post and quick-chats (114x81) open /stream/new, /post/new and /buddies; top-live-1 opens /stream/{id} and the stream screen renders; online chips open /chat/{uid}; scrollWidth is 390 on home, live, buddies and profile in both modes. PostCard: like goes 0→1→0, copy link shows a toast, share doesn't crash, comment opens /post/{id}, delete on your own post shows a confirm and then 'Post deleted' and the card is removed. Pop: a 500ms press-and-hold shows the sinking 3D transform (matrix3d translate 5px plus rotateX) and still fires onPress. Regressions pass: the tab bar has a lime active tab; settings theme switching works; chat send works (message bubble plus the 'Message request sent' banner); live stream and profile screens work. Issues found are UI only: in dark mode the copy-link and delete icons are almost invisible; the action row on your own posts runs past the card's right edge; on your own post the DM button opens a chat with yourself; the action buttons are 43px tall (just under 44). No deprecated Expo packages and no react-native SafeAreaView found.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/users/{uid} (server.py:606 top_friends_out)", "issue": "`set(await following_ids(...))` is inside the list-comprehension condition, so it runs a follows DB query once for every top friend (up to 8 per profile GET). Compute the set once before the comprehension."},
+      {"endpoint": "count_view (server.py:614)", "issue": "The upsert is not atomic across concurrent first visits (no unique index), so 2 parallel GETs can count 2 views. There is also no TTL index, so the profile_views collection grows without limit. Low impact."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "PostCard Block (copy link / delete) in DARK mode", "issue": "These blocks have no bg, so they fall back to colors.surface (near black in dark mode), but the icon uses colors.onAccent (also dark). The link and trash icons are nearly invisible. Reference: src/components/PostCard.tsx:114-115 and 129-130 (use colors.onSurface for the icon when there's no bg, or give them an accent bg).", "testID": "post-copy-link-*, post-delete-*", "priority": "MEDIUM"},
+      {"component": "PostCard action panel on own posts", "issue": "At 390px, 6 blocks (60+60+47*4 plus 5 gaps of 6px) need more room than the card has. post-delete ends at x=375, past the card face (~367) and its 12px padding, so it sits on top of the card's right border. Reference: PostCard.tsx:108-116 (reduce paddingHorizontal or gap, or move delete/copy into a ••• menu).", "testID": "post-delete-*", "priority": "MEDIUM"},
+      {"component": "PostCard DM button on own post", "issue": "post-message on your own post opens /chat/{your own id} (a chat with yourself). Hide it when a.user_id === user.user_id. Reference: PostCard.tsx:111", "testID": "post-message-*", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Home / PostCard", "issues": ["The action blocks are 43px tall (40 plus 3px depth); bump the height to 41 or more so they reach 44.", "The 'See all →' text link is about 38px tall; add hitSlop.", "Icon-only Pop blocks have no accessibilityLabel/accessibilityRole."]},
+      {"screen": "Own profile", "issues": ["The 'My page' button text still wraps to 2 lines at 390px (still open from iteration 12)."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter13_top8_song_views.py", "/app/backend/tests/test_iter12_myspace_profile.py", "/app/backend/tests/prep_iter13_ui.py", "/app/test_reports/pytest/pytest_iter13.xml"],
+  "action_items": [
+    "PostCard.tsx:125-133 Block: when no bg is passed, use the colors.onSurface icon/text color (or give an accent bg), so the copy-link and delete icons are visible in dark mode",
+    "PostCard.tsx:108-116: make the action row fit at 390px on your own posts (6 blocks overflow the card by about 8px); shrink the padding/gap or move copy/delete into an overflow menu",
+    "PostCard.tsx:111: hide post-message on your own posts",
+    "PostCard.tsx:151: change block height 40 → 41 or more so the 44px touch target is met",
+    "Optional: server.py:606 compute following_ids once; MySpace.tsx:43 also clear the autoplay timeout on blur (navigating away within 600ms still starts the song on the hidden screen); profile 'My page' label wrapping"
+  ],
+  "critical_code_review_comments": [
+    "MySpace.tsx:41-47: the autoplay setTimeout is only cleared on unmount, not on blur. If the user leaves the profile within 600ms, play() runs after the blur pause and the song plays in the background. Move the autoplay into useFocusEffect, or clear the timer in the focus cleanup.",
+    "server.py:606 runs the following_ids query once per item (an N+1 pattern).",
+    "Pop.tsx: the shadow uses an absoluteFill View with top/left offsets; this is fine. Pressable has no accessibilityRole='button'."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter13_top8_song_views.py (new)", "/app/backend/tests/prep_iter13_ui.py (new)", "/app/backend/tests/test_iter12_myspace_profile.py (updated for the new spec: follow before Top 8, fresh visitor for the views throttle)"],
+  "success_rate": {"backend": "100% (42/42 across iter10-13 suites)", "frontend": "~90% (all flows work; 3 UI bugs in PostCard)"},
+  "seed_data_creation": "TEST_ users ui13a/ui13b/ui13c plus their song, post, message, contact_perms and profile_views records were created and then deleted by id. The pytest fixtures clean up their own users, follows, files and profile_views. Maya's demo page was not touched.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "pytest.ini adds xdist flags; run with `-n 0` (not `-p no:xdist`). Load env with: set -a; . backend/.env; . frontend/.env. prep_iter13_ui.py prep creates A (30s WAV song, Top 8 = leo, maya) and B (own post); cleanup <uids> removes them. To check song playback, patch HTMLMediaElement.prototype.play in add_init_script and read .paused. A chat from a non-contact shows a 'Message request sent' banner and the input disappears (that's expected). Messages use the field sender_id.",
+  "rca_of_issue": "Dark-mode icon invisibility: Block's default bg is colors.surface while the icon color is always colors.onAccent (dark), so in dark mode the icon is dark on dark. Overflow: the panel's fixed min widths plus Pop's depth padding are wider than the card's inner width (~321px) when the delete block is shown."
+}

@@ -1,5 +1,6 @@
 import { storage } from "@/src/utils/storage";
 import { uploadForm } from "@/src/utils/upload";
+import { fetch as expoFetch } from "expo/fetch";
 
 export const BASE = process.env.EXPO_PUBLIC_BACKEND_URL;
 const TOKEN_KEY = "auth_token";
@@ -64,19 +65,66 @@ export function imgSrc(img?: string | null) {
   return { uri: `${BASE}/api/files/${img}?token=${token}` };
 }
 
+export type NameStyle = { name_color?: string; handle_color?: string; name_font?: string; name_glow?: boolean; glow_color?: string };
+export type PageStyle = NameStyle & {
+  bg_type?: "theme" | "solid" | "gradient" | "photo"; bg_color?: string; bg_color2?: string; bg_image?: string;
+  card_color?: string; border_color?: string; button_color?: string; text_color?: string;
+  sections_order?: string[]; hidden_sections?: string[]; everywhere?: boolean;
+};
+
+// Streams Server-Sent Events from the backend (works on phones and web via expo/fetch).
+export async function streamSSE(path: string, body: any, onEvent: (kind: string, data: any) => void) {
+  const res = await expoFetch(`${BASE}/api${path}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "text/event-stream", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok || !res.body) {
+    let msg = `Request failed (${res.status})`;
+    try { const j = await res.json(); if (typeof j.detail === "string") msg = j.detail; } catch {}
+    throw new Error(msg);
+  }
+  const reader = res.body.getReader();
+  const dec = new TextDecoder();
+  let buf = "";
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+    const blocks = buf.split("\n\n");
+    buf = blocks.pop() || "";
+    for (const b of blocks) {
+      const kind = b.match(/^event: (.+)$/m)?.[1];
+      const data = b.match(/^data: (.+)$/m)?.[1];
+      if (kind && data) onEvent(kind, JSON.parse(data));
+    }
+  }
+}
+
+export async function transcribe(rec: { uri: string; fileName: string; mimeType: string }) {
+  const res = await uploadForm(`${BASE}/api/stt`, { headers: { Authorization: `Bearer ${token}` }, files: { file: { uri: rec.uri, name: rec.fileName, mimeType: rec.mimeType } } });
+  if (!res.ok) throw new Error("Couldn't hear that, try again");
+  return ((await res.json()) as { text: string }).text;
+}
+
+export const ttsUrl = (text: string, voice?: string) => `${BASE}/api/tts?text=${encodeURIComponent(text.slice(0, 400))}&token=${token}${voice ? `&voice=${voice}` : ""}`;
+
 export type User = {
-  user_id: string; name: string; username: string; avatar?: string | null; bio: string;
+  user_id: string; name: string; username: string; avatar?: string | null; bio: string; style?: NameStyle | null;
   away_message: string; online: boolean; last_seen?: string; is_following?: boolean; email?: string; notice?: string | null; role?: string;
+  needs_birthday?: boolean; is_minor?: boolean;
   comments_enabled?: boolean; photo_comments?: boolean; gif_comments?: boolean; voice_comments?: boolean;
   hide_gif_comments?: boolean; hide_photo_comments?: boolean; hide_voice_comments?: boolean;
 };
 export type Post = {
   post_id: string; image: string; caption: string; created_at: string; like_count: number;
   liked: boolean; comment_count: number; author: User; media_type?: "image" | "video"; source?: "instagram" | "facebook" | null;
+  topic?: string | null; repost_count?: number; repost_of?: { post_id: string; author?: User | null } | null; reposted?: boolean; kind?: "post" | "video" | "live";
+  live?: { stream_id: string; title: string; category?: string; peak_viewers: number; gift_total: number; likes: number; minutes: number } | null;
   comment_opts?: { comments: boolean; photo: boolean; gif: boolean; voice: boolean };
 };
 export type Comment = {
-  comment_id: string; text: string; image?: string | null; gif?: string | null; audio?: string | null; audio_ms?: number | null;
+  comment_id: string; text: string; image?: string | null; gif?: string | null; audio?: string | null; audio_ms?: number | null; transcript?: string | null; best?: boolean;
   created_at: string; author: User;
 };
 export const shareUrl = (pid: string) => `${BASE}/api/p/${pid}`;
@@ -94,10 +142,14 @@ export type Goal = { title: string; target: number; progress: number };
 export type TopGifter = { user_id: string; name: string; avatar?: string | null; coins: number };
 export type LiveState = {
   is_live: boolean; gift_sound?: boolean; gift_anim?: boolean; subs_only_chat?: boolean; likes?: number; paused: boolean; paused_reason?: string | null; viewers: number; frame_seq: number; gift_total: number; filter: string; goal: Goal | null;
-  chat: { id: string; name: string; text: string; sub?: boolean }[]; gifts: GiftEvent[]; top_gifters: TopGifter[];
+  chat: { id: string; user_id?: string; name: string; text: string; sub?: boolean; ns?: NameStyle | null }[];
+  guests?: { user_id: string; name: string; username: string; avatar?: string | null; muted: boolean; frame_seq: number }[];
+  guest_requests?: { user_id: string; name: string; username: string; avatar?: string | null }[];
+  my_role?: "host" | "security" | "guest" | "viewer"; invited?: boolean; requested?: boolean; gifts: GiftEvent[]; top_gifters: TopGifter[];
 };
 export type Badge = { id: string; name: string; icon: string; level: number; color: string; earned: boolean };
 export type StreamerInfo = { streamer_level: number; diamonds_earned: number; next_level_at: number; badges: Badge[] };
 
 export const authHeader = () => ({ Authorization: `Bearer ${token}` });
 export const frameUrl = (sid: string, seq: number) => `${BASE}/api/streams/${sid}/frame?token=${token}&seq=${seq}`;
+export const guestFrameUrl = (sid: string, uid: string, seq: number) => `${BASE}/api/streams/${sid}/guest-frame/${uid}?token=${token}&seq=${seq}`;

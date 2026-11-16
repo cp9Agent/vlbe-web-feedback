@@ -1,0 +1,198 @@
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { CameraView } from "expo-camera";
+import { Image } from "expo-image";
+import { manipulateAsync, SaveFormat } from "expo-image-manipulator";
+import { useRouter } from "expo-router";
+import { useEffect, useRef, useState } from "react";
+import { Modal, Pressable, ScrollView, Text, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+
+import { api, authHeader, BASE, guestFrameUrl, imgSrc, LiveState } from "@/src/api";
+import { Avatar, Button, Icon, toast } from "@/src/components/ui";
+import { font, makeStyles, spacing, useTheme } from "@/src/theme";
+import { uploadForm } from "@/src/utils/upload";
+
+// Live overlay colours sit on top of video, so they stay the same in light and dark mode.
+const WHITE = "#FFFFFF";
+const DIM = "rgba(0,0,0,0.55)";
+
+type Guest = NonNullable<LiveState["guests"]>[number];
+const act = async (path: string, body?: any, ok?: string) => {
+  try { await api(path, { method: "POST", body: body ?? {} }); if (ok) toast(ok); return true; } catch (e: any) { toast(e.message); return false; }
+};
+
+function MyGuestCam({ sid, granted, onAsk }: { sid: string; granted: boolean; onAsk: () => void }) {
+  const ref = useRef<CameraView>(null);
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    if (!ready) return;
+    let busy = false;
+    const t = setInterval(async () => {
+      if (busy || !ref.current) return;
+      busy = true;
+      try {
+        const pic = await ref.current.takePictureAsync({ quality: 0.3, shutterSound: false, skipProcessing: true });
+        let uri = pic.uri;
+        try { uri = (await manipulateAsync(pic.uri, [{ resize: { width: 240 } }], { compress: 0.5, format: SaveFormat.JPEG })).uri; } catch {}
+        await uploadForm(`${BASE}/api/streams/${sid}/guest-frame`, { headers: authHeader(), files: { file: { uri, name: "g.jpg", mimeType: "image/jpeg" } } });
+      } catch {}
+      busy = false;
+    }, 1500);
+    return () => clearInterval(t);
+  }, [ready, sid]);
+  if (!granted) return <Pressable testID="guest-enable-camera" style={{ flex: 1, alignItems: "center", justifyContent: "center" }} onPress={onAsk}><Icon name="videocam" size={20} color={WHITE} /></Pressable>;
+  return <CameraView ref={ref} style={{ flex: 1 }} facing="front" onCameraReady={() => setReady(true)} animateShutter={false} />;
+}
+
+// Up to 5 guest boxes on the stream.
+export function GuestBoxes({ sid, lv, myId, camGranted, askCam }: { sid: string; lv?: LiveState; myId?: string; camGranted: boolean; askCam: () => void }) {
+  const s = useStyles();
+  const qc = useQueryClient();
+  const [pick, setPick] = useState<Guest | null>(null);
+  const guests = lv?.guests ?? [];
+  const canMod = lv?.my_role === "host" || lv?.my_role === "security";
+  const refresh = () => qc.invalidateQueries({ queryKey: ["live", sid] });
+  if (!guests.length) return null;
+  return (
+    <>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.row} style={{ flexGrow: 0 }} testID="guest-boxes">
+        {guests.map((g) => {
+          const mine = g.user_id === myId;
+          return (
+            <Pressable key={g.user_id} testID={`guest-box-${g.user_id}`} style={s.box} onPress={() => (canMod || mine) && setPick(g)}>
+              {mine ? <MyGuestCam sid={sid} granted={camGranted} onAsk={askCam} />
+                : g.frame_seq ? <Image source={{ uri: guestFrameUrl(sid, g.user_id, g.frame_seq) }} style={{ flex: 1 }} contentFit="cover" transition={0} cachePolicy="none" />
+                : <View style={s.empty}><Avatar uri={g.avatar} name={g.name} size={36} /></View>}
+              <View style={s.label}>
+                {g.muted && <Icon name="mic-off" size={11} color={WHITE} />}
+                <Text numberOfLines={1} style={s.labelText}>@{g.username}</Text>
+              </View>
+            </Pressable>
+          );
+        })}
+      </ScrollView>
+      <Sheet visible={!!pick} onClose={() => setPick(null)} title={pick ? `@${pick.username}` : ""}>
+        {pick && pick.user_id === myId ? (
+          <Button testID="guest-leave" title="Leave the guest box" variant="secondary" icon="exit-outline" onPress={async () => { await act(`/streams/${sid}/guests/leave`); setPick(null); refresh(); }} />
+        ) : pick && (
+          <>
+            <Button testID="guest-mute" title={pick.muted ? "Unmute guest" : "Mute guest"} icon={pick.muted ? "mic" : "mic-off"} variant="secondary"
+              onPress={async () => { await act(`/streams/${sid}/guests/${pick.user_id}/mute`, { muted: !pick.muted }, pick.muted ? "Guest unmuted" : "Guest muted"); setPick(null); refresh(); }} />
+            <Button testID="guest-kick" title="Kick from guest box" icon="remove-circle-outline"
+              onPress={async () => { await act(`/streams/${sid}/guests/${pick.user_id}/kick`, {}, "Removed from the guest box"); setPick(null); refresh(); }} />
+          </>
+        )}
+      </Sheet>
+    </>
+  );
+}
+
+// Viewer "join" button / invite banner, and the host's list of requests.
+export function GuestPanel({ sid, lv, isMinor }: { sid: string; lv?: LiveState; isMinor?: boolean }) {
+  const s = useStyles();
+  const qc = useQueryClient();
+  const refresh = () => qc.invalidateQueries({ queryKey: ["live", sid] });
+  if (!lv?.is_live) return null;
+  const full = (lv.guests ?? []).length >= 5;
+  if (lv.my_role === "host" && (lv.guest_requests ?? []).length) {
+    return (
+      <View testID="guest-requests" style={s.panel}>
+        <Text style={s.panelTitle}>Want to join your guest boxes ({(lv.guests ?? []).length}/5)</Text>
+        {(lv.guest_requests ?? []).map((r) => (
+          <View key={r.user_id} style={s.reqRow}>
+            <Avatar uri={r.avatar} name={r.name} size={28} />
+            <Text numberOfLines={1} style={s.reqName}>@{r.username}</Text>
+            <Pressable testID={`guest-decline-${r.user_id}`} style={s.small} onPress={async () => { await act(`/streams/${sid}/guests/decline`, { user_id: r.user_id }); refresh(); }}><Text style={s.smallText}>No</Text></Pressable>
+            <Pressable testID={`guest-accept-${r.user_id}`} style={[s.small, s.yes]} onPress={async () => { await act(`/streams/${sid}/guests/accept`, { user_id: r.user_id }, "Guest added"); refresh(); }}><Text style={[s.smallText, { color: "#000000" }]}>Accept</Text></Pressable>
+          </View>
+        ))}
+      </View>
+    );
+  }
+  if (lv.my_role !== "viewer" && lv.my_role !== "security") return null;
+  if (isMinor) return null;
+  if (lv.invited) {
+    return (
+      <Pressable testID="guest-join-invite" style={[s.joinBtn, s.yes]} onPress={async () => { await act(`/streams/${sid}/guests/join`, {}, "You're in a guest box!"); refresh(); }}>
+        <Icon name="videocam" size={16} color="#000000" /><Text style={[s.joinText, { color: "#000000" }]}>You're invited — join the guest box</Text>
+      </Pressable>
+    );
+  }
+  if (full) return null;
+  return (
+    <Pressable testID="guest-request-button" disabled={lv.requested} style={[s.joinBtn, lv.requested && { opacity: 0.6 }]}
+      onPress={async () => { await act(`/streams/${sid}/guests/request`, {}, "Request sent to the streamer"); refresh(); }}>
+      <Icon name="people" size={16} color={WHITE} /><Text style={s.joinText}>{lv.requested ? "Waiting for the streamer…" : "Ask to join as a guest"}</Text>
+    </Pressable>
+  );
+}
+
+// Tap a name in live chat: profile, security team, guest invite, kick.
+export function ChatUserSheet({ sid, target, lv, hostId, onClose }: { sid: string; target: { user_id: string; name: string } | null; lv?: LiveState; hostId?: string; onClose: () => void }) {
+  const router = useRouter();
+  const qc = useQueryClient();
+  const isHost = lv?.my_role === "host";
+  const canMod = isHost || lv?.my_role === "security";
+  const prof = useQuery({ queryKey: ["user-live", target?.user_id, hostId], queryFn: () => api<any>(`/users/${target!.user_id}?family_of=${hostId ?? ""}`), enabled: !!target });
+  const p = prof.data;
+  const inBox = (lv?.guests ?? []).some((g) => g.user_id === target?.user_id);
+  const close = () => { onClose(); qc.invalidateQueries({ queryKey: ["live", sid] }); };
+  return (
+    <Sheet visible={!!target} onClose={onClose} title={target ? `@${target.name}` : ""}>
+      {p && (
+        <View style={{ flexDirection: "row", alignItems: "center", gap: spacing.md }}>
+          <Avatar uri={p.avatar} name={p.name} size={48} />
+          <View style={{ flex: 1 }}>
+            <Text style={{ fontFamily: font, fontWeight: "900", fontSize: 16, color: WHITE }}>{p.name}</Text>
+            {!!p.family && <Text testID="chat-user-family" style={{ fontFamily: font, fontWeight: "900", fontSize: 12, color: "#FFD60A" }}>👪 {p.family} family</Text>}
+            <Text style={{ fontFamily: font, fontSize: 12, color: "rgba(255,255,255,0.7)" }}>{p.followers} followers{p.can_security ? " · 🛡 Security" : ""}</Text>
+          </View>
+        </View>
+      )}
+      <Button testID="chat-user-profile" title="View profile" variant="secondary" icon="person-outline" onPress={() => { onClose(); router.push(`/user/${target!.user_id}` as any); }} />
+      {isHost && p && (
+        <Button testID="chat-user-security" title={p.can_security ? "Remove from security" : "Make security"} variant="secondary" icon="shield-checkmark-outline"
+          onPress={async () => { const r = await api<{ security: boolean }>(`/users/${target!.user_id}/security`, { method: "POST" }).catch((e) => { toast(e.message); return null; }); if (r) toast(r.security ? "Added to your security team" : "Removed from your security team"); prof.refetch(); }} />
+      )}
+      {isHost && !inBox && (
+        <Button testID="chat-user-invite" title="Invite to a guest box" variant="secondary" icon="videocam-outline" onPress={async () => { await act(`/streams/${sid}/guests/invite`, { user_id: target!.user_id }, "Invite sent"); close(); }} />
+      )}
+      {canMod && (
+        <Button testID="chat-user-kick" title="Kick from this live" icon="exit-outline" onPress={async () => { await act(`/streams/${sid}/kick`, { user_id: target!.user_id }, "Removed from your live"); close(); }} />
+      )}
+    </Sheet>
+  );
+}
+
+function Sheet({ visible, onClose, title, children }: { visible: boolean; onClose: () => void; title: string; children: React.ReactNode }) {
+  const s = useStyles();
+  const insets = useSafeAreaInsets();
+  return (
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+      <Pressable style={{ flex: 1, backgroundColor: DIM }} onPress={onClose} />
+      <View testID="live-user-sheet" style={[s.sheet, { paddingBottom: insets.bottom + spacing.lg }]}>
+        <Text style={s.sheetTitle}>{title}</Text>
+        {children}
+      </View>
+    </Modal>
+  );
+}
+
+const useStyles = makeStyles((c) => ({
+  row: { gap: spacing.sm, paddingHorizontal: spacing.lg, paddingVertical: spacing.sm },
+  box: { width: 84, height: 112, borderRadius: 12, borderWidth: 2, borderColor: WHITE, overflow: "hidden", backgroundColor: DIM },
+  empty: { flex: 1, alignItems: "center", justifyContent: "center" },
+  label: { position: "absolute", left: 0, right: 0, bottom: 0, flexDirection: "row", alignItems: "center", gap: 2, paddingHorizontal: 4, paddingVertical: 2, backgroundColor: DIM },
+  labelText: { flex: 1, fontFamily: font, fontWeight: "800", fontSize: 10, color: WHITE },
+  panel: { marginHorizontal: spacing.lg, padding: spacing.sm, borderRadius: 12, backgroundColor: DIM, gap: 6 },
+  panelTitle: { fontFamily: font, fontWeight: "900", fontSize: 12, color: WHITE },
+  reqRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
+  reqName: { flex: 1, fontFamily: font, fontWeight: "700", fontSize: 13, color: WHITE },
+  small: { minHeight: 36, paddingHorizontal: spacing.md, borderRadius: 18, borderWidth: 2, borderColor: WHITE, justifyContent: "center" },
+  smallText: { fontFamily: font, fontWeight: "900", fontSize: 12, color: WHITE },
+  yes: { backgroundColor: "#FFD60A", borderColor: "#FFD60A" },
+  joinBtn: { alignSelf: "flex-start", marginHorizontal: spacing.lg, flexDirection: "row", alignItems: "center", gap: 6, minHeight: 36, paddingHorizontal: spacing.md, borderRadius: 18, borderWidth: 2, borderColor: WHITE, backgroundColor: DIM },
+  joinText: { fontFamily: font, fontWeight: "800", fontSize: 12, color: WHITE },
+  sheet: { backgroundColor: "#15151C", borderTopLeftRadius: 20, borderTopRightRadius: 20, borderTopWidth: 2, borderColor: WHITE, padding: spacing.lg, gap: spacing.md },
+  sheetTitle: { fontFamily: font, fontWeight: "900", fontSize: 18, color: WHITE },
+}));

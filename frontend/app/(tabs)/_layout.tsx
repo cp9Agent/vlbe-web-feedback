@@ -9,7 +9,7 @@ import { font, useTheme } from "@/src/theme";
 const TABS = [
   { name: "index", label: "Home", icon: "home", sf: "house.fill" },
   { name: "live", label: "Live", icon: "radio", sf: "dot.radiowaves.left.and.right" },
-  { name: "buddies", label: "Buddies", icon: "chatbubbles", sf: "bubble.left.and.bubble.right.fill" },
+  { name: "buddies", label: "Interactions", icon: "chatbubbles", sf: "bubble.left.and.bubble.right.fill" },
   { name: "profile", label: "Profile", icon: "person-circle", sf: "person.crop.circle.fill" },
 ] as const;
 
@@ -31,11 +31,12 @@ export default function TabsLayout() {
     <Tabs
       screenOptions={{
         headerShown: false,
-        tabBarActiveTintColor: colors.onSurface,
-        tabBarInactiveTintColor: colors.muted,
-        tabBarStyle: { backgroundColor: colors.surface, borderTopColor: colors.border, ...(Platform.OS === "web" ? { height: 64 } : {}) },
-        tabBarItemStyle: { alignSelf: "center" },
-        tabBarLabelStyle: { fontFamily: font, fontWeight: "600", fontSize: 11 },
+        tabBarActiveTintColor: colors.onAccent,
+        tabBarInactiveTintColor: colors.onSurface,
+        tabBarActiveBackgroundColor: colors.accent1,
+        tabBarStyle: { backgroundColor: colors.surface, borderTopColor: colors.onSurface, borderTopWidth: 3, ...(Platform.OS === "web" ? { height: 68 } : {}) },
+        tabBarItemStyle: { alignSelf: "center", borderRadius: 16, marginHorizontal: 6, marginVertical: 6 },
+        tabBarLabelStyle: { fontFamily: font, fontWeight: "800", fontSize: 11 },
       }}>
       {TABS.map((t) => (
         <Tabs.Screen key={t.name} name={t.name} options={{

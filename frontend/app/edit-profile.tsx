@@ -7,6 +7,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { api, uploadImage } from "@/src/api";
 import { useAuth } from "@/src/auth";
+import { AIWriteButton } from "@/src/components/AI";
 import { Avatar, Button, Header, IconButton, pickImage, toast } from "@/src/components/ui";
 import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 
@@ -65,7 +66,10 @@ export default function EditProfile() {
           <TextInput testID="edit-username-input" style={[s.input, { flex: 1, paddingLeft: 0, backgroundColor: "transparent" }]} value={username}
             onChangeText={(v) => setUsername(v.toLowerCase().replace(/[^a-z0-9_.]/g, ""))} autoCapitalize="none" maxLength={20} placeholder="yourname" placeholderTextColor={colors.muted} />
         </View>
-        <Text style={s.label}>Bio</Text>
+        <View style={s.aiRow}>
+          <Text style={s.label}>Bio</Text>
+          <AIWriteButton kind="bio" current={bio} onText={(t) => setBio(t.slice(0, 160))} />
+        </View>
         <TextInput testID="edit-bio-input" style={[s.input, { height: 90, paddingTop: spacing.md, textAlignVertical: "top" }]} value={bio} onChangeText={setBio} multiline maxLength={160} placeholder="Tell people about you" placeholderTextColor={colors.muted} />
         <Text style={s.label}>Away message</Text>
         <TextInput testID="edit-away-input" style={s.input} value={away} onChangeText={setAway} maxLength={80} placeholder="brb…" placeholderTextColor={colors.muted} />
@@ -80,6 +84,7 @@ const useStyles = makeStyles((c) => ({
   avatarWrap: { alignItems: "center", gap: spacing.sm, marginBottom: spacing.md },
   change: { fontFamily: font, fontWeight: "700", color: c.onBrandSecondary, fontSize: 14 },
   label: { fontFamily: font, fontWeight: "700", fontSize: 13, color: c.muted },
+  aiRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   atRow: { flexDirection: "row", alignItems: "center", height: 50, borderRadius: radius.md, backgroundColor: c.surfaceTertiary, paddingLeft: spacing.lg },
   at: { fontFamily: font, fontWeight: "800", fontSize: 16, color: c.onSurface, marginRight: 2 },
   input: { height: 50, borderRadius: radius.md, backgroundColor: c.surfaceTertiary, paddingHorizontal: spacing.lg, fontFamily: font, fontSize: 15, color: c.onSurface },

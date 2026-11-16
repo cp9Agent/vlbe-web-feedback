@@ -137,6 +137,13 @@ export default function Settings() {
           ))}
         </View>
 
+        <Text style={s.section}>Learn TapIn</Text>
+        <Pressable testID="open-tutorial-button" style={[s.card, s.linkRow]} onPress={() => router.push("/tutorial" as any)}>
+          <Icon name="school-outline" size={20} color={colors.onSurface} />
+          <Text style={[s.rowText, { color: colors.onSurface, fontWeight: "700", flex: 1 }]}>App tutorial</Text>
+          <Icon name="chevron-forward" size={18} color={colors.muted} />
+        </Pressable>
+
         <Text style={s.section}>Connected apps</Text>
         <Pressable testID="open-import-button" style={[s.card, s.linkRow]} onPress={() => router.push("/import" as any)}>
           <Icon name="logo-instagram" size={20} color={colors.onSurface} />

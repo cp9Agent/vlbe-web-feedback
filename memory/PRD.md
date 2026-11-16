@@ -40,3 +40,22 @@ Feed with photos + 1:1 chat + profiles/follow, AIM-style chat-first, photo-first
 - Nudity warning persisted (warning_until on stream); ban applied by sweep/login even if host ends or restarts the live; login returns notice so the final-warning modal shows immediately.
 - LiveKit wired: POST /api/livekit/token, LiveRoom.native.tsx (calls: audio+video; live streams: host mic audio to viewers; video still snapshot-based so AI safety scans keep working). Needs LIVEKIT_URL/API_KEY/API_SECRET + native build. Web/Expo Go fall back gracefully.
 - Stripe key still invalid (user skipped key entry).
+
+## Iteration 17-18 (Jun 2026)
+- Profile style editor: colour wheel (reanimated-color-picker) for name/@ colours, 8 name fonts, glow, page background (theme/solid/gradient/photo, AI art), card/border/button/text colours, reorder/hide sections, "show name style everywhere" toggle (posts, comments, live chat, buddy list).
+- AI (Emergent key): writer for captions/bios/live titles (Claude Sonnet 5.5 / GPT-5.6 Terra / Gemini 3.1 Pro), TapIn Buddy AI chat (+Perplexity sonar — needs PERPLEXITY_API_KEY), Nano Banana images for banners/post art/live covers/backgrounds.
+- Speech: STT gpt-4o-mini-transcribe (/api/stt) — dictation in chat & captions, talk to Buddy, transcripts under voice comments. TTS ElevenLabs (/api/tts) — host live-chat comment reader (on/off), read posts aloud, Buddy voice — needs ELEVENLABS_API_KEY.
+- Jev: spam/scam flag on message requests, auto live category, hide spammy live chat, best comments first, post topic tags + Home topic filter.
+- Live: 5 guest boxes (request→accept or host invite; snapshot video), host/security mute & kick guests, kick viewers from the live, "Make security" from chat name sheet.
+- Age: birthday at sign-up (13+), one-time birthday gate for existing users; 18+ and 13-17 fully separated; teens can't buy coins/gift/cash out/subscribe/go live/join guest boxes; "report age" → admin Age tab → permanent ban + evidence record for authorities (filing is manual).
+## Pending
+- ELEVENLABS_API_KEY, PERPLEXITY_API_KEY, LiveKit keys, valid Stripe key, Meta keys; ID verification provider (user chose birthday + ID check — ID check not built); push notifications & Apple Sign-In (need Firebase file / Apple setup).
+
+## Iteration 19-20 (Jun 2026)
+- "Buddies" tab renamed "Interactions".
+- Streamer family name (Subscriptions card → family-name-input); shows on streamer profile; subscribers show "👪 X family" in the live-chat profile sheet (GET /users/{uid}?family_of=host).
+- Age separation extended to stream chat, comments, messages, frames, like, repost; teens hidden from Go Live/wallet/cash-out/subs/gifts/streamer level; register returns is_minor.
+## Pending / next
+- ELEVENLABS_API_KEY and PERPLEXITY_API_KEY saved values are INVALID (13 chars, 401) — re-request via secrets card.
+- User asked to add SendGrid, PayPal, Razorpay, Twilio — purposes being confirmed (proposed: SendGrid welcome/reset/receipt emails; PayPal+Razorpay coin purchases (+optional cash-outs); Twilio phone verification (+optional text alerts)). Call integration_expert for each.
+- Family name stays when subscriptions are turned off (field hidden) — minor.

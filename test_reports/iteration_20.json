@@ -1,0 +1,35 @@
+{
+  "summary": "Iteration 20 tested the requested items only. Backend: the new test_iter20_family_interactions.py passes 19 of 19, and the iteration 19 regression suite passes 21 of 21. Family name: PATCH /me {family_name} collapses whitespace, cuts the name to 24 chars, '' removes it, and leaving the field out keeps the value. GET /users/{host} returns family_name. GET /users/{uid}?family_of={host} returns the family only when the user has an active subscription to a host that has a family name. It returns null for a non-subscriber, when family_of is missing, for the host itself, for a bogus host, after the host removes the family, and when the subscription has expired. A teen probing an adult gets 404. Register now returns is_minor (true for a teen, false for an adult) and needs_birthday:false. Like and repost return 404 across age groups in both directions, and 200 within the same group. Frontend at 390x844: the tab-buddies label and the screen header both read 'Interactions'. On a TEST live, tapping the subscriber's chat message opens live-user-sheet with chat-user-family '👪 TEST Owls family'. Tapping the non-subscriber's message shows no chat-user-family. In the Profile Subscriptions card, entering family-name-input and tapping sub-save-button shows profile-family-name '👪 TEST Clan family'. The value persists after a reload, and saving an empty value removes it. Right after a teen signs up (2011-03-03), with no reload, Home has no quick-go-live or go-live-button. The teen's profile has no streamer-level, wallet-button or subscription-setup. Opening /wallet or /stream/new redirects the teen to /. No deprecated Expo packages detected. No SafeAreaView issues detected.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "PATCH /api/me", "issue": "PATCH /me accepts family_name from any account, including a teen or a streamer with subscriptions off; a teen got 200. Profile then shows '👪 X family' even though that account can't have subscribers. Reference: server.py:601"}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Interactions tab", "issues": ["Leftover 'Buddies' wording after the rename: the search placeholder reads 'Search buddies', and the section titles read 'Buddies online' and 'Buddies offline' (app/(tabs)/buddies.tsx:38-39)"]},
+      {"screen": "Profile > Subscriptions card", "issues": ["The family name is saved only when subscriptions are enabled (Subscriptions.tsx:28). Turning subscriptions off leaves the old family name on the profile, and the user has no way to edit it."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter20_family_interactions.py", "/app/backend/tests/prep_iter20_ui.py", "/app/test_reports/pytest/pytest_iter20.xml"],
+  "action_items": [
+    "Optional: in PATCH /me, reject or ignore family_name for teens, or only show profile-family-name when sub_enabled.",
+    "Optional: rename the leftover 'Buddies' copy on the Interactions screen (search placeholder and section titles).",
+    "Optional: let streamers clear the family name, or hide it, when subscriptions are turned off."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 2923 lines; split it into routers.",
+    "get_user always runs family_tag. That costs 2 extra DB reads only when family_of is set, which is fine."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter20_family_interactions.py (new)", "/app/backend/tests/prep_iter20_ui.py (new)"],
+  "success_rate": {"backend": "100% (19/19 new + 21/21 iter19 regression)", "frontend": "100% (all requested flows pass)"},
+  "seed_data_creation": "TEST_ users (fhost, fsub, fnon, fteen, fteen2, plus UI accounts fhost, fansub, fannon, fprof, uiteen20), one TEST live, posts and subscriptions were created, with coins given to TEST subscribers via Mongo. All were removed via stream end and DELETE /me. No demo or seed data was touched; the one remaining subscription doc existed before this run.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: set -a; . frontend/.env; set +a; pytest backend/tests/test_iter20_family_interactions.py -n 0 -v. For UI: set -a; . frontend/.env; . backend/.env; set +a; python backend/tests/prep_iter20_ui.py prep, then run 'beat 120' in the background to keep the live alive, then 'cleanup'. The state file is /tmp/iter20_ui.json. Log in as the 'ui' account (password test1234) as the viewer; chat messages from your own account can't be tapped.",
+  "rca_of_issue": ""
+}

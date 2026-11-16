@@ -29,6 +29,7 @@ export default function WalletScreen() {
   const qc = useQueryClient();
   const params = useLocalSearchParams<{ order_id?: string; canceled?: string }>();
   const { user } = useAuth();
+  useEffect(() => { if (user?.is_minor) router.replace("/"); }, [user, router]);
   const w = useQuery({ queryKey: ["wallet"], queryFn: () => api<Wallet>("/wallet") });
   const cat = useQuery({ queryKey: ["catalog-full"], queryFn: () => api<{ packs: Pack[]; terms: string }>("/gifts/catalog") });
   const [agree, setAgree] = useState(false);

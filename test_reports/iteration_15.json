@@ -1,0 +1,52 @@
+{
+  "summary": "Iteration 15 tested the following. Backend: the iteration 14 repost suite (19/19 pass, so all 3 repost bugs are fixed) and a new suite for saving lives and the tutorial (16/16 pass). The save endpoint POST /api/streams/{sid}/save follows its rules: 404 for non-host or unknown stream, 409 while live, 409 the second time, and 401 without auth. It creates a kind 'live' post with live stats that shows on the profile and in the follower feed. A repost keeps kind 'live'. PATCH /api/me {tutorial} accepts done, skipped and reset, and returns 400 for bad values. UI at 390px: (1) The tutorial gate works for fresh users from the Live tab 'Go Live' button and from /stream/new. Back and Next work, and Skip saves 'skipped' and goes on to /stream/new. 'Finish & go live' saves 'done' and goes on to /stream/new. Settings > App tutorial works and 'Finish tour' goes back to Settings. (2) Ending a live: the host taps End, gets the 'Post this live to your page?' confirm, sees the 'Your live is on your page' toast, and the live shows in the Lives tab with the grid-live badge. The Posts, Reels and Lives tabs filter correctly. (3) The feed live strip post-live-replay-* renders. (4) Repost UI: the count goes up by 1 (0 -> 1) and stays 1 after the refetch, and the repost button is hidden on own posts. (5) Live preview: hovering a Top 10 ticket or a Live tab card opens the preview, the countdown runs 10 -> 8 -> closes at 10s and does not reopen, and tapping the backdrop closes it. A quick touch tap on a Top 10 ticket goes to the stream. 5 new bugs found: the preview closes as soon as you lift your finger after a long-press on touch web; on desktop web a mouse click on a Top 10 ticket opens the preview instead of going to the stream; peak_viewers is never tracked; auto-ended or admin-ended streams have no ended_at, so the saved minutes keep growing; a live that ended automatically can never be posted from the UI. Plus minor items. No deprecated Expo packages found.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/streams/{sid}/save (live.peak_viewers)", "issue": "peak_viewers is never written anywhere in server.py. save_live falls back to st['viewers'], the current count, which is 0 after viewers leave. Reproduced: a viewer joined (viewers=1), left, the host ended the live and saved it, and the post shows peak_viewers=0. Fix: in GET /streams/{sid}?join=true also do $max {peak_viewers: <new viewers>}, e.g. a find_one_and_update with $inc viewers and then $max peak_viewers.", "priority": "HIGH"},
+      {"endpoint": "sweep_streams (server.py:1403-1406) + POST /api/admin/streams/{sid}/end (server.py:1947)", "issue": "Streams ended by the sweeper (app_closed, paused_timeout) or by an admin never get ended_at. save_live then uses now() as the end time, so 'minutes' keeps growing. Reproduced: a 30s live that was auto-ended and saved 5 minutes later shows minutes=5. Fix: set ended_at in both places (the last_heartbeat time works well for app_closed).", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "DELETE /api/me (delete_account, server.py:446)", "issue": "Deleting an account removes the user's reposts with delete_many but never takes 1 off the root's repost_count or removes the user from reposters. Root counts stay too high forever. Use the same decrement logic as DELETE /posts/{pid} for each repost the user made."},
+      {"endpoint": "hydrate_posts reposted/repost_count on repost docs", "issue": "Counts are stored only on the root, but a repost card shows the repost doc's own repost_count (always 0) and reposted=false. The person who reposted sees an enabled repost button on their own repost card, and tapping it gives a 409 toast. Other users see 0 on repost cards while the root shows N. Return the root's repost_count and reposted for repost docs."},
+      {"endpoint": "DELETE /api/posts/{pid} on a root post", "issue": "Reposts of a deleted root (including reposted lives) are left behind, still pointing at a post_id that no longer exists."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "LivePreview long-press on touch web", "issue": "Long-press opens the preview at about 350-500ms, but releasing the finger makes a click on the modal (events: pointerup/touchend on top-live-2, then click on live-preview), and the backdrop Pressable closes it at once. On touch web the 10s preview and the Join button can't be reached. Fix: ignore backdrop presses for about 500ms after opening, and/or stop propagation on the card (wrap it in a Pressable with a no-op onPress).", "testID": "live-preview", "priority": "HIGH"},
+      {"component": "Top 10 ticket / Live tab card mouse click (desktop web)", "issue": "onHoverIn opens the preview modal the moment the cursor enters the card. A normal mouse click then lands on the modal, so clicking a Top 10 ticket never goes to the stream (the URL stayed '/' and the preview stayed open). Add a hover delay (about 600ms, cancelled on onHoverOut/onPressIn) or let a click on the preview navigate.", "testID": "top-live-N / stream-card-*", "priority": "MEDIUM"},
+      {"component": "Host stream screen after auto-end", "issue": "If the live was ended by the sweeper (app closed or no heartbeat for 30s), the host who reopens /stream/{sid} only sees 'Stream ended' with no way to post it. The save prompt exists only in the End button handler. Show a 'Post this live to your page' button for the host when the stream has ended and has not been saved yet.", "testID": "stream-ended", "priority": "MEDIUM"},
+      {"component": "LivePreview setState in updater", "issue": "Console error: 'Cannot update a component (TopLiveBanner) while rendering a different component (LivePreview)'. Cause: onClose() is called inside the setLeft updater. Reference: /app/frontend/src/components/LivePreview.tsx:22. Move the close into a useEffect that runs when left === 0.", "testID": "live-preview", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Tutorial", "issues": ["'Skip for now' (tutorial-skip) is a Text with a 34px tall touch area. It should be at least 44px, e.g. a Pressable with hitSlop or minHeight 44."]},
+      {"screen": "PostCard live strip", "issues": ["The label says 'LIVE REPLAY', but the post is only a still snapshot with stats and there is no replay. Consider 'LIVE · ended' or 'Past live' so users aren't misled."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter15_save_live_tutorial.py", "/app/backend/tests/test_iter14_repost_banner.py", "/app/backend/tests/prep_iter15_ui.py", "/app/test_reports/pytest/iter15.xml"],
+  "action_items": [
+    "Track peak_viewers: $max on join in GET /streams/{sid}?join=true, so save_live records real peaks.",
+    "Set ended_at in sweep_streams (both update_many calls) and in admin_end_stream.",
+    "LivePreview: stop the release/ghost click from closing the preview right after a long-press on touch web (ignore backdrop presses for about 500ms after opening, or stop propagation on the card).",
+    "Web hover: add a hover delay before opening the preview, or a plain mouse click on Top 10 / Live tab cards never navigates.",
+    "Show a host-only 'Post this live' button on an ended stream that hasn't been saved (covers auto-ended lives).",
+    "delete_account: take each repost off its root's repost_count/reposters before deleting posts.",
+    "hydrate_posts: for repost docs, return the root's repost_count and reposted flag.",
+    "LivePreview.tsx:22: move onClose out of the setState updater.",
+    "Make tutorial-skip at least 44px tall."
+  ],
+  "critical_code_review_comments": [
+    "tutorial.tsx:33 swallows PATCH errors (.catch(() => {})). If it fails, user.tutorial stays empty and /stream/new sends the user straight back to /tutorial, an endless loop. Show a toast, or allow going on for this session.",
+    "save_live picks the cover first and falls back to the last frame. stream_frames is a single doc per stream, so the snapshot is the very last frame, which may be a goodbye frame. Acceptable.",
+    "A reposted live copies kind 'live', so it shows in the reposter's Lives tab even though it isn't their live. Consider filtering repost_of out of the Lives tab, or labelling it."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter15_save_live_tutorial.py", "/app/backend/tests/prep_iter15_ui.py"],
+  "success_rate": {"backend": "100% (35/35 pytest); 2 extra bugs confirmed with manual API scripts (peak_viewers, ended_at)", "frontend": "~80% (tutorial, end-live save, profile tabs, repost count and hover preview pass; long-press on touch web and mouse click on Top 10 fail)"},
+  "seed_data_creation": "Only TEST_ users (TEST_ui15 x2, TEST_s15a/b), deleted with DELETE /api/me. A TEST_ repost of Maya's post_56c189a1ac90 was deleted with DELETE /posts first, and its repost_count is back to 0. Tapping into Ava's live left viewers at 995 (page goto never calls /leave), so I set it back to 994.",
+  "retest_needed": true,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Run: set -a; . backend/.env; . frontend/.env; pytest backend/tests/test_iter15_save_live_tutorial.py backend/tests/test_iter14_repost_banner.py -n 0. Hosts' streams auto-end after 30s with no frame, so keep a live up by POSTing /streams/{sid}/frame every 8s (see /tmp/hb.py pattern in prep_iter15_ui.py). On web, End uses window.confirm, so accept it with page.on('dialog'). Test long-press with a has_touch context plus CDP Input.dispatchTouchEvent (touchStart, wait 700ms, touchEnd). Fresh users get the tutorial gate on Go Live. Cleanup: prep_iter15_ui.py cleanup <token>.",
+  "rca_of_issue": "Long-press preview close: RN-web Pressable onLongPress opens the Modal while the finger is still down. On release the browser sends a click at the same point, which now hits the modal and is handled by the backdrop Pressable's onPress=onClose. Desktop click: onHoverIn opens the modal before mousedown, so the click goes to the modal instead of the card's onPress."
+}

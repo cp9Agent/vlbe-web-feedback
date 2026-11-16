@@ -5,8 +5,9 @@ import Animated, { FadeInDown } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useAuth } from "@/src/auth";
+import { AGE_RULES, BirthdayField } from "@/src/components/Birthday";
 import { Button, Icon } from "@/src/components/ui";
-import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
+import { font, graffiti, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 
 export default function Login() {
   const s = useStyles();
@@ -17,16 +18,18 @@ export default function Login() {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [bd, setBd] = useState("");
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
 
   const submit = async () => {
     setErr("");
     if (!email || !password || (mode === "signup" && !name)) return setErr("Please fill in all fields");
+    if (mode === "signup" && !/^\d{4}-\d{2}-\d{2}$/.test(bd)) return setErr("Enter your birthday as YYYY-MM-DD");
     setBusy(true);
     try {
       if (mode === "login") await login(email.trim(), password);
-      else await register(name.trim(), email.trim(), password);
+      else await register(name.trim(), email.trim(), password, bd);
     } catch (e: any) {
       setErr(e.message);
     }
@@ -37,7 +40,7 @@ export default function Login() {
     <KeyboardAwareScrollView bottomOffset={24} style={s.root} contentContainerStyle={[s.content, { paddingTop: insets.top + spacing.xxl, paddingBottom: insets.bottom + spacing.xl }]} keyboardShouldPersistTaps="handled">
       <Animated.View entering={FadeInDown.duration(500)} style={s.brand}>
         <View style={s.logo}><Icon name="chatbubbles" size={30} color={colors.onBrandPrimary} /></View>
-        <Text style={s.title}>TapIn</Text>
+        <Text style={s.graffiti}>TapIn</Text>
         <Text style={s.subtitle}>Chat. Share. Go live. Your buddies, all in one place.</Text>
       </Animated.View>
 
@@ -47,6 +50,8 @@ export default function Login() {
         )}
         <TextInput testID="auth-email-input" style={s.input} placeholder="Email" placeholderTextColor={colors.muted} autoCapitalize="none" keyboardType="email-address" value={email} onChangeText={setEmail} />
         <TextInput testID="auth-password-input" style={s.input} placeholder="Password" placeholderTextColor={colors.muted} secureTextEntry value={password} onChangeText={setPassword} onSubmitEditing={submit} />
+        {mode === "signup" && <BirthdayField testID="signup-birthday-input" value={bd} onChange={setBd} />}
+        {mode === "signup" && <Text testID="signup-age-rules" style={s.subtitle}>{AGE_RULES}</Text>}
         {!!err && <Text testID="auth-error" style={s.err}>{err}</Text>}
         <Button testID="auth-submit-button" title={mode === "login" ? "Log in" : "Create account"} loading={busy} onPress={submit} />
         <View style={s.orRow}><View style={s.line} /><Text style={s.or}>or</Text><View style={s.line} /></View>
@@ -64,6 +69,7 @@ export default function Login() {
 }
 
 const useStyles = makeStyles((c) => ({
+  graffiti: { fontFamily: graffiti, fontSize: 56, color: c.accent4, textShadowColor: c.onSurface, textShadowOffset: { width: 4, height: 4 }, textShadowRadius: 1, transform: [{ rotate: "-4deg" }], marginVertical: spacing.sm },
   root: { flex: 1, backgroundColor: c.surface },
   content: { flexGrow: 1, paddingHorizontal: spacing.xl, justifyContent: "center" },
   brand: { marginBottom: spacing.xxl },

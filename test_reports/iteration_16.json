@@ -1,0 +1,43 @@
+{
+  "summary": "Retest of the iteration 15 fixes. Backend: 4 of 5 pass. peak_viewers is tracked via $max on join; the host joining does not count. Saved minutes and peak are correct. ended_at is set by host end, the app_closed sweep, paused_timeout and admin end. One miss: POST /streams (start a new live) ends the host's previous live without ended_at. UI: (1) Touch long-press at 390px (CDP touchStart, 700ms, touchEnd) on top-live-3 works. The preview stays open after the finger lifts, the countdown runs 10->8->7, and Join (312x50) goes to /stream/{sid} and closes the preview. It closes on its own at 10s, a backdrop tap after 700ms closes it, a quick tap navigates, and there is no setState-in-render warning. (2) Desktop 1920: a mouse click on a Top 10 ticket and on a Live tab card navigates. A 400ms hover then moving away does not open the preview. Resting 1.1s opens it on both. A backdrop click closes it. NEW BUG: if the mouse stays on the card, the preview closes at 10s and opens again about 1s later, over and over. (3) An auto-ended (sweep) live: the host opens it and sees stream-ended plus stream-save-to-page. Tapping it shows the toast 'Your live is on your page', and the post shows in the feed as '● LIVE RECAP · 7 min · 👀 4' and in the Lives tab (grid-live). Minor: the button is still shown after saving (a second tap gives 'already on your page'), its touch target is 110x16, and peak/viewers counts go up each time the same user re-joins (one viewer gave peak 4). Tutorial Skip is about 44px. No deprecated Expo packages in the changed files.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/streams", "issue": "Starting a new live runs update_many({user_id, is_live:True}, {$set:{is_live:False}}) without ended_at or ended_reason, so if the older live is saved later its minutes keep growing (ended_at falls back to now()). server.py ~line 1462."},
+      {"endpoint": "GET /api/streams/{sid}?join=true", "issue": "viewers and peak_viewers are a raw counter with no check for unique users. The same user re-joining (page reload, or back then reopen without /leave) adds 1 each time. In the test one real viewer gave peak_viewers=4, which was saved in the live recap."},
+      {"endpoint": "sweep_streams", "issue": "app_closed sets ended_at=now() at sweep time instead of last_heartbeat. The sweep only runs on GET /streams, so the saved minutes include the dead time until someone next loads the list (small overcount)."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "useHoverPeek / LivePreview (web)", "issue": "With the mouse resting on a Top 10 ticket, the preview auto-closes at 10s and then opens again about 1s later, over and over. When the Modal goes away the browser fires hover-in on the card under the pointer again, which starts the 900ms timer again. Seen as visible t=2..10, closed t=11, open again t=12 with 10s. Fix: after a close, ignore hover-in for that card until a real hover-out (track the last peeked id and clear it on onHoverOut).", "testID": "top-live-N / stream-card-*", "priority": "MEDIUM"},
+      {"component": "stream/[id].tsx Post to my page", "issue": "Still shown after the live is saved. A second tap only gives the toast 'This live is already on your page'. Hide it after a successful save, and when a post already exists (e.g. return a saved flag from stream_out).", "testID": "stream-save-to-page", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "stream/[id] (ended, host)", "issues": ["stream-save-to-page touch target is 110x16px (needs at least 44px tall)", "The ended stream shows a black background when there is no cover. The last snapshot could be used instead."]},
+      {"screen": "Live tab (desktop web)", "issues": ["Card width W is computed from Dimensions at module load, so at 1920px each card is 938x1213 (taller than the viewport). Mobile is fine."]},
+      {"screen": "LivePreview (desktop mouse)", "issues": ["Backdrop clicks are also ignored for 700ms after a hover-open. This is fine, but a click right after the preview opens does nothing."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter16_peak_endedat.py", "/app/backend/tests/prep_iter16_ui.py", "/app/test_reports/pytest/iter16.xml"],
+  "action_items": [
+    "Fix the hover reopen loop in useHoverPeek: do not reopen for the same card until onHoverOut has fired after the preview closed.",
+    "POST /streams: set ended_at (and ended_reason 'replaced') when it ends the host's previous live.",
+    "Make viewer join idempotent per user (e.g. a viewer_ids set with $addToSet, and peak = max of its size), so re-joins don't inflate viewers or peak_viewers.",
+    "Hide stream-save-to-page once saved or already saved, and make it at least 44px tall.",
+    "Optional: in sweep app_closed, set ended_at to last_heartbeat."
+  ],
+  "critical_code_review_comments": [
+    "LivePreview.tsx:15: the react-native import comes after the useHoverPeek function. It works because imports are hoisted, but move the imports to the top.",
+    "useHoverPeek does not clear its timeout on unmount, so a pending setPeek can fire after leaving the screen."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter16_peak_endedat.py", "/app/backend/tests/prep_iter16_ui.py"],
+  "success_rate": {"backend": "80% (4/5)", "frontend": "~90% (all 4 requested flows work; 1 new hover reopen loop bug)"},
+  "seed_data_creation": "Fresh TEST_i16* users and streams were created and deleted via DELETE /api/me (no TEST_i16 streams or posts left). Demo stream viewer counts were not touched: ava 994, leo 564.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: set -a; . backend/.env; . frontend/.env; pytest backend/tests/test_iter16_peak_endedat.py -n 0. UI prep: python3 backend/tests/prep_iter16_ui.py prep, then 'hb <htoken> <sid> <secs>' in the background to keep the live up, then 'cleanup <tokens>'. For a touch long-press use browser.new_context(has_touch=True, is_mobile=True) plus CDP Input.dispatchTouchEvent. For the hover loop, rest the mouse on top-live-N for more than 12s and sample live-preview every second. To force a sweep end, set last_heartbeat to 60s ago in mongo on your own TEST stream, then GET /api/streams.",
+  "rca_of_issue": "Hover reopen: LivePreview is a full-screen RN Modal. When it unmounts, Chromium sends a pointerover/mouseenter to the card under the still pointer, so Pressable onHoverIn runs and useHoverPeek schedules open() again after 900ms. A peak that is too high: get_stream?join=true runs $inc viewers +1 on every join, and /leave only runs on a clean unmount, so reloads count the same user again and again."
+}
