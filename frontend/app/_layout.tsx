@@ -39,6 +39,11 @@ function Gate() {
           <Stack.Screen name="settings" />
           <Stack.Screen name="stream/[id]" options={{ animation: "fade" }} />
           <Stack.Screen name="call/[id]" options={{ animation: "fade", gestureEnabled: false }} />
+          <Stack.Screen name="chat/[id]" />
+          <Stack.Screen name="user/[id]" />
+          <Stack.Screen name="post/[id]" />
+          <Stack.Screen name="import" />
+          <Stack.Screen name="admin" />
         </Stack.Protected>
         <Stack.Protected guard={!user}>
           <Stack.Screen name="login" />

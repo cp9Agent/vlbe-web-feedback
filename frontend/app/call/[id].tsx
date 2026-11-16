@@ -8,6 +8,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { api } from "@/src/api";
 import { Call } from "@/src/components/CallWatcher";
 import { PermissionCard } from "@/src/components/PermissionCard";
+import { LiveRoom } from "@/src/components/LiveRoom";
 import { Avatar, Icon } from "@/src/components/ui";
 import { font, makeStyles, spacing, useTheme } from "@/src/theme";
 
@@ -27,6 +28,7 @@ export default function CallScreen() {
   const [camOff, setCamOff] = useState(false);
   const [front, setFront] = useState(true);
   const [tick, setTick] = useState(0);
+  const [media, setMedia] = useState<"connecting" | "connected" | "unavailable">("connecting");
   const call = useQuery({ queryKey: ["call", id], queryFn: () => api<Call>(`/calls/${id}`), refetchInterval: 1500 });
   const c = call.data;
   const video = c?.kind === "video";
@@ -61,7 +63,7 @@ export default function CallScreen() {
 
   const needMic = c?.status === "accepted" && mic && !mic.granted;
   const needCam = c?.status === "accepted" && video && cam && !cam.granted;
-  const showSelf = video && cam?.granted && !camOff && c && !DONE[c.status];
+  const showSelf = video && cam?.granted && !camOff && c && !DONE[c.status] && !(c.status === "accepted" && c.media_ready && media !== "unavailable");
   const secs = c?.answered_at ? (Date.now() - new Date(c.answered_at).getTime()) / 1000 : 0;
   void tick;
 
@@ -69,6 +71,9 @@ export default function CallScreen() {
 
   return (
     <View testID="call-screen" style={[s.root, { paddingTop: insets.top + spacing.xl, paddingBottom: insets.bottom + spacing.xl }]}>
+      {c?.status === "accepted" && c.media_ready && (
+        <LiveRoom roomType="call" id={id} video={video} muted={muted} cameraOff={camOff} front={front} style={s.full} onStatus={setMedia} />
+      )}
       {showSelf && <CameraView testID="call-self-view" style={c.status === "accepted" ? s.pip : s.full} facing={front ? "front" : "back"} mute />}
       <View style={s.top}>
         <Avatar uri={c?.other?.avatar} name={c?.other?.name} size={110} />
@@ -80,8 +85,8 @@ export default function CallScreen() {
             <Text style={s.noteText}>First call from {c.other?.name?.split(" ")[0]}. Answering allows them to call you from now on. You can block calls anytime.</Text>
           </View>
         )}
-        {c?.status === "accepted" && !c.media_ready && (
-          <Text testID="call-media-pending" style={s.pending}>Live audio/video is switched on once calling is fully set up for TapIn.</Text>
+        {c?.status === "accepted" && (!c.media_ready || media === "unavailable") && (
+          <Text testID="call-media-pending" style={s.pending}>{c.media_ready ? "Open the TapIn app build to hear and see each other (not available in this preview)." : "Live audio/video is switched on once calling is fully set up for TapIn."}</Text>
         )}
       </View>
 
@@ -119,7 +124,7 @@ function CallBtn({ icon, label, bg, fg, onPress, testID }: { icon: any; label: s
 
 const useStyles = makeStyles((c) => ({
   root: { flex: 1, backgroundColor: c.surface, justifyContent: "space-between" },
-  full: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0, opacity: 0.35 },
+  full: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0 },
   pip: { position: "absolute", top: 70, right: spacing.lg, width: 110, height: 160, borderRadius: 16, overflow: "hidden", zIndex: 5 },
   top: { alignItems: "center", gap: spacing.sm, paddingHorizontal: spacing.xl, marginTop: spacing.xxl },
   name: { fontFamily: font, fontWeight: "800", fontSize: 26, color: c.onSurface, marginTop: spacing.md },

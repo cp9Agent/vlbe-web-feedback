@@ -14,6 +14,7 @@ import { useAuth } from "@/src/auth";
 import { FilterOverlay, FilterPicker } from "@/src/components/filters";
 import { COIN, GiftLayer, GiftSheet, GoalBar, TopGifters } from "@/src/components/gifts";
 import { LiveLikes } from "@/src/components/LiveLikes";
+import { LiveRoom } from "@/src/components/LiveRoom";
 import { Avatar, Icon, IconButton, Loading, toast } from "@/src/components/ui";
 import { font, makeStyles, radius, spacing } from "@/src/theme";
 import { uploadForm } from "@/src/utils/upload";
@@ -122,6 +123,7 @@ export default function StreamScreen() {
       await api(`/streams/${id}/chat`, { method: "POST", body: { text: t } });
       live.refetch();
     } catch (e: any) {
+      setText(t);
       toast(e.message);
     }
   };
@@ -154,11 +156,12 @@ export default function StreamScreen() {
     }
   };
 
-  const toggleSetting = async (key: "gift_sound" | "gift_anim") => {
-    const next = lv?.[key] === false;
+  const toggleSetting = async (key: "gift_sound" | "gift_anim" | "subs_only_chat") => {
+    const next = key === "subs_only_chat" ? !lv?.subs_only_chat : lv?.[key] === false;
     try {
       await api(`/streams/${id}/settings`, { method: "POST", body: { [key]: next } });
-      toast(key === "gift_sound" ? (next ? "Gift sounds on" : "Gift sounds muted for this live") : (next ? "Gift animations on" : "Gift animations off for this live"));
+      toast(key === "subs_only_chat" ? (next ? "Chat is now subscribers only" : "Chat is open to everyone")
+        : key === "gift_sound" ? (next ? "Gift sounds on" : "Gift sounds muted for this live") : (next ? "Gift animations on" : "Gift animations off for this live"));
       live.refetch();
     } catch (e: any) {
       toast(e.message);
@@ -231,6 +234,9 @@ export default function StreamScreen() {
           <Pressable testID="host-gift-anim-toggle" style={[s.ctrl, lv?.gift_anim === false && { opacity: 0.5 }]} onPress={() => toggleSetting("gift_anim")}>
             <Icon name={lv?.gift_anim === false ? "sparkles-outline" : "sparkles"} size={20} color={WHITE} />
           </Pressable>
+          <Pressable testID="host-subs-only-toggle" style={[s.ctrl, lv?.subs_only_chat && s.ctrlOn]} onPress={() => toggleSetting("subs_only_chat")}>
+            <Icon name={lv?.subs_only_chat ? "star" : "star-outline"} size={20} color={lv?.subs_only_chat ? COIN : WHITE} />
+          </Pressable>
           <Pressable testID="host-filters-button" style={[s.ctrl, filtersOpen && s.ctrlOn]} onPress={() => setFiltersOpen(!filtersOpen)}>
             <Icon name="color-wand-outline" size={20} color={WHITE} />
           </Pressable>
@@ -243,6 +249,7 @@ export default function StreamScreen() {
       <View style={{ flex: 1 }} />
       <GiftLayer events={events} gifts={catalog.data?.gifts ?? []} ready={!!lv && !!catalog.data} sound={lv?.gift_sound !== false} animate={lv?.gift_anim !== false} />
       {isLive && <LiveLikes sid={id} likes={lv?.likes ?? 0} canLike={!isHost} />}
+      {isLive && (st as any)?.media_ready && !lv?.paused && <LiveRoom roomType="stream" id={id} video={false} />}
       <FlatList
         ref={list}
         testID="stream-chat-list"
@@ -261,7 +268,7 @@ export default function StreamScreen() {
         </View>
       )}
       <View style={[s.bar, { paddingBottom: insets.bottom + spacing.sm }]}>
-        <TextInput testID="stream-chat-input" style={s.input} placeholder="Send a message" placeholderTextColor="rgba(255,255,255,0.6)" value={text} onChangeText={setText} onSubmitEditing={send} editable={!!isLive} />
+        <TextInput testID="stream-chat-input" style={s.input} placeholder={lv?.subs_only_chat && !isHost ? "★ Subscribers-only chat" : "Send a message"} placeholderTextColor="rgba(255,255,255,0.6)" value={text} onChangeText={setText} onSubmitEditing={send} editable={!!isLive} />
         {!isHost && isLive && quick && (
           <Pressable testID="quick-combo-button" onPress={() => sendGift(quick.g, "")} style={s.quick}>
             <Icon name={quick.g.icon as any} size={16} color="#000000" />
@@ -321,7 +328,7 @@ const useStyles = makeStyles((c) => ({
   ended: { color: WHITE, fontFamily: font, fontWeight: "700", backgroundColor: c.scrim, paddingHorizontal: spacing.sm, borderRadius: radius.sm },
   cat: { backgroundColor: "rgba(255,255,255,0.18)", borderRadius: radius.sm, paddingHorizontal: spacing.sm, paddingVertical: 2, maxWidth: 160 },
   catText: { color: WHITE, fontFamily: font, fontSize: 11, fontWeight: "600" },
-  hostCtrls: { flexDirection: "row", alignItems: "center", gap: spacing.sm, paddingHorizontal: spacing.lg, marginTop: spacing.sm },
+  hostCtrls: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: spacing.sm, paddingHorizontal: spacing.lg, marginTop: spacing.sm },
   ctrl: { minWidth: 44, height: 44, borderRadius: 22, backgroundColor: "rgba(255,255,255,0.18)", alignItems: "center", justifyContent: "center" },
   ctrlWide: { flexDirection: "row", gap: spacing.xs, paddingHorizontal: spacing.md },
   ctrlOn: { backgroundColor: "rgba(255,255,255,0.4)" },

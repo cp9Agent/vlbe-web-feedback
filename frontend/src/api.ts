@@ -93,7 +93,7 @@ export type GiftEvent = {
 export type Goal = { title: string; target: number; progress: number };
 export type TopGifter = { user_id: string; name: string; avatar?: string | null; coins: number };
 export type LiveState = {
-  is_live: boolean; gift_sound?: boolean; gift_anim?: boolean; likes?: number; paused: boolean; paused_reason?: string | null; viewers: number; frame_seq: number; gift_total: number; filter: string; goal: Goal | null;
+  is_live: boolean; gift_sound?: boolean; gift_anim?: boolean; subs_only_chat?: boolean; likes?: number; paused: boolean; paused_reason?: string | null; viewers: number; frame_seq: number; gift_total: number; filter: string; goal: Goal | null;
   chat: { id: string; name: string; text: string; sub?: boolean }[]; gifts: GiftEvent[]; top_gifters: TopGifter[];
 };
 export type Badge = { id: string; name: string; icon: string; level: number; color: string; earned: boolean };

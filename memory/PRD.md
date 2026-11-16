@@ -35,3 +35,8 @@ Feed with photos + 1:1 chat + profiles/follow, AIM-style chat-first, photo-first
 - Streamer subscriptions: price in coins per 30 days, subscriber ★ badge in live chat; TapIn's 10% taken at cash-out.
 ## Pending
 - LiveKit keys for real call/live media (needs native build), GIPHY key, Meta app keys, valid Stripe key; ring-when-closed needs push notifications; nudity-warning persistence + post-login final warning retest.
+## Iteration 9 (Jun 2026)
+- Subscriber-only live chat toggle (host ★ button); non-subscribers get 403 with a friendly message.
+- Nudity warning persisted (warning_until on stream); ban applied by sweep/login even if host ends or restarts the live; login returns notice so the final-warning modal shows immediately.
+- LiveKit wired: POST /api/livekit/token, LiveRoom.native.tsx (calls: audio+video; live streams: host mic audio to viewers; video still snapshot-based so AI safety scans keep working). Needs LIVEKIT_URL/API_KEY/API_SECRET + native build. Web/Expo Go fall back gracefully.
+- Stripe key still invalid (user skipped key entry).

@@ -1,0 +1,47 @@
+{
+  "summary": "Iteration 9. Backend: test_iter9_subs_chat_nudity_livekit.py passed 18 of 18. Subs-only chat works: the setting toggles and shows in /live; Sam gets 403 with the subscribers-only message; Maya, Leo and the admin can chat; a non-host changing settings gets 404; turning it off reopens chat. The nudity first strike saves paused_reason nudity_warning and warning_until=now+30s in the DB, and heartbeat, pause and resume (409) don't clear it. The sweep on GET /streams and on GET /streams/{sid}/live applies the 1-day ban, the pending_notice and the stream end. While banned, both /me and login return 403. After the ban expires, login returns notice=nudity_final_warning, and ack clears it. A second strike gives a permanent ban. LiveKit token returns 503 'Live audio/video isn't set up yet' for both call and stream, 401 without auth, and media_ready=false. CRITICAL: test_iter9_nudity_evasion.py failed 2 of 2. The host can avoid the 1-day ban by ending the live or starting a new live during the 30s warning. On web the stream screen also calls /end automatically when the page closes (pagehide). UI at 375px: the final-warning modal shows right after login; ack closes it and it stays closed after reload. host-subs-only-toggle (44x44) shows the 'Chat is now subscribers only' toast. Sam sees the placeholder '★ Subscribers-only chat' and gets the 403 toast. Maya (a subscriber) can post. The gift sheet opens. The call screen shows call-media-pending with no crash. The stream screen renders with no LiveKit crash. The feed and post detail comments work. NEW CRITICAL UI BUG: a logged-out user opening '/' lands on /admin (Admin control) instead of the login screen.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "apply_nudity_bans / POST /api/streams/{sid}/end / POST /api/streams", "issue": "The nudity ban can be avoided. apply_nudity_bans() only looks at streams with is_live:True. If the host calls /end during the 30s warning, or goes live again (go_live sets the old stream is_live False), no ban, nudity_strikes or pending_notice is ever applied. Reproduced in tests/test_iter9_nudity_evasion.py. On web it happens on its own: stream/[id].tsx sends /end on pagehide. Fix: drop the is_live filter in apply_nudity_bans and mark the stream as processed (for example set paused_reason 'nudity_banned' or unset warning_until). Or apply the ban right away when /end or go_live is called during an active nudity_warning, or reject /end and go_live with 409 during the warning.", "priority": "CRITICAL"}
+    ],
+    "minor": [
+      {"endpoint": "POST /api/streams/{sid}/chat", "issue": "The stream doc is fetched up to 3 times (st, host, and the subscription is checked twice). Reuse st['user_id'] and compute is_sub once."},
+      {"endpoint": "POST /api/calls", "issue": "Sending body {video:true} still showed the audio-call UI. Check that the CallIn field name matches what the frontend sends. Not tested further."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Root navigation (_layout.tsx Stack.Protected)", "issue": "When logged out, '/' redirects to /admin and shows the Admin control screen (empty lists) instead of login. admin.tsx, chat/[id], user/[id], post/[id] and import.tsx are not declared inside Stack.Protected guard={!!user}. Expo Router adds them as unprotected routes, and admin is the first available one. Users can only log in by going to /login directly. Fix: declare these screens inside the guard={!!user} group. The admin screen should also check the role.", "testID": "admin-user-list", "priority": "CRITICAL"},
+      {"component": "Stream chat send", "issue": "send() clears the input before the API call. On a 403 (subs-only) or a moderation error, the typed message is lost. Restore the text on error and consider a Subscribe CTA in the 403 toast.", "testID": "stream-chat-send", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "stream/[id] host view (375px)", "issues": ["The host control row overflows horizontally. The last (red) control is cut off at the right edge (x about 365). Wrap it or make it scrollable."]},
+      {"screen": "Final warning modal", "issues": ["The feed's loading spinner shows over the modal text and the modal looks dimmed right after login. It may be the fade animation, but check the z-order."]}
+    ],
+    "react_native_issues": [
+      {"component": "LiveRoom (web)", "issue": "onStatus('unavailable') is called during render, which calls the parent's setState during render (React warning, possible extra renders). Move it into useEffect. Reference: /app/frontend/src/components/LiveRoom.tsx:10"},
+      {"component": "LiveKit native", "issue": "@livekit/react-native-webrtc needs a dev or native build and does not run in Expo Go. The guarded require falls back to 'unavailable'. Real A/V can't be checked in web preview or Expo Go. Reference: /app/frontend/src/components/LiveRoom.native.tsx:11"}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iter9_subs_chat_nudity_livekit.py", "/app/backend/tests/test_iter9_nudity_evasion.py", "/app/backend/tests/prep_iter9_ui.py", "/app/test_reports/pytest/pytest_iter9.xml"],
+  "action_items": [
+    "CRITICAL: Close the nudity-ban loophole. apply_nudity_bans must also process ended streams that still have paused_reason nudity_warning and a past warning_until, and mark them processed. Alternatively, apply the ban immediately on /end or go_live during the warning. Re-run tests/test_iter9_nudity_evasion.py.",
+    "CRITICAL: In app/_layout.tsx, declare admin, chat/[id], user/[id], post/[id] and import inside Stack.Protected guard={!!user} so logged-out users land on /login, not /admin.",
+    "Fix the host control row overflow at 375px on stream/[id].",
+    "Move onStatus in web LiveRoom into useEffect.",
+    "Restore the chat input text when sending fails."
+  ],
+  "critical_code_review_comments": [
+    "The stream page sends /end on web pagehide, so closing the tab during a nudity warning avoids the ban (combined with apply_nudity_bans filtering is_live:True).",
+    "server.py is 1936 lines and should be split into modules (auth, streams, moderation, calls, admin).",
+    "No deprecated expo packages found (expo-av, expo-barcode-scanner and expo-background-fetch are absent)."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter9_subs_chat_nudity_livekit.py", "/app/backend/tests/test_iter9_nudity_evasion.py", "/app/backend/tests/prep_iter9_ui.py"],
+  "success_rate": {"backend": "90% (18/20; the 2 evasion tests fail)", "frontend": "90% (all requested flows pass; logged-out root lands on /admin)"},
+  "seed_data_creation": "TEST_ users were created and then deleted by ID. Demo data note: opening Leo's stream as host on web and then navigating away fired /end (by design on pagehide), which ended Leo's seeded live. The tester restored it (is_live true, unset last_heartbeat and ended_reason, viewers 559, subs_only_chat false). The tester's UI chat message sc_ae6972968d1d was deleted.",
+  "retest_needed": true,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Use /login directly while the root-route bug exists. Don't open Leo's stream as host and then navigate away (pagehide sends /end). If you do, restore it with is_live:true and unset last_heartbeat. Test helper: import server and run server.nudity_strike(sid, uid) on a single asyncio loop. Leo's stream is live_d31f2d824102. Maya is subscribed to Leo.",
+  "rca_of_issue": "Nudity evasion: nudity_strike only saves warning_until on the stream. The ban is applied later by apply_nudity_bans(), which queries {is_live:True, paused_reason:'nudity_warning', warning_until<=now}. /end and go_live set is_live False without checking for an active warning, so the stream drops out of the query and the ban never happens. Repro: register, go live, nudity_strike, POST /end, move warning_until into the past, GET /streams -> the user has no banned_until. Root '/' to /admin: Stack.Protected leaves the undeclared routes unguarded, and when (tabs) is guarded off, expo-router falls back to the first registered available route (admin)."
+}

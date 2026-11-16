@@ -203,18 +203,24 @@ _last_scan: dict = {}
 
 
 async def nudity_strike(sid: str, uid: str):
-    """First strike: 30s warning pause, then a 1-day ban and a final warning. Second strike: permanent ban."""
+    """First strike: 30s warning pause, then a 1-day ban and a final warning (applied by sweep_streams). Second strike: permanent ban."""
     u = await db.users.find_one({"user_id": uid}, {"_id": 0, "nudity_strikes": 1})
-    strikes = (u or {}).get("nudity_strikes", 0)
-    if strikes >= 1:
-        await ban_user(uid, "nudity", {"stream_id": sid, "strike": strikes + 1})
+    if (u or {}).get("nudity_strikes", 0) >= 1:
+        await ban_user(uid, "nudity", {"stream_id": sid, "strike": u["nudity_strikes"] + 1})
         return
-    await db.streams.update_one({"stream_id": sid}, {"$set": {"paused": True, "paused_reason": "nudity_warning", "paused_at": now()}})
+    await db.streams.update_one({"stream_id": sid}, {"$set": {"paused": True, "paused_reason": "nudity_warning", "paused_at": now(),
+                                                              "warning_until": now() + timedelta(seconds=30)}})
     await db.moderation_events.insert_one({"user_id": uid, "type": "nudity_warning", "stream_id": sid, "created_at": now()})
-    await asyncio.sleep(30)
-    await db.users.update_one({"user_id": uid}, {"$set": {"nudity_strikes": 1, "banned_until": now() + timedelta(days=1), "pending_notice": "nudity_final_warning"}})
-    await db.streams.update_many({"user_id": uid, "is_live": True}, {"$set": {"is_live": False, "ended_reason": "nudity_ban"}})
-    await db.user_sessions.delete_many({"user_id": uid})
+
+
+async def apply_nudity_bans():
+    # includes streams the host ended/replaced during the warning so the ban can't be dodged
+    async for s in db.streams.find({"paused_reason": "nudity_warning", "warning_until": {"$lte": now()}, "nudity_handled": {"$ne": True}}, {"_id": 0, "stream_id": 1, "user_id": 1}):
+        uid = s["user_id"]
+        await db.streams.update_one({"stream_id": s["stream_id"]}, {"$set": {"nudity_handled": True}})
+        await db.users.update_one({"user_id": uid}, {"$set": {"nudity_strikes": 1, "banned_until": now() + timedelta(days=1), "pending_notice": "nudity_final_warning"}})
+        await db.streams.update_many({"user_id": uid, "is_live": True}, {"$set": {"is_live": False, "ended_reason": "nudity_ban"}})
+        await db.user_sessions.delete_many({"user_id": uid})
 
 
 async def scan_frame(sid: str, data: bytes):
@@ -230,7 +236,7 @@ async def scan_frame(sid: str, data: bytes):
     if not s:
         return
     if nude and s.get("paused_reason") != "nudity_warning":
-        asyncio.create_task(nudity_strike(sid, s["user_id"]))
+        await nudity_strike(sid, s["user_id"])
         return
     if not minor:
         await db.streams.update_one({"stream_id": sid}, {"$unset": {"minor_since": ""}})
@@ -367,8 +373,10 @@ async def login(body: LoginIn):
         await db.login_attempts.update_one({"email": email}, {"$inc": {"count": 1}, "$set": {"last": now()}}, upsert=True)
         raise HTTPException(401, "Incorrect email or password")
     await db.login_attempts.delete_one({"email": email})
+    await apply_nudity_bans()
+    user = await db.users.find_one({"email": email}, {"_id": 0})
     account_block(user)
-    return {"token": issue_token(user["user_id"]), "user": public_user(user)}
+    return {"token": issue_token(user["user_id"]), "user": await me(user)}
 
 
 @api.post("/auth/session")
@@ -391,7 +399,7 @@ async def google_session(body: SessionIn):
     token = data["session_token"]
     await db.user_sessions.update_one({"session_token": token}, {"$set": {
         "session_token": token, "user_id": user["user_id"], "expires_at": now() + timedelta(days=7), "created_at": now()}}, upsert=True)
-    return {"token": token, "user": public_user(user)}
+    return {"token": token, "user": await me(await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0}))}
 
 
 @api.get("/auth/me")
@@ -1149,6 +1157,35 @@ async def call_action(cid: str, action: str, user=Depends(current_user)):
     return await call_out(await my_call(cid, me), me)
 
 
+class LKTokenIn(BaseModel):
+    room_type: str  # call | stream
+    id: str
+
+
+@api.post("/livekit/token")
+async def livekit_token(body: LKTokenIn, user=Depends(current_user)):
+    cfg = livekit_cfg()
+    if not cfg:
+        raise HTTPException(503, "Live audio/video isn't set up yet")
+    me = user["user_id"]
+    if body.room_type == "call":
+        c = await my_call(body.id, me)
+        if c["status"] != "accepted":
+            raise HTTPException(409, "Call isn't connected")
+        publish = True
+    elif body.room_type == "stream":
+        s = await db.streams.find_one({"stream_id": body.id, "is_live": True}, {"_id": 0, "user_id": 1})
+        if not s:
+            raise HTTPException(404, "This stream is not live")
+        publish = s["user_id"] == me
+    else:
+        raise HTTPException(400, "Unknown room")
+    from livekit import api as lk
+    tok = (lk.AccessToken(cfg[0], cfg[1]).with_identity(me).with_name(user.get("username") or "guest").with_ttl(timedelta(minutes=30))
+           .with_grants(lk.VideoGrants(room_join=True, room=f"{body.room_type}_{body.id}", can_publish=publish, can_subscribe=True, can_publish_data=False)))
+    return {"server_url": cfg[2], "token": tok.to_jwt(), "publish": publish}
+
+
 def livekit_cfg():
     k, s_, u = (os.environ.get(n, "").strip() for n in ("LIVEKIT_API_KEY", "LIVEKIT_API_SECRET", "LIVEKIT_URL"))
     return (k, s_, u) if k and s_ and u else None
@@ -1166,9 +1203,10 @@ class StreamIn(BaseModel):
 
 async def sweep_streams():
     """End streams whose host app closed: no heartbeat for 30s while live, or paused for over 5 minutes."""
+    await apply_nudity_bans()
     await db.streams.update_many({"is_live": True, "paused": {"$ne": True}, "last_heartbeat": {"$lt": now() - timedelta(seconds=30)}},
                                  {"$set": {"is_live": False, "ended_reason": "app_closed"}})
-    await db.streams.update_many({"is_live": True, "paused": True, "paused_at": {"$lt": now() - timedelta(minutes=5)}},
+    await db.streams.update_many({"is_live": True, "paused": True, "paused_reason": {"$ne": "nudity_warning"}, "paused_at": {"$lt": now() - timedelta(minutes=5)}},
                                  {"$set": {"is_live": False, "ended_reason": "paused_timeout"}})
 
 
@@ -1208,7 +1246,7 @@ async def stream_out(s, users=None):
     host = (users or {}).get(s["user_id"]) or public_user(await db.users.find_one({"user_id": s["user_id"]}, {"_id": 0}))
     return {"stream_id": s["stream_id"], "title": s["title"], "category": s.get("category", ""), "cover": s.get("cover"),
             "is_live": s["is_live"], "viewers": s.get("viewers", 0), "started_at": iso(s["created_at"]), "host": host,
-            "has_video": bool(s.get("frame_seq")), "gift_total": s.get("gift_total", 0), "paused": bool(s.get("paused"))}
+            "has_video": bool(s.get("frame_seq")), "media_ready": bool(livekit_cfg()), "gift_total": s.get("gift_total", 0), "paused": bool(s.get("paused"))}
 
 
 @api.get("/streams")
@@ -1270,7 +1308,10 @@ async def stream_chat(sid: str, user=Depends(current_user)):
 async def post_stream_chat(sid: str, body: TextIn, user=Depends(current_user)):
     if not body.text.strip():
         raise HTTPException(400, "Message is empty")
-    st = await db.streams.find_one({"stream_id": sid}, {"_id": 0, "category": 1})
+    st = await db.streams.find_one({"stream_id": sid}, {"_id": 0, "category": 1, "user_id": 1, "subs_only_chat": 1})
+    if (st or {}).get("subs_only_chat") and st["user_id"] != user["user_id"] and user.get("role") != "admin" and not await db.subscriptions.find_one(
+            {"subscriber_id": user["user_id"], "streamer_id": st["user_id"], "expires_at": {"$gt": now()}}, {"_id": 1}):
+        raise HTTPException(403, "Chat is for subscribers only right now. Subscribe to join in!")
     await check_text(user, body.text, where="stream_chat", gaming=(st or {}).get("category") == "Gaming")
     host = (await db.streams.find_one({"stream_id": sid}, {"_id": 0, "user_id": 1}) or {}).get("user_id")
     is_sub = bool(await db.subscriptions.find_one({"subscriber_id": user["user_id"], "streamer_id": host, "expires_at": {"$gt": now()}}, {"_id": 1}))
@@ -1613,7 +1654,7 @@ async def stream_live(sid: str, since: Optional[str] = None, user=Depends(curren
                                            {"$sort": {"coins": -1}}, {"$limit": 3}]).to_list(3)
     return {
         "is_live": s["is_live"], "viewers": s.get("viewers", 0), "frame_seq": s.get("frame_seq", 0), "gift_total": s.get("gift_total", 0),
-        "gift_sound": s.get("gift_sound", True), "gift_anim": s.get("gift_anim", True), "likes": s.get("likes", 0), "filter": s.get("filter", "none"), "paused": bool(s.get("paused")), "paused_reason": s.get("paused_reason"),
+        "gift_sound": s.get("gift_sound", True), "gift_anim": s.get("gift_anim", True), "subs_only_chat": s.get("subs_only_chat", False), "likes": s.get("likes", 0), "filter": s.get("filter", "none"), "paused": bool(s.get("paused")), "paused_reason": s.get("paused_reason"),
         "goal": {"title": s["goal_title"], "target": s["goal_target"], "progress": s.get("goal_progress", 0)} if s.get("goal_target") else None,
         "chat": [{"id": c["id"], "name": c["name"], "text": c["text"], "sub": c.get("sub", False), "created_at": iso(c["created_at"])} for c in reversed(cs)],
         "gifts": [{**{k: v for k, v in gk.items() if k != "created_at"}, "created_at": iso(gk["created_at"])} for gk in reversed(gifts)],
@@ -1801,6 +1842,7 @@ async def subscribe(uid: str, user=Depends(current_user)):
 class StreamSettingsIn(BaseModel):
     gift_sound: Optional[bool] = None
     gift_anim: Optional[bool] = None
+    subs_only_chat: Optional[bool] = None
 
 
 @api.post("/streams/{sid}/settings")
@@ -1812,7 +1854,7 @@ async def stream_settings(sid: str, body: StreamSettingsIn, user=Depends(current
     if not r.matched_count:
         raise HTTPException(404, "Stream not found")
     s = await db.streams.find_one({"stream_id": sid}, {"_id": 0})
-    return {"gift_sound": s.get("gift_sound", True), "gift_anim": s.get("gift_anim", True)}
+    return {"gift_sound": s.get("gift_sound", True), "gift_anim": s.get("gift_anim", True), "subs_only_chat": s.get("subs_only_chat", False)}
 
 
 class LikeIn(BaseModel):
