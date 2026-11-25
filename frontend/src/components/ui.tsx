@@ -142,7 +142,7 @@ const useStyles = makeStyles((c) => ({
   btnText: { fontFamily: font, fontWeight: "700", fontSize: 15 },
   header: { flexDirection: "row", alignItems: "center", paddingHorizontal: spacing.sm, paddingBottom: spacing.sm, backgroundColor: c.surface, borderBottomWidth: 3, borderBottomColor: c.onSurface },
   headerTitle: { fontFamily: font, fontWeight: "700", fontSize: 17, color: c.onSurface },
-  headerLarge: { fontFamily: graffiti, fontSize: 34, color: c.accent4, letterSpacing: 1, textShadowColor: c.onSurface, textShadowOffset: { width: 3, height: 3 }, textShadowRadius: 1, transform: [{ rotate: "-3deg" }] },
+  headerLarge: { fontFamily: graffiti, fontSize: 34, color: c.logo, letterSpacing: 1, textShadowColor: c.onSurface, textShadowOffset: { width: 3, height: 3 }, textShadowRadius: 1, transform: [{ rotate: "-3deg" }] },
   row: { flexDirection: "row", alignItems: "center" },
   empty: { alignItems: "center", padding: spacing.xxl, gap: spacing.sm },
   emptyIcon: { width: 72, height: 72, borderRadius: 36, backgroundColor: c.brandSecondary, alignItems: "center", justifyContent: "center", marginBottom: spacing.sm },

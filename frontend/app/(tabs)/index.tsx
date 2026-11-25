@@ -4,6 +4,7 @@ import { useState } from "react";
 import { FlatList, Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { AppWallpaper } from "@/src/components/Appearance";
 import { api, Post, User } from "@/src/api";
 import { PostCard } from "@/src/components/PostCard";
 import { OnlineStrip, QuickActions, TopLiveBanner } from "@/src/components/HomeBits";
@@ -45,8 +46,9 @@ export default function Home() {
 
   return (
     <View style={s.root}>
+      <AppWallpaper />
       <AbstractBackground />
-      <Header large title="TapIn" right={
+      <Header large title="VYBE" right={
         <>
           <IconButton testID="header-new-post-button" name="add-circle-outline" onPress={() => router.push("/post/new")} />
           <IconButton testID="header-messages-button" name="paper-plane-outline" onPress={() => router.push("/buddies")} />

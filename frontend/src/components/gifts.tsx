@@ -151,6 +151,14 @@ const H = SH / 2, W = SW / 2;
 // Each gift has its own choreography: rain, rise, float, drive, sail, orbit, spin or burst.
 function choreo(g: Gift): { flyers: FlyDef[]; core: "pop" | "spin" | "none" | "rise" | "drive" | "sail" } {
   const n = (k: number) => Array.from({ length: k }, (_, i) => i);
+  // Signature moves for gifts that used to share a generic animation
+  switch (g.id) {
+    case "star": return { core: "spin", flyers: n(24).map((i) => { const a = (i / 24) * Math.PI * 2; const r = 120 + (i % 3) * 70; return { from: [0, 0], to: [Math.cos(a) * r, Math.sin(a) * r], d: (i % 3) * 0.08, icon: "star", size: 14 + (i % 3) * 10, spin: 540, color: i % 2 ? "#FDE68A" : "#FFFFFF" }; }) };
+    case "diamond": return { core: "spin", flyers: n(22).map((i) => ({ from: [(rnd(i, 1) - 0.5) * 60, (rnd(i, 2) - 0.5) * 60], to: [(rnd(i, 3) - 0.5) * SW, (rnd(i, 4) - 0.5) * SH * 0.7], d: rnd(i, 5) * 0.35, icon: i % 3 ? "sparkles" : "diamond", size: 12 + rnd(i, 6) * 20, spin: 720, color: i % 2 ? "#A5F3FC" : "#E0F2FE" })) };
+    case "trophy": return { core: "rise", flyers: n(28).map((i) => ({ from: [(rnd(i, 1) - 0.5) * SW, -H - 30], to: [(rnd(i, 2) - 0.5) * SW, H], d: 0.1 + rnd(i, 3) * 0.5, icon: i % 4 ? "square" : "star", size: 10 + (i % 3) * 4, spin: 900, wobble: 30, color: ["#FDE68A", "#F59E0B", "#FFFFFF", "#FCA5A5"][i % 4] })) };
+    case "world": return { core: "spin", flyers: n(14).map((i) => { const a = (i / 14) * Math.PI * 2; return { from: [Math.cos(a) * 60, Math.sin(a) * 60], to: [Math.cos(a + 4) * 200, Math.sin(a + 4) * 200], d: 0.05, icon: i % 3 ? "airplane" : "earth", size: 18 + (i % 3) * 8, color: i % 2 ? "#FDE047" : "#6EE7B7", spin: 240 }; }) };
+    case "universe": return { core: "spin", flyers: n(30).map((i) => { const a = (i / 30) * Math.PI * 6; const r = 30 + i * 7; return { from: [0, 0], to: [Math.cos(a) * r, Math.sin(a) * r], d: i * 0.012, icon: i % 4 ? "star" : "planet", size: 10 + (i % 4) * 6, spin: 360, color: ["#F0ABFC", "#C7D2FE", "#FFFFFF", "#FDE047"][i % 4] }; }) };
+  }
   switch (g.anim) {
     case "rain": return { core: "pop", flyers: n(16).map((i) => ({ from: [(rnd(i, 1) - 0.5) * SW, -H - 40], to: [(rnd(i, 2) - 0.5) * SW, H + 40], d: rnd(i, 3) * 0.4, spin: 360, size: 18 + rnd(i, 4) * 18, wobble: 20 })) };
     case "hearts": return { core: "pop", flyers: n(14).map((i) => ({ from: [(rnd(i, 1) - 0.5) * SW * 0.8, H], to: [(rnd(i, 2) - 0.5) * SW * 0.8, -H * 0.6], d: rnd(i, 3) * 0.4, size: 16 + rnd(i, 4) * 26, wobble: 30, icon: "heart" })) };
@@ -195,7 +203,7 @@ function BigGift({ ev, gift, onDone, sound }: { ev: GiftEvent; gift: Gift; onDon
   const s = useStyles();
   const p = useSharedValue(0);
   const { flyers, core } = choreo(gift);
-  const dur = gift.tier >= 3 ? 4200 : gift.tier === 2 ? 3400 : 2800;
+  const dur = gift.tier >= 3 ? 4800 : gift.tier === 2 ? 3800 : 3000;
   // keep latest onDone in a ref so parent re-renders (polling) don't reset the dismiss timer
   const done = useRef(onDone);
   done.current = onDone;
@@ -222,12 +230,20 @@ function BigGift({ ev, gift, onDone, sound }: { ev: GiftEvent; gift: Gift; onDon
     return { opacity: fade, transform: [{ perspective: 800 }, { translateY: interpolate(v, [0, 0.2, 0.35], [-H, 20, 0], "clamp") }, { scale: interpolate(v, [0, 0.2, 0.35, 0.85, 1], [0.2, 1.25, 1, 1.05, 0.7]) },
       { rotateY: `${interpolate(v, [0, 0.35, 1], [-120, 0, 30])}deg` }, { rotateX: `${interpolate(v, [0, 0.35, 1], [60, 0, -15])}deg` }] };
   });
-  const big = gift.tier >= 3 ? 240 : gift.tier === 2 ? 180 : 140;
+  // Pulsing glow behind the gift (beats like a heart for Big Love)
+  const glow = useAnimatedStyle(() => {
+    const v = p.value;
+    const beat = gift.id === "heart" ? Math.abs(Math.sin(v * Math.PI * 8)) : Math.abs(Math.sin(v * Math.PI * 4));
+    return { opacity: interpolate(v, [0, 0.15, 0.85, 1], [0, 0.45, 0.35, 0]) * (0.6 + beat * 0.4), transform: [{ scale: 0.9 + beat * 0.35 }] };
+  });
+  const big = gift.tier >= 3 ? 240 : gift.tier === 2 ? 180 : 150;
   return (
     <Animated.View pointerEvents="none" testID="gift-fullscreen" style={[StyleSheet.absoluteFill, s.big, shake]}>
-      {gift.tier >= 2 && <Rays p={p} color={gift.color2 ?? gift.color} />}
+      <Rays p={p} color={gift.color2 ?? gift.color} />
+      <Animated.View pointerEvents="none" style={[s.glow, { backgroundColor: gift.color2 ?? gift.color }, glow]} />
       <Ring p={p} d={0.18} color={gift.color} />
-      {gift.tier >= 2 && <Ring p={p} d={0.26} color={gift.color2 ?? COIN} />}
+      <Ring p={p} d={0.26} color={gift.color2 ?? COIN} />
+      {gift.tier >= 2 && <Ring p={p} d={0.5} color={gift.color} />}
       {gift.tier >= 3 && <Ring p={p} d={0.34} color={COIN} />}
       {flyers.map((f, i) => <Flyer key={i} p={p} f={f} gift={gift} />)}
       {core !== "none" && (
@@ -352,6 +368,7 @@ export function GoalBar({ goal }: { goal: Goal | null }) {
 }
 
 const useStyles = makeStyles((c) => ({
+  glow: { position: "absolute", width: 260, height: 260, borderRadius: 130 },
   backdrop: { flex: 1, backgroundColor: c.scrim },
   wrap: { position: "absolute", left: 0, right: 0, bottom: 0 },
   sheet: { backgroundColor: c.surface, borderTopLeftRadius: radius.lg, borderTopRightRadius: radius.lg, padding: spacing.lg, gap: spacing.md },

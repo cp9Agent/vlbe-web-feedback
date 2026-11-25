@@ -8,7 +8,7 @@ import { api } from "@/src/api";
 import { font } from "@/src/theme";
 
 // Heart colors are live-overlay artwork: identical in light and dark themes.
-const HEARTS = ["#FF2D55", "#FF6B9A", "#FF9F0A", "#BF5AF2", "#FFD60A", "#FF375F"];
+const HEARTS = ["#D95C6A", "#D98AA2", "#D9804F", "#9C7BC4", "#E2B957", "#C8322F"];
 const WHITE = "#FFFFFF";
 
 function FloatHeart({ seed, onDone }: { seed: number; onDone: () => void }) {
@@ -78,7 +78,7 @@ export function LiveLikes({ sid, likes, canLike }: { sid: string; likes: number;
       </View>
       {canLike && (
         <Pressable testID="live-like-button" onPressIn={start} onPressOut={stop} style={styles.btn}>
-          <Ionicons name="heart" size={26} color="#FF2D55" />
+          <Ionicons name="heart" size={26} color="#D95C6A" />
         </Pressable>
       )}
       {likes + mine > 0 && <Text testID="live-like-count" style={styles.count}>{(likes + mine).toLocaleString()}</Text>}

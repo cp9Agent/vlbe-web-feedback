@@ -37,15 +37,16 @@ const light = {
   live: "#EF4444",
   onLive: "#FFFFFF",
   scrim: "rgba(0,0,0,0.55)",
-  accent1: "#7CC400",
-  accent2: "#E85D00",
-  accent3: "#E0207F",
-  accent4: "#F2C200",
-  accent5: "#00A6DB",
+  accent1: "#7FAF6A",
+  accent2: "#D9804F",
+  accent3: "#CC6685",
+  accent4: "#D9AE45",
+  accent5: "#4F9AB3",
   onAccent: "#000000",
   offsetShadow: "#111827",
-  gradientA: "#C6FF00",
-  gradientB: "#FF2E93",
+  gradientA: "#A9C99A",
+  gradientB: "#D98AA2",
+  logo: "#C8322F",
 };
 
 export type ThemeColors = typeof light;
@@ -82,18 +83,37 @@ const dark: ThemeColors = {
   live: "#EF4444",
   onLive: "#FFFFFF",
   scrim: "rgba(0,0,0,0.55)",
-  accent1: "#9FD600",
-  accent2: "#E8650F",
-  accent3: "#E0207F",
-  accent4: "#E6C800",
-  accent5: "#00BCD9",
+  accent1: "#8DBB78",
+  accent2: "#E08D5E",
+  accent3: "#D77593",
+  accent4: "#E2B957",
+  accent5: "#5FAAC2",
   onAccent: "#000000",
-  offsetShadow: "#9FD600",
-  gradientA: "#C6FF00",
-  gradientB: "#FF2E93",
+  offsetShadow: "#8DBB78",
+  gradientA: "#A9C99A",
+  gradientB: "#D98AA2",
+  logo: "#E04A43",
 };
 
 export const defaultScheme = "light" satisfies ColorScheme;
+
+// Colour schemes users can pick in Settings. They swap the accent colours; light/dark still applies.
+type Accents = Pick<ThemeColors, "accent1" | "accent2" | "accent3" | "accent4" | "accent5" | "logo" | "gradientA" | "gradientB">;
+export const PALETTES: { id: string; label: string; colors: Accents }[] = [
+  { id: "jewel", label: "Muted jewel", colors: { accent1: "#7FAF6A", accent2: "#D9804F", accent3: "#CC6685", accent4: "#D9AE45", accent5: "#4F9AB3", logo: "#C8322F", gradientA: "#A9C99A", gradientB: "#D98AA2" } },
+  { id: "ocean", label: "Ocean", colors: { accent1: "#5BA4A4", accent2: "#6F8FCF", accent3: "#8C7BC9", accent4: "#9CC6D9", accent5: "#3F7FA8", logo: "#C8322F", gradientA: "#9CC6D9", gradientB: "#8C7BC9" } },
+  { id: "sunset", label: "Sunset", colors: { accent1: "#E39A5B", accent2: "#D9695F", accent3: "#C9608F", accent4: "#E8C26A", accent5: "#9A6FB0", logo: "#B8322F", gradientA: "#E8C26A", gradientB: "#C9608F" } },
+  { id: "forest", label: "Forest", colors: { accent1: "#6E9A5C", accent2: "#B5835A", accent3: "#A86B6B", accent4: "#C9B66A", accent5: "#5E8C7D", logo: "#B23A2E", gradientA: "#A9C18F", gradientB: "#C9B66A" } },
+  { id: "berry", label: "Berry", colors: { accent1: "#B2668F", accent2: "#D07A7A", accent3: "#8E5FA8", accent4: "#D9A3B8", accent5: "#6A79B5", logo: "#C2263A", gradientA: "#D9A3B8", gradientB: "#8E5FA8" } },
+  { id: "neon", label: "Classic neon", colors: { accent1: "#9FD600", accent2: "#E8650F", accent3: "#E0207F", accent4: "#E6C800", accent5: "#00BCD9", logo: "#E0201F", gradientA: "#C6FF00", gradientB: "#FF2E93" } },
+];
+let palette = "jewel";
+export const getPalette = () => palette;
+export const subscribePalette = (fn: () => void) => subscribe(fn);
+export function setPalette(id: string) {
+  palette = PALETTES.some((p) => p.id === id) ? id : "jewel";
+  listeners.forEach((fn) => fn());
+}
 
 export const themes: { light: ThemeColors; dark?: ThemeColors } = { light, dark };
 
@@ -111,9 +131,15 @@ export function setColorScheme(scheme: ColorScheme | null) {
 export function useTheme(): { scheme: ColorScheme; colors: ThemeColors } {
   const system = useColorScheme();
   const forced = useSyncExternalStore(subscribe, () => override, () => override);
+  const pal = useSyncExternalStore(subscribe, getPalette, getPalette);
   const pick = forced ?? system;
   const scheme: ColorScheme = (pick === "light" || pick === "dark") && themes[pick] ? pick : defaultScheme;
-  return { scheme, colors: themes[scheme] ?? themes.light };
+  const colors = useMemo(() => {
+    const base = themes[scheme] ?? themes.light;
+    const p = PALETTES.find((x) => x.id === pal);
+    return pal === "jewel" || !p ? base : { ...base, ...p.colors, ...(scheme === "dark" ? { offsetShadow: p.colors.accent1 } : {}) };
+  }, [scheme, pal]);
+  return { scheme, colors };
 }
 
 export function makeStyles<T extends StyleSheet.NamedStyles<T> | StyleSheet.NamedStyles<any>>(

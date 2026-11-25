@@ -16,11 +16,11 @@ import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 
 type Pack = { id: string; coins: number; bonus: number; usd: number };
 type Wallet = {
-  coins: number; level: number; gifted_total: number; diamonds_earned: number; diamonds_balance: number; cash_value: number;
+  coins: number; level: number; gifted_total: number; diamonds_earned: number; diamonds_balance: number; cash_value: number; admin_gift_coins: number; cashout_boost: boolean;
   min_payout_diamonds: number; transactions: { tx_id: string; type: string; amount: number; created_at: string }[];
   payouts: { payout_id: string; usd: number; status: string; created_at: string }[];
 };
-const TX_LABEL: Record<string, string> = { purchase: "Coins purchased", gift_sent: "Gift sent", gift_received: "Gift received (diamonds)", payout_request: "Cash-out requested" };
+const TX_LABEL: Record<string, string> = { purchase: "Coins purchased", gift_sent: "Gift sent", gift_received: "Gift received (diamonds)", payout_request: "Cash-out requested", admin_gift_received: "VYBE gift (admin gift coins)", admin_gift_convert: "Admin gift coins converted" };
 
 export default function WalletScreen() {
   const s = useStyles();
@@ -46,6 +46,16 @@ export default function WalletScreen() {
     { id: "razorpay", label: "UPI / Razorpay ₹", on: !!prov.data?.razorpay },
   ] as const;
   const [buying, setBuying] = useState<string | null>(null);
+  const [converting, setConverting] = useState(false);
+  const convert = async (to: "coins" | "boost") => {
+    if (converting) return;
+    setConverting(true);
+    try {
+      const r = await api<{ amount: number }>("/wallet/convert-admin-gifts", { method: "POST", body: { to } });
+      toast(to === "coins" ? `${r.amount.toLocaleString()} coins added` : "Faster cash-out unlocked");
+      qc.invalidateQueries({ queryKey: ["wallet"] });
+    } catch (e: any) { toast(e.message || "Couldn't convert"); } finally { setConverting(false); }
+  };
   const [pending, setPending] = useState<string | null>(params.order_id && !params.canceled ? params.order_id : null);
 
   useEffect(() => {
@@ -151,9 +161,20 @@ export default function WalletScreen() {
         <Text style={s.section}>Streamer earnings</Text>
         <View style={s.card}>
           <View style={s.row}><Icon name="diamond" size={20} color={colors.info} /><Text testID="wallet-diamonds" style={s.cardNum}>{(d?.diamonds_balance ?? 0).toLocaleString()} diamonds</Text></View>
-          <Text style={s.cardSub}>Worth about ${d?.cash_value.toFixed(2)} before the 10% TapIn platform fee · Lifetime {d?.diamonds_earned.toLocaleString()} earned</Text>
+          <Text style={s.cardSub}>Worth about ${d?.cash_value.toFixed(2)} before the 10% VYBE platform fee · Lifetime {d?.diamonds_earned.toLocaleString()} earned</Text>
+          {(d?.admin_gift_coins ?? 0) > 0 && (
+            <View testID="admin-gift-card" style={s.card}>
+              <View style={s.row}><Icon name="gift" size={20} color={colors.live} /><Text testID="admin-gift-coins" style={s.cardNum}>{d!.admin_gift_coins.toLocaleString()} admin gift coins</Text></View>
+              <Text style={{ fontFamily: font, color: colors.muted, marginVertical: spacing.sm }}>Gifts from VYBE. Turn them into coins to gift other streamers, or use them to speed up your next cash-out.</Text>
+              <View style={s.row}>
+                <Pressable testID="convert-to-coins" style={[s.convertBtn, { backgroundColor: colors.brandPrimary }]} disabled={converting} onPress={() => convert("coins")}><Text style={s.convertTxt}>Turn into coins</Text></Pressable>
+                <Pressable testID="convert-to-boost" style={[s.convertBtn, { borderColor: colors.brandPrimary, borderWidth: 1 }]} disabled={converting} onPress={() => convert("boost")}><Text style={[s.convertTxt, { color: colors.brandPrimary }]}>Faster cash-out</Text></Pressable>
+              </View>
+            </View>
+          )}
+          {d?.cashout_boost && <Text testID="boost-active" style={{ fontFamily: font, color: colors.success, marginBottom: spacing.sm }}>⚡ Your next cash-out goes to the front of the review line</Text>}
           <CashOutCard />
-          <Text style={s.cardSub}>Cash-outs are reviewed for fraud and paid out by the TapIn team within 7 business days.</Text>
+          <Text style={s.cardSub}>Cash-outs are reviewed for fraud and paid out by the VYBE team within 7 business days.</Text>
           {d?.payouts.map((p) => (
             <Text key={p.payout_id} style={s.cardSub}>${p.usd.toFixed(2)} · {p.status} · {timeAgo(p.created_at)} ago</Text>
           ))}
@@ -165,7 +186,7 @@ export default function WalletScreen() {
           {d?.transactions.map((t) => (
             <View key={t.tx_id} style={s.tx}>
               <Text style={s.txLabel}>{TX_LABEL[t.type] ?? t.type}</Text>
-              <Text style={[s.txAmt, { color: t.amount >= 0 ? colors.success : colors.onSurface }]}>{t.amount > 0 ? "+" : ""}{t.amount.toLocaleString()}</Text>
+              <Text style={[s.txAmt, { color: t.amount >= 0 ? colors.success : colors.onSurface }]}>{t.type === "admin_gift_convert" && t.amount === 0 ? "Boost" : `${t.amount > 0 ? "+" : ""}${t.amount.toLocaleString()}`}</Text>
             </View>
           ))}
         </View>
@@ -202,6 +223,8 @@ const useStyles = makeStyles((c) => ({
   card: { backgroundColor: c.surfaceSecondary, borderRadius: radius.lg, borderWidth: 1, borderColor: c.border, padding: spacing.lg, gap: spacing.sm },
   row: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
   cardNum: { fontFamily: font, fontWeight: "800", fontSize: 18, color: c.onSurface },
+  convertBtn: { flex: 1, minHeight: 44, borderRadius: radius.md, alignItems: "center", justifyContent: "center", marginHorizontal: spacing.xs },
+  convertTxt: { fontFamily: font, fontWeight: "700", color: c.onBrandPrimary },
   cardSub: { fontFamily: font, fontSize: 12, color: c.muted },
   tx: { flexDirection: "row", justifyContent: "space-between", paddingVertical: spacing.xs },
   txLabel: { fontFamily: font, fontSize: 14, color: c.onSurface },

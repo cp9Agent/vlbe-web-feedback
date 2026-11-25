@@ -1,0 +1,41 @@
+{
+  "summary": "Tested the VYBE security admin feature and admin-gift conversion from end to end. Backend: 19/19 pytest checks passed (test_iter28_vybe_security_admin_gifts.py). Admin my_role is 'security' on another user's live. Normal users get 403 'VYBE security can't be blocked' for both admins, including @user_34ee88 / user_e1fb436ac3f2. Kick-viewer returns 403 whether the host or a security member does it, and so do guest kick and guest mute; the admin can still join afterwards. An admin galaxy gift credits the streamer +10000 admin_gift_coins and leaves diamonds and coins unchanged. Converting to coins adds the coins and zeroes the balance; a second call returns 400. Converted coins can be gifted to another streamer, who receives diamonds. Converting to boost sets cashout_boost; the next payout gets priority=true and the boost is cleared; /admin/payouts lists priority payouts first. Teen users get 403, an invalid target gets 400 and no auth gets 401. Clip regression passed: a clip only uses frames pushed after it starts, and a live paused for nudity_warning is not clipped. Frontend (375x667): the wallet shows admin-gift-card with the coin count. 'Turn into coins' shows a toast, the balance goes from 50 to 66 and the card disappears. 'Faster cash-out' shows a toast and the boost-active message. Only minor UI polish issues were found. No deprecated Expo packages detected.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/blocks/{admin_id}", "issue": "The 403 'VYBE security can't be blocked' message tells a normal user that a hidden (ghost) admin account exists. This is low risk."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Wallet Activity list", "issue": "TX_LABEL has no entries for 'admin_gift_received' or 'admin_gift_convert', so the raw type strings appear in Activity. A boost conversion also appears as a bare '0'. Reference: /app/frontend/app/wallet.tsx:23", "testID": "wallet-activity", "priority": "MEDIUM"},
+      {"component": "ChatUserSheet kick button", "issue": "The host and security members still see 'Kick from this live' when they tap an admin. Tapping it only shows the backend 403 error toast. Hide the button when the target is VYBE security. Reference: /app/frontend/src/components/LiveCrew.tsx:160", "testID": "chat-user-kick", "priority": "LOW"},
+      {"component": "Convert buttons", "issue": "There is no busy/disabled state, so a fast double tap fires a second request that returns 400 'You have no admin gift coins' as an error toast. Reference: /app/frontend/app/wallet.tsx:167-168", "testID": "convert-to-coins", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Wallet", "issues": ["The admin-gift description text and the boost-active text have no fontFamily: font, so they render in the system font, unlike the rest of the screen (wallet.tsx:165,172).", "convertBtn has marginRight on both buttons, so the right inner padding of the admin-gift-card is uneven (wallet.tsx:223)."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter28_vybe_security_admin_gifts.py", "/app/backend/tests/ui_setup_iter28.py", "/app/test_reports/pytest/pytest_iter28.xml"],
+  "action_items": [
+    "Add TX_LABEL entries in wallet.tsx, e.g. admin_gift_received: 'Admin gift (convertible)' and admin_gift_convert: 'Admin gifts converted'. Hide or label the 0-amount boost row.",
+    "Hide chat-user-kick in ChatUserSheet when the target is an admin. This needs a flag from GET /users/{id}, e.g. vybe_security: true.",
+    "Disable the convert buttons while the request is in flight.",
+    "Apply fontFamily: font to the admin-gift description and boost-active text.",
+    "Optional: /app/memory/test_credentials.md lists only aremasin@gmail.com (@arelmasin). @user_34ee88 (arelmasin@gmail.com, user_e1fb436ac3f2) is a second admin with no password listed. Document it."
+  ],
+  "critical_code_review_comments": [
+    "Business risk: unlimited free admin gifts can now become real value. The chain is admin gift -> convert to coins -> gift another streamer -> diamonds -> cash-out. Only the gift rate limit (12 per 5s, up to the 50000-coin World Tour gift) slows it. A compromised admin account could mint cashable money. Consider a daily cap on admin_gift_coins or on converted-coin gifting, or audit alerts.",
+    "Security protection is role-based (role == 'admin'), so it covers both admin accounts, including @user_34ee88. This is correct for the request.",
+    "convert_admin_gifts boost branch: the dict spread overrides the first $set with a second $set that already contains admin_gift_coins:0, so it works but is fragile/unclear. The atomic filter on admin_gift_coins == amt prevents a double spend.",
+    "server.py is 3410 lines, well past the 700-line guideline. Split it into routers (streams, wallet, admin, etc.)."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter28_vybe_security_admin_gifts.py", "/app/backend/tests/ui_setup_iter28.py"],
+  "success_rate": {"backend": "100% (19/19)", "frontend": "100% core flows (convert-to-coins, convert-to-boost); minor polish issues"},
+  "seed_data_creation": "Created TEST_ users (test_sec_*@example.com, test_secui_*@example.com) and TEST_sec* streams, all ended. One TEST priority payout (pay_48a832310248) was created and then rejected, which refunds it and reverses the platform fee. Removed the TEST clip posts and clip_jobs made by the created users and streams. No admin or demo data was changed.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "There are two admins: aremasin@gmail.com/8643543188 (user_e7c3e6ea87ef, @arelmasin) and user_e1fb436ac3f2 (@user_34ee88, no password). To get diamonds for payout tests: admin gifts 'galaxy' to TEST user A -> A converts to coins -> A gifts galaxy to TEST user B's live. Reject the TEST payouts afterwards. pytest.ini uses xdist (-n), so run it with python -m pytest from /app/backend with the backend and frontend .env files sourced."
+}

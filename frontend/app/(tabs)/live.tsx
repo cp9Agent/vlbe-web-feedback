@@ -3,6 +3,7 @@ import { Image } from "expo-image";
 import { LinearGradient } from "expo-linear-gradient";
 import { useRouter } from "expo-router";
 
+import { AppWallpaper } from "@/src/components/Appearance";
 import { useAuth } from "@/src/auth";
 import { useState } from "react";
 import { Dimensions, FlatList, Platform, Pressable, RefreshControl, Text, View } from "react-native";
@@ -40,6 +41,7 @@ export default function Live() {
 
   return (
     <View style={s.root}>
+      <AppWallpaper />
       <LivePreview stream={peek} onClose={() => setPeek(null)} />
       <Header large title="Live" right={user?.is_minor ? undefined : <Button testID="go-live-button" title="Go Live" icon="radio" onPress={() => router.push("/stream/new")} style={{ height: 40, paddingHorizontal: spacing.lg, marginRight: spacing.sm }} />} />
       {q.isLoading ? <Loading /> : (

@@ -9,6 +9,7 @@ import { KeyboardProvider } from "react-native-keyboard-controller";
 
 import { api } from "@/src/api";
 import { AuthProvider, useAuth } from "@/src/auth";
+import { loadPalette } from "@/src/components/Appearance";
 import { BirthdayGate } from "@/src/components/Birthday";
 import { PhoneGate } from "@/src/components/Notify";
 import { CallWatcher } from "@/src/components/CallWatcher";
@@ -25,6 +26,7 @@ function Gate() {
   const { colors, scheme } = useTheme();
   useEffect(() => {
     storage.getItem("theme_pref", "system" as string).then((v) => { if (v === "light" || v === "dark") setColorScheme(v); });
+    loadPalette();
   }, []);
   if (user === undefined) return <View style={{ flex: 1, backgroundColor: colors.surface }}><Loading /></View>;
   if (user?.needs_birthday) return <BirthdayGate />;
@@ -65,7 +67,7 @@ function Gate() {
           <View testID="final-warning-modal" style={{ backgroundColor: colors.surface, borderRadius: 20, padding: 24, gap: 12 }}>
             <Text style={{ fontFamily: font, fontWeight: "800", fontSize: 20, color: colors.onSurface }}>Final warning</Text>
             <Text style={{ fontFamily: font, fontSize: 14, color: colors.onSurfaceSecondary, lineHeight: 20 }}>
-              Your 1-day ban for nudity on camera has ended. Nudity is not allowed on TapIn. Your next nudity strike will permanently ban your account.
+              Your 1-day ban for nudity on camera has ended. Nudity is not allowed on VYBE. Your next nudity strike will permanently ban your account.
             </Text>
             <Button testID="final-warning-ack" title="I understand" onPress={ack} />
           </View>

@@ -65,8 +65,8 @@ export default function AIBuddy() {
 
   const clear = () => {
     const go = async () => { await api("/ai/buddy", { method: "DELETE" }); qc.setQueryData(["ai-buddy"], []); };
-    if (Platform.OS === "web") return window.confirm("Clear your chat with TapIn Buddy?") && go();
-    Alert.alert("Clear chat?", "Your chat with TapIn Buddy will be erased.", [{ text: "Cancel", style: "cancel" }, { text: "Clear", style: "destructive", onPress: go }]);
+    if (Platform.OS === "web") return window.confirm("Clear your chat with VYBE Buddy?") && go();
+    Alert.alert("Clear chat?", "Your chat with VYBE Buddy will be erased.", [{ text: "Cancel", style: "cancel" }, { text: "Clear", style: "destructive", onPress: go }]);
   };
 
   return (
@@ -75,7 +75,7 @@ export default function AIBuddy() {
         <IconButton testID="back-button" name="chevron-back" onPress={() => { stopSpeaking(); router.back(); }} />
         <View style={s.bot}><Icon name="sparkles" size={20} color={colors.onAccent} /></View>
         <View style={{ flex: 1 }}>
-          <Text style={s.name}>TapIn Buddy</Text>
+          <Text style={s.name}>VYBE Buddy</Text>
           <Text style={s.status}>Your AI pal · not a real person</Text>
         </View>
         <IconButton testID="buddy-voice-toggle" name={voiceOn ? "volume-high" : "volume-mute-outline"} onPress={() => { if (voiceOn) stopSpeaking(); setVoiceOn(!voiceOn); toast(voiceOn ? "Buddy voice off" : "Buddy will speak its replies"); }} />
@@ -90,7 +90,7 @@ export default function AIBuddy() {
           keyExtractor={(m) => m.id}
           contentContainerStyle={{ padding: spacing.lg, gap: spacing.sm, flexGrow: 1 }}
           onContentSizeChange={() => list.current?.scrollToEnd({ animated: true })}
-          ListEmptyComponent={<Empty icon="sparkles-outline" title="Say hi to TapIn Buddy!" subtitle="Ask for stream ideas, captions, or just chat. Tap the mic to talk." />}
+          ListEmptyComponent={<Empty icon="sparkles-outline" title="Say hi to VYBE Buddy!" subtitle="Ask for stream ideas, captions, or just chat. Tap the mic to talk." />}
           renderItem={({ item }) => {
             const mine = item.role === "user";
             return (
@@ -111,7 +111,7 @@ export default function AIBuddy() {
         />
       )}
       <View style={[s.inputBar, { paddingBottom: insets.bottom + spacing.sm }]}>
-        <MicButton testID="buddy-mic" onText={(t) => send(t)} why="TapIn uses your microphone only while you talk to your AI buddy." />
+        <MicButton testID="buddy-mic" onText={(t) => send(t)} why="VYBE uses your microphone only while you talk to your AI buddy." />
         <TextInput testID="buddy-input" style={s.input} placeholder={`Message ${LABEL[model]}…`} placeholderTextColor={colors.muted} value={text} onChangeText={setText} multiline maxLength={2000} />
         <Pressable testID="buddy-send" onPress={() => send()} disabled={!text.trim() || busy} style={[s.send, (!text.trim() || busy) && { opacity: 0.4 }]}>
           <Icon name="arrow-up" size={20} color={colors.onBrandPrimary} />

@@ -18,7 +18,7 @@ export const NAME_FONTS: { id: string; label: string; family?: string }[] = [
 export function nameTextStyle(st?: NameStyle | null): TextStyle {
   if (!st) return {};
   const fam = NAME_FONTS.find((f) => f.id === st.name_font)?.family;
-  const glow = st.name_glow ? st.glow_color || st.name_color || "#FFE600" : undefined;
+  const glow = st.name_glow ? st.glow_color || st.name_color || "#E2B957" : undefined;
   return {
     ...(st.name_color ? { color: st.name_color } : {}),
     ...(fam ? { fontFamily: fam, fontWeight: "400" as const } : {}),

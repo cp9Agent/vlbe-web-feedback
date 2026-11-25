@@ -120,7 +120,7 @@ export type Post = {
   post_id: string; image: string; caption: string; created_at: string; like_count: number;
   liked: boolean; comment_count: number; author: User; media_type?: "image" | "video"; source?: "instagram" | "facebook" | null;
   topic?: string | null; repost_count?: number; repost_of?: { post_id: string; author?: User | null } | null; reposted?: boolean; kind?: "post" | "video" | "live";
-  live?: { stream_id: string; title: string; category?: string; peak_viewers: number; gift_total: number; likes: number; minutes: number } | null;
+  live?: { stream_id: string; title: string; category?: string; peak_viewers: number; gift_total: number; likes: number; minutes: number; clip?: boolean; frames?: string[]; clipped_by?: { user_id: string; username: string } } | null;
   comment_opts?: { comments: boolean; photo: boolean; gif: boolean; voice: boolean };
 };
 export type Comment = {
@@ -142,10 +142,10 @@ export type Goal = { title: string; target: number; progress: number };
 export type TopGifter = { user_id: string; name: string; avatar?: string | null; coins: number };
 export type LiveState = {
   is_live: boolean; gift_sound?: boolean; gift_anim?: boolean; subs_only_chat?: boolean; likes?: number; paused: boolean; paused_reason?: string | null; viewers: number; frame_seq: number; gift_total: number; filter: string; goal: Goal | null;
-  chat: { id: string; user_id?: string; name: string; text: string; sub?: boolean; ns?: NameStyle | null }[];
+  chat: { id: string; user_id?: string; name: string; text: string; sub?: boolean; ns?: NameStyle | null; fam?: string | null }[];
   guests?: { user_id: string; name: string; username: string; avatar?: string | null; muted: boolean; frame_seq: number }[];
   guest_requests?: { user_id: string; name: string; username: string; avatar?: string | null }[];
-  my_role?: "host" | "security" | "guest" | "viewer"; invited?: boolean; requested?: boolean; gifts: GiftEvent[]; top_gifters: TopGifter[];
+  my_role?: "host" | "security" | "guest" | "viewer"; invited?: boolean; requested?: boolean; wallpaper?: string | null; gifts: GiftEvent[]; top_gifters: TopGifter[];
 };
 export type Badge = { id: string; name: string; icon: string; level: number; color: string; earned: boolean };
 export type StreamerInfo = { streamer_level: number; diamonds_earned: number; next_level_at: number; badges: Badge[] };

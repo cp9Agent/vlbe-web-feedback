@@ -5,18 +5,18 @@ import { manipulateAsync, SaveFormat } from "expo-image-manipulator";
 import { LinearGradient } from "expo-linear-gradient";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
-import { Alert, AppState, FlatList, Platform, Pressable, Text, TextInput, View } from "react-native";
+import { Alert, AppState, FlatList, Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { api, authHeader, BASE, frameUrl, Gift, GiftEvent, imgSrc, LiveState, Stream, StreamerInfo } from "@/src/api";
+import { api, authHeader, BASE, frameUrl, Gift, GiftEvent, imgSrc, LiveState, Stream, StreamerInfo, uploadImage } from "@/src/api";
 import { useAuth } from "@/src/auth";
 import { FilterOverlay, FilterPicker } from "@/src/components/filters";
 import { COIN, GiftLayer, GiftSheet, GoalBar, TopGifters } from "@/src/components/gifts";
 import { LiveLikes } from "@/src/components/LiveLikes";
 import { LiveRoom } from "@/src/components/LiveRoom";
 import { SubscribeButton } from "@/src/components/Subscriptions";
-import { Avatar, Icon, IconButton, Loading, toast } from "@/src/components/ui";
+import { Avatar, Icon, IconButton, Loading, pickImage, toast } from "@/src/components/ui";
 import { nameTextStyle } from "@/src/components/NameText";
 import { ChatUserSheet, GuestBoxes, GuestPanel } from "@/src/components/LiveCrew";
 import { enqueueSpeak, stopSpeaking } from "@/src/speech";
@@ -25,7 +25,7 @@ import { uploadForm } from "@/src/utils/upload";
 import { LiveBadge } from "../(tabs)/live";
 
 // Live chat bubble colors sit over video, so they stay the same in light and dark mode.
-const CHAT_COLORS = ["#9FD600", "#E0207F", "#00BCD9", "#E6C800", "#E8650F", "#B98CFF", "#3DDC97"];
+const CHAT_COLORS = ["#8DBB78", "#D77593", "#5FAAC2", "#E2B957", "#E08D5E", "#A98BC9", "#6FB79A"];
 const WHITE = "#FFFFFF"; // overlay text on video stays white in both themes
 
 export default function StreamScreen() {
@@ -178,6 +178,30 @@ export default function StreamScreen() {
     }
   };
 
+  const [wpBusy, setWpBusy] = useState(false);
+  const [clipping, setClipping] = useState(false);
+  const clip = async () => {
+    try {
+      await api(`/streams/${id}/clip`, { method: "POST" });
+      setClipping(true);
+      toast("Clipping the next 15 seconds… it'll post to the streamer's Saved Lives with your name");
+      setTimeout(() => { setClipping(false); toast("Clip saved to the streamer's page"); }, 16000);
+    } catch (e: any) { toast(e.message); }
+  };
+  const setWallpaper = async (path: string | null) => {
+    setWpBusy(true);
+    try { await api(`/streams/${id}/wallpaper`, { method: "PUT", body: { path } }); live.refetch(); toast(path ? "Wallpaper on" : "Wallpaper off"); } catch (e: any) { toast(e.message); }
+    setWpBusy(false);
+  };
+  const pickWallpaper = async () => {
+    if (wpBusy) return;
+    const r = await pickImage([9, 16]);
+    if (r.blocked) return toast("Photo access is off. Enable it in Settings.");
+    if (!r.asset) return;
+    setWpBusy(true);
+    try { await setWallpaper(await uploadImage(r.asset)); } catch (e: any) { toast(e.message); setWpBusy(false); }
+  };
+
   const pickFilter = async (fid: string, locked: boolean, need: number) => {
     if (locked) return toast(`Reach streamer level ${need} to unlock this filter`);
     setFilter(fid);
@@ -239,6 +263,8 @@ export default function StreamScreen() {
 
   return (
     <KeyboardAvoidingView behavior="padding" style={s.root}>
+      {!!lv?.wallpaper && <Image testID="stream-wallpaper" source={imgSrc(lv.wallpaper)} style={StyleSheet.absoluteFill} contentFit="cover" />}
+      <View style={lv?.wallpaper ? s.inset : StyleSheet.absoluteFill}>
       {broadcasting && lkHost ? (
         <LiveRoom roomType="stream" id={id} video cameraOff={!!lv?.paused} front={facing === "front"} style={s.video} onStatus={setHostMedia} />
       ) : broadcasting ? (
@@ -250,6 +276,7 @@ export default function StreamScreen() {
           placeholderContentFit="cover" style={s.video} contentFit="cover" transition={0} cachePolicy="none" />
       ) : st?.cover ? <Image source={imgSrc(st.cover)} style={s.video} contentFit="cover" /> : <View style={s.video} />}
       {isLive && !isHost && (st as any)?.media_ready && !lv?.paused && <LiveRoom roomType="stream" id={id} video style={s.video} />}
+      </View>
       {isLive && <FilterOverlay id={activeFilter} />}
       <LinearGradient pointerEvents="none" colors={["rgba(0,0,0,0.55)", "transparent", "transparent", "rgba(0,0,0,0.85)"]} locations={[0, 0.25, 0.45, 1]} style={s.video} />
 
@@ -334,7 +361,7 @@ export default function StreamScreen() {
           return (
             <Pressable testID={`stream-chat-msg-${item.id}`} disabled={!item.user_id || item.user_id === user?.user_id}
               onPress={() => setChatUser({ user_id: item.user_id!, name: item.name })} style={[s.chatBubble, { backgroundColor: c }]}>
-              <Text style={s.chatBubbleText}>{item.sub && <Text testID="chat-sub-badge">★ </Text>}<Text style={[{ fontWeight: "900" }, nameTextStyle(item.ns)]}>{item.name}: </Text>{item.text}</Text>
+              <Text style={s.chatBubbleText}>{item.sub && <Text testID="chat-sub-badge">★ </Text>}<Text style={[{ fontWeight: "900" }, nameTextStyle(item.ns)]}>{item.name}</Text>{!!item.fam && <Text testID={`chat-family-${item.id}`} style={s.famTag}> 👪{item.fam}</Text>}<Text style={{ fontWeight: "900" }}>: </Text>{item.text}</Text>
             </Pressable>
           );
         }}
@@ -343,6 +370,14 @@ export default function StreamScreen() {
         <View testID="filter-picker" style={s.filters}>
           <Text style={s.filterHint}>Streamer level {me.data?.streamer_level ?? 1} · {(me.data?.streamer_level ?? 1) >= 12 ? "all filters unlocked" : "level up to unlock rare filters"}</Text>
           <FilterPicker value={activeFilter} level={me.data?.streamer_level ?? 1} onChange={pickFilter} />
+          <View style={{ flexDirection: "row", gap: spacing.sm }}>
+            <Pressable testID="host-wallpaper-pick" style={s.wpBtn} onPress={pickWallpaper}>
+              <Icon name="image" size={16} color={WHITE} /><Text style={s.wpText}>{wpBusy ? "Checking photo…" : lv?.wallpaper ? "Change wallpaper" : "Wallpaper from gallery"}</Text>
+            </Pressable>
+            {!!lv?.wallpaper && (
+              <Pressable testID="host-wallpaper-remove" style={s.wpBtn} onPress={() => setWallpaper(null)}><Text style={s.wpText}>Remove</Text></Pressable>
+            )}
+          </View>
         </View>
       )}
       {lv?.subs_only_chat && !isHost && hostProfile.data && !hostProfile.data.is_subscribed && (
@@ -357,6 +392,11 @@ export default function StreamScreen() {
           <Pressable testID="quick-combo-button" onPress={() => sendGift(quick.g, "")} style={s.quick}>
             <Icon name={quick.g.icon as any} size={16} color="#000000" />
             <Text style={s.quickText}>x{quick.n + 1}</Text>
+          </Pressable>
+        )}
+        {!isHost && isLive && (
+          <Pressable testID="clip-live-button" disabled={clipping} onPress={clip} style={[s.send, { backgroundColor: clipping ? "#EF4444" : "rgba(0,0,0,0.5)", borderColor: WHITE }]}>
+            <Icon name={clipping ? "radio-button-on" : "film-outline"} size={20} color={WHITE} />
           </Pressable>
         )}
         {!isHost && isLive && !user?.is_minor && (
@@ -385,7 +425,7 @@ export default function StreamScreen() {
         <View testID="nudity-warning-overlay" style={[s.video, s.paused]}>
           <Icon name="warning" size={56} color={COIN} />
           <Text style={s.pausedTitle}>Warning: nudity detected</Text>
-          <Text style={s.pausedSub}>Nudity is not allowed on TapIn. Your live is paused and your account will be banned for 24 hours. A second strike means a permanent ban.</Text>
+          <Text style={s.pausedSub}>Nudity is not allowed on VYBE. Your live is paused and your account will be banned for 24 hours. A second strike means a permanent ban.</Text>
         </View>
       )}
       <GiftSheet visible={giftOpen} onClose={() => setGiftOpen(false)} gifts={catalog.data?.gifts ?? []} balance={user?.role === "admin" ? Infinity : wallet.data?.coins ?? 0}
@@ -422,6 +462,10 @@ const useStyles = makeStyles((c) => ({
   chat: { maxHeight: 200, flexGrow: 0 },
   chatBubble: { alignSelf: "flex-start", maxWidth: "92%", borderRadius: 14, borderWidth: 2, borderColor: "#000000", paddingHorizontal: 10, paddingVertical: 4, marginBottom: 4 },
   chatBubbleText: { color: "#000000", fontFamily: font, fontSize: 14, lineHeight: 19, fontWeight: "600" },
+  inset: { position: "absolute", top: "18%", left: "14%", right: "14%", height: "46%", borderRadius: 20, overflow: "hidden", borderWidth: 3, borderColor: WHITE },
+  wpBtn: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 44, paddingHorizontal: spacing.md, borderRadius: 22, borderWidth: 2, borderColor: WHITE, backgroundColor: "rgba(0,0,0,0.5)" },
+  wpText: { fontFamily: font, fontWeight: "800", fontSize: 12, color: WHITE },
+  famTag: { fontWeight: "900", fontSize: 11, color: "#FFFFFF", backgroundColor: "#3B2A4A", borderRadius: 6, overflow: "hidden" },
   chatText: { color: WHITE, fontFamily: font, fontSize: 14, lineHeight: 20, textShadowColor: "rgba(0,0,0,0.6)", textShadowRadius: 4 },
   chatName: { color: WHITE, fontWeight: "800" },
   filters: { paddingTop: spacing.md, gap: spacing.sm },

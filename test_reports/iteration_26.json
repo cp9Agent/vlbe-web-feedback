@@ -1,0 +1,30 @@
+{
+  "summary": "Iteration 26 (frontend, 390px mobile web): per-gift sounds + richer gift animations + palette highlight sync. All 14 g_<id>.wav files exist and are valid PCM WAVs (mono 22.05kHz, 0.47s-2.0s); every backend gift id (rose..world) has a matching SOURCES entry in giftSound.ts. Metro bundles fine, no red screen. On a fresh TEST adult host live stream with maya as viewer (temp +120k coins via DB, restored to 1219 coins / 781 gifted_total afterwards), sent rose, heart, star, diamond, trophy, world, universe, fire (+quick-combo) through open-gift-sheet: gift-fullscreen rendered for every one (~250ms after send), correct tier titles (NICE!/EPIC!/LEGENDARY!), sender text, signature choreographies visible (star burst, diamond shards, trophy confetti+rise, world orbit, universe spiral), durations ~3.0s tier1 / ~3.75s tier2 / ~4.75s tier3 as coded. Network confirmed the gift-specific sound files are loaded (g_universe.wav, g_fire.wav -> 206), i.e. the audio player is created with the matching source. Zero console errors / page errors from expo-audio or reanimated across all runs (only the harmless Metro 1006 disconnect warning). Regression: stream chat send works (message shows), gift sheet lists 14 options, balance updates, banners + combo (x2/x3) work. Settings: palette-ocean tap -> 3px highlight; after reload palette_pref='ocean' in storage and the ocean chip stays highlighted (jewel not) - fix verified. Restored palette to jewel.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Gift fullscreen (tier 3)", "issues": ["During the first ~1.5s the 44px 'LEGENDARY!' title is scaled up (2.4x -> 1x) and is clipped at both screen edges on 390px width; at rest it fits (305px). Cosmetic only, intended zoom-in effect."]},
+      {"screen": "Settings > Colour scheme", "issues": ["Selected palette is indicated only by a 3px vs 2px border; a checkmark or accent tint would make the selection clearer (minor)."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/prep_iter26_ui.py"],
+  "action_items": [
+    "Optional: clamp tier title width or reduce initial zoom so 'LEGENDARY!' isn't clipped during its intro on narrow phones.",
+    "Optional: add a checkmark on the selected palette chip."
+  ],
+  "critical_code_review_comments": [
+    "gifts.tsx: every gift (tier>=1, i.e. all) triggers a fullscreen animation and the queue is capped with slice(-4), so rapid gifting silently drops older fullscreen bursts (banners still show) - acceptable but worth knowing.",
+    "gifts.tsx: SW/SH from Dimensions.get at module load - won't adapt to rotation/resizing (minor).",
+    "gifts.tsx: tier-3 animations render up to 30 flyers + 12 LinearGradient rays + 4 rings concurrently; consider checking perf on low-end Android.",
+    "giftSound.ts: players are cached per gift and reused (seekTo(0)+play) - good; errors are swallowed by try/catch, so a failing sound won't break the animation."
+  ],
+  "updated_files": ["/app/backend/tests/prep_iter26_ui.py (new test prep script)"],
+  "success_rate": {"backend": "n/a (frontend-only request)", "frontend": "100%"},
+  "seed_data_creation": "Created TEST_GiftHost (test_ghost_3c0378@example.com) + stream live_736c8f87847c; maya coins temporarily +120000. Cleanup done: stream ended, host deleted via DELETE /me (removes its stream gifts/chat), 10 maya transactions for that stream deleted, maya restored to coins=1219, gifted_total=781.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "prep_iter26_ui.py prep|beat N|cleanup creates a TEST adult host live stream and gives maya temp coins (state in /tmp/iter26_ui.json; cleanup restores maya). GiftSheet closes automatically after a successful send. gift-fullscreen appears ~250ms after send. Palette pref is stored in localStorage key palette_pref (client-only). Audio can't be heard headless - verify via network .wav requests (206) and absence of console errors."
+}

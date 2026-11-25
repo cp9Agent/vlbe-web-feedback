@@ -66,7 +66,7 @@ export default function ImportScreen() {
         {status.data?.connected ? (
           <>
             <Text style={s.title}>Connected as {status.data.name ?? "you"}{status.data.ig_username ? ` · @${status.data.ig_username}` : ""}</Text>
-            <Text style={s.sub}>Select posts below and bring them over to TapIn.</Text>
+            <Text style={s.sub}>Select posts below and bring them over to VYBE.</Text>
             <Button testID="meta-disconnect" title="Disconnect" variant="secondary" icon="unlink-outline" onPress={disconnect} />
           </>
         ) : (

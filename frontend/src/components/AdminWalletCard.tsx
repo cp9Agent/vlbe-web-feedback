@@ -1,13 +1,16 @@
 import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
 import { Text, View } from "react-native";
 
 import { api } from "@/src/api";
-import { Icon, timeAgo } from "@/src/components/ui";
+import { Button, Icon, timeAgo, toast } from "@/src/components/ui";
 import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 
 type AdminW = {
   balance_usd: number; lifetime_usd: number; fee_percent: number; pending_payouts: number;
   entries: { entry_id: string; streamer?: string; gross_usd: number; fee_usd: number; created_at: string }[];
+  mail_to: { name: string; line1: string; city: string; state: string; zip: string };
+  mail_requests: { id: string; usd: number; status: string; created_at: string }[];
 };
 
 // Admin-only: the platform share (10%) collected when streamers cash out.
@@ -15,6 +18,7 @@ export function AdminWalletCard() {
   const s = useStyles();
   const { colors } = useTheme();
   const q = useQuery({ queryKey: ["admin-wallet"], queryFn: () => api<AdminW>("/admin/wallet") });
+  const [busy, setBusy] = useState(false);
   const d = q.data;
   if (!d) return null;
   return (
@@ -29,6 +33,15 @@ export function AdminWalletCard() {
         </View>
       ))}
       {!d.entries.length && <Text style={s.sub}>No platform fees yet. Fees arrive when streamers cash out.</Text>}
+      <View style={s.mailBox}>
+        <Text style={s.title}>Profits are mailed by check to</Text>
+        <Text testID="admin-mail-address" style={s.entryText}>{d.mail_to.name}{"\n"}{d.mail_to.line1}{"\n"}{d.mail_to.city}, {d.mail_to.state} {d.mail_to.zip}</Text>
+        <Button testID="admin-mail-payout" title={`Mail my $${d.balance_usd.toFixed(2)} profits`} disabled={d.balance_usd <= 0} loading={busy}
+          onPress={async () => { setBusy(true); try { await api("/admin/wallet/mail-payout", { method: "POST" }); toast("Check requested. It'll be mailed to your address."); q.refetch(); } catch (e: any) { toast(e.message); } setBusy(false); }} />
+        {d.mail_requests.slice(0, 5).map((m) => (
+          <Text key={m.id} style={s.sub}>${m.usd.toFixed(2)} check · {m.status} · {timeAgo(m.created_at)}</Text>
+        ))}
+      </View>
     </View>
   );
 }
@@ -41,5 +54,6 @@ const useStyles = makeStyles((c) => ({
   sub: { fontFamily: font, fontSize: 12, color: c.onSurfaceInverse, opacity: 0.7 },
   entry: { flexDirection: "row", justifyContent: "space-between", gap: spacing.sm },
   entryText: { flex: 1, fontFamily: font, fontSize: 12, color: c.onSurfaceInverse },
+  mailBox: { marginTop: spacing.sm, gap: spacing.sm, borderTopWidth: 1, borderTopColor: c.onSurfaceInverse, paddingTop: spacing.md },
   fee: { fontFamily: font, fontWeight: "800", fontSize: 12, color: c.success },
 }));

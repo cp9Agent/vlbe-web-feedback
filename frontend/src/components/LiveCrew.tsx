@@ -144,7 +144,7 @@ export function ChatUserSheet({ sid, target, lv, hostId, onClose }: { sid: strin
           <Avatar uri={p.avatar} name={p.name} size={48} />
           <View style={{ flex: 1 }}>
             <Text style={{ fontFamily: font, fontWeight: "900", fontSize: 16, color: WHITE }}>{p.name}</Text>
-            {!!p.family && <Text testID="chat-user-family" style={{ fontFamily: font, fontWeight: "900", fontSize: 12, color: "#FFD60A" }}>👪 {p.family} family</Text>}
+            {!!p.family && <Text testID="chat-user-family" style={{ fontFamily: font, fontWeight: "900", fontSize: 12, color: "#E2B957" }}>👪 {p.family} family</Text>}
             <Text style={{ fontFamily: font, fontSize: 12, color: "rgba(255,255,255,0.7)" }}>{p.followers} followers{p.can_security ? " · 🛡 Security" : ""}</Text>
           </View>
         </View>
@@ -157,7 +157,7 @@ export function ChatUserSheet({ sid, target, lv, hostId, onClose }: { sid: strin
       {isHost && !inBox && (
         <Button testID="chat-user-invite" title="Invite to a guest box" variant="secondary" icon="videocam-outline" onPress={async () => { await act(`/streams/${sid}/guests/invite`, { user_id: target!.user_id }, "Invite sent"); close(); }} />
       )}
-      {canMod && (
+      {canMod && !p?.vybe_security && (
         <Button testID="chat-user-kick" title="Kick from this live" icon="exit-outline" onPress={async () => { await act(`/streams/${sid}/kick`, { user_id: target!.user_id }, "Removed from your live"); close(); }} />
       )}
     </Sheet>
@@ -190,7 +190,7 @@ const useStyles = makeStyles((c) => ({
   reqName: { flex: 1, fontFamily: font, fontWeight: "700", fontSize: 13, color: WHITE },
   small: { minHeight: 36, paddingHorizontal: spacing.md, borderRadius: 18, borderWidth: 2, borderColor: WHITE, justifyContent: "center" },
   smallText: { fontFamily: font, fontWeight: "900", fontSize: 12, color: WHITE },
-  yes: { backgroundColor: "#FFD60A", borderColor: "#FFD60A" },
+  yes: { backgroundColor: "#E2B957", borderColor: "#E2B957" },
   joinBtn: { alignSelf: "flex-start", marginHorizontal: spacing.lg, flexDirection: "row", alignItems: "center", gap: 6, minHeight: 36, paddingHorizontal: spacing.md, borderRadius: 18, borderWidth: 2, borderColor: WHITE, backgroundColor: DIM },
   joinText: { fontFamily: font, fontWeight: "800", fontSize: 12, color: WHITE },
   sheet: { backgroundColor: "#15151C", borderTopLeftRadius: 20, borderTopRightRadius: 20, borderTopWidth: 2, borderColor: WHITE, padding: spacing.lg, gap: spacing.md },

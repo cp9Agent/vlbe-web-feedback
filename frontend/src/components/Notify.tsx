@@ -44,9 +44,9 @@ export function PhoneGate() {
   const { refresh, logout } = useAuth();
   return (
     <View testID="phone-gate" style={s.root}>
-      <Text style={s.brand}>TapIn</Text>
+      <Text style={s.brand}>VYBE</Text>
       <Text style={s.title}>Verify your phone</Text>
-      <Text style={s.body}>We'll text you a code to make sure every TapIn account belongs to a real person. Standard message rates may apply.</Text>
+      <Text style={s.body}>We'll text you a code to make sure every VYBE account belongs to a real person. Standard message rates may apply.</Text>
       <PhoneVerify onDone={refresh} />
       <Button testID="phone-gate-logout" title="Log out" variant="ghost" onPress={logout} />
     </View>
@@ -89,7 +89,7 @@ export function NotifySettings() {
 
 const useStyles = makeStyles((c) => ({
   root: { flex: 1, backgroundColor: c.surface, padding: spacing.xl, justifyContent: "center", gap: spacing.md },
-  brand: { fontFamily: graffiti, fontSize: 44, color: c.onSurface, textAlign: "center" },
+  brand: { fontFamily: graffiti, fontSize: 44, color: c.logo, textAlign: "center" },
   title: { fontFamily: font, fontWeight: "900", fontSize: 22, color: c.onSurface },
   body: { fontFamily: font, fontSize: 14, lineHeight: 20, color: c.onSurfaceSecondary },
   input: { height: 52, borderWidth: 2, borderColor: c.onSurface, paddingHorizontal: spacing.lg, fontFamily: font, fontSize: 16, color: c.onSurface, backgroundColor: c.surface },

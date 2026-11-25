@@ -43,7 +43,7 @@ export default function Login() {
     <KeyboardAwareScrollView bottomOffset={24} style={s.root} contentContainerStyle={[s.content, { paddingTop: insets.top + spacing.xxl, paddingBottom: insets.bottom + spacing.xl }]} keyboardShouldPersistTaps="handled">
       <Animated.View entering={FadeInDown.duration(500)} style={s.brand}>
         <View style={s.logo}><Icon name="chatbubbles" size={30} color={colors.onBrandPrimary} /></View>
-        <Text style={s.graffiti}>TapIn</Text>
+        <Text style={s.graffiti}>VYBE</Text>
         <Text style={s.subtitle}>Chat. Share. Go live. Your buddies, all in one place.</Text>
       </Animated.View>
 
@@ -73,7 +73,7 @@ export default function Login() {
 }
 
 const useStyles = makeStyles((c) => ({
-  graffiti: { fontFamily: graffiti, fontSize: 56, color: c.accent4, textShadowColor: c.onSurface, textShadowOffset: { width: 4, height: 4 }, textShadowRadius: 1, transform: [{ rotate: "-4deg" }], marginVertical: spacing.sm },
+  graffiti: { fontFamily: graffiti, fontSize: 56, color: c.logo, textShadowColor: c.onSurface, textShadowOffset: { width: 4, height: 4 }, textShadowRadius: 1, transform: [{ rotate: "-4deg" }], marginVertical: spacing.sm },
   root: { flex: 1, backgroundColor: c.surface },
   content: { flexGrow: 1, paddingHorizontal: spacing.xl, justifyContent: "center" },
   brand: { marginBottom: spacing.xxl },

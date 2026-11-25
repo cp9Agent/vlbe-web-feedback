@@ -8,6 +8,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { api, authHeader, BASE, clearToken, User } from "@/src/api";
 import { useAuth } from "@/src/auth";
 import { NotifySettings } from "@/src/components/Notify";
+import { PalettePicker, WallpaperPicker } from "@/src/components/Appearance";
 import { Avatar, Button, Header, Icon, IconButton, toast } from "@/src/components/ui";
 import { font, makeStyles, radius, setColorScheme, spacing, useTheme } from "@/src/theme";
 import { storage } from "@/src/utils/storage";
@@ -22,7 +23,7 @@ const PROTECTIONS = [
   ["lock-closed-outline", "Passwords are hashed with Argon2 and never stored in plain text."],
   ["key-outline", "Your sign-in token is kept in your phone's secure keychain."],
   ["chatbubbles-outline", "Private messages are visible only to you and the person you chat with."],
-  ["card-outline", "Card and Cash App details are handled by Stripe and never touch TapIn servers."],
+  ["card-outline", "Card and Cash App details are handled by Stripe and never touch VYBE servers."],
   ["shield-checkmark-outline", "Sign-in locks for 15 minutes after 5 wrong passwords to stop break-ins."],
   ["eye-outline", "AI safety checks protect kids and block hate, threats, nudity and solicitation."],
   ["download-outline", "You can download or permanently erase your data at any time."],
@@ -77,11 +78,11 @@ export default function Settings() {
       if (Platform.OS === "web") {
         const a = document.createElement("a");
         a.href = URL.createObjectURL(new Blob([body], { type: "application/json" }));
-        a.download = "tapin-my-data.json";
+        a.download = "vybe-my-data.json";
         a.click();
         return toast("Your data was downloaded");
       }
-      await Share.share({ message: body, title: "My TapIn data" });
+      await Share.share({ message: body, title: "My VYBE data" });
     } catch (e: any) {
       toast(e.message);
     }
@@ -114,6 +115,12 @@ export default function Settings() {
           ))}
         </View>
 
+        <Text style={s.section}>Colour scheme</Text>
+        <PalettePicker />
+
+        <Text style={s.section}>App wallpaper</Text>
+        <View style={s.card}><WallpaperPicker /></View>
+
         <Text style={s.section}>Comments on my posts</Text>
         <View style={s.card}>
           {([["comments_enabled", "Allow comments"], ["photo_comments", "Allow picture comments"], ["gif_comments", "Allow GIF comments"],
@@ -138,7 +145,7 @@ export default function Settings() {
           ))}
         </View>
 
-        <Text style={s.section}>Learn TapIn</Text>
+        <Text style={s.section}>Learn VYBE</Text>
         <Pressable testID="open-tutorial-button" style={[s.card, s.linkRow]} onPress={() => router.push("/tutorial" as any)}>
           <Icon name="school-outline" size={20} color={colors.onSurface} />
           <Text style={[s.rowText, { color: colors.onSurface, fontWeight: "700", flex: 1 }]}>App tutorial</Text>
@@ -188,7 +195,7 @@ export default function Settings() {
           <Icon name="trash-outline" size={18} color={colors.error} />
           <Text style={s.dangerText}>Delete profile</Text>
         </Pressable>
-        <Text style={s.small}>Deleting your profile permanently erases your account, posts, messages, streams, coins and earnings from TapIn. This cannot be undone.</Text>
+        <Text style={s.small}>Deleting your profile permanently erases your account, posts, messages, streams, coins and earnings from VYBE. This cannot be undone.</Text>
       </ScrollView>
 
       <Modal visible={confirm} transparent animationType="slide" onRequestClose={() => setConfirm(false)}>

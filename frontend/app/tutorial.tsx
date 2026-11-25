@@ -13,7 +13,7 @@ import { font, graffiti, makeStyles, spacing, useTheme } from "@/src/theme";
 const STEPS = [
   { icon: "home", key: "accent1", title: "Your home", body: "Scroll posts, reels and saved lives from people you follow. The Top 10 Live shows who's most watched right now — hold a card for a 10-second preview." },
   { icon: "radio", key: "accent3", title: "Going live", body: "Tap Go Live, pick a title and category, then allow your camera and mic. Flip the camera, add filters, set a gift goal, mute gift sounds or make chat subscribers-only." },
-  { icon: "gift", key: "accent4", title: "Gifts & earnings", body: "Viewers send 3D gifts with coins. Every coin becomes a diamond for you. Cash out from your Wallet — TapIn keeps 10% when you cash out." },
+  { icon: "gift", key: "accent4", title: "Gifts & earnings", body: "Viewers send 3D gifts with coins. Every coin becomes a diamond for you. Cash out from your Wallet — VYBE keeps 10% when you cash out." },
   { icon: "chatbubbles", key: "accent5", title: "Chat & calls", body: "Message anyone (they accept your first message). Call people you follow — they allow your first call. Block anyone from Settings." },
   { icon: "color-palette", key: "accent2", title: "Make your page yours", body: "Pick a theme, banner, theme song and your Top 8. After a live ends you can post it to your page's Lives tab." },
   { icon: "shield-checkmark", key: "accent1", title: "Stay safe", body: "Lives are checked for safety. Nudity, hate, threats, and selling sex lead to warnings or bans. Kids on camera pause the live — you can resume right away." },
@@ -40,7 +40,7 @@ export default function Tutorial() {
   return (
     <View testID="tutorial-screen" style={[s.root, { paddingTop: insets.top + spacing.lg, paddingBottom: insets.bottom + spacing.lg }]}>
       <View style={s.topRow}>
-        <Text style={s.brand}>TapIn</Text>
+        <Text style={s.brand}>VYBE</Text>
         <Text testID="tutorial-skip" onPress={() => finish("skipped")} style={s.skip}>Skip for now</Text>
       </View>
       <View style={s.dots}>
@@ -67,7 +67,7 @@ export default function Tutorial() {
 const useStyles = makeStyles((c) => ({
   root: { flex: 1, backgroundColor: c.surface, paddingHorizontal: spacing.lg, gap: spacing.lg },
   topRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
-  brand: { fontFamily: graffiti, fontSize: 32, color: c.accent4, textShadowColor: c.onSurface, textShadowOffset: { width: 3, height: 3 }, textShadowRadius: 1 },
+  brand: { fontFamily: graffiti, fontSize: 32, color: c.logo, textShadowColor: c.onSurface, textShadowOffset: { width: 3, height: 3 }, textShadowRadius: 1 },
   skip: { fontFamily: font, fontWeight: "800", fontSize: 14, color: c.onSurface, paddingHorizontal: spacing.md, paddingVertical: 13 },
   dots: { flexDirection: "row", gap: 6 },
   dot: { height: 8, width: 8, borderRadius: 4, backgroundColor: c.borderStrong },

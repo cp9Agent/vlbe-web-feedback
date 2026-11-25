@@ -11,6 +11,7 @@ import { BlockSheet } from "@/src/components/Contacts";
 import { MySpaceSections, pageInk, ThemeBackdrop } from "@/src/components/MySpace";
 import { StyledHandle, StyledName } from "@/src/components/NameText";
 import { SubscribeButton, SubscriptionSetup } from "@/src/components/Subscriptions";
+import { TopSupporters } from "@/src/components/TopSupporters";
 import { Avatar, Button, Empty, Icon, Loading, toast } from "@/src/components/ui";
 import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 
@@ -116,6 +117,7 @@ export function ProfileView({ uid, bottomPad = 0 }: { uid: string; bottomPad?: n
         )}
       </View>
       <MySpaceSections p={p as any} badges={me?.is_minor ? undefined : badgesNode} />
+      <TopSupporters uid={uid} name={p.name} />
       {!me?.is_minor && p.is_me && <CashOutCard />}
       {me?.is_minor ? null : p.is_me ? <SubscriptionSetup info={p as any} uid={uid} /> : <SubscribeButton info={p as any} uid={uid} name={p.name} />}
       {!p.is_me && <BlockSheet user={p} visible={blockOpen} onClose={() => setBlockOpen(false)} />}
@@ -165,10 +167,10 @@ export function ProfileView({ uid, bottomPad = 0 }: { uid: string; bottomPad?: n
 
 function reportAge(uid: string) {
   const go = async () => {
-    try { await api(`/users/${uid}/report-age`, { method: "POST", body: {} }); toast("Thanks. TapIn will review this report."); } catch (e: any) { toast(e.message); }
+    try { await api(`/users/${uid}/report-age`, { method: "POST", body: {} }); toast("Thanks. VYBE will review this report."); } catch (e: any) { toast(e.message); }
   };
   if (Platform.OS === "web") return window.confirm("Report this person for pretending to be a child or an adult?") && go();
-  Alert.alert("Report age?", "Report this person for pretending to be a child or an adult? TapIn reviews every report.", [{ text: "Cancel", style: "cancel" }, { text: "Report", style: "destructive", onPress: go }]);
+  Alert.alert("Report age?", "Report this person for pretending to be a child or an adult? VYBE reviews every report.", [{ text: "Cancel", style: "cancel" }, { text: "Report", style: "destructive", onPress: go }]);
 }
 
 const useStyles = makeStyles((c) => ({

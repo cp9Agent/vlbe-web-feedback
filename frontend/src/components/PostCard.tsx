@@ -2,7 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import * as Haptics from "expo-haptics";
 import { Image } from "expo-image";
 import { useRouter } from "expo-router";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Alert, Platform, Pressable, Share, Text, View } from "react-native";
 import Animated, { useAnimatedStyle, useSharedValue, withSequence, withSpring, withTiming } from "react-native-reanimated";
 
@@ -55,7 +55,7 @@ export function PostCard({ post, onDeleted }: { post: Post; onDeleted?: () => vo
   const link = shareUrl(post.post_id);
   const share = async () => {
     try {
-      await Share.share({ message: `${post.author.name} on TapIn: ${post.caption || "Check out this post"}\n${link}`, url: link });
+      await Share.share({ message: `${post.author.name} on VYBE: ${post.caption || "Check out this post"}\n${link}`, url: link });
     } catch {}
   };
   const [reposted, setReposted] = useState(!!post.reposted);
@@ -110,7 +110,8 @@ export function PostCard({ post, onDeleted }: { post: Post; onDeleted?: () => vo
         <View style={s.frame}>
           {video ? <PostVideo testID={`post-video-${post.post_id}`} path={post.image} style={s.image} /> : (
             <Pressable testID={`post-image-${post.post_id}`} onPress={onImagePress}>
-              <Image source={imgSrc(post.image)} style={s.image} contentFit="cover" transition={200} />
+              {post.live?.clip && post.live.frames?.length ? <ClipFrames frames={post.live.frames} style={s.image} testID={`post-clip-${post.post_id}`} />
+                : <Image source={imgSrc(post.image)} style={s.image} contentFit="cover" transition={200} />}
               <Animated.View pointerEvents="none" style={[s.bigHeart, heartStyle]}>
                 <Icon name="heart" size={96} color={colors.accent3} />
               </Animated.View>
@@ -118,7 +119,12 @@ export function PostCard({ post, onDeleted }: { post: Post; onDeleted?: () => vo
           )}
           {!!post.source && <View style={s.srcTag}><SourceBadge source={post.source} testID={`post-source-${post.post_id}`} /></View>}
         </View>
-        {post.kind === "live" && post.live && (
+        {post.live?.clip ? (
+          <Pressable testID={`post-clipped-by-${post.post_id}`} style={[s.liveStrip, { backgroundColor: colors.accent5 }]}
+            onPress={() => post.live?.clipped_by && router.push(`/user/${post.live.clipped_by.user_id}` as any)}>
+            <Text style={s.liveStripText}>🎬 CLIP · clipped by: @{post.live.clipped_by?.username ?? "a viewer"}</Text>
+          </Pressable>
+        ) : post.kind === "live" && post.live && (
           <View testID={`post-live-replay-${post.post_id}`} style={[s.liveStrip, { backgroundColor: colors.live }]}>
             <Text style={s.liveStripText}>● LIVE RECAP · {post.live.minutes} min · 👀 {post.live.peak_viewers} · ❤ {post.live.likes} · 🪙 {post.live.gift_total}</Text>
           </View>
@@ -154,6 +160,16 @@ function Block({ id, label, onPress, on, icon, bg }: { id: string; label: string
       {!!label && <Text style={s.blockText}>{label}</Text>}
     </Pop>
   );
+}
+
+// Plays a clip's saved frames like a short video (about 1 frame per second).
+function ClipFrames({ frames, style, testID }: { frames: string[]; style: any; testID: string }) {
+  const [i, setI] = useState(0);
+  useEffect(() => {
+    const t = setInterval(() => setI((x) => (x + 1) % frames.length), 900);
+    return () => clearInterval(t);
+  }, [frames.length]);
+  return <Image testID={testID} source={imgSrc(frames[i])} style={style} contentFit="cover" transition={250} />;
 }
 
 const useStyles = makeStyles((c) => ({

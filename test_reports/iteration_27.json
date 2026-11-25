@@ -1,0 +1,41 @@
+{
+  "summary": "Iteration 27: viewer clips of a live. Backend: 10/10 pytest pass (test_iter27_live_clips.py). With a fresh TEST adult host live plus 5 JPEG frames pushed during the window, maya's POST /clip returned 200 {clipping:true, seconds:15}. After about 18s the host had exactly 1 new post: kind 'live', live.clip=true, 5 unique frame paths (no duplicates, so the seq check works), image = frames[0], clipped_by={user_id: maya, username: 'maya'}, caption 'Clip from \"...\"'. GET /users/{host}/posts and GET /posts/{pid} include it, and every frame downloads via /api/files (200, real JPEG). Error cases checked: host clipping own live -> 400, a second clip within 30s -> 429, kicked viewer -> 403, teen -> 404, unknown stream -> 404, no token -> 401. Clipping a stream that never got a frame -> no post. A clip is allowed again once 30s have passed. Frontend at 390px: as maya on the TEST live, clip-live-button shows (44x44). Tapping it shows the 'Clipping the next 15 seconds…' toast and turns the button red (#EF4444) with radio-button-on, aria-disabled=true. After 16s it goes back to normal and shows the 'Clip saved…' toast. The host sees no clip button (and no gift button). On the host profile Lives tab the clip shows as a grid tile with the live dot (grid-live-*). Tapping it opens the post detail: post-clipped-by-* reads '🎬 CLIP · clipped by: @maya', post-clip-* cycles through the frames (5 different frames seen in about 5.4s, images load), and the LIVE RECAP strip is correctly not shown. Tapping the strip opens maya's profile. No console or page errors.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "record_clip (bg task for POST /api/streams/{sid}/clip)", "issue": "Paused streams are not checked. GET /frame returns 423 while a stream is paused (nudity_warning / minor_detected), but record_clip still reads db.stream_frames and push_frame keeps storing frames during a pause. So frames that moderation is holding back can end up in a public clip post on the host's page. Safety gap. Fix: skip frames while st.paused (re-read the stream each loop) or drop the clip."},
+      {"endpoint": "record_clip", "issue": "Old frames still make a clip. The first sample takes whatever frame is already stored, even if it was pushed long before the clip started. Verified: a clip made while the host pushed no new frames still created a post with 1 frame. A frozen or camera-off host gets a 1-still-image 'clip'. Fix: set last_seq to the current seq when the clip starts, or require updated_at >= the clip start time."},
+      {"endpoint": "record_clip", "issue": "The task keeps sampling after the live ends (is_live is not checked again), and the post is still created afterwards. Low impact."},
+      {"endpoint": "db.clip_jobs", "issue": "Entries are never deleted and there is no TTL index, so the collection grows forever. Add a TTL index on created_at (for example 1 day)."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {"flow": "Clip toast", "issue": "After 16s the app always shows 'Clip saved to the streamer's page', even if the backend made no post (no frames, or the stream ended). This message is not confirmed by the server.", "affected_testIDs": ["clip-live-button"]}
+    ],
+    "design_issues": [
+      {"screen": "Profile > Lives grid", "issues": ["A clip tile looks the same as a full live recap (the same red radio dot), with no clip or 'clipped by' marker. Users only see the 'clipped by' credit after opening the post. Consider a 🎬 badge on clip tiles."]},
+      {"screen": "Post detail (clip)", "issues": ["The post-clipped-by strip is tappable (it opens the clipper's profile) but only 31px tall, under the 44px minimum touch target."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter27_live_clips.py", "/app/backend/tests/prep_iter27_ui.py", "/app/test_reports/pytest/pytest_iter27.xml"],
+  "action_items": [
+    "record_clip: do not capture frames while the stream is paused for moderation (safety).",
+    "record_clip: ignore the frame that already existed when the clip started (set the starting seq or compare updated_at), so a frozen stream doesn't make a 1-frame clip.",
+    "Add a TTL index on clip_jobs.created_at.",
+    "Optional: stop showing the hard-coded 'Clip saved' toast after 16s, or only show it once the server confirms; add a clip badge on Lives grid tiles; raise the clipped-by strip to at least 44px tall."
+  ],
+  "critical_code_review_comments": [
+    "record_clip does about 15 Mongo reads plus up to 15 put_object uploads (run in a threadpool) per clip. Fine at this scale, but many viewers clipping the same live upload the same frame over and over (each clip stores its own copies). Consider sharing frame objects by stream and seq.",
+    "Errors inside the per-frame upload are swallowed by suppress(Exception), so a broken storage backend fails silently (no post, the user still sees 'saved').",
+    "Clip frame files belong to the host (owner_id = host). DELETE /me only marks them is_deleted, so the objects stay in storage (same as other uploads)."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter27_live_clips.py (new)", "/app/backend/tests/prep_iter27_ui.py (new)"],
+  "success_rate": {"backend": "100% (10/10)", "frontend": "100%"},
+  "seed_data_creation": "Created TEST_ClipHost/TEST_ClipHost2/TEST_ClipViewer/TEST_ClipTeen (pytest) and TEST_ClipHost test_cliphost_9b6d32 (UI) with their streams, clip posts, clip files and clip_jobs. All removed: streams ended, users deleted via DELETE /me (posts and streams with them), clip_jobs deleted by stream_id, clip file records marked is_deleted. Checked afterwards: 0 test_clip users, 0 clip posts, 0 clip_jobs. Demo users were not changed (maya was only used as a viewer).",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run pytest serially with `-n 0` (pytest.ini forces xdist -n 2; module fixtures would otherwise run twice). test_iter27_live_clips.py takes about 46s (two 18s waits). prep_iter27_ui.py prep|beat N|cleanup creates a TEST host live and pushes a different coloured 240x320 JPEG every second (state in /tmp/iter27_ui.json). The Lives tab is a 3-column grid (grid-post-*/grid-live-*); post-clipped-by-*/post-clip-* only render on /post/{id} (PostCard)."
+}

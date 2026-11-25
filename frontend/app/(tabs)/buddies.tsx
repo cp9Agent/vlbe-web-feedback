@@ -5,6 +5,7 @@ import { Modal, Pressable, RefreshControl, SectionList, Text, TextInput, View } 
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { AppWallpaper } from "@/src/components/Appearance";
 import { api, Message, User } from "@/src/api";
 import { useAuth } from "@/src/auth";
 import { Avatar, Button, Empty, Header, Icon, Loading, timeAgo, toast } from "@/src/components/ui";
@@ -53,6 +54,7 @@ export default function Buddies() {
 
   return (
     <View style={s.root}>
+      <AppWallpaper />
       <Header large title="Interactions" />
       <View style={s.top}>
         <Pressable testID="away-message-button" style={s.awayChip} onPress={() => { setAway(user?.away_message ?? ""); setAwayOpen(true); }}>
@@ -67,7 +69,7 @@ export default function Buddies() {
         <Pressable testID="ai-buddy-row" style={s.aiRow} onPress={() => router.push("/ai-buddy" as any)}>
           <View style={s.aiIcon}><Icon name="sparkles" size={22} color={colors.onAccent} /></View>
           <View style={{ flex: 1 }}>
-            <Text style={s.aiName}>TapIn Buddy</Text>
+            <Text style={s.aiName}>VYBE Buddy</Text>
             <Text numberOfLines={1} style={s.aiSub}>AI pal · Claude, ChatGPT, Gemini or Perplexity</Text>
           </View>
           <Icon name="chevron-forward" size={18} color={colors.onAccent} />

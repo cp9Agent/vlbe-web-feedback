@@ -1,0 +1,38 @@
+{
+  "summary": "Iteration 25 tested owner coin-drip, admin mail-payout, app & stream wallpaper (backend + mobile UI 390px), and palette colour schemes. Backend: 8/8 pytest passed. Owner (arelmasin@gmail.com, role admin) drips 10,000 coins/sec via ensure_wallet on /wallet and /auth/me (verified via DB session token; coins rose ~10k/sec) and is capped at 1e12. Admin wallet GET returns mail_to (Arel Cain-Levy, 511 W. Main Street, Appalachia VA 24216) and mail_requests; POST /admin/wallet/mail-payout -> 400 on zero balance, and with balance set to 12.34 records an owner_payouts entry and zeroes balance. PUT /me/wallpaper accepts a safe uploaded landscape (AI vision passed, 200), rejects not-owned path (400), null removes, /auth/me returns wallpaper. PUT /streams/{sid}/wallpaper by host 200 (surfaced in /streams/{sid}/live), non-host 404. Frontend: all 6 palette chips present and switch accents immediately; accents persist functionally after reload (Go Live button accent changed jewel #CC6685 -> ocean #8C7BC9). app-wallpaper renders on Home; live viewer sees stream-wallpaper full-screen with host video in a framed inset; like-button heart renders. MINOR UI bug: palette chip selection ring is stale after reload (shows jewel selected while ocean is actually applied). Code note: loginable admin aremasin@gmail.com (ADMIN_EMAIL) differs from drip owner arelmasin@gmail.com (OWNER_EMAIL) - two separate ghost admin accounts; only arelmasin gets the drip.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "PalettePicker", "issue": "After page reload, the selected colour-scheme chip highlight (3px border) reverts to 'Muted jewel' even though the persisted palette (e.g. ocean) is actually applied to accents. cur=useState(getPalette()) reads the in-memory default before async loadPalette() resolves from storage; it never re-syncs. Functional theming is correct (useSyncExternalStore), only the selection indicator is wrong. Reference: /app/frontend/src/components/Appearance.tsx:21", "testID": "palette-ocean", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iter25_owner_wallpaper.py",
+    "/app/test_reports/pytest/pytest_iter25.xml"
+  ],
+  "action_items": [
+    "LOW: Fix PalettePicker selection indicator after reload - initialize/subscribe `cur` to the palette store (e.g. read live palette via useTheme/useSyncExternalStore) instead of one-shot useState(getPalette()). Appearance.tsx:21.",
+    "REVIEW: Confirm intent of two admin accounts - ADMIN_EMAIL=aremasin@gmail.com (loginable, from backend/.env, no 'l') vs OWNER_EMAIL=arelmasin@gmail.com (owner drip, with 'l', server.py:2656). Only arelmasin@gmail.com receives the 10k/sec coin drip; the account you can log into (aremasin) gets no free coins. If the owner is supposed to be the loginable admin, these emails must match."
+  ],
+  "critical_code_review_comments": [
+    "Owner drip is lazy/idempotent and capped at 1e12 via ensure_wallet (server.py:2662-2676); update guarded by {drip_at: previous} avoids double-credit races. Looks correct.",
+    "mail-payout uses find_one_and_update with {balance_usd:{$gt:0}} pipeline to atomically zero the balance and capture _last; safe against double-send. Returns 400 when nothing matches (zero balance).",
+    "GET /streams/{sid} (stream_out) intentionally omits wallpaper; wallpaper is only exposed via /streams/{sid}/live state and consumed by stream/[id].tsx - correct by design.",
+    "checked_wallpaper enforces ownership (owner_id==uid) + image content-type + AI vision safety before saving; not-owned/non-image paths -> 400 'Upload a photo first'; unsafe -> 400 'That picture can't be used...'."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iter25_owner_wallpaper.py (new)"
+  ],
+  "success_rate": {"backend": "100%", "frontend": "95%"},
+  "seed_data_creation": "None persisted. Temporary test-only changes were all reverted: created+deleted a TEST_ user_session token for the owner; set owner coins/drip_at then restored to original (coins=13, no drip_at); set admin_wallet balance to 12.34 then restored to 0.0 and deleted the test owner_payouts + admin_ledger record; set maya app wallpaper and leo stream wallpaper then restored both to null. Final verified: owner coins=13, wallet 0.0/0.0, owner_payouts=0, 0 TEST sessions.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Live demo streams currently belong to leo@buddystream.app (live_d31f2d824102) and ava@buddystream.app; maya/sam not live. All demo users password demo1234. Owner drip account is arelmasin@gmail.com (no known password) - test via a direct db.user_sessions token (resolve_token in server.py:370 accepts session_token). Loginable admin is aremasin@gmail.com / 8643543188. Stream wallpaper only appears in GET /streams/{sid}/live, not GET /streams/{sid}. Reusable suite: tests/test_iter25_owner_wallpaper.py (restores all data in finally blocks).",
+  "rca_of_issue": "Palette persistence chip-indicator bug: app/_layout.tsx:29 calls loadPalette() in a useEffect which awaits storage.getItem then setPalette(). PalettePicker (Appearance.tsx:21) initializes `const [cur,setCur]=useState(getPalette())` synchronously at mount, capturing the default 'jewel' before loadPalette resolves. The theme itself updates correctly because useTheme uses useSyncExternalStore subscribed to the palette store, but `cur` is a plain useState that never re-syncs, so the selection border stays on the default chip after reload. Mitigation: derive `cur` from the subscribed palette value (useTheme) or add a useEffect/subscription to keep cur in sync with getPalette()."
+}

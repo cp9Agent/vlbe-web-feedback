@@ -1,0 +1,36 @@
+{
+  "summary": "Iteration 23: VYBE rename + live-chat family tag + weekly top-supporters board. Backend: 15/15 pytest PASS (family tag present for active subscriber when host has family_name; null for non-subscriber, host, expired sub, and when family_name cleared; top-supporters empty -> [], ranked by coins [500,150,25], admin test gifts excluded, gifts older than 7 days excluded, aggregates across multiple lives of the host, gifter with no birthdate (hidden) excluded, teen viewer gets 404, unauth 401/403, no email/password_hash leak). Frontend (390x844): no 'TapIn' text on login, home, live, interactions, profile, wallet, settings, tutorial, ai-buddy, stream, other-user profile; document title 'VYBE'; graffiti VYBE logo on login/home/tutorial; 'VYBE Buddy' in source. chat-family-{msgId} renders ' 👪TEST_Fam' next to subscriber name in live chat; top-supporters-board shows top-supporter-1..3 with medals and correct coin totals (1,025 / 500 / 150); board hidden on a profile with no gifts. Zero page errors. No deprecated Expo packages found.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/users/{uid}/top-supporters", "issue": "Aggregation $limit 15 runs before hidden-user filtering; if >5 of the top 15 gifters are hidden for the viewer, fewer than 10 rows are returned even when more eligible gifters exist. Also scans all streams of the user ever (could filter streams by created_at/ended_at >= 7 days ago)."},
+      {"endpoint": "GET /api/streams/{sid}/chat", "issue": "Legacy chat endpoint (and POST chat response) does not include sub/ns/fam fields; only /live does. Fine if UI only uses /live, otherwise inconsistent."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "stream/[id] live chat", "issues": ["Family tag color #5B21B6 (dark purple, 11px) on the pink subscriber chat bubble (rgb 224,32,127) has ~2.4:1 contrast — hard to read. Use white/yellow or a light pill background for the 👪 tag. Reference: frontend/app/stream/[id].tsx:425"]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter23_vybe_family_supporters.py", "/app/test_reports/pytest/pytest_iter23.xml"],
+  "action_items": [
+    "Improve contrast of famTag in frontend/app/stream/[id].tsx:425 (currently #5B21B6 on pink sub bubble).",
+    "Rename data-export download filename 'tapin-my-data.json' -> 'vybe-my-data.json' (frontend/app/settings.tsx:80) — user-visible leftover of old brand.",
+    "Optional: in top_supporters, filter hidden users inside the $match ($nin hidden) before $limit so the board always returns up to 10 eligible gifters."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 3245 lines — should be split into routers/modules.",
+    "post_stream_chat re-fetches the stream doc for host id (line ~2265) although st already has user_id; extra DB query.",
+    "family_tag does 2 DB queries per chat message; acceptable but could reuse is_sub already computed in post_stream_chat."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter23_vybe_family_supporters.py (new)"],
+  "success_rate": {"backend": "100%", "frontend": "100%"},
+  "seed_data_creation": "Created 5 TEST_ users (host/sub/non/g3/teen), 2 streams, 1 subscription doc, gifts/chat on those streams, coins set via DB on test users. All deleted by ID after testing (users, streams, chat, gifts, subscription, transactions). One admin test gift was sent to the TEST stream (deleted with the stream). No demo/seed data modified.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: set -a; . frontend/.env; set +a; pytest backend/tests/test_iter23_vybe_family_supporters.py -v. Set KEEP_ITER23=1 to keep data for UI testing (ids in /tmp/iter23_cleanup.txt, UI ids in /tmp/iter23_state.txt); then delete by those ids. Test users password test1234.",
+  "rca_of_issue": ""
+}

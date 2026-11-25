@@ -1,0 +1,34 @@
+{
+  "summary": "Iteration 24: palette refresh + red VYBE logo + iter23 follow-ups. Backend: iter23 regression 15/15 PASS; new iter24 suite 4/4 PASS (top-supporters returns a full 10 visible gifters when the 6 biggest gifters are hidden -> hidden filter now applied before $limit; sorted desc; no email/password_hash/_id; unauth 401/403; theme.ts logo tokens #C8322F/#E04A43). Frontend at 390x844, light + dark (Settings > Appearance theme-dark works): VYBE logo is red on login rgb(200,50,47), home header, tutorial; dark = rgb(224,74,67). Large headers (LIVE, INTERACTIONS, @handle) also red. Automated neon scan (S>0.85 & V>0.85) on login/home/live/interactions/profile/wallet/settings/tutorial found NO theme-driven neon colours (only Maya's user-picked name colour, which is intentional, and the wallet coin gold #F5B301). Black text on all muted accents meets WCAG AA (5.8-11.3:1). Logo red vs surface 5.3:1 light / 4.8:1 dark. Live chat family tag: chat-family-{id} renders ' 👪TEST Owls' as white on #3B2A4A (13:1), shows on new messages too. Export filename is vybe-my-data.json (settings.tsx:80). Zero page/console errors. Still bright: the live-stream chat bubble palette and the like-button heart (see issues). No deprecated Expo packages.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "stream/[id] live chat", "issues": [
+        "CHAT_COLORS were not softened and still use neon/bright colours: #9FD600 lime, #E0207F hot pink, #00BCD9 cyan, #E6C800 bright yellow, #E8650F orange. In testing the subscriber bubble rendered rgb(224,32,127) hot pink. Reference: frontend/app/stream/[id].tsx:28. Suggest switching them to the muted accents (e.g. #8DBB78, #D77593, #5FAAC2, #E2B957, #E08D5E, #B39DDB, #6FBF9A); black text stays readable on all of them.",
+        "Like button heart is still neon #FF2D55 (rgb 255,45,85), even though the floating HEARTS palette was softened. Reference: frontend/src/components/LiveLikes.tsx:81. Suggest #D95C6A or theme logo red.",
+        "famTag was described as a 'dark pill', but it has no borderRadius or padding, so it shows as a square-cornered highlight with the text pressed against its edges. It is readable, but it isn't a pill. Reference: frontend/app/stream/[id].tsx:425"
+      ]},
+      {"screen": "NameText default glow", "issues": ["The fallback glow colour is neon #FFE600 when a user turns on name glow without picking a glow or name colour. Reference: frontend/src/components/NameText.tsx:21. This only matters if the default should match the new palette; colours a user picks themselves are intentionally left alone."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter24_palette_supporters.py", "/app/backend/tests/test_iter23_vybe_family_supporters.py", "/app/backend/tests/prep_iter24_ui.py", "/app/test_reports/pytest/pytest_iter24.xml", "/app/test_reports/pytest/pytest_iter24b.xml"],
+  "action_items": [
+    "Soften CHAT_COLORS in frontend/app/stream/[id].tsx:28 (it still has lime #9FD600, hot pink #E0207F and yellow #E6C800). The user asked for no bright, vibrant colours.",
+    "Change the like-button heart in frontend/src/components/LiveLikes.tsx:81 from #FF2D55 to a muted red.",
+    "Optional: give famTag padding and a borderRadius so it actually looks like a pill, and change the NameText default glow (#FFE600) to a palette colour."
+  ],
+  "critical_code_review_comments": [
+    "server.py is still 3245 lines and should be split into routers.",
+    "Several live-screen colours are hard-coded constants (CHAT_COLORS, the like heart, and LiveCrew #E2B957/#15151C) instead of theme tokens, so palette changes can miss them. Consider moving them into theme.ts."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter24_palette_supporters.py (new)", "/app/backend/tests/prep_iter24_ui.py (new, copy of prep_iter20 with new state file)"],
+  "success_rate": {"backend": "100% (19/19)", "frontend": "90% (all requested checks pass except remaining neon in live chat bubbles and the like heart)"},
+  "seed_data_creation": "Backend suite: 19 TEST_ users, 1 TEST stream and 17 gift docs, all deleted by id in teardown. UI: 4 TEST_ users (fhost/fansub/fannon/fprof), 1 live stream, 1 subscription and chat. The stream was ended, the users were deleted via DELETE /me, and I confirmed 0 leftover users, stream, chat or subscriptions. No demo data was modified.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: set -a; . frontend/.env; set +a; pytest backend/tests/test_iter24_palette_supporters.py -n 0 -v (pytest.ini adds xdist, so pass -n 0). UI data: set -a; . frontend/.env; . backend/.env; set +a; python backend/tests/prep_iter24_ui.py prep|beat|cleanup (state in /tmp/iter24_ui.json; password test1234). The browser tool rewrites screenshot paths, so use plain literal filenames.",
+  "rca_of_issue": ""
+}

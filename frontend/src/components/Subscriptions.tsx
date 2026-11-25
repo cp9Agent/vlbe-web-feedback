@@ -52,7 +52,7 @@ export function SubscriptionSetup({ info, uid }: { info: SubInfo; uid: string })
           <TextInput testID="sub-perks-input" style={s.input} value={perks} onChangeText={setPerks} maxLength={200} placeholder="Perks (e.g. sub badge in chat, shout-outs)" placeholderTextColor={colors.muted} />
           <TextInput testID="family-name-input" style={s.input} value={family} onChangeText={setFamily} maxLength={24} placeholder="Family name for your subscribers (e.g. Night Owls)" placeholderTextColor={colors.muted} />
           <Text style={s.muted}>Your subscribers show this family name under their name when someone views them from your live.</Text>
-          <Text style={s.muted}>You earn 1 diamond per coin. TapIn keeps 10% when you cash out.</Text>
+          <Text style={s.muted}>You earn 1 diamond per coin. VYBE keeps 10% when you cash out.</Text>
           <Button testID="sub-save-button" title="Save subscription" loading={busy} onPress={() => save(true)} />
         </>
       )}
