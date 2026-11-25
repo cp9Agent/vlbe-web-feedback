@@ -10,6 +10,7 @@ import { KeyboardProvider } from "react-native-keyboard-controller";
 import { api } from "@/src/api";
 import { AuthProvider, useAuth } from "@/src/auth";
 import { BirthdayGate } from "@/src/components/Birthday";
+import { PhoneGate } from "@/src/components/Notify";
 import { CallWatcher } from "@/src/components/CallWatcher";
 import { ErrorBoundary } from "@/src/components/error-boundary";
 import { Button, Loading, ToastHost } from "@/src/components/ui";
@@ -27,6 +28,7 @@ function Gate() {
   }, []);
   if (user === undefined) return <View style={{ flex: 1, backgroundColor: colors.surface }}><Loading /></View>;
   if (user?.needs_birthday) return <BirthdayGate />;
+  if (user?.needs_phone) return <PhoneGate />;
   const ack = async () => { await api("/me/ack-notice", { method: "POST" }).catch(() => {}); refresh(); };
   return (
     <>
@@ -53,6 +55,7 @@ function Gate() {
         </Stack.Protected>
         <Stack.Protected guard={!user}>
           <Stack.Screen name="login" />
+          <Stack.Screen name="forgot" />
         </Stack.Protected>
       </Stack>
       {!!user && <CallWatcher />}

@@ -112,7 +112,7 @@ export const ttsUrl = (text: string, voice?: string) => `${BASE}/api/tts?text=${
 export type User = {
   user_id: string; name: string; username: string; avatar?: string | null; bio: string; style?: NameStyle | null;
   away_message: string; online: boolean; last_seen?: string; is_following?: boolean; email?: string; notice?: string | null; role?: string;
-  needs_birthday?: boolean; is_minor?: boolean;
+  needs_birthday?: boolean; is_minor?: boolean; needs_phone?: boolean;
   comments_enabled?: boolean; photo_comments?: boolean; gif_comments?: boolean; voice_comments?: boolean;
   hide_gif_comments?: boolean; hide_photo_comments?: boolean; hide_voice_comments?: boolean;
 };

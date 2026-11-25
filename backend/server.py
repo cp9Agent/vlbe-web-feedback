@@ -24,6 +24,8 @@ from motor.motor_asyncio import AsyncIOMotorClient
 from pymongo import ASCENDING, DESCENDING, IndexModel
 from pydantic import BaseModel, EmailStr
 from pwdlib import PasswordHash
+import integrations as ig
+import hmac
 
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / '.env')
@@ -426,9 +428,12 @@ async def register(body: RegisterIn):
         raise HTTPException(409, "Email is already registered")
     user = {"user_id": new_id("user"), "email": email, "name": body.name.strip(), "birthdate": bd,
             "username": await unique_username(email.split("@")[0]), "password_hash": pwd.hash(body.password),
-            "avatar": None, "bio": "", "away_message": "", "last_seen": now(), "created_at": now()}
+            "avatar": None, "bio": "", "away_message": "", "last_seen": now(), "created_at": now(), "phone_required": True}
     await db.users.insert_one(user)
-    return {"token": issue_token(user["user_id"]), "user": {**public_user(user), "email": email, "role": "user", "is_minor": is_minor(user), "needs_birthday": False}}
+    bg(ig.send_email(email, "Welcome to TapIn!", ig.email_shell(f"Hey {h(user['name'])}, you're in! 🎉",
+        "<p>Follow friends, go live, send gifts and make your page your own. See you on TapIn!</p>")))
+    return {"token": issue_token(user["user_id"]), "user": {**public_user(user), "email": email, "role": "user", "is_minor": is_minor(user),
+            "needs_birthday": False, "needs_phone": ig.twilio_ready()}}
 
 
 @api.post("/auth/login")
@@ -465,9 +470,11 @@ async def google_session(body: SessionIn):
     if not user:
         user = {"user_id": new_id("user"), "email": email, "name": data.get("name") or email.split("@")[0],
                 "username": await unique_username(email.split("@")[0]), "avatar": data.get("picture"),
-                "bio": "", "away_message": "", "last_seen": now(), "created_at": now()}
+                "bio": "", "away_message": "", "last_seen": now(), "created_at": now(), "phone_required": True}
         await db.users.insert_one(dict(user))
         user.pop("_id", None)
+        bg(ig.send_email(email, "Welcome to TapIn!", ig.email_shell(f"Hey {h(user['name'])}, you're in! 🎉",
+            "<p>Follow friends, go live, send gifts and make your page your own. See you on TapIn!</p>")))
     token = data["session_token"]
     await db.user_sessions.update_one({"session_token": token}, {"$set": {
         "session_token": token, "user_id": user["user_id"], "expires_at": now() + timedelta(days=7), "created_at": now()}}, upsert=True)
@@ -478,6 +485,9 @@ async def google_session(body: SessionIn):
 async def me(user=Depends(current_user)):
     return {**public_user(user), "email": user["email"], "notice": user.get("pending_notice"), "role": user.get("role", "user"),
             "needs_birthday": not user.get("birthdate") and user.get("role") != "admin", "is_minor": is_minor(user),
+            "needs_phone": bool(user.get("phone_required")) and not user.get("phone_verified") and ig.twilio_ready(),
+            "phone": user.get("phone"), "phone_verified": bool(user.get("phone_verified")),
+            "email_digest": bool(user.get("email_digest")), "sms_alerts": bool(user.get("sms_alerts")),
             **{k: user.get(k, d) for k, d in PREFS.items()}}
 
 
@@ -647,6 +657,154 @@ async def update_me(body: ProfileIn, user=Depends(current_user)):
         await db.users.update_one({"user_id": user["user_id"]}, {"$set": upd})
     u = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0})
     return public_user(u)
+
+
+class ForgotIn(BaseModel):
+    email: EmailStr
+
+
+class ResetIn(BaseModel):
+    email: EmailStr
+    code: str
+    password: str
+
+
+@api.post("/auth/forgot")
+async def forgot_password(body: ForgotIn):
+    if not ig.email_ready():
+        raise HTTPException(503, "Password reset by email isn't set up yet")
+    u = await db.users.find_one({"email": body.email.strip().lower()}, {"_id": 0})
+    if u and not u.get("ghost") and u.get("password_hash"):
+        recent = await db.password_resets.count_documents({"user_id": u["user_id"], "created_at": {"$gte": now() - timedelta(hours=1)}})
+        if recent < 5:
+            code = f"{pysecrets.randbelow(1_000_000):06d}"
+            await db.password_resets.insert_one({"user_id": u["user_id"], "code_hash": ig.code_hash(code), "attempts": 0, "used": False,
+                                                 "expires_at": now() + timedelta(minutes=15), "created_at": now()})
+            await ig.send_email(u["email"], "Your TapIn reset code", ig.email_shell("Reset your password",
+                f"<p>Your code is:</p><p style='font-size:32px;font-weight:bold;letter-spacing:6px'>{code}</p><p>It expires in 15 minutes. If you didn't ask for this, ignore this email.</p>"))
+    return {"ok": True}  # same answer whether or not the email exists
+
+
+@api.post("/auth/reset")
+async def reset_password(body: ResetIn):
+    if len(body.password) < 6:
+        raise HTTPException(400, "Password must be at least 6 characters")
+    u = await db.users.find_one({"email": body.email.strip().lower()}, {"_id": 0, "user_id": 1})
+    r = u and await db.password_resets.find_one({"user_id": u["user_id"], "used": False, "expires_at": {"$gt": now()}}, sort=[("created_at", -1)])
+    if not r or r["attempts"] >= 5:
+        raise HTTPException(400, "That code is wrong or expired. Ask for a new one.")
+    if not hmac.compare_digest(r["code_hash"], ig.code_hash(body.code.strip())):
+        await db.password_resets.update_one({"_id": r["_id"]}, {"$inc": {"attempts": 1}})
+        raise HTTPException(400, "That code is wrong or expired. Ask for a new one.")
+    await db.password_resets.update_one({"_id": r["_id"]}, {"$set": {"used": True}})
+    await db.users.update_one({"user_id": u["user_id"]}, {"$set": {"password_hash": pwd.hash(body.password)}})
+    await db.user_sessions.delete_many({"user_id": u["user_id"]})
+    return {"ok": True}
+
+
+class PhoneIn(BaseModel):
+    phone: str
+    code: Optional[str] = None
+
+
+E164 = re.compile(r"^\+[1-9]\d{7,14}$")
+
+
+@api.post("/me/phone/start")
+async def phone_start(body: PhoneIn, user=Depends(current_user)):
+    if not ig.twilio_ready():
+        raise HTTPException(503, "Phone verification isn't set up yet")
+    phone = re.sub(r"[\s()-]", "", body.phone)
+    if not E164.match(phone):
+        raise HTTPException(400, "Enter your number with country code, like +15551234567")
+    if await db.users.find_one({"phone": phone, "phone_verified": True, "user_id": {"$ne": user["user_id"]}}, {"_id": 1}):
+        raise HTTPException(409, "That number is already used by another account")
+    ai_limit(f"sms:{user['user_id']}", 5)
+    try:
+        await ig.twilio_send_code(phone)
+    except Exception as e:
+        logger.warning("twilio send failed: %s", e)
+        raise HTTPException(400, "Couldn't text that number. Check it and try again.")
+    return {"sent": True}
+
+
+@api.post("/me/phone/check")
+async def phone_check(body: PhoneIn, user=Depends(current_user)):
+    if not ig.twilio_ready():
+        raise HTTPException(503, "Phone verification isn't set up yet")
+    phone = re.sub(r"[\s()-]", "", body.phone)
+    try:
+        ok = E164.match(phone) and body.code and await ig.twilio_check_code(phone, body.code.strip())
+    except Exception as e:
+        logger.warning("twilio check failed: %s", e)
+        ok = False
+    if not ok:
+        raise HTTPException(400, "That code didn't work. Try again.")
+    await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"phone": phone, "phone_verified": True}})
+    return {"verified": True}
+
+
+class NotifyPrefsIn(BaseModel):
+    email_digest: Optional[bool] = None
+    sms_alerts: Optional[bool] = None
+
+
+@api.put("/me/notify")
+async def notify_prefs(body: NotifyPrefsIn, user=Depends(current_user)):
+    upd = body.model_dump(exclude_none=True)
+    if upd.get("sms_alerts") and not user.get("phone_verified"):
+        raise HTTPException(400, "Verify your phone number first")
+    await db.users.update_one({"user_id": user["user_id"]}, {"$set": upd})
+    return {"ok": True, "email_ready": ig.email_ready(), "sms_ready": ig.sms_ready()}
+
+
+@api.get("/me/notify")
+async def notify_status(user=Depends(current_user)):
+    return {"email_digest": bool(user.get("email_digest")), "sms_alerts": bool(user.get("sms_alerts")), "phone": user.get("phone"),
+            "phone_verified": bool(user.get("phone_verified")), "email_ready": ig.email_ready(), "sms_ready": ig.sms_ready(), "verify_ready": ig.twilio_ready()}
+
+
+async def sms_live_alerts(host: dict, title: str):
+    """Text followers who opted in when someone they follow goes live (max once per host per 6h, same age group only)."""
+    if not ig.sms_ready() or host.get("ghost"):
+        return
+    fids = [f["follower_id"] async for f in db.follows.find({"following_id": host["user_id"]}, {"follower_id": 1})]
+    hidden = set(await hidden_for(host))
+    since = now() - timedelta(hours=6)
+    async for u in db.users.find({"user_id": {"$in": fids}, "sms_alerts": True, "phone_verified": True, "suspended": {"$ne": True}}, {"_id": 0}).limit(200):
+        if u["user_id"] in hidden or await db.sms_log.find_one({"user_id": u["user_id"], "host_id": host["user_id"], "created_at": {"$gte": since}}, {"_id": 1}):
+            continue
+        name = host.get("username") or host["name"]
+        if await ig.send_sms(u["phone"], f"TapIn: @{name} is live now — {title[:60]}. Reply STOP to opt out."):
+            await db.sms_log.insert_one({"user_id": u["user_id"], "host_id": host["user_id"], "created_at": now()})
+
+
+async def digest_loop():
+    """Weekly activity summary emails for members who turned them on."""
+    while True:
+        await asyncio.sleep(3600)
+        try:
+            await send_digests()
+        except Exception as e:
+            logger.warning("digest run failed: %s", e)
+
+
+async def send_digests():
+    if ig.email_ready():
+        cutoff = now() - timedelta(days=7)
+        async for u in db.users.find({"email_digest": True, "suspended": {"$ne": True}, "$or": [{"last_digest_at": {"$lt": cutoff}}, {"last_digest_at": {"$exists": False}}]},
+                                     {"_id": 0}).limit(200):
+            uid = u["user_id"]
+            pids = [p["post_id"] async for p in db.posts.find({"user_id": uid}, {"post_id": 1})]
+            followers = await db.follows.count_documents({"following_id": uid, "created_at": {"$gte": cutoff}})
+            comments = await db.comments.count_documents({"post_id": {"$in": pids}, "user_id": {"$ne": uid}, "created_at": {"$gte": cutoff}})
+            lives = await db.streams.count_documents({"user_id": {"$in": [f["following_id"] async for f in db.follows.find({"follower_id": uid}, {"following_id": 1})]},
+                                                      "created_at": {"$gte": cutoff}})
+            await db.users.update_one({"user_id": uid}, {"$set": {"last_digest_at": now()}})
+            if followers or comments or lives:
+                await ig.send_email(u.get("email"), "Your week on TapIn", ig.email_shell(f"Here's your week, {h(u['name'])}",
+                    f"<ul><li><b>{followers}</b> new followers</li><li><b>{comments}</b> new comments on your posts</li>"
+                    f"<li><b>{lives}</b> lives from people you follow</li></ul><p>Turn these emails off anytime in Settings.</p>"))
 
 
 class BirthdayIn(BaseModel):
@@ -2038,6 +2196,7 @@ async def go_live(body: StreamIn, user=Depends(adult_user)):
     if body.filter and FILTER_LEVELS.get(body.filter, 99) <= streamer_level(user.get("diamonds_earned", 0)):
         s["filter"] = body.filter
     await db.streams.insert_one(dict(s))
+    bg(sms_live_alerts(user, s["title"]))
     return await stream_out(s)
 
 
@@ -2464,6 +2623,7 @@ class CheckoutIn(BaseModel):
     pack_id: str
     return_url: str
     accept_terms: bool = False
+    provider: str = "stripe"  # stripe | paypal | razorpay
 
 
 @api.post("/payments/checkout")
@@ -2485,10 +2645,38 @@ async def checkout(body: CheckoutIn, user=Depends(adult_user), user_agent: Annot
         raise HTTPException(429, "Daily purchase limit reached. Try again tomorrow.")
     if await db.orders.count_documents({"user_id": user["user_id"], "status": "pending", "created_at": {"$gte": now() - timedelta(minutes=10)}}) >= 5:
         raise HTTPException(429, "Too many checkout attempts. Please wait a few minutes.")
-    stripe.api_key = os.environ["STRIPE_API_KEY"]
     order_id = new_id("ord")
     sep = "&" if "?" in body.return_url else "?"
     total = pack["coins"] + pack["bonus"]
+    base = {"order_id": order_id, "user_id": user["user_id"], "pack_id": pack["id"], "coins": total, "usd": pack["usd"], "status": "pending",
+            "credited": False, "created_at": now(), "terms_accepted_at": now(), "terms_text": TERMS,
+            "ip": (x_forwarded_for or "").split(",")[0].strip(), "user_agent": user_agent, "provider": body.provider}
+    desc = f"{total:,} TapIn Coins - all sales final"
+    if body.provider == "paypal":
+        if not ig.paypal_ready():
+            raise HTTPException(503, "PayPal isn't set up yet")
+        try:
+            pp_id, url = await ig.paypal_create_order(order_id, pack["usd"], desc, f"{body.return_url}{sep}order_id={order_id}",
+                                                      f"{body.return_url}{sep}order_id={order_id}&canceled=1")
+        except Exception as e:
+            logger.error("paypal checkout failed: %s", e)
+            raise HTTPException(503, "PayPal is temporarily unavailable. Please try again later.")
+        await db.orders.insert_one({**base, "paypal_order_id": pp_id})
+        return {"order_id": order_id, "checkout_url": url}
+    if body.provider == "razorpay":
+        if not ig.razorpay_ready():
+            raise HTTPException(503, "Razorpay isn't set up yet")
+        paise = ig.inr_paise(pack["usd"])
+        try:
+            link_id, url = await ig.razorpay_create_link(order_id, paise, desc, f"{body.return_url}{sep}order_id={order_id}", user.get("email"))
+        except Exception as e:
+            logger.error("razorpay checkout failed: %s", e)
+            raise HTTPException(503, "Razorpay is temporarily unavailable. Please try again later.")
+        await db.orders.insert_one({**base, "razorpay_link_id": link_id, "inr_paise": paise})
+        return {"order_id": order_id, "checkout_url": url}
+    if body.provider != "stripe":
+        raise HTTPException(400, "Unknown payment method")
+    stripe.api_key = os.environ["STRIPE_API_KEY"]
     try:
         session = await run_in_threadpool(lambda: stripe.checkout.Session.create(
             mode="payment",
@@ -2506,10 +2694,7 @@ async def checkout(body: CheckoutIn, user=Depends(adult_user), user_agent: Annot
     except Exception as e:
         logger.error("stripe checkout failed: %s", e)
         raise HTTPException(503, "Payments are temporarily unavailable. Please try again later.")
-    await db.orders.insert_one({"order_id": order_id, "user_id": user["user_id"], "pack_id": pack["id"], "coins": total, "usd": pack["usd"],
-                                "stripe_session_id": session.id, "status": "pending", "credited": False, "created_at": now(),
-                                "terms_accepted_at": now(), "terms_text": TERMS, "ip": (x_forwarded_for or "").split(",")[0].strip(),
-                                "user_agent": user_agent})
+    await db.orders.insert_one({**base, "stripe_session_id": session.id})
     return {"order_id": order_id, "checkout_url": session.url}
 
 
@@ -2518,7 +2703,22 @@ async def payment_status(order_id: str, user=Depends(current_user)):
     o = await db.orders.find_one({"order_id": order_id, "user_id": user["user_id"]}, {"_id": 0})
     if not o:
         raise HTTPException(404, "Order not found")
-    if o["status"] == "pending":
+    if o["status"] == "pending" and o.get("provider") in ("paypal", "razorpay"):
+        try:
+            if o["provider"] == "paypal":
+                paid = await ig.paypal_capture(o["paypal_order_id"], order_id)
+                ok = paid is not None and abs(float(paid) - o["usd"]) < 0.01
+            else:
+                paid = await ig.razorpay_link_paid(o["razorpay_link_id"])
+                ok = paid is not None and paid >= o["inr_paise"]
+        except Exception as e:
+            logger.error("%s status failed: %s", o["provider"], e)
+            raise HTTPException(503, "Could not check payment right now")
+        if ok and await credit_order(o):
+            o["status"] = "paid"
+        elif ok:
+            o["status"] = "paid"
+    elif o["status"] == "pending":
         stripe.api_key = os.environ["STRIPE_API_KEY"]
         try:
             sess = await run_in_threadpool(lambda: stripe.checkout.Session.retrieve(o["stripe_session_id"]))
@@ -2527,18 +2727,87 @@ async def payment_status(order_id: str, user=Depends(current_user)):
             raise HTTPException(503, "Could not check payment right now")
         if sess.payment_status == "paid" and sess.amount_total == int(round(o["usd"] * 100)):
             # idempotency gate: only the request that flips credited False->True adds coins
-            r = await db.orders.update_one({"order_id": order_id, "credited": False}, {"$set": {"credited": True, "status": "paid", "paid_at": now(),
-                                           "payment_intent": sess.payment_intent}})
-            if r.modified_count:
-                await ensure_wallet(user["user_id"])
-                await db.users.update_one({"user_id": user["user_id"]}, {"$inc": {"coins": o["coins"]}})
-                await ledger(user["user_id"], "purchase", o["coins"], order_id, {"usd": o["usd"]})
+            await credit_order(o, {"payment_intent": sess.payment_intent})
             o["status"] = "paid"
         elif sess.status == "expired":
             await db.orders.update_one({"order_id": order_id, "credited": False}, {"$set": {"status": "expired"}})
             o["status"] = "expired"
     u = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0, "coins": 1})
     return {"status": o["status"], "coins_added": o["coins"], "balance": u.get("coins", 0)}
+
+
+async def credit_order(o: dict, extra: Optional[dict] = None) -> bool:
+    """Idempotent: only the call that flips credited False->True adds coins (and sends the receipt)."""
+    r = await db.orders.update_one({"order_id": o["order_id"], "credited": False}, {"$set": {"credited": True, "status": "paid", "paid_at": now(), **(extra or {})}})
+    if not r.modified_count:
+        return False
+    await ensure_wallet(o["user_id"])
+    await db.users.update_one({"user_id": o["user_id"]}, {"$inc": {"coins": o["coins"]}})
+    await ledger(o["user_id"], "purchase", o["coins"], o["order_id"], {"usd": o["usd"]})
+    u = await db.users.find_one({"user_id": o["user_id"]}, {"_id": 0, "email": 1, "name": 1})
+    price = f"₹{o['inr_paise'] // 100:,}" if o.get("provider") == "razorpay" else f"${o['usd']:.2f}"
+    bg(ig.send_email((u or {}).get("email"), "Your TapIn coins receipt", ig.email_shell("Thanks for your purchase!",
+        f"<p><b>{o['coins']:,} coins</b> were added to your wallet.</p><p>Paid: {price} via {o.get('provider', 'stripe').capitalize()}<br>"
+        f"Order: {o['order_id']}<br>Date: {now().strftime('%b %d, %Y')}</p><p style='font-size:12px'>All sales are final.</p>")))
+    return True
+
+
+@api.post("/payments/razorpay/webhook")
+async def razorpay_webhook(request: Request):
+    raw = await request.body()
+    if not ig.razorpay_webhook_ok(raw, request.headers.get("x-razorpay-signature", "")):
+        raise HTTPException(400, "Invalid signature")
+    ev = await request.json()
+    ent = (((ev.get("payload") or {}).get("payment_link") or {}).get("entity") or {}) if isinstance(ev, dict) else {}
+    if ev.get("event") == "payment_link.paid" and ent.get("reference_id"):
+        o = await db.orders.find_one({"order_id": ent.get("reference_id"), "provider": "razorpay"}, {"_id": 0})
+        if o and ent.get("id") == o["razorpay_link_id"] and ent.get("amount_paid", 0) >= o["inr_paise"]:
+            await credit_order(o)
+    return {"ok": True}
+
+
+@api.get("/payments/providers")
+async def payment_providers(user=Depends(current_user)):
+    return {"stripe": True, "paypal": ig.paypal_ready(), "razorpay": ig.razorpay_ready(), "inr_per_usd": float(ig.env("INR_PER_USD") or 84),
+            "payout_paypal": ig.paypal_ready(), "payout_upi": ig.razorpayx_ready()}
+
+
+@api.post("/webhooks/revenuecat")
+async def revenuecat_webhook(request: Request, authorization: Annotated[Optional[str], Header()] = None,
+                             x_revenuecat_webhook_signature: Annotated[Optional[str], Header()] = None):
+    """App Store / Google Play coin packs (RevenueCat). Coins are granted only here, never from the app."""
+    auth = ig.env("RC_WEBHOOK_AUTH")
+    if not auth or not hmac.compare_digest(authorization or "", auth):
+        raise HTTPException(401, "unauthorized")
+    raw = await request.body()
+    secret = ig.env("RC_WEBHOOK_HMAC_SECRET")
+    if secret:
+        try:
+            f = dict(x.split("=", 1) for x in (x_revenuecat_webhook_signature or "").split(","))
+            good = abs(time.time() - int(f["t"])) <= 300 and hmac.compare_digest(
+                hmac.new(secret.encode(), f["t"].encode() + b"." + raw, "sha256").hexdigest(), f["v1"])
+        except (KeyError, ValueError):
+            good = False
+        if not good:
+            raise HTTPException(401, "invalid signature")
+    import json
+    ev = (json.loads(raw or b"{}") or {}).get("event") or {}
+    if ev.get("type") != "NON_RENEWING_PURCHASE":
+        if ev.get("type") in ("CANCELLATION", "REFUND"):
+            logger.warning("revenuecat refund/cancel for %s txn %s", ev.get("app_user_id"), ev.get("transaction_id"))
+        return {"ok": True, "ignored": True}
+    pack, uid, txn = PACK_MAP.get(ev.get("product_id") or ""), ev.get("app_user_id"), ev.get("transaction_id")
+    if not pack or not uid or not txn or not await db.users.find_one({"user_id": uid}, {"_id": 1}):
+        raise HTTPException(400, "invalid purchase fields")
+    o = {"order_id": f"rc_{txn}", "user_id": uid, "pack_id": pack["id"], "coins": pack["coins"] + pack["bonus"], "usd": pack["usd"],
+         "status": "pending", "credited": False, "created_at": now(), "provider": "app store" if ev.get("store") == "APP_STORE" else "google play",
+         "rc_event_id": ev.get("id"), "environment": ev.get("environment")}
+    try:
+        await db.orders.insert_one(dict(o))
+    except Exception:
+        pass  # duplicate delivery: order already exists, credit_order is idempotent
+    await credit_order(o)
+    return {"ok": True}
 
 
 @api.get("/payments/return")
@@ -2652,28 +2921,45 @@ async def stream_live(sid: str, since: Optional[str] = None, user=Depends(curren
 class PayoutIn(BaseModel):
     diamonds: int
     destination: str
+    method: str = "manual"  # manual (Cash App/other) | paypal | upi
 
 
 @api.post("/wallet/payout")
 async def request_payout(body: PayoutIn, user=Depends(adult_user)):
     if len(body.destination.strip()) < 3:
         raise HTTPException(400, "Add your Cash App $cashtag or PayPal email for the payout")
+    if body.method not in ("manual", "paypal", "upi"):
+        raise HTTPException(400, "Unknown payout method")
+    if body.method == "paypal" and not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", body.destination.strip()):
+        raise HTTPException(400, "Enter the email of your PayPal account")
+    if body.method == "upi" and not re.match(r"^[\w.\-]{2,256}@[a-zA-Z]{2,64}$", body.destination.strip()):
+        raise HTTPException(400, "Enter a valid UPI ID, like name@bank")
     if body.diamonds < MIN_PAYOUT_DIAMONDS:
         raise HTTPException(400, f"Minimum cash-out is {MIN_PAYOUT_DIAMONDS:,} diamonds")
     if user.get("suspended"):
         raise HTTPException(403, "Account suspended")
-    if await db.payouts.find_one({"user_id": user["user_id"], "status": "pending"}):
+    if await db.payouts.find_one({"user_id": user["user_id"], "status": {"$in": ["pending", "sending"]}}):
         raise HTTPException(409, "You already have a cash-out request in review")
+    # atomic per-user lock so two taps at once can't both cash out
+    lock = await db.payout_locks.update_one({"user_id": user["user_id"], "until": {"$lt": now()}},
+                                            {"$set": {"until": now() + timedelta(seconds=10)}}, upsert=False)
+    if not lock.modified_count:
+        try:
+            await db.payout_locks.insert_one({"user_id": user["user_id"], "until": now() + timedelta(seconds=10)})
+        except Exception:
+            raise HTTPException(409, "You already have a cash-out request in review")
     r = await db.users.update_one({"user_id": user["user_id"], "diamonds_balance": {"$gte": body.diamonds}},
                                   {"$inc": {"diamonds_balance": -body.diamonds}})
     if not r.modified_count:
+        await db.payout_locks.delete_one({"user_id": user["user_id"]})
         raise HTTPException(402, "Not enough diamonds")
     gross = round(body.diamonds * DIAMOND_USD, 2)
     fee = round(gross * PLATFORM_FEE, 2)
     p = {"payout_id": new_id("pay"), "user_id": user["user_id"], "destination": body.destination.strip()[:120], "diamonds": body.diamonds,
-         "gross_usd": gross, "platform_fee_usd": fee, "usd": round(gross - fee, 2),
+         "gross_usd": gross, "platform_fee_usd": fee, "usd": round(gross - fee, 2), "method": body.method,
          "status": "pending", "created_at": now()}
     await db.payouts.insert_one(dict(p))
+    await db.payout_locks.delete_one({"user_id": user["user_id"]})
     await ledger(user["user_id"], "payout_request", -body.diamonds, p["payout_id"], {"usd": p["usd"], "fee_usd": fee})
     # admin wallet only receives money when a streamer cashes out (10% platform share)
     await db.admin_wallet.update_one({"_id": "platform"}, {"$inc": {"balance_usd": fee, "lifetime_usd": fee}}, upsert=True)
@@ -2759,9 +3045,23 @@ async def admin_payouts(user=Depends(admin_only)):
 async def admin_payout_action(pay_id: str, action: str, user=Depends(admin_only)):
     if action not in ("paid", "rejected"):
         raise HTTPException(400, "Unknown action")
-    p = await db.payouts.find_one_and_update({"payout_id": pay_id, "status": "pending"}, {"$set": {"status": action, "handled_at": now()}}, projection={"_id": 0})
+    p = await db.payouts.find_one_and_update({"payout_id": pay_id, "status": "pending"}, {"$set": {"status": "sending" if action == "paid" else action, "handled_at": now()}},
+                                             projection={"_id": 0})
     if not p:
         raise HTTPException(404, "No pending payout")
+    if action == "paid":
+        ref = None
+        try:  # automatic money transfer for PayPal / UPI cash-outs
+            if p.get("method") == "paypal" and ig.paypal_ready():
+                ref = await ig.paypal_payout(pay_id, p["destination"], p["usd"])
+            elif p.get("method") == "upi" and ig.razorpayx_ready():
+                u = await db.users.find_one({"user_id": p["user_id"]}, {"_id": 0, "name": 1})
+                ref = await ig.razorpayx_upi_payout(pay_id, (u or {}).get("name", ""), p["destination"], ig.inr_paise(p["usd"]))
+        except Exception as e:
+            logger.error("payout send failed: %s", e)
+            await db.payouts.update_one({"payout_id": pay_id}, {"$set": {"status": "pending"}})
+            raise HTTPException(502, "The payout couldn't be sent. It's still pending, try again.")
+        await db.payouts.update_one({"payout_id": pay_id}, {"$set": {"status": "paid", **({"provider_ref": ref} if ref else {})}})
     if action == "rejected":  # refund diamonds and take back the platform fee
         await db.users.update_one({"user_id": p["user_id"]}, {"$inc": {"diamonds_balance": p["diamonds"]}})
         await db.admin_wallet.update_one({"_id": "platform"}, {"$inc": {"balance_usd": -p.get("platform_fee_usd", 0), "lifetime_usd": -p.get("platform_fee_usd", 0)}})
@@ -2881,6 +3181,11 @@ SEED = [
 @app.on_event("startup")
 async def startup():
     app.state.index_task = asyncio.create_task(ensure_indexes())
+    app.state.digest_task = asyncio.create_task(digest_loop())
+    with suppress(Exception):
+        await db.orders.create_index("order_id", unique=True)
+    with suppress(Exception):
+        await db.payout_locks.create_index("user_id", unique=True)
     try:
         await run_in_threadpool(init_storage)
     except Exception as e:

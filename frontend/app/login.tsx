@@ -4,6 +4,8 @@ import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import Animated, { FadeInDown } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { useRouter } from "expo-router";
+
 import { useAuth } from "@/src/auth";
 import { AGE_RULES, BirthdayField } from "@/src/components/Birthday";
 import { Button, Icon } from "@/src/components/ui";
@@ -14,6 +16,7 @@ export default function Login() {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
   const { login, register, googleLogin } = useAuth();
+  const router = useRouter();
   const [mode, setMode] = useState<"login" | "signup">("login");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -55,6 +58,7 @@ export default function Login() {
         {!!err && <Text testID="auth-error" style={s.err}>{err}</Text>}
         <Button testID="auth-submit-button" title={mode === "login" ? "Log in" : "Create account"} loading={busy} onPress={submit} />
         <View style={s.orRow}><View style={s.line} /><Text style={s.or}>or</Text><View style={s.line} /></View>
+        {mode === "login" && <Text testID="forgot-password-link" style={s.toggleLink} onPress={() => router.push("/forgot" as any)}>Forgot password?</Text>}
         <Button testID="google-login-button" title="Continue with Google" variant="secondary" icon="logo-google" onPress={googleLogin} />
       </Animated.View>
 

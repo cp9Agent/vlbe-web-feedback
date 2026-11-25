@@ -7,6 +7,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { api, authHeader, BASE, clearToken, User } from "@/src/api";
 import { useAuth } from "@/src/auth";
+import { NotifySettings } from "@/src/components/Notify";
 import { Avatar, Button, Header, Icon, IconButton, toast } from "@/src/components/ui";
 import { font, makeStyles, radius, setColorScheme, spacing, useTheme } from "@/src/theme";
 import { storage } from "@/src/utils/storage";
@@ -143,6 +144,9 @@ export default function Settings() {
           <Text style={[s.rowText, { color: colors.onSurface, fontWeight: "700", flex: 1 }]}>App tutorial</Text>
           <Icon name="chevron-forward" size={18} color={colors.muted} />
         </Pressable>
+
+        <Text style={s.section}>Email & text alerts</Text>
+        <View style={s.card}><NotifySettings /></View>
 
         <Text style={s.section}>Connected apps</Text>
         <Pressable testID="open-import-button" style={[s.card, s.linkRow]} onPress={() => router.push("/import" as any)}>

@@ -1,0 +1,44 @@
+{
+  "summary": "Iteration 21: SendGrid/PayPal/Razorpay/Twilio graceful degradation (no keys set). Backend 23/23 pytest PASS: providers flags, paypal/razorpay checkout 503 'isn't set up yet' (no order inserted), unknown provider 400, stripe path 503 (invalid Stripe key 'Demons4d*nner' - expected), teen 403; payout method validation (paypal email, upi name@bank, bad method 400, teen 403), 409 on 2nd pending, admin paid for paypal/manual -> status paid with no provider_ref, upi reject refunds diamonds + fee; forgot 503, reset wrong code 400; notify email_digest saves, sms_alerts w/o phone 400, phone start/check 503; /auth/me needs_phone false + new fields; razorpay webhook bad/missing sig 400. Frontend at 390px: wallet pay-method chips + disabled toasts OK, CashOutCard chips + placeholder switching OK, Settings notify switches both disabled with 'isn't set up yet' copy, google-login-button present. ONE BUG FOUND+FIXED: /forgot was inside Stack.Protected guard={!!user} so logged-out users tapping 'Forgot password?' stayed on /login; moved to guard={!user} group - now works (error toast 'Password reset by email isn't set up yet' shown, code inputs not revealed).",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "digest_loop (background task)", "issue": "No try/except inside the while loop; any exception (DB hiccup, u['name'] KeyError for odd docs, SendGrid error path) kills the weekly digest task permanently until restart. Wrap each iteration/user in try/except + log."},
+      {"endpoint": "POST /api/wallet/payout", "issue": "Pending-payout check (find_one) and decrement/insert are not atomic; two concurrent requests could both create pending payouts. Consider unique partial index on payouts {user_id, status:'pending'}."},
+      {"endpoint": "POST /api/payments/razorpay/webhook", "issue": "With a valid signature but malformed payload, ev['payload']['payment_link']['entity'] raises KeyError -> 500 (only matters once keys are set)."},
+      {"endpoint": "POST /api/payments/checkout (stripe)", "issue": "STRIPE_API_KEY is invalid ('Invalid API Key provided: Demons4d*nner') so Card checkout returns 503. Known/expected per request, but card purchases do not work until a real key is set."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "app/_layout.tsx forgot route", "issue": "FIXED: forgot screen was under Stack.Protected guard={!!user}; unreachable when logged out (tap and direct URL both bounced to /login).", "testID": "forgot-password-link", "priority": "HIGH"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Wallet", "issues": ["pay-method chips are 40px tall (<44 touch target)", "Static line 'Secure checkout by Stripe. Pay with card or Cash App Pay.' stays even if other methods become available/selected"]},
+      {"screen": "Profile/Wallet CashOutCard", "issues": ["payout-method chips minHeight 36 (<44 touch target)"]},
+      {"screen": "Forgot", "issues": ["back-button uses router.back(); on direct deep link to /forgot there is no history, so back does nothing - fallback to router.replace('/login') when !router.canGoBack()"]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter21_integrations_graceful.py", "/app/test_reports/pytest/pytest_iter21.xml"],
+  "action_items": [
+    "Keep the /forgot route fix in app/_layout.tsx (moved to guard={!user} group)",
+    "Wrap digest_loop body in try/except so a single error doesn't stop weekly emails forever",
+    "Optional: make payout creation atomic (unique partial index on pending payouts per user)",
+    "Optional: raise wallet/cash-out chip heights to 44px; forgot back-button fallback when no history",
+    "Set a valid STRIPE_API_KEY when ready (current key rejected by Stripe)"
+  ],
+  "critical_code_review_comments": [
+    "Graceful degradation is consistent: all provider-gated endpoints return 503 with clear copy before touching DB; no orders/payouts created on failure.",
+    "admin payout 'paid' uses an intermediate 'sending' status with rollback to pending on provider failure - good idempotency pattern.",
+    "reset_password correctly counts attempts and locks after 5; forgot does not leak account existence."
+  ],
+  "updated_files": ["/app/frontend/app/_layout.tsx", "/app/backend/tests/test_iter21_integrations_graceful.py"],
+  "success_rate": {"backend": "100% (23/23)", "frontend": "100% after the /forgot route fix (was failing before)"},
+  "seed_data_creation": "Created TEST_ adult+teen users per run (deleted via DELETE /me), gave the adult 40000 diamonds via DB; payouts created then removed with the user; admin_ledger entries for my payouts deleted and admin wallet fee from 'paid' test payouts reverted (admin wallet back to 0.0). Demo user sam only logged in (no data changed). An older admin_ledger entry (test_pay_72e19f0, 11:39, not mine) was left untouched.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: set -a; . frontend/.env; set +a; pytest backend/tests/test_iter21_integrations_graceful.py -n 0 -v. Teardown reverts admin wallet fee for 'paid' test payouts. Provider keys intentionally absent; Stripe key invalid -> 503.",
+  "rca_of_issue": "Forgot password unreachable: app/_layout.tsx registered <Stack.Screen name='forgot'/> inside <Stack.Protected guard={!!user}>, so for logged-out users expo-router redirected /forgot to the first available route (/login). Mitigation: moved it into <Stack.Protected guard={!user}> next to login."
+}

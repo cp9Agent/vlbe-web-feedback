@@ -3,6 +3,7 @@ import * as WebBrowser from "expo-web-browser";
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { Platform } from "react-native";
 
+import { iapLogin } from "@/src/iap";
 import { api, clearToken, loadToken, saveToken, setUnauthorizedHandler, User } from "@/src/api";
 
 WebBrowser.maybeCompleteAuthSession();
@@ -47,6 +48,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setUser(null);
     }
   }, []);
+
+  useEffect(() => {
+    if (user?.user_id) iapLogin(user.user_id);
+  }, [user?.user_id]);
 
   useEffect(() => {
     setUnauthorizedHandler(() => setUser(null));

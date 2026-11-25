@@ -59,3 +59,11 @@ Feed with photos + 1:1 chat + profiles/follow, AIM-style chat-first, photo-first
 - ELEVENLABS_API_KEY and PERPLEXITY_API_KEY saved values are INVALID (13 chars, 401) — re-request via secrets card.
 - User asked to add SendGrid, PayPal, Razorpay, Twilio — purposes being confirmed (proposed: SendGrid welcome/reset/receipt emails; PayPal+Razorpay coin purchases (+optional cash-outs); Twilio phone verification (+optional text alerts)). Call integration_expert for each.
 - Family name stays when subscriptions are turned off (field hidden) — minor.
+
+## Iteration 21 (Jun 2026) — SendGrid, PayPal, Razorpay, Twilio (code in backend/integrations.py)
+- SendGrid (SENDGRID_API_KEY, SENDER_EMAIL): welcome email, /auth/forgot + /auth/reset (6-digit code, 15 min, 5 tries, sessions cleared), purchase receipts, weekly activity digest (opt-in, Settings).
+- PayPal (PAYPAL_CLIENT_ID, PAYPAL_SECRET, PAYPAL_MODE=sandbox|live): coin checkout (Orders v2, capture on status poll), automatic payouts when admin approves a PayPal cash-out.
+- Razorpay (RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET, RAZORPAY_WEBHOOK_SECRET, INR_PER_USD): ₹ Payment Links, credited via status poll or /api/payments/razorpay/webhook; RazorpayX UPI payouts (RAZORPAYX_KEY_ID/SECRET/ACCOUNT_NUMBER).
+- Twilio (TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_VERIFY_SERVICE, TWILIO_FROM_NUMBER): phone verification gate for new sign-ups, "text me when people I follow go live" (max 1 per streamer per 6h).
+- All are inactive until keys are set (UI shows "isn't set up yet"). Emergent Google sign-in already present (login "Continue with Google").
+- RevenueCat (Iteration 22): App Store / Google Play coin packs (store product IDs = pack ids coins_100/coins_550/coins_1200/coins_6500). Frontend src/iap.ts (EXPO_PUBLIC_RC_IOS_KEY / EXPO_PUBLIC_RC_ANDROID_KEY, native builds only), wallet "App Store/Google Play" method; coins granted only by POST /api/webhooks/revenuecat (RC_WEBHOOK_AUTH header + optional RC_WEBHOOK_HMAC_SECRET), idempotent via order_id rc_{transaction_id}.

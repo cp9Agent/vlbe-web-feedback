@@ -7,6 +7,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { api, BASE } from "@/src/api";
 import { CashOutCard } from "@/src/components/CashOutCard";
+import { iapAvailable, iapBuy, iapPrices } from "@/src/iap";
 import { AdminWalletCard } from "@/src/components/AdminWalletCard";
 import { useAuth } from "@/src/auth";
 import { Coin } from "@/src/components/gifts";
@@ -33,6 +34,17 @@ export default function WalletScreen() {
   const w = useQuery({ queryKey: ["wallet"], queryFn: () => api<Wallet>("/wallet") });
   const cat = useQuery({ queryKey: ["catalog-full"], queryFn: () => api<{ packs: Pack[]; terms: string }>("/gifts/catalog") });
   const [agree, setAgree] = useState(false);
+  const prov = useQuery({ queryKey: ["pay-providers"], queryFn: () => api<{ paypal: boolean; razorpay: boolean; inr_per_usd: number }>("/payments/providers") });
+  const iap = iapAvailable();
+  const [method, setMethod] = useState<"store" | "stripe" | "paypal" | "razorpay">(iap ? "store" : "stripe");
+  const [storePrices, setStorePrices] = useState<Record<string, string>>({});
+  useEffect(() => { if (iap && cat.data) iapPrices(cat.data.packs.map((p) => p.id)).then(setStorePrices); }, [iap, cat.data]);
+  const methods = [
+    ...(iap ? [{ id: "store", label: Platform.OS === "ios" ? "App Store" : "Google Play", on: true }] as const : []),
+    { id: "stripe", label: "Card", on: true },
+    { id: "paypal", label: "PayPal", on: !!prov.data?.paypal },
+    { id: "razorpay", label: "UPI / Razorpay ₹", on: !!prov.data?.razorpay },
+  ] as const;
   const [buying, setBuying] = useState<string | null>(null);
   const [pending, setPending] = useState<string | null>(params.order_id && !params.canceled ? params.order_id : null);
 
@@ -65,9 +77,25 @@ export default function WalletScreen() {
   const buy = async (p: Pack) => {
     if (!agree) return toast("Please confirm that all sales are final");
     setBuying(p.id);
+    if (method === "store") {
+      try {
+        if (await iapBuy(p.id)) {
+          toast("Purchase complete! Your coins will appear in a moment.");
+          const before = w.data?.coins ?? 0;
+          let n = 0;
+          const t = setInterval(async () => {
+            n++;
+            const r = await qc.fetchQuery({ queryKey: ["wallet"], queryFn: () => api<any>("/wallet") }).catch(() => null);
+            if ((r && r.coins > before) || n > 20) clearInterval(t);
+          }, 2000);
+        }
+      } catch (e: any) { toast(e.message); }
+      setBuying(null);
+      return;
+    }
     try {
       const returnUrl = Platform.OS === "web" ? `${window.location.origin}/wallet` : `${BASE}/api/payments/return`;
-      const r = await api<{ order_id: string; checkout_url: string }>("/payments/checkout", { method: "POST", body: { pack_id: p.id, return_url: returnUrl, accept_terms: true } });
+      const r = await api<{ order_id: string; checkout_url: string }>("/payments/checkout", { method: "POST", body: { pack_id: p.id, return_url: returnUrl, accept_terms: true, provider: method } });
       if (Platform.OS === "web") {
         window.location.href = r.checkout_url;
         return;
@@ -95,13 +123,21 @@ export default function WalletScreen() {
         </View>
 
         <Text style={s.section}>Get coins</Text>
+        <View style={s.methods} testID="pay-methods">
+          {methods.map((m) => (
+            <Pressable key={m.id} testID={`pay-method-${m.id}`} onPress={() => (m.on ? setMethod(m.id) : toast(`${m.label} isn't set up yet`))}
+              style={[s.method, method === m.id && { backgroundColor: colors.brandPrimary }, !m.on && { opacity: 0.45 }]}>
+              <Text style={[s.methodText, method === m.id && { color: colors.onBrandPrimary }]}>{m.label}</Text>
+            </Pressable>
+          ))}
+        </View>
         <View style={s.packs}>
           {(cat.data?.packs ?? []).map((p) => (
             <Pressable key={p.id} testID={`coin-pack-${p.id}`} disabled={!!buying} onPress={() => buy(p)} style={({ pressed }) => [s.pack, pressed && { opacity: 0.8 }]}>
               <Coin size={24} />
               <Text style={s.packCoins}>{(p.coins + p.bonus).toLocaleString()}</Text>
               {p.bonus > 0 ? <Text style={s.bonus}>+{p.bonus} bonus</Text> : <Text style={s.bonusNone}> </Text>}
-              <View style={s.price}><Text style={s.priceText}>{buying === p.id ? "…" : `$${p.usd.toFixed(2)}`}</Text></View>
+              <View style={s.price}><Text style={s.priceText}>{buying === p.id ? "…" : method === "store" ? storePrices[p.id] ?? `$${p.usd.toFixed(2)}` : method === "razorpay" ? `₹${Math.round(p.usd * (prov.data?.inr_per_usd ?? 84)).toLocaleString()}` : `$${p.usd.toFixed(2)}`}</Text></View>
             </Pressable>
           ))}
         </View>
@@ -109,7 +145,7 @@ export default function WalletScreen() {
           <View style={[s.box, agree && s.boxOn]}>{agree && <Icon name="checkmark" size={16} color={colors.onBrandPrimary} />}</View>
           <Text style={s.termsText}><Text style={s.bold}>All sales are final. </Text>{cat.data?.terms.replace("All sales are final. ", "")}</Text>
         </Pressable>
-        <Text style={s.payNote}>Secure checkout by Stripe. Pay with card or Cash App Pay.</Text>
+        <Text style={s.payNote}>{method === "store" ? `Paid through your ${Platform.OS === "ios" ? "Apple" : "Google Play"} account.` : method === "paypal" ? "Secure checkout by PayPal." : method === "razorpay" ? "Secure checkout by Razorpay. Pay with UPI, cards or netbanking in ₹." : "Secure checkout by Stripe. Pay with card or Cash App Pay."}</Text>
 
         {user?.role === "admin" && <AdminWalletCard />}
         <Text style={s.section}>Streamer earnings</Text>
@@ -139,6 +175,9 @@ export default function WalletScreen() {
 }
 
 const useStyles = makeStyles((c) => ({
+  methods: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
+  method: { minHeight: 44, paddingHorizontal: spacing.md, justifyContent: "center", borderWidth: 2, borderColor: c.onSurface, borderRadius: 20 },
+  methodText: { fontFamily: font, fontWeight: "800", fontSize: 13, color: c.onSurface },
   root: { flex: 1, backgroundColor: c.surface },
   hero: { backgroundColor: c.surfaceInverse, borderRadius: radius.lg, padding: spacing.xl, gap: spacing.xs },
   heroLabel: { color: c.onSurfaceInverse, opacity: 0.7, fontFamily: font, fontSize: 13 },
