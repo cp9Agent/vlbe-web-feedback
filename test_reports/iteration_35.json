@@ -1,0 +1,59 @@
+{
+  "summary": "Iteration 35: tested Feedback, VYBE Alerts (changelog auto-alerts + admin events + unread badge), Discord webhook connect, Game Stream sheet copy, and the iteration-34 fixes. Backend: the new iter35 suite passed 10/10 and the updated iter34 regression passed 13/13 (run with -n 0). The password-admin appeals test no longer needs its xfail. Single-user auto-clip negative test passes, and a 2-user burst creates the clip. A direct unit check of drop_recent_replay passed: it removes the last 3 frames and stops at 0. Frontend (375x667, as a TEST user and as the password admin): all requested flows work end to end. Home header has 4 icon buttons, each 44x44: feedback, alerts with unread badge (6 -> 0 after opening; 1 after the admin posted an event), new post, messages. /feedback: topic chips, input, send disabled under 3 chars, thanks toast, saved with topic=bug. Admin sees 'All feedback' and Mark reviewed changes the card to '✓ Reviewed'. /alerts shows all 6 changelog alerts. Admin card admin-post-alert sends an event that the user then sees. Settings Connect Discord shows the how-to toast for a bad URL and 'doesn't work' for a fake webhook. Game stream sheet mentions OBS Studio, Streamlabs, capture card, browser camera choice, Meta smart glasses and Discord. No deprecated Expo packages found (expo-av, expo-barcode-scanner and expo-background-fetch are absent). Only minor issues remain.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/feedback", "issue": "Rate limit reuses ai_limit(), so the 11th feedback in an hour returns 429 'You've used the AI helper a lot this hour', which is the wrong message for feedback. ai_limit also shares the _ai_rate store; the key is namespaced, so only the message is wrong."},
+      {"endpoint": "PUT /api/me/discord", "issue": "httpx GET to the webhook is not wrapped in try/except. A network timeout or connection error to Discord raises an unhandled exception (500) instead of a friendly 400/502."},
+      {"endpoint": "POST /api/admin/feedback/{id}/reviewed", "issue": "Returns 200 {ok:true} for a feedback_id that doesn't exist (no matched_count check / 404)."},
+      {"endpoint": "POST /api/feedback", "issue": "topic is not validated against idea|live|bug|other (only truncated to 20 chars)."},
+      {"endpoint": "POST /api/admin/alerts", "issue": "There is no admin endpoint to delete or edit an alert. list_alerts filters is_deleted, but nothing sets it, so a mistaken announcement stays for everyone."},
+      {"endpoint": "drop_recent_replay", "issue": "Pops the replay paths from the stream but leaves the uploaded objects and db.files rows (moderated frames remain in storage). Also a small race: a _save_replay_frame task that read paused=false just before the pause can still push one frame after the drop."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "alerts.tsx unread highlight", "issue": "On opening, POST /alerts/seen runs at once and the query is invalidated. The brand border and red dot on new alerts disappear within ~300ms, so users can't see which alerts are new. Consider keeping the first-fetch unread flags locally while the screen is open.", "testID": "alert-<id>", "priority": "low"},
+      {"component": "alerts.tsx admin post", "issue": "The alert-send Button has no busy/loading state, so a double tap can post the same event twice to everyone.", "testID": "alert-send", "priority": "low"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Alerts", "issues": ["All 6 changelog alerts share one created_at (startup sync time), so they all show the same age (e.g. '7m'). Their order among themselves depends on Mongo order, not on the order of CHANGELOG."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iter35_feedback_alerts_discord.py",
+    "/app/backend/tests/test_iter34_replay_autoclip_mute_ingress.py",
+    "/app/backend/tests/check_drop_replay_iter35.py",
+    "/app/backend/tests/ui_setup_iter35.py",
+    "/app/test_reports/pytest/iter35_new.xml",
+    "/app/test_reports/pytest/iter34_regress.xml"
+  ],
+  "action_items": [
+    "Give feedback its own rate-limit message, e.g. 'You've sent a lot of feedback this hour. Try again later.'",
+    "Wrap the Discord webhook validation GET in try/except httpx.HTTPError and return a 400 with a friendly message.",
+    "Return 404 from /admin/feedback/{id}/reviewed when nothing matched, and validate topic in FeedbackIn.",
+    "Optional: add DELETE /admin/alerts/{id} (set is_deleted) plus a delete control for admins on /alerts.",
+    "Optional: delete the storage objects and db.files rows for frames removed by drop_recent_replay.",
+    "Optional UX: keep unread highlighting visible while the Alerts screen is open; add a loading state to alert-send."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 4252 lines and should be split into routers (feedback/alerts/discord, streams, moderation, admin).",
+    "hype_check now requires 2+ distinct uids in the 15s window and the 14-point score. Verified both ways.",
+    "Changelog sync uses $setOnInsert keyed by alert_id, so restarts are idempotent. Verified: no duplicates.",
+    "Discord webhook regex is limited to discord.com hosts (no SSRF to arbitrary hosts). PUT is adult_user only (teen 403 verified). Settings card is hidden for is_minor."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iter34_replay_autoclip_mute_ingress.py (auto-clip and cooldown tests now use 2 chatters; added single-user spam negative test; removed xfail on password-admin appeals)",
+    "/app/backend/tests/test_iter35_feedback_alerts_discord.py (new)",
+    "/app/backend/tests/check_drop_replay_iter35.py (new)",
+    "/app/backend/tests/ui_setup_iter35.py (new)"
+  ],
+  "success_rate": {"backend": "100% (23/23 pytest + drop_recent_replay unit check)", "frontend": "100% of requested flows"},
+  "seed_data_creation": "Only TEST_ users, feedback, alerts and streams, all cleaned up by id. Verified 0 leftover TEST_ alerts/feedback and 0 test_i34/i35 users. The password admin posted 1 TEST_ alert via the UI, which was deleted by id. Admin/demo accounts were not modified.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run suites with -n 0, after sourcing /app/frontend/.env and /app/backend/.env. A real Discord go-live post can't be verified without a real webhook; tests simulate the connection by setting users.discord_webhook in the DB. Feedback is limited to 10 per hour per user (in-memory). LiveKit keys are invalid (503s are expected). One transient 'storage init failed' connect timeout to integrations.emergentagent.com appeared in the backend log at 08:16 UTC; it did not affect tests.",
+  "rca_of_issue": ""
+}

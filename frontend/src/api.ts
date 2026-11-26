@@ -132,6 +132,8 @@ export type User = {
   away_message: string; online: boolean; last_seen?: string; is_following?: boolean; email?: string; notice?: string | null; role?: string;
   needs_birthday?: boolean; is_minor?: boolean; needs_phone?: boolean;
   privacy?: { share_off: boolean; ai: boolean; voice: boolean; alerts: boolean };
+  live_tutorial_done?: boolean;
+  discord_connected?: boolean;
   banned?: string | null;
   comments_enabled?: boolean; photo_comments?: boolean; gif_comments?: boolean; voice_comments?: boolean;
   hide_gif_comments?: boolean; hide_photo_comments?: boolean; hide_voice_comments?: boolean;
@@ -140,7 +142,7 @@ export type Post = {
   post_id: string; image: string; caption: string; created_at: string; like_count: number;
   liked: boolean; comment_count: number; author: User; media_type?: "image" | "video"; source?: "instagram" | "facebook" | null;
   topic?: string | null; repost_count?: number; repost_of?: { post_id: string; author?: User | null } | null; reposted?: boolean; kind?: "post" | "video" | "live";
-  live?: { stream_id: string; title: string; category?: string; peak_viewers: number; gift_total: number; likes: number; minutes: number; clip?: boolean; frames?: string[]; clipped_by?: { user_id: string; username: string } } | null;
+  live?: { stream_id: string; title: string; category?: string; peak_viewers: number; gift_total: number; likes: number; minutes: number; clip?: boolean; frames?: string[]; clipped_by?: { user_id: string; username: string; auto?: boolean; reason?: string | null } } | null;
   comment_opts?: { comments: boolean; photo: boolean; gif: boolean; voice: boolean };
 };
 export type Comment = {
@@ -163,9 +165,10 @@ export type TopGifter = { user_id: string; name: string; avatar?: string | null;
 export type LiveState = {
   is_live: boolean; gift_sound?: boolean; gift_anim?: boolean; subs_only_chat?: boolean; likes?: number; paused: boolean; paused_reason?: string | null; viewers: number; frame_seq: number; gift_total: number; filter: string; goal: Goal | null;
   chat: { id: string; user_id?: string; name: string; text: string; sub?: boolean; ns?: NameStyle | null; fam?: string | null; sec?: boolean; kind?: string | null }[];
+  host_muted?: boolean; ingress?: boolean;
   sounds?: { id: string; pad: number; stop?: boolean; sound: import("@/src/giftSound").SoundRef | null; created_at: string }[];
   gift_sounds?: Record<string, import("@/src/giftSound").SoundRef>;
-  guests?: { user_id: string; name: string; username: string; avatar?: string | null; muted: boolean; frame_seq: number }[];
+  guests?: { user_id: string; name: string; username: string; avatar?: string | null; muted: boolean; muted_by?: string | null; frame_seq: number }[];
   guest_requests?: { user_id: string; name: string; username: string; avatar?: string | null }[];
   my_role?: "host" | "security" | "guest" | "viewer"; invited?: boolean; requested?: boolean; wallpaper?: string | null; gifts: GiftEvent[]; top_gifters: TopGifter[];
 };

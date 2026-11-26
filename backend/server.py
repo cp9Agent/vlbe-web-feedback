@@ -230,6 +230,7 @@ async def nudity_strike(sid: str, uid: str):
         return
     await db.streams.update_one({"stream_id": sid}, {"$set": {"paused": True, "paused_reason": "nudity_warning", "paused_at": now(),
                                                               "warning_until": now() + timedelta(seconds=30)}})
+    await drop_recent_replay(sid)
     await db.moderation_events.insert_one({"user_id": uid, "type": "nudity_warning", "stream_id": sid, "created_at": now()})
 
 
@@ -269,6 +270,7 @@ async def scan_frame(sid: str, data: bytes):
     elif (now() - since).total_seconds() >= 30 and not s.get("paused_reason"):
         await db.streams.update_one({"stream_id": sid}, {"$set": {"paused": True, "paused_reason": "minor_detected", "paused_at": now()},
                                                          "$unset": {"minor_since": ""}})
+        await drop_recent_replay(sid)
         await db.moderation_events.insert_one({"user_id": s["user_id"], "type": "minor_on_camera", "stream_id": sid, "created_at": now()})
 
 
@@ -556,7 +558,8 @@ async def google_session(body: SessionIn):
 async def me(user=Depends(current_user)):
     if user.get("email") == OWNER_EMAIL:
         user = await ensure_wallet(user["user_id"]) or user  # owner's free coins top up on sign-in
-    return {**public_user(user), "email": user["email"], "banned": ban_message(user), "notice": user.get("pending_notice"), "role": user.get("role", "user"),
+    return {**public_user(user), "email": user["email"], "banned": ban_message(user), "live_tutorial_done": bool(user.get("live_tutorial_done")),
+            "discord_connected": bool(user.get("discord_webhook")), "notice": user.get("pending_notice"), "role": user.get("role", "user"),
             "needs_birthday": not user.get("birthdate") and user.get("role") != "admin", "is_minor": is_minor(user),
             "needs_phone": bool(user.get("phone_required")) and not user.get("phone_verified") and ig.twilio_ready(),
             "phone": user.get("phone"), "phone_verified": bool(user.get("phone_verified")), "wallpaper": user.get("wallpaper"),
@@ -1509,7 +1512,7 @@ async def save_live(sid: str, body: SaveLiveIn, user=Depends(current_user)):
         raise HTTPException(404, "Stream not found")
     if st.get("is_live"):
         raise HTTPException(409, "End your live first")
-    if await db.posts.find_one({"user_id": user["user_id"], "live.stream_id": sid}, {"_id": 1}):
+    if await db.posts.find_one({"user_id": user["user_id"], "live.stream_id": sid, "live.clip": {"$ne": True}}, {"_id": 1}):
         raise HTTPException(409, "This live is already on your page")
     image = st.get("cover")
     if not image:
@@ -1526,7 +1529,7 @@ async def save_live(sid: str, body: SaveLiveIn, user=Depends(current_user)):
     ended = st.get("ended_at") or now()
     mins = int(((_aware(ended) - _aware(started)).total_seconds() // 60) if started else 0)
     live = {"stream_id": sid, "title": st.get("title", ""), "category": st.get("category"), "peak_viewers": st.get("peak_viewers", st.get("viewers", 0)),
-            "gift_total": st.get("gift_total", 0), "likes": st.get("likes", 0), "minutes": max(mins, 0)}
+            "gift_total": st.get("gift_total", 0), "likes": st.get("likes", 0), "minutes": max(mins, 0), "frames": st.get("replay_frames") or []}
     p = await insert_post(user, image, body.caption or st.get("title", ""), "image", None, {"kind": "live", "live": live})
     return (await hydrate_posts([p], user["user_id"]))[0]
 
@@ -2172,8 +2175,9 @@ async def livekit_token(body: LKTokenIn, user=Depends(current_user)):
         s = await db.streams.find_one({"stream_id": body.id, "is_live": True}, {"_id": 0, "user_id": 1})
         if not s:
             raise HTTPException(404, "This stream is not live")
-        publish = s["user_id"] == me
-        if publish:
+        g = await db.streams.find_one({"stream_id": body.id, "guests.user_id": me}, {"_id": 1})
+        publish = s["user_id"] == me or bool(g)  # streamer + guests in a box send camera/mic
+        if s["user_id"] == me:
             ensure_safety_monitor(body.id, me)
     else:
         raise HTTPException(400, "Unknown room")
@@ -2332,6 +2336,7 @@ async def go_live(body: StreamIn, user=Depends(adult_user)):
         s["filter"] = body.filter
     await db.streams.insert_one(dict(s))
     bg(sms_live_alerts(user, s["title"]))
+    bg(discord_live_post(user, s))
     return await stream_out(s)
 
 
@@ -2408,7 +2413,7 @@ async def is_stream_security(host_id: str, user: dict) -> bool:
 async def post_stream_chat(sid: str, body: TextIn, user=Depends(current_user)):
     if not body.text.strip():
         raise HTTPException(400, "Message is empty")
-    st = await db.streams.find_one({"stream_id": sid}, {"_id": 0, "category": 1, "user_id": 1, "subs_only_chat": 1, "kicked": 1})
+    st = await db.streams.find_one({"stream_id": sid}, {"_id": 0, "category": 1, "user_id": 1, "subs_only_chat": 1, "kicked": 1, "stream_id": 1, "title": 1, "viewer_count": 1})
     if not st or not await can_see(user, st["user_id"]):
         raise HTTPException(404, "Stream not found")
     check_not_kicked(st, user["user_id"])
@@ -2422,6 +2427,7 @@ async def post_stream_chat(sid: str, body: TextIn, user=Depends(current_user)):
          "ns": None if user.get("ghost") else name_style(user), "fam": await family_tag(user["user_id"], st["user_id"]),
          "sec": await is_stream_security(st["user_id"], user), "text": body.text.strip()[:300], "created_at": now()}
     await db.stream_chat.insert_one(dict(c))
+    asyncio.create_task(hype_check(st, c["text"], uid=user["user_id"]))
     bg(check_chat_spam(c["id"], sid, user["user_id"], c["text"]))
     return {"id": c["id"], "name": c["name"], "text": c["text"], "created_at": iso(c["created_at"])}
 
@@ -2561,14 +2567,36 @@ class MuteIn(BaseModel):
     muted: bool
 
 
+@api.post("/streams/{sid}/guests/me/mute")
+async def guest_self_mute(sid: str, body: MuteIn, user=Depends(current_user)):
+    """A guest mutes/unmutes themselves — but can't unmute if the streamer (or security) muted them."""
+    st = await live_stream_or_404(sid)
+    g = next((g for g in st.get("guests") or [] if g["user_id"] == user["user_id"]), None)
+    if not g:
+        raise HTTPException(404, "You're not in a guest box")
+    if not body.muted and g.get("muted_by") == "host":
+        raise HTTPException(403, "The streamer muted you. Only they can unmute you.")
+    await db.streams.update_one({"stream_id": sid, "guests.user_id": user["user_id"]}, {"$set": {"guests.$.muted": body.muted, "guests.$.muted_by": "self" if body.muted else None}})
+    return {"muted": body.muted}
+
+
 @api.post("/streams/{sid}/guests/{uid}/mute")
 async def guest_mute(sid: str, uid: str, body: MuteIn, user=Depends(current_user)):
     await mod_stream(sid, user)
     if (await db.users.find_one({"user_id": uid}, {"_id": 0, "role": 1}) or {}).get("role") == "admin":
         raise HTTPException(403, "VYBE security can't be muted")
-    r = await db.streams.update_one({"stream_id": sid, "guests.user_id": uid}, {"$set": {"guests.$.muted": body.muted}})
+    r = await db.streams.update_one({"stream_id": sid, "guests.user_id": uid}, {"$set": {"guests.$.muted": body.muted, "guests.$.muted_by": "host" if body.muted else None}})
     if not r.matched_count:
         raise HTTPException(404, "That guest isn't in a box")
+    return {"muted": body.muted}
+
+
+@api.post("/streams/{sid}/mute-self")
+async def host_self_mute(sid: str, body: MuteIn, user=Depends(current_user)):
+    st = await live_stream_or_404(sid)
+    if st["user_id"] != user["user_id"]:
+        raise HTTPException(403, "Only the streamer can do this")
+    await db.streams.update_one({"stream_id": sid}, {"$set": {"host_muted": body.muted}})
     return {"muted": body.muted}
 
 
@@ -2628,7 +2656,7 @@ async def guest_state(s: dict, user: dict, role: str) -> dict:
     us = {u["user_id"]: u async for u in db.users.find({"user_id": {"$in": gids + req}}, {"_id": 0, "user_id": 1, "name": 1, "username": 1, "avatar": 1})}
     seqs = {f["user_id"]: f.get("seq", 0) async for f in db.guest_frames.find({"stream_id": s["stream_id"]}, {"_id": 0, "user_id": 1, "seq": 1})}
     card = lambda i: {"user_id": i, "name": us.get(i, {}).get("name", ""), "username": us.get(i, {}).get("username", ""), "avatar": us.get(i, {}).get("avatar")}  # noqa: E731
-    return {"guests": [{**card(g["user_id"]), "muted": g.get("muted", False), "frame_seq": seqs.get(g["user_id"], 0)} for g in s.get("guests", []) if g["user_id"] in us],
+    return {"guests": [{**card(g["user_id"]), "muted": g.get("muted", False), "muted_by": g.get("muted_by"), "frame_seq": seqs.get(g["user_id"], 0)} for g in s.get("guests", []) if g["user_id"] in us],
             "guest_requests": [card(i) for i in req if i in us], "my_role": role,
             "invited": user["user_id"] in (s.get("guest_invites") or []), "requested": user["user_id"] in (s.get("guest_requests") or [])}
 
@@ -2683,6 +2711,42 @@ async def stop_clip(sid: str, user=Depends(current_user)):
     return {"stopped": True}
 
 
+AUTO_CLIPPER = {"user_id": "vybe_auto", "name": "VYBE Auto-clip", "username": "VYBE Auto-clip"}
+HYPE_WORDS = {
+    "laughter": re.compile(r"(lo+l|lmf?ao|ha(ha)+|he(he)+|😂|🤣|💀|dead|crying)", re.I),
+    "screaming": re.compile(r"(a{3,}h*|ah{3,}|scream|😱|🙀|no+o+|wha+t+)", re.I),
+    "excitement": re.compile(r"(let'?s go+|w+o+w+|omg+|insane|clutch|🔥|🎉|gg|poggers|pog|hype|yes{3,})", re.I),
+    "drama": re.compile(r"(drama|beef|tea|☕|exposed|fight|wtf|bruh|😳|🍿)", re.I),
+}
+_hype: dict = defaultdict(deque)
+_hype_last_clip: dict = {}
+
+
+async def hype_check(st: dict, text: str = "", gift: bool = False, uid: Optional[str] = None):
+    """Auto-clips a live when chat + gifts suddenly spike with laughter, screaming, excitement or drama."""
+    sid = st["stream_id"]
+    t = time.time()
+    hits = [k for k, rx in HYPE_WORDS.items() if text and rx.search(text)]
+    q = _hype[sid]
+    q.append((t, 3 if gift else 1 + 2 * bool(hits), hits[0] if hits else ("excitement" if gift else None), uid))
+    while q and t - q[0][0] > 15:
+        q.popleft()
+    score = sum(w for _, w, _, _ in q)
+    if len(_hype) > 500:
+        _hype.clear()
+    if score < 14 or len({u for *_, u in q if u}) < 2 or t - _hype_last_clip.get(sid, 0) < 180:
+        return
+    _hype_last_clip[sid] = t
+    kinds = [k for _, _, k, _ in q if k]
+    reason = max(set(kinds), key=kinds.count) if kinds else "excitement"
+    q.clear()
+    if await db.clip_jobs.find_one({"stream_id": sid, "user_id": "vybe_auto", "done": {"$ne": True}}):
+        return
+    job = new_id("clip")
+    await db.clip_jobs.insert_one({"job_id": job, "stream_id": sid, "user_id": "vybe_auto", "reason": reason, "created_at": now()})
+    bg(record_clip(st, {**AUTO_CLIPPER, "reason": reason}, job))
+
+
 async def record_clip(st: dict, viewer: dict, job: str):
     try:
         await _record_clip(st, viewer, job)
@@ -2713,10 +2777,11 @@ async def _record_clip(st: dict, viewer: dict, job: str):
     host = await db.users.find_one({"user_id": st["user_id"]}, {"_id": 0})
     if not host:
         return
-    by = {"user_id": viewer["user_id"], "username": viewer.get("username") or viewer["name"]}
+    by = {"user_id": viewer["user_id"], "username": viewer.get("username") or viewer["name"], "auto": viewer["user_id"] == "vybe_auto", "reason": viewer.get("reason")}
     live = {"stream_id": st["stream_id"], "title": st.get("title", ""), "category": st.get("category"), "clip": True, "frames": frames, "clipped_by": by,
             "minutes": 0, "peak_viewers": st.get("viewer_count", 0), "likes": st.get("likes", 0), "gift_total": 0}
-    await insert_post(host, frames[0], f"Clip from \"{st.get('title', 'my live')}\"", "image", None, {"kind": "live", "live": live})
+    cap = f"Auto-clip ({viewer['reason']}) from \"{st.get('title', 'my live')}\"" if by["auto"] else f"Clip from \"{st.get('title', 'my live')}\""
+    await insert_post(host, frames[0], cap, "image", None, {"kind": "live", "live": live})
 
 
 # ---------------- Green screen: wallpaper replaces the room behind the streamer ----------------
@@ -2799,7 +2864,31 @@ async def store_frame(sid: str, data: bytes, ctype: Optional[str], gs: bool) -> 
         {"stream_id": sid}, {"$set": {"data": Binary(data), "green_screen": gs, "content_type": ctype or "image/jpeg", "updated_at": now()}, "$inc": {"seq": 1}},
         upsert=True, return_document=True, projection={"seq": 1, "_id": 0})
     await db.streams.update_one({"stream_id": sid}, {"$set": {"frame_seq": r["seq"]}})
+    t = time.time()
+    if t - _replay_last.get(sid, 0) >= 3:  # keep a frame every 3s so the recap can be replayed by everyone
+        _replay_last[sid] = t
+        asyncio.create_task(_save_replay_frame(sid, data))
     return r["seq"]
+
+
+_replay_last: dict = {}
+
+
+async def drop_recent_replay(sid: str):
+    """Moderation paused the live: remove the replay frames from the seconds before it was flagged."""
+    for _ in range(3):
+        await db.streams.update_one({"stream_id": sid, "replay_count": {"$gt": 0}}, {"$pop": {"replay_frames": 1}, "$inc": {"replay_count": -1}})
+
+
+async def _save_replay_frame(sid: str, data: bytes):
+    st = await db.streams.find_one({"stream_id": sid}, {"_id": 0, "user_id": 1, "replay_count": 1, "paused": 1})
+    if not st or st.get("paused") or (st.get("replay_count") or 0) >= 600:  # never keep frames from a paused (moderated) live
+        return
+    path = f"{APP_NAME}/replays/{sid}/{new_id('f')}.jpg"
+    with suppress(Exception):
+        await run_in_threadpool(put_object, path, data, "image/jpeg")
+        await db.files.insert_one({"storage_path": path, "owner_id": st["user_id"], "content_type": "image/jpeg", "created_at": now(), "is_deleted": False})
+        await db.streams.update_one({"stream_id": sid}, {"$push": {"replay_frames": path}, "$inc": {"replay_count": 1}})
 
 
 async def _green_frame(sid: str, data: bytes, wallpaper: str, ctype: Optional[str]):
@@ -3225,6 +3314,7 @@ async def send_gift(sid: str, body: GiftIn, user=Depends(adult_user)):
           "sender_avatar": None if test else user.get("avatar"), "gift_id": g["id"], "coins": 0 if test else g["coins"], "combo": combo, "note": note,
           "test": test, "created_at": now()}
     await db.stream_gifts.insert_one(dict(ev))
+    asyncio.create_task(hype_check(s, gift=True, uid=user["user_id"]))
     if not test:
         await db.streams.update_one({"stream_id": sid}, {"$inc": {"gift_total": g["coins"], "goal_progress": g["coins"]}})
         await ledger(user["user_id"], "gift_sent", -g["coins"], ev["id"], {"gift_id": g["id"], "stream_id": sid})
@@ -3282,7 +3372,7 @@ async def stream_live(sid: str, since: Optional[str] = None, user=Depends(curren
                                            {"$sort": {"coins": -1}}, {"$limit": 3}]).to_list(3)
     return {
         "is_live": s["is_live"], "viewers": await db.stream_viewers.count_documents({"stream_id": sid, "last_seen": {"$gte": now() - timedelta(seconds=25)}}) if s["is_live"] else s.get("viewers", 0),
-        "frame_seq": s.get("frame_seq", 0), "gift_total": s.get("gift_total", 0),
+        "frame_seq": s.get("frame_seq", 0), "gift_total": s.get("gift_total", 0), "host_muted": bool(s.get("host_muted")), "ingress": bool(s.get("ingress_id")),
         "gift_sound": s.get("gift_sound", True), "gift_anim": s.get("gift_anim", True), "subs_only_chat": s.get("subs_only_chat", False), "likes": s.get("likes", 0), "filter": s.get("filter", "none"), "wallpaper": s.get("wallpaper"), "paused": bool(s.get("paused")), "paused_reason": s.get("paused_reason"),
         "goal": {"title": s["goal_title"], "target": s["goal_target"], "progress": s.get("goal_progress", 0)} if s.get("goal_target") else None,
         "chat": [{"id": c["id"], "user_id": None if c.get("name") == "VYBE Team" else c.get("user_id"), "name": c["name"], "text": c["text"], "sub": c.get("sub", False), "ns": c.get("ns"), "fam": c.get("fam"), "sec": c.get("sec", False), "kind": c.get("kind"), "created_at": iso(c["created_at"])} for c in reversed(cs)],
@@ -3581,6 +3671,7 @@ SEED = [
 async def startup():
     app.state.index_task = asyncio.create_task(ensure_indexes())
     app.state.digest_task = asyncio.create_task(digest_loop())
+    asyncio.create_task(sync_changelog())
     asyncio.get_running_loop().run_in_executor(None, _segmenter)  # warm up the green-screen model
     with suppress(Exception):
         await db.orders.create_index("order_id", unique=True)
@@ -3696,6 +3787,173 @@ async def appeal(body: AppealIn, user=Depends(current_user)):
          "text": ("[Ban appeal] " + text)[:2000], "appeal": True, "created_at": now()}
     await db.messages.insert_one(dict(m))
     return {"sent": True, "admin_id": aid}
+
+
+@api.post("/streams/{sid}/ingress")
+async def stream_ingress(sid: str, user=Depends(adult_user)):
+    """Game streaming: a stream URL + key for OBS / capture cards / PC Remote Play (RTMP into the live)."""
+    st = await live_stream_or_404(sid)
+    if st["user_id"] != user["user_id"]:
+        raise HTTPException(403, "Only the streamer can do this")
+    if st.get("ingress_url"):
+        return {"url": st["ingress_url"], "stream_key": st["ingress_key"]}
+    cfg = livekit_cfg()
+    if not cfg:
+        raise HTTPException(503, "Game streaming needs live video set up (LiveKit keys)")
+    from livekit import api as lk
+    a = lk.LiveKitAPI(cfg[2].replace("wss://", "https://"), cfg[0], cfg[1])
+    try:
+        info = await a.ingress.create_ingress(lk.CreateIngressRequest(
+            input_type=lk.IngressInput.RTMP_INPUT, name=f"game_{sid}", room_name=f"stream_{sid}",
+            participant_identity=f"{user['user_id']}_game", participant_name=f"{user.get('username') or 'streamer'} (game)", enable_transcoding=False))
+    except Exception as e:
+        logger.warning("ingress failed: %s", e)
+        raise HTTPException(502, "Couldn't create a game stream link right now")
+    finally:
+        await a.aclose()
+    await db.streams.update_one({"stream_id": sid}, {"$set": {"ingress_id": info.ingress_id, "ingress_url": info.url, "ingress_key": info.stream_key}})
+    return {"url": info.url, "stream_key": info.stream_key}
+
+
+# ---------------- Feedback + VYBE alerts (new features & events) ----------------
+# Every update adds an entry here; on startup VYBE posts any new ones to everyone's Alerts automatically.
+CHANGELOG = [
+    ("2026-06-sounds", "update", "Custom gift sounds & sound board", "Pick any song or sound for your gifts and tap 8 sound board pads during your live."),
+    ("2026-06-security", "update", "Gold security ribbons", "Your live security now wears a gold 3D ribbon in chat, with a banner when they arrive."),
+    ("2026-06-replays", "update", "Replays & auto-clips", "Tap any live recap to watch it. VYBE now auto-clips the funniest and wildest moments of your lives."),
+    ("2026-06-games", "update", "Game streaming & screen share", "Share your screen or connect OBS, a capture card or PS/Xbox Remote Play from the controller button on your live."),
+    ("2026-06-feedback", "update", "Feedback & Alerts", "Tell the VYBE team what to build next with the feedback button, and catch every new feature and event here."),
+    ("2026-06-discord", "update", "Discord go-live alerts", "Connect a Discord channel in Settings and VYBE posts there every time you go live."),
+]
+
+
+async def sync_changelog():
+    base = now()
+    for i, (cid, kind, title, body) in enumerate(CHANGELOG):  # newest update last in the list = newest alert
+        await db.app_alerts.update_one({"alert_id": cid}, {"$setOnInsert": {"alert_id": cid, "kind": kind, "title": title, "body": body,
+                                                                            "created_at": base + timedelta(seconds=i), "auto": True}}, upsert=True)
+
+
+class FeedbackIn(BaseModel):
+    text: str
+    topic: str = "idea"
+
+
+@api.post("/feedback")
+async def send_feedback(body: FeedbackIn, user=Depends(current_user)):
+    text = body.text.strip()
+    if len(text) < 3:
+        raise HTTPException(400, "Write a little more")
+    if body.topic not in ("idea", "live", "bug", "other"):
+        raise HTTPException(400, "Pick a topic")
+    try:
+        ai_limit(f"feedback:{user['user_id']}", 10)
+    except HTTPException:
+        raise HTTPException(429, "Thanks for all your feedback! You can send more in an hour.")
+    fb = {"feedback_id": new_id("fb"), "user_id": user["user_id"], "topic": body.topic[:20], "text": text[:2000], "status": "new", "created_at": now()}
+    await db.feedback.insert_one(dict(fb))
+    return {"ok": True}
+
+
+@api.get("/admin/feedback")
+async def admin_feedback(user=Depends(admin_only)):
+    fs = await db.feedback.find({}, {"_id": 0}).sort("created_at", -1).limit(300).to_list(300)
+    us = {u["user_id"]: public_user(u) async for u in db.users.find({"user_id": {"$in": list({f["user_id"] for f in fs})}}, {"_id": 0})}
+    return [{**f, "created_at": iso(f["created_at"]), "user": us.get(f["user_id"])} for f in fs]
+
+
+@api.post("/admin/feedback/{fid}/reviewed")
+async def feedback_reviewed(fid: str, user=Depends(admin_only)):
+    r = await db.feedback.update_one({"feedback_id": fid}, {"$set": {"status": "reviewed", "reviewed_at": now()}})
+    if not r.matched_count:
+        raise HTTPException(404, "Feedback not found")
+    return {"ok": True}
+
+
+@api.get("/alerts")
+async def list_alerts(user=Depends(current_user)):
+    al = await db.app_alerts.find({"is_deleted": {"$ne": True}}, {"_id": 0}).sort("created_at", -1).limit(100).to_list(100)
+    seen = user.get("alerts_seen_at")
+    return {"alerts": [{**a, "created_at": iso(a["created_at"]), "unread": not seen or _aware(a["created_at"]) > _aware(seen)} for a in al],
+            "unread": sum(1 for a in al if not seen or _aware(a["created_at"]) > _aware(seen))}
+
+
+@api.post("/alerts/seen")
+async def alerts_seen(user=Depends(current_user)):
+    await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"alerts_seen_at": now()}})
+    return {"ok": True}
+
+
+class AlertIn(BaseModel):
+    title: str
+    body: str
+    kind: str = "event"
+
+
+@api.delete("/admin/alerts/{aid}")
+async def delete_alert(aid: str, user=Depends(admin_only)):
+    r = await db.app_alerts.update_one({"alert_id": aid}, {"$set": {"is_deleted": True, "deleted_at": now()}})
+    if not r.matched_count:
+        raise HTTPException(404, "Alert not found")
+    return {"ok": True}
+
+
+@api.post("/admin/alerts")
+async def post_alert(body: AlertIn, user=Depends(admin_only)):
+    a = {"alert_id": new_id("al"), "kind": body.kind if body.kind in ("event", "update") else "event", "title": body.title.strip()[:80], "body": body.body.strip()[:1000], "created_at": now()}
+    if not a["title"]:
+        raise HTTPException(400, "Add a title")
+    await db.app_alerts.insert_one(dict(a))
+    return {"ok": True}
+
+
+class DiscordIn(BaseModel):
+    webhook: Optional[str] = None
+
+
+@api.put("/me/discord")
+async def set_discord(body: DiscordIn, user=Depends(adult_user)):
+    """Streamer connects a Discord channel (webhook): VYBE posts there when they go live."""
+    w = (body.webhook or "").strip()
+    if w and not re.match(r"^https://(discord\.com|discordapp\.com|canary\.discord\.com|ptb\.discord\.com)/api/webhooks/\d+/[\w-]+$", w):
+        raise HTTPException(400, "Paste a Discord webhook link (Server Settings › Integrations › Webhooks › Copy URL)")
+    if w:
+        try:
+            async with httpx.AsyncClient(timeout=10) as c:
+                r = await c.get(w)
+        except httpx.HTTPError:
+            raise HTTPException(502, "Couldn't reach Discord right now. Try again in a minute.")
+        if r.status_code != 200:
+            raise HTTPException(400, "That Discord webhook doesn't work. Copy it again from Discord.")
+        await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"discord_webhook": w}})
+    else:
+        await db.users.update_one({"user_id": user["user_id"]}, {"$unset": {"discord_webhook": ""}})
+    return {"connected": bool(w)}
+
+
+async def discord_live_post(user: dict, s: dict):
+    w = user.get("discord_webhook")
+    if not w:
+        return
+    link = f"{os.environ.get('PUBLIC_APP_URL', '').rstrip('/')}/stream/{s['stream_id']}" if os.environ.get("PUBLIC_APP_URL") else "Open VYBE to watch"
+    with suppress(Exception):
+        async with httpx.AsyncClient(timeout=10) as c:
+            await c.post(w, json={"username": "VYBE", "content": f"🔴 **{user.get('name')}** (@{user.get('username')}) is live on VYBE: **{s['title']}**\n{link}"})
+
+
+@api.get("/admin/appeals")
+async def admin_appeals(user=Depends(admin_only)):
+    rows = await db.messages.aggregate([{"$match": {"appeal": True}}, {"$sort": {"created_at": -1}},
+                                        {"$group": {"_id": "$sender_id", "last": {"$first": "$$ROOT"}, "count": {"$sum": 1}}}, {"$sort": {"last.created_at": -1}}, {"$limit": 100}]).to_list(100)
+    us = {u["user_id"]: u async for u in db.users.find({"user_id": {"$in": [r["_id"] for r in rows]}}, {"_id": 0})}
+    return [{"user": public_user(us[r["_id"]]), "banned": bool(ban_message(us[r["_id"]])), "text": r["last"]["text"], "count": r["count"],
+             "created_at": iso(r["last"]["created_at"])} for r in rows if r["_id"] in us]
+
+
+@api.post("/me/live-tutorial-done")
+async def live_tutorial_done(user=Depends(current_user)):
+    await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"live_tutorial_done": True}})
+    return {"ok": True}
 
 
 @api.post("/me/signout-all")

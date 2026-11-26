@@ -24,6 +24,8 @@ import { SoundBoard, useSoundSetup } from "@/src/components/SoundBoard";
 import { PAD_MAX_MS, playSound, setGiftSoundOverrides, SoundRef, stopSound } from "@/src/giftSound";
 import { GoldRibbon } from "@/src/components/GoldRibbon";
 import { ViewersSheet } from "@/src/components/ViewersSheet";
+import { LiveTutorial } from "@/src/components/LiveTutorial";
+import { GameStreamSheet } from "@/src/components/GameStreamSheet";
 import { getLive, setLive } from "@/src/liveSession";
 import { font, makeStyles, radius, spacing } from "@/src/theme";
 import { uploadForm } from "@/src/utils/upload";
@@ -38,7 +40,7 @@ export default function StreamScreen() {
   const s = useStyles();
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { user } = useAuth();
+  const { user, refresh: refreshUser } = useAuth();
   const qc = useQueryClient();
   const list = useRef<FlatList>(null);
   const camRef = useRef<CameraView>(null);
@@ -98,7 +100,15 @@ export default function StreamScreen() {
   const activeFilter = filter ?? lv?.filter ?? "none";
   const [hostMedia, setHostMedia] = useState<"connecting" | "connected" | "unavailable">(Platform.OS === "web" ? "unavailable" : "connecting");
   const lkHost = !!(isHost && isLive && (st as any)?.media_ready && hostMedia !== "unavailable");
-  const broadcasting = isHost && isLive && cam?.granted;
+  // First live: tutorial then 3-2-1. Every live after that starts right away.
+  const [started, setStarted] = useState(false);
+  const ready = started || !!user?.live_tutorial_done;
+  const broadcasting = isHost && isLive && cam?.granted && ready;
+  const [gameOpen, setGameOpen] = useState(false);
+  const [sharing, setSharing] = useState(false);
+  const toggleMute = async () => {
+    try { await api(`/streams/${id}/mute-self`, { method: "POST", body: { muted: !lv?.host_muted } }); live.refetch(); toast(lv?.host_muted ? "You're unmuted" : "You're muted"); } catch (e: any) { toast(e.message); }
+  };
   const hostProfile = useQuery({ queryKey: ["user", st?.host.user_id], queryFn: () => api<any>(`/users/${st!.host.user_id}`), enabled: !!st && !isHost && !!lv?.subs_only_chat });
 
   // Host option: read new chat messages aloud (ElevenLabs voice)
@@ -121,6 +131,19 @@ export default function StreamScreen() {
   useSoundSetup(); // load the sound board pads with the live, so they're ready when the board opens
   const heardSfx = useRef<Set<string> | null>(null);
   const padSounds = useRef<Record<number, SoundRef>>({});
+  // Gold "Security has entered" banner when a security member joins
+  const [shoutout, setShoutout] = useState<string | null>(null);
+  const seenJoins = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    const joins = (lv?.chat ?? []).filter((c) => c.kind === "join" && c.sec);
+    if (!seenJoins.current) { seenJoins.current = new Set(joins.map((j) => j.id)); return; }
+    const fresh = joins.filter((j) => !seenJoins.current!.has(j.id));
+    if (!fresh.length) return;
+    fresh.forEach((j) => seenJoins.current!.add(j.id));
+    setShoutout(fresh[fresh.length - 1].name);
+    const t = setTimeout(() => setShoutout(null), 4000);
+    return () => clearTimeout(t);
+  }, [lv?.chat]);
   const [viewersOpen, setViewersOpen] = useState(false);
   useEffect(() => {
     const evs = lv?.sounds;
@@ -306,7 +329,7 @@ export default function StreamScreen() {
       {/* Green screen: with a wallpaper on, the server cuts the streamer out of each frame and places them over it */}
       <View style={StyleSheet.absoluteFill}>
       {broadcasting && lkHost ? (
-        <LiveRoom roomType="stream" id={id} video cameraOff={!!lv?.paused} front={facing === "front"} style={s.video} onStatus={setHostMedia} />
+        <LiveRoom roomType="stream" id={id} video cameraOff={!!lv?.paused} muted={!!lv?.host_muted} screenShare={sharing} hostId={user?.user_id} front={facing === "front"} style={s.video} onStatus={setHostMedia} />
       ) : broadcasting ? (
         <View testID="host-camera-view" style={s.video}>
           <CameraView ref={camRef} style={{ flex: 1 }} facing={facing} onCameraReady={() => setCamReady(true)} animateShutter={false} />
@@ -315,7 +338,10 @@ export default function StreamScreen() {
         <Image testID="stream-video-frame" source={{ uri: currentFrame }} placeholder={prevFrame ? { uri: prevFrame } : undefined}
           placeholderContentFit="cover" style={s.video} contentFit="cover" transition={0} cachePolicy="none" />
       ) : st?.cover ? <Image source={imgSrc(st.cover)} style={s.video} contentFit="cover" /> : <View style={s.video} />}
-      {isLive && !isHost && (st as any)?.media_ready && !lv?.paused && <LiveRoom roomType="stream" id={id} video style={s.video} />}
+      {isLive && !isHost && (st as any)?.media_ready && !lv?.paused && (
+        <LiveRoom roomType="stream" id={id} video style={s.video} hostId={st?.host.user_id}
+          muted={!!(lv?.guests ?? []).find((g) => g.user_id === user?.user_id)?.muted} />
+      )}
       {broadcasting && !lkHost && !!lv?.wallpaper && currentFrame && (
         // Small "what viewers see" box: the streamer keeps a live, delay-free camera view full-screen.
         <View testID="host-green-screen-preview" style={s.gsPreview} pointerEvents="none">
@@ -371,6 +397,12 @@ export default function StreamScreen() {
               <Icon name="videocam" size={18} color={WHITE} /><Text style={s.ctrlText}>Turn on camera</Text>
             </Pressable>
           )}
+          <Pressable testID="host-mute-toggle" style={[s.ctrl, lv?.host_muted && s.ctrlOn]} onPress={toggleMute}>
+            <Icon name={lv?.host_muted ? "mic-off" : "mic"} size={20} color={lv?.host_muted ? COIN : WHITE} />
+          </Pressable>
+          <Pressable testID="host-game-stream-button" style={[s.ctrl, sharing && s.ctrlOn]} onPress={() => setGameOpen(true)}>
+            <Icon name="game-controller" size={20} color={sharing ? COIN : WHITE} />
+          </Pressable>
           <Pressable testID="host-gift-sound-toggle" style={s.ctrl} onPress={() => toggleSetting("gift_sound")}>
             <Icon name={lv?.gift_sound === false ? "volume-mute" : "volume-high"} size={20} color={WHITE} />
           </Pressable>
@@ -401,6 +433,16 @@ export default function StreamScreen() {
       {isLive && <LiveLikes sid={id} likes={lv?.likes ?? 0} canLike={!isHost} />}
       <GuestPanel sid={id} lv={lv} isMinor={user?.is_minor} />
       <ChatUserSheet sid={id} target={chatUser} lv={lv} hostId={st?.host.user_id} onClose={() => setChatUser(null)} />
+      <GameStreamSheet sid={id} visible={gameOpen} onClose={() => setGameOpen(false)} sharing={sharing} mediaReady={lkHost}
+        onToggleShare={() => { setSharing(!sharing); toast(sharing ? "Stopped sharing your screen" : "Sharing your screen"); }} />
+      {isHost && isLive && cam?.granted && !ready && (
+        <LiveTutorial showTutorial={!user?.live_tutorial_done} onDone={() => { setStarted(true); api("/me/live-tutorial-done", { method: "POST" }).then(() => refreshUser()).catch(() => {}); }} />
+      )}
+      {!!shoutout && (
+        <View testID="security-shoutout" pointerEvents="none" style={[s.shout, { top: insets.top + 110 }]}>
+          <GoldRibbon size={20} /><Text style={s.shoutText}>Security has entered · {shoutout}</Text>
+        </View>
+      )}
       <ViewersSheet sid={id} visible={viewersOpen} onClose={() => setViewersOpen(false)} onPick={(u) => { setViewersOpen(false); setChatUser({ user_id: u.user_id, name: u.username || u.name }); }} />
 
       <FlatList
@@ -526,6 +568,9 @@ const useStyles = makeStyles((c) => ({
   wpText: { fontFamily: font, fontWeight: "800", fontSize: 12, color: WHITE },
   gsPreview: { position: "absolute", top: 220, right: 16, width: 96, height: 150, borderRadius: 14, overflow: "hidden", borderWidth: 2, borderColor: WHITE },
   gsLabel: { position: "absolute", bottom: 0, left: 0, right: 0, textAlign: "center", color: WHITE, fontSize: 10, fontWeight: "800", backgroundColor: "rgba(0,0,0,0.5)", paddingVertical: 2 },
+  shout: { position: "absolute", alignSelf: "center", flexDirection: "row", alignItems: "center", gap: spacing.sm, paddingHorizontal: spacing.lg, minHeight: 44, borderRadius: 22,
+    backgroundColor: "#3A2A08", borderWidth: 2, borderColor: "#E2B04A", zIndex: 40 },
+  shoutText: { color: "#FFE9A8", fontFamily: font, fontWeight: "900", fontSize: 14 },
   chatLine: { flexDirection: "row", alignItems: "center", gap: 4 },
   famTag: { fontWeight: "900", fontSize: 11, color: "#FFFFFF", backgroundColor: "#3B2A4A", borderRadius: 6, overflow: "hidden" },
   chatText: { color: WHITE, fontFamily: font, fontSize: 14, lineHeight: 20, textShadowColor: "rgba(0,0,0,0.6)", textShadowRadius: 4 },

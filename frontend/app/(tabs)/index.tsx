@@ -7,6 +7,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppWallpaper } from "@/src/components/Appearance";
 import { api, Post, User } from "@/src/api";
 import { PostCard } from "@/src/components/PostCard";
+import { AlertsBell } from "@/src/components/AlertsBell";
 import { OnlineStrip, QuickActions, TopLiveBanner } from "@/src/components/HomeBits";
 import { AbstractBackground } from "@/src/components/Pop";
 import { Button, Empty, Header, IconButton, Loading } from "@/src/components/ui";
@@ -50,6 +51,8 @@ export default function Home() {
       <AbstractBackground />
       <Header large title="VYBE" right={
         <>
+          <IconButton testID="header-feedback-button" name="bulb-outline" onPress={() => router.push("/feedback" as any)} />
+          <AlertsBell />
           <IconButton testID="header-new-post-button" name="add-circle-outline" onPress={() => router.push("/post/new")} />
           <IconButton testID="header-messages-button" name="paper-plane-outline" onPress={() => router.push("/buddies")} />
         </>

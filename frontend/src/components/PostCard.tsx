@@ -42,8 +42,15 @@ export function PostCard({ post, onDeleted }: { post: Post; onDeleted?: () => vo
     }
   };
 
+  const replayable = post.kind === "live" && !!post.live?.frames?.length;
   const onImagePress = () => {
     const now = Date.now();
+    if (replayable && now - lastTap.current >= 300) { // single tap opens the replay for everyone; double tap still likes
+      const at = now;
+      lastTap.current = now;
+      setTimeout(() => { if (lastTap.current === at) router.push(`/replay/${post.post_id}` as any); }, 320);
+      return;
+    }
     if (now - lastTap.current < 300) {
       heart.value = withSequence(withSpring(1), withTiming(0, { duration: 500 }));
       if (Platform.OS !== "web") Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
@@ -110,7 +117,7 @@ export function PostCard({ post, onDeleted }: { post: Post; onDeleted?: () => vo
         <View style={s.frame}>
           {video ? <PostVideo testID={`post-video-${post.post_id}`} path={post.image} style={s.image} /> : (
             <Pressable testID={`post-image-${post.post_id}`} onPress={onImagePress}>
-              {post.live?.clip && post.live.frames?.length ? <ClipFrames frames={post.live.frames} style={s.image} testID={`post-clip-${post.post_id}`} />
+              {post.live?.frames?.length ? <ClipFrames frames={post.live.frames} style={s.image} testID={`post-clip-${post.post_id}`} />
                 : <Image source={imgSrc(post.image)} style={s.image} contentFit="cover" transition={200} />}
               <Animated.View pointerEvents="none" style={[s.bigHeart, heartStyle]}>
                 <Icon name="heart" size={96} color={colors.accent3} />
@@ -121,13 +128,13 @@ export function PostCard({ post, onDeleted }: { post: Post; onDeleted?: () => vo
         </View>
         {post.live?.clip ? (
           <Pressable testID={`post-clipped-by-${post.post_id}`} style={[s.liveStrip, { backgroundColor: colors.accent5 }]}
-            onPress={() => post.live?.clipped_by && router.push(`/user/${post.live.clipped_by.user_id}` as any)}>
-            <Text style={s.liveStripText}>🎬 CLIP · clipped by: @{post.live.clipped_by?.username ?? "a viewer"}</Text>
+            onPress={() => (post.live?.clipped_by?.auto || !post.live?.clipped_by ? router.push(`/replay/${post.post_id}` as any) : router.push(`/user/${post.live.clipped_by.user_id}` as any))}>
+            <Text style={s.liveStripText}>{post.live.clipped_by?.auto ? `⚡ AUTO-CLIP · ${post.live.clipped_by.reason ?? "big moment"} · clipped by: VYBE` : `🎬 CLIP · clipped by: @${post.live.clipped_by?.username ?? "a viewer"}`}</Text>
           </Pressable>
         ) : post.kind === "live" && post.live && (
-          <View testID={`post-live-replay-${post.post_id}`} style={[s.liveStrip, { backgroundColor: colors.live }]}>
-            <Text style={s.liveStripText}>● LIVE RECAP · {post.live.minutes} min · 👀 {post.live.peak_viewers} · ❤ {post.live.likes} · 🪙 {post.live.gift_total}</Text>
-          </View>
+          <Pressable testID={`post-live-replay-${post.post_id}`} style={[s.liveStrip, { backgroundColor: colors.live }]} onPress={() => router.push(`/replay/${post.post_id}` as any)}>
+            <Text style={s.liveStripText}>▶ LIVE RECAP · {post.live.minutes} min · 👀 {post.live.peak_viewers} · ❤ {post.live.likes} · 🪙 {post.live.gift_total}</Text>
+          </Pressable>
         )}
         {!!post.caption && <Text style={s.caption}>{post.caption}</Text>}
         {!!post.topic && <View testID={`post-topic-${post.post_id}`} style={s.topic}><Text style={s.topicText}>#{post.topic}</Text></View>}
@@ -163,12 +170,14 @@ function Block({ id, label, onPress, on, icon, bg }: { id: string; label: string
 }
 
 // Plays a clip's saved frames like a short video (about 1 frame per second).
-function ClipFrames({ frames, style, testID }: { frames: string[]; style: any; testID: string }) {
+export function ClipFrames({ frames, style, testID, playing = true, onIndex }: { frames: string[]; style: any; testID: string; playing?: boolean; onIndex?: (i: number) => void }) {
   const [i, setI] = useState(0);
   useEffect(() => {
+    if (!playing) return;
     const t = setInterval(() => setI((x) => (x + 1) % frames.length), 900);
     return () => clearInterval(t);
-  }, [frames.length]);
+  }, [frames.length, playing]);
+  useEffect(() => { onIndex?.(i); }, [i]); // eslint-disable-line react-hooks/exhaustive-deps
   return <Image testID={testID} source={imgSrc(frames[i])} style={style} contentFit="cover" transition={250} />;
 }
 

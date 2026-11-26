@@ -3,6 +3,7 @@ import { View } from "react-native";
 
 import { api } from "@/src/api";
 import { setLiveAudio } from "@/src/giftSound";
+import { loadVideoQuality, qualityOptions, VideoQuality } from "@/src/videoQuality";
 import type { LiveRoomProps } from "@/src/components/LiveRoom";
 
 let kit: any = null;
@@ -20,8 +21,10 @@ function loadKit() {
   return kit;
 }
 
-export function LiveRoom({ roomType, id, video, muted, cameraOff, front = true, style, onStatus }: LiveRoomProps) {
+export function LiveRoom({ roomType, id, video, muted, cameraOff, front = true, screenShare, hostId, style, onStatus }: LiveRoomProps) {
   const [auth, setAuth] = useState<{ server_url: string; token: string; publish: boolean } | null>(null);
+  const [quality, setQuality] = useState<VideoQuality>("best");
+  useEffect(() => { loadVideoQuality().then(setQuality); }, []);
   const k = loadKit();
 
   useEffect(() => {
@@ -53,20 +56,20 @@ export function LiveRoom({ roomType, id, video, muted, cameraOff, front = true, 
   const { LiveKitRoom } = k;
   return (
     <LiveKitRoom serverUrl={auth.server_url} token={auth.token} connect audio={auth.publish} video={auth.publish && video}
-      options={{
-        adaptiveStream: { pixelDensity: "screen" }, dynacast: true,
-        audioCaptureDefaults: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-        publishDefaults: { dtx: true, red: true, audioPreset: { maxBitrate: 48_000 }, simulcast: true },
-      }} onConnected={() => onStatus?.("connected")} onError={() => onStatus?.("unavailable")}>
-      <Tracks style={style} publish={auth.publish} video={video} muted={!!muted} cameraOff={!!cameraOff} front={front} />
+      options={qualityOptions(quality, lkClient.VideoPresets) as any} onConnected={() => onStatus?.("connected")} onError={() => onStatus?.("unavailable")}>
+      <Tracks style={style} publish={auth.publish} video={video} muted={!!muted} cameraOff={!!cameraOff} front={front} screenShare={screenShare} hostId={hostId} />
     </LiveKitRoom>
   );
 }
 
-function Tracks({ style, publish, video, muted, cameraOff, front }: { style: any; publish: boolean; video: boolean; muted: boolean; cameraOff: boolean; front: boolean }) {
+function Tracks({ style, publish, video, muted, cameraOff, front, screenShare, hostId }: { style: any; publish: boolean; video: boolean; muted: boolean; cameraOff: boolean; front: boolean; screenShare?: boolean; hostId?: string }) {
   const { useTracks, VideoTrack, isTrackReference, useLocalParticipant } = kit;
   const { localParticipant } = useLocalParticipant();
-  const tracks = useTracks([lkClient.Track.Source.Camera]);
+  const tracks = useTracks([lkClient.Track.Source.Camera, lkClient.Track.Source.ScreenShare]);
+  useEffect(() => { // Android: share the whole screen (games, apps). iOS needs a broadcast extension in the build.
+    if (!publish || !localParticipant || screenShare === undefined) return;
+    localParticipant.setScreenShareEnabled(!!screenShare).catch(() => {});
+  }, [screenShare, publish, localParticipant]);
   useEffect(() => {
     if (!publish || !localParticipant) return;
     localParticipant.setMicrophoneEnabled(!muted).catch(() => {});
@@ -76,7 +79,10 @@ function Tracks({ style, publish, video, muted, cameraOff, front }: { style: any
     localParticipant.setCameraEnabled(!cameraOff, { facingMode: front ? "user" : "environment" }).catch(() => {});
   }, [cameraOff, front, publish, video, localParticipant]);
   if (!video) return null;
-  const remote = tracks.filter((t: any) => isTrackReference(t) && !t.participant.isLocal);
+  const all = tracks.filter((t: any) => isTrackReference(t) && !t.participant.isLocal);
+  // main picture: screen share / game feed first, then the streamer's camera
+  const remote = [...all.filter((t: any) => t.source === lkClient.Track.Source.ScreenShare || t.participant.identity.endsWith("_game")),
+    ...all.filter((t: any) => t.source === lkClient.Track.Source.Camera && (!hostId || t.participant.identity === hostId)), ...all];
   const local = tracks.find((t: any) => isTrackReference(t) && t.participant.isLocal);
   return (
     <View style={style} pointerEvents="none">

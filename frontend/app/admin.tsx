@@ -12,7 +12,8 @@ import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 
 type AdminUser = User & { suspended: boolean; suspended_reason?: string | null; coins: number; diamonds_balance: number };
 type Payout = { payout_id: string; username?: string; diamonds: number; usd: number; platform_fee_usd: number; destination: string; status: string };
-const TABS = ["Users", "Live", "Payouts", "Age"] as const;
+const TABS = ["Users", "Live", "Payouts", "Age", "Appeals"] as const;
+type Appeal = { user: User; banned: boolean; text: string; count: number; created_at: string };
 
 const confirm = (msg: string, go: () => void) => {
   if (Platform.OS === "web") return window.confirm(msg) && go();
@@ -31,6 +32,7 @@ export default function Admin() {
   const users = useQuery({ queryKey: ["admin-users", q], queryFn: () => api<AdminUser[]>(`/admin/users?q=${encodeURIComponent(q)}`), enabled: tab === "Users" });
   const streams = useQuery({ queryKey: ["streams"], queryFn: () => api<Stream[]>("/streams"), enabled: tab === "Live" });
   const payouts = useQuery({ queryKey: ["admin-payouts"], queryFn: () => api<Payout[]>("/admin/payouts"), enabled: tab === "Payouts" });
+  const appeals = useQuery({ queryKey: ["admin-appeals"], queryFn: () => api<Appeal[]>("/admin/appeals"), enabled: tab === "Appeals" });
   const ageReports = useQuery({ queryKey: ["admin-age"], queryFn: () => api<any[]>("/admin/age-reports"), enabled: tab === "Age" });
 
   const run = async (path: string, done: string, refetch: () => void) => {
@@ -138,6 +140,37 @@ export default function Admin() {
           )}
         />
       )}
+      {tab === "Appeals" && (
+        <FlatList
+          testID="admin-appeals-list"
+          data={appeals.data ?? []}
+          keyExtractor={(a) => a.user.user_id}
+          contentContainerStyle={{ padding: spacing.lg, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl }}
+          ListEmptyComponent={<Text style={s.muted}>No ban appeals.</Text>}
+          renderItem={({ item }) => (
+            <View testID={`admin-appeal-${item.user.user_id}`} style={[s.row, { flexDirection: "column", alignItems: "stretch", gap: spacing.sm }]}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: spacing.md }}>
+                <Avatar uri={item.user.avatar} name={item.user.name} size={36} />
+                <View style={{ flex: 1 }}>
+                  <Text style={s.name}>{item.user.name} · @{item.user.username}</Text>
+                  <Text style={s.muted}>{item.banned ? "Banned" : "Unbanned"} · {item.count} message{item.count === 1 ? "" : "s"}</Text>
+                </View>
+              </View>
+              <Text style={s.name} numberOfLines={4}>“{item.text.replace("[Ban appeal] ", "")}”</Text>
+              <View style={{ flexDirection: "row", gap: spacing.sm }}>
+                {item.banned && (
+                  <Pressable testID={`admin-appeal-unban-${item.user.user_id}`} style={s.btn} onPress={() => run(`/admin/users/${item.user.user_id}/unban`, `${item.user.name} is unbanned`, appeals.refetch)}>
+                    <Text style={s.btnText}>Unban</Text>
+                  </Pressable>
+                )}
+                <Pressable testID={`admin-appeal-reply-${item.user.user_id}`} style={s.btn} onPress={() => router.push(`/chat/${item.user.user_id}` as any)}>
+                  <Text style={s.btnText}>Reply</Text>
+                </Pressable>
+              </View>
+            </View>
+          )}
+        />
+      )}
       {tab === "Age" && (
         <FlatList
           testID="admin-age-list"
@@ -172,9 +205,9 @@ export default function Admin() {
 const useStyles = makeStyles((c) => ({
   root: { flex: 1, backgroundColor: c.surface },
   segment: { flexDirection: "row", backgroundColor: c.surfaceTertiary, borderRadius: radius.pill, padding: 4, marginHorizontal: spacing.lg },
-  seg: { flex: 1, height: 40, borderRadius: radius.pill, alignItems: "center", justifyContent: "center" },
+  seg: { flex: 1, height: 44, borderRadius: radius.pill, alignItems: "center", justifyContent: "center" },
   segOn: { backgroundColor: c.onSurface },
-  segText: { fontFamily: font, fontWeight: "700", fontSize: 14, color: c.onSurface },
+  segText: { fontFamily: font, fontWeight: "700", fontSize: 12, color: c.onSurface },
   search: { flexDirection: "row", alignItems: "center", gap: spacing.sm, height: 44, borderRadius: radius.md, backgroundColor: c.surfaceTertiary, paddingHorizontal: spacing.md, marginBottom: spacing.sm },
   input: { flex: 1, minWidth: 0, fontFamily: font, fontSize: 15, color: c.onSurface },
   row: { flexDirection: "row", alignItems: "center", gap: spacing.md, backgroundColor: c.surfaceSecondary, borderRadius: radius.md, padding: spacing.md, borderWidth: 1, borderColor: c.border },

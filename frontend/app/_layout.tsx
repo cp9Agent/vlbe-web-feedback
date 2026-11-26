@@ -58,6 +58,9 @@ function Gate() {
           <Stack.Screen name="ai-buddy" />
           <Stack.Screen name="sounds" />
           <Stack.Screen name="privacy" />
+          <Stack.Screen name="feedback" />
+          <Stack.Screen name="alerts" />
+          <Stack.Screen name="replay/[id]" options={{ animation: "fade" }} />
         </Stack.Protected>
         <Stack.Protected guard={!user}>
           <Stack.Screen name="login" />

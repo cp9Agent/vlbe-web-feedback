@@ -13,6 +13,8 @@ import { Avatar, Button, Header, Icon, IconButton, toast } from "@/src/component
 import { font, makeStyles, radius, setColorScheme, spacing, useTheme } from "@/src/theme";
 import { storage } from "@/src/utils/storage";
 import { PrivacyChoices } from "@/src/components/PrivacyChoices";
+import { VideoQualityPicker } from "@/src/components/VideoQualityPicker";
+import { DiscordConnect } from "@/src/components/DiscordConnect";
 
 const MODES = [
   { id: "system", label: "System", icon: "phone-portrait-outline" },
@@ -170,8 +172,16 @@ export default function Settings() {
           </Pressable>
         )}
 
+        <Text style={s.section}>Live & call video quality</Text>
+        <View style={s.card}><VideoQualityPicker /></View>
+
         <Text style={s.section}>Data sharing</Text>
         <View style={s.card}><PrivacyChoices /></View>
+
+        {!user?.is_minor && (<>
+          <Text style={s.section}>Connect Discord</Text>
+          <View style={s.card}><DiscordConnect /></View>
+        </>)}
 
         <Text style={s.section}>Email & text alerts</Text>
         <View style={s.card}><NotifySettings /></View>

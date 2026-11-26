@@ -73,7 +73,12 @@ export function GuestBoxes({ sid, lv, myId, camGranted, askCam }: { sid: string;
       </ScrollView>
       <Sheet visible={!!pick} onClose={() => setPick(null)} title={pick ? `@${pick.username}` : ""}>
         {pick && pick.user_id === myId ? (
+          <>
+          <Button testID="guest-self-mute" title={pick.muted ? "Unmute myself" : "Mute myself"} icon={pick.muted ? "mic" : "mic-off"} variant="secondary"
+            onPress={async () => { await act(`/streams/${sid}/guests/me/mute`, { muted: !pick.muted }, pick.muted ? "You're unmuted" : "You're muted"); setPick(null); refresh(); }} />
+          {pick.muted && pick.muted_by === "host" && <Text style={{ color: WHITE, fontFamily: font, fontSize: 12 }}>The streamer muted you — only they can unmute you.</Text>}
           <Button testID="guest-leave" title="Leave the guest box" variant="secondary" icon="exit-outline" onPress={async () => { await act(`/streams/${sid}/guests/leave`); setPick(null); refresh(); }} />
+          </>
         ) : pick && (
           <>
             <Button testID="guest-mute" title={pick.muted ? "Unmute guest" : "Mute guest"} icon={pick.muted ? "mic" : "mic-off"} variant="secondary"
