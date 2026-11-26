@@ -7,6 +7,8 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { api, Post } from "@/src/api";
 import { AppWallpaper } from "@/src/components/Appearance";
 import { PostCard } from "@/src/components/PostCard";
+import { StreakLeaders } from "@/src/components/StreakLeaders";
+import { ScheduleCalendar } from "@/src/components/ScheduleCalendar";
 import { Button, Empty, Header, Icon, Loading } from "@/src/components/ui";
 import { usesNativeTabs } from "@/src/navigation";
 import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
@@ -23,7 +25,9 @@ const OUTSIDE = [
   { id: "youtube", label: "YouTube", icon: "logo-youtube", color: "#FF0000", url: "https://www.youtube.com/feed/trending" },
 ] as const;
 
-const TABS = ["VlBΞ", "YouTube"] as const;
+const TABS = ["VlBΞ", "Schedule", "YouTube"] as const;
+const LABEL = { "VlBΞ": "Trending", Schedule: "This week", YouTube: "YouTube" } as const;
+const TAB_ID = { "VlBΞ": "vybe", Schedule: "schedule", YouTube: "youtube" } as const;
 
 export default function Explore() {
   const s = useStyles();
@@ -36,6 +40,7 @@ export default function Explore() {
 
   const head = (
     <View style={{ gap: spacing.md }}>
+      <StreakLeaders />
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.outRow}>
         {OUTSIDE.map((o) => (
           <Pressable key={o.id} testID={`explore-open-${o.id}`} style={[s.outBtn, { backgroundColor: o.color }]} onPress={() => Linking.openURL(o.url)}>
@@ -47,8 +52,8 @@ export default function Explore() {
       </ScrollView>
       <View style={s.segment}>
         {TABS.map((t) => (
-          <Pressable key={t} testID={`explore-tab-${t.toLowerCase()}`} onPress={() => setTab(t)} style={[s.seg, tab === t && { backgroundColor: colors.onSurface }]}>
-            <Text style={[s.segText, tab === t && { color: colors.surface }]}>{t === "VlBΞ" ? "Trending on VlBΞ" : "Trending on YouTube"}</Text>
+          <Pressable key={t} testID={`explore-tab-${TAB_ID[t]}`} onPress={() => setTab(t)} style={[s.seg, tab === t && { backgroundColor: colors.onSurface }]}>
+            <Text style={[s.segText, tab === t && { color: colors.surface }]}>{LABEL[t]}</Text>
           </Pressable>
         ))}
       </View>
@@ -59,7 +64,7 @@ export default function Explore() {
     <View testID="explore-screen" style={s.root}>
       <AppWallpaper />
       <Header large title="Explore" />
-      {tab === "VlBΞ" ? (
+      {tab === "Schedule" ? <ScheduleCalendar head={head} bottom={bottom} /> : tab === "VlBΞ" ? (
         <FlatList
           testID="explore-vybe-list"
           data={vybe.data ?? []}

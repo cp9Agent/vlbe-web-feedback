@@ -223,6 +223,7 @@ export default function Settings() {
 
         <Text style={s.section}>Account</Text>
         {user?.role === "admin" && <Button testID="open-admin-button" title="Admin control" icon="shield-half-outline" onPress={() => router.push("/admin" as any)} />}
+        {user?.role === "admin" && <Button testID="open-brand-preview" title="App icon & splash preview" icon="image-outline" variant="secondary" onPress={() => router.push("/brand-preview" as any)} />}
         <Button testID="logout-button" title="Log out" variant="secondary" icon="log-out-outline" onPress={logout} />
         <Pressable testID="delete-profile-button" onPress={() => { setTyped(""); setConfirm(true); }} style={s.danger}>
           <Icon name="trash-outline" size={18} color={colors.error} />

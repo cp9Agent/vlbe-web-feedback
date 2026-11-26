@@ -20,7 +20,7 @@ type Wallet = {
   min_payout_diamonds: number; transactions: { tx_id: string; type: string; amount: number; created_at: string }[];
   payouts: { payout_id: string; usd: number; status: string; created_at: string }[];
 };
-const TX_LABEL: Record<string, string> = { purchase: "Coins purchased", gift_sent: "Gift sent", gift_received: "Gift received (diamonds)", payout_request: "Cash-out requested", admin_gift_received: "VlBΞ gift (admin gift coins)", admin_gift_convert: "Admin gift coins converted" };
+const TX_LABEL: Record<string, string> = { purchase: "Coins purchased", gift_sent: "Gift sent", gift_received: "Gift received (diamonds)", payout_request: "Cash-out requested", admin_gift_received: "VlBΞ gift (admin gift coins)", admin_gift_convert: "Admin gift coins converted", streak_reward: "Streak reward 🔥", platform_fee: "Platform share (10%)", platform_fee_reversed: "Platform share refunded" };
 
 export default function WalletScreen() {
   const s = useStyles();

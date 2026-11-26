@@ -1,5 +1,6 @@
 import time
 import io
+from pymongo.errors import DuplicateKeyError
 import asyncio
 import os
 import logging
@@ -287,7 +288,10 @@ def account_block(user: dict):
 
 
 def iso(dt):
-    return dt.isoformat() if isinstance(dt, datetime) else dt
+    """Always send UTC with an explicit offset (Mongo hands back naive UTC), so phones in any timezone read it right."""
+    if isinstance(dt, datetime):
+        return (dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt).isoformat()
+    return dt
 
 
 def new_id(prefix):
@@ -2426,7 +2430,45 @@ async def start_scheduled(host: dict, st: dict):
         {"$set": {"status": "started", "stream_id": st["stream_id"], "started_at": now()}}, sort=[("starts_at", 1)])
     if x:
         await db.streams.update_one({"stream_id": st["stream_id"]}, {"$set": {"alert_all_at": now(), "schedule_id": x["schedule_id"]}})
-        await fanout_join_alerts(host, st, await follower_ids(host["user_id"]))
+        # followers + everyone who tapped Remind me get a one-tap Join alert the moment it starts
+        await fanout_join_alerts(host, st, list(dict.fromkeys(await follower_ids(host["user_id"]) + (x.get("reminders") or []))))
+        await award_streak_milestones(host["user_id"])
+
+
+STREAK_REWARDS = [(3, 100), (6, 250), (12, 600), (26, 1500), (52, 4000)]  # weeks in a row -> bonus coins
+
+
+async def award_streak_milestones(uid: str):
+    """Bonus coins the first time a streamer's on-schedule streak reaches each milestone (never paid twice)."""
+    streak = await schedule_streak(uid)
+    for weeks, coins in STREAK_REWARDS:
+        if streak < weeks:
+            break
+        try:
+            await db.streak_rewards.insert_one({"user_id": uid, "weeks": weeks, "coins": coins, "paid": False, "created_at": now()})
+        except DuplicateKeyError:
+            continue
+        await db.users.update_one({"user_id": uid}, {"$inc": {"coins": coins}})
+        await ledger(uid, "streak_reward", coins, f"streak_{weeks}", {"weeks": weeks})
+        await db.streak_rewards.update_one({"user_id": uid, "weeks": weeks}, {"$set": {"paid": True}})
+
+
+@api.get("/me/streak-rewards")
+async def my_streak_rewards(user=Depends(current_user)):
+    got = {r["weeks"] async for r in db.streak_rewards.find({"user_id": user["user_id"]}, {"_id": 0, "weeks": 1})}
+    return {"streak": await schedule_streak(user["user_id"]),
+            "milestones": [{"weeks": w, "coins": c, "earned": w in got} for w, c in STREAK_REWARDS]}
+
+
+@api.get("/explore/schedule")
+async def follow_schedule(user=Depends(current_user)):
+    """Upcoming lives in the next 7 days from people you follow."""
+    ids = await following_ids(user["user_id"])
+    hid = set(await hidden_for(user))
+    rows = await db.scheduled_lives.find({"user_id": {"$in": [i for i in ids if i not in hid]}, "status": "upcoming",
+                                          "starts_at": {"$gte": now() - timedelta(minutes=30), "$lte": now() + timedelta(days=7)}}, {"_id": 0}).sort("starts_at", 1).to_list(200)
+    us = {u["user_id"]: public_user(u) async for u in db.users.find({"user_id": {"$in": list({r["user_id"] for r in rows})}, "suspended": {"$ne": True}}, {"_id": 0})}
+    return [{**sched_out(r, user["user_id"]), "host": us[r["user_id"]]} for r in rows if r["user_id"] in us]
 
 
 async def deliver_join_alerts(host: dict, st: dict, users: list):
@@ -4104,6 +4146,18 @@ async def stream_live(sid: str, request: Request, since: Optional[str] = None, u
 
 
 # ---------- Explore ----------
+@api.get("/explore/streaks")
+async def streak_leaders(user=Depends(current_user)):
+    """Streamers with the longest on-schedule streaks (weeks in a row going live at their scheduled time)."""
+    hid = await hidden_for(user)
+    ids = await db.scheduled_lives.distinct("user_id", {"status": "started", "started_at": {"$gte": now() - timedelta(days=15)}, "user_id": {"$nin": hid}})
+    us = {u["user_id"]: u async for u in db.users.find({"user_id": {"$in": ids}, "ghost": {"$ne": True}, "suspended": {"$ne": True}}, {"_id": 0})}
+    rows = [(await schedule_streak(i), i) for i in us]
+    rows = sorted([r for r in rows if r[0] > 0], key=lambda r: -r[0])[:20]
+    live = await live_now_ids([i for _, i in rows])
+    return [{**public_user(us[i]), "streak": n, "badge": n >= STREAK_WEEKS, "is_live": i in live} for n, i in rows]
+
+
 @api.get("/explore/vybe")
 async def explore_vybe(user=Depends(current_user)):
     """Trending VlBΞ posts from the last 2 weeks (likes, comments and reposts), topped up with the newest posts."""
@@ -4476,6 +4530,7 @@ async def startup():
         await db.orders.create_index("order_id", unique=True)
     with suppress(Exception):
         await db.payout_locks.create_index("user_id", unique=True)
+        await db.streak_rewards.create_index([("user_id", 1), ("weeks", 1)], unique=True)
     try:
         await run_in_threadpool(init_storage)
     except Exception as e:
@@ -4633,6 +4688,7 @@ CHANGELOG = [
     ("2026-06-live-calls", "update", "Call followers from your live", "Tap the + person button while live to call a follower or send them a join alert. They pick on or off stream."),
     ("2026-06-live-recap", "update", "Live recap & scheduled lives", "See peak viewers, diamonds and new followers after every live, and schedule lives so followers get a join alert."),
     ("2026-06-remind-streaks", "update", "Remind me, recap pictures & streaks", "Tap Remind me on an upcoming live, share your recap as a picture, and earn the On Schedule badge for 3 weeks in a row."),
+    ("2026-06-streak-coins", "update", "Streak coins & live calendar", "Earn bonus coins at 3, 6, 12, 26 and 52-week streaks, and see this week's lives from people you follow on Explore."),
 ]
 
 

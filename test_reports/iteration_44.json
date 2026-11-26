@@ -1,0 +1,36 @@
+{
+  "summary": "Iteration 44: Streak Leaderboard, scheduled-start join alert fan-out and new icon/splash assets all work. Backend: 13/13 pytest passed (-n 0). /api/explore/streaks gives the right streak values (3 weeks with a badge, last week only = 1, a gap = 1), sorts highest first, hides streak 0, ghost, suspended and other-age-group users, and reports is_live. Going live 30 min before a scheduled time marks the schedule as started and sends one 'join' alert with the stream_id to the follower, the non-follower who tapped Remind me, and a user who is both (only one alert). A user who is neither gets nothing. Marking an alert seen or ending the stream hides it. A schedule 3h away stays upcoming. Frontend at 390x844: join-alert-banner shows, and join-alert-join opens /stream/{sid} (the alert is marked seen). The Explore streak-leaders strip shows the streak-leader-{uid} cards ('#1 ... 4 wks 📅 LIVE', '#2 ... 1 wk'), and tapping a card opens /user/{uid}. The explore-tab-youtube and explore-tab-vybe tabs still work. Assets: icon.png and adaptive-icon.png are valid 1024x1024 PNGs, splash-image.png is a valid 904x450 PNG, and app.json points to them. No deprecated Expo packages were found in the files reviewed. Only minor issues found.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/me/join-alerts", "issue": "created_at is returned without a timezone (e.g. '2026-11-26T14:22:14.507000'), while host.last_seen has '+00:00'. The frontend uses created_at as a fallback for the reminder minutes, so a non-UTC device could show the wrong value."},
+      {"endpoint": "GET /api/explore/streaks", "issue": "This is an N+1 query: schedule_streak() runs one Mongo query for every streamer who went live on schedule in the last 15 days, with no limit. It is fine now but will slow down as more streamers use schedules. Consider one aggregate query or a cached streak field."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Explore / any screen with join-alert-banner", "issues": ["The floating join banner covers the screen header (for example the '🔥 Longest on-schedule streaks' title) until it is dismissed. This is expected for an overlay, but note it.", "With a long username the banner title is cut off ('wants you to join their ...') because the Later and Join buttons take up the width."]},
+      {"screen": "App icon / splash", "issues": ["adaptive-icon.png has no transparency and the VIBE text covers about 80% of the width. Android adaptive masks only keep the middle ~66%, so the 'V' and 'E' will probably be cut off. Use a foreground with transparent padding.", "splash-image.png has a dark-red gradient background but splash backgroundColor is #000000, so a faint rectangle edge may show on tall screens."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter44_streaks_sched_fanout.py", "/app/backend/tests/ui_setup_iter44.py", "/app/test_reports/pytest/pytest_iter44.xml"],
+  "action_items": [
+    "(Minor) Return created_at in /api/me/join-alerts as UTC-aware ISO (add '+00:00'), the same as the other timestamps.",
+    "(Minor) Replace the per-user schedule_streak() loop in /api/explore/streaks with a single aggregate query or a cached streak.",
+    "(Minor) Redo adaptive-icon.png with a transparent background and keep the logo inside the middle 66% safe zone. Match the splash backgroundColor to the splash image background."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 5117 lines, far over the 700-line guideline. Split it into routers (streams, schedules, explore, alerts).",
+    "start_scheduled runs as a background task after POST /streams returns. Alerts usually appear within about 1-3s, which is fine for the 15s refetch interval."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter44_streaks_sched_fanout.py", "/app/backend/tests/ui_setup_iter44.py"],
+  "success_rate": {"backend": "100% (13/13)", "frontend": "100% (all tested flows)"},
+  "seed_data_creation": "Only TEST_ @example.com users plus seeded scheduled_lives/streams/alerts, all created and deleted by id (checked afterwards: 0 left). No demo or seed data was changed.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: set -a; . backend/.env; . frontend/.env; set +a; pytest backend/tests/test_iter44_streaks_sched_fanout.py -n 0 (about 12s). UI: python backend/tests/ui_setup_iter44.py (writes /tmp/i44.json, host goes live with a 4-week streak, viewer is a non-follower reminder user), then start the heartbeat 'python backend/tests/ui_setup_iter44.py hb 420 &', log in as the viewer with test1234, and run 'cleanup' at the end. The Explore tab testID is tab-explore. Seed streaks by inserting scheduled_lives docs with status 'started' and started_at = now - N weeks.",
+  "rca_of_issue": ""
+}

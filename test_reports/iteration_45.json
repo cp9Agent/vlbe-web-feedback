@@ -1,0 +1,40 @@
+{
+  "summary": "Iteration 45: Streak reward coins, Explore 'This week' schedule and admin brand preview tested. Backend: 16/16 pytest pass. A 3-week streak pays +100 coins exactly once, with one streak_reward tx (ref streak_3, weeks 3). A second scheduled slot in the same week does not pay again, and two concurrent go-lives pay once. A 6-week streak pays 3+6 (350). Going live without a scheduled slot pays nothing. The unique index on user_id+weeks exists. GET /me/streak-rewards returns the streak and the earned milestones. GET /explore/schedule returns only followed users' upcoming lives within 7 days, sorted, with host and reminded fields. It excludes cancelled, started, past, far-future, unfollowed, other-age-group and suspended hosts. Frontend at 390x844: all 3 Explore tabs work (44px tall). The schedule shows Today/Tomorrow/weekday headers and items. The bell is 44x44, toggles with a toast and fills in. The empty state works. The own-profile streak-rewards card shows streak-milestone-3 earned (filled) and the others outlined. Admin sees open-brand-preview, which opens brand-preview-screen. preview-icon-ios, preview-icon-android and preview-splash all load (naturalWidth 1024/1024/904). 'Looks good' shows a toast and goes back; 'Ask for changes' opens /feedback. A non-admin doesn't see the button. Jev playbook check: /api/ai/category returned 200 with Gaming (confidence 1.0). Score was 2.85 with a probability map in 0-4. Noul was 0.99. Minor issues: the wallet shows the raw 'streak_reward' label, and /brand-preview can be opened by URL by non-admins. No deprecated Expo packages were found in the reviewed files.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "award_streak_milestones", "issue": "Not atomic: the streak_rewards row is inserted before the coins $inc and the ledger write. A crash in between marks the reward earned without paying it. Low risk."},
+      {"endpoint": "schedule_streak", "issue": "Weeks are UTC ISO weeks. Streamers far from UTC who go live near the Sunday/Monday boundary may see a week counted differently than expected."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Wallet transactions list", "issue": "TX_LABEL has no 'streak_reward' entry, so the history shows the raw text 'streak_reward' next to +100. Reference: /app/frontend/app/wallet.tsx:23", "testID": "n/a", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [
+      {"flow": "Brand preview access", "issue": "The /brand-preview route has no admin guard. A non-admin who opens the URL directly sees the screen. Only the Settings button is hidden. Low risk because it only shows static images. Reference: /app/frontend/app/brand-preview.tsx:11", "affected_testIDs": ["brand-preview-screen"]}
+    ],
+    "design_issues": [
+      {"screen": "Explore > This week", "issues": ["The tall header (streak board plus TikTok/Instagram buttons) pushes the schedule below the fold. Acceptable.", "The host Pressable (who) in the schedule row has no testID. Reference: ScheduleCalendar.tsx:52"]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter45_streak_rewards_schedule.py", "/app/backend/tests/ui_setup_iter45.py", "/app/backend/tests/jev_check_iter45.py", "/app/test_reports/pytest/pytest_iter45.xml"],
+  "action_items": [
+    "Add streak_reward: 'Streak bonus' (or similar) to TX_LABEL in app/wallet.tsx",
+    "Optional: in brand-preview.tsx, send non-admins back (or show nothing) when user.role !== 'admin'",
+    "Optional: add testID to the host Pressable in ScheduleCalendar rows"
+  ],
+  "critical_code_review_comments": [
+    "Paying only once is enforced correctly: the reward row is inserted first and DuplicateKeyError is caught. The concurrency test confirmed a single payment.",
+    "follow_schedule correctly filters hidden_for (age group, ghost) and suspended hosts, and excludes _id and email.",
+    "server.py is still well over 700 lines (about 4700). Consider splitting it into routers."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter45_streak_rewards_schedule.py", "/app/backend/tests/ui_setup_iter45.py", "/app/backend/tests/jev_check_iter45.py"],
+  "success_rate": {"backend": "100%", "frontend": "95% (wallet label bug)"},
+  "seed_data_creation": "Only TEST_ @example.com users and sch_t45* scheduled_lives were created. All were cleaned up (users, schedules, streak_rewards, transactions, follows, streams) and the cleanup was verified with 0 remaining. The demo user sam was used only for a login to /ai/category.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run with: set -a; . backend/.env; . frontend/.env; set +a; pytest backend/tests/test_iter45_streak_rewards_schedule.py -n 0. start_scheduled runs in the background, so wait about 2.5s after POST /streams. Cleanup must also delete db.streak_rewards. ui_setup_iter45.py setup/cleanup creates a viewer (follows 2 hosts with 3 lives this week) and a host with the 3-week reward earned (password test1234).",
+  "rca_of_issue": ""
+}
