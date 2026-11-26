@@ -26,6 +26,7 @@ import { GoldRibbon } from "@/src/components/GoldRibbon";
 import { ViewersSheet } from "@/src/components/ViewersSheet";
 import { FollowersSheet } from "@/src/components/FollowersSheet";
 import { MissedRecap } from "@/src/components/MissedRecap";
+import { LiveRecapCard } from "@/src/components/LiveRecapCard";
 import { LiveTutorial } from "@/src/components/LiveTutorial";
 import { GameStreamSheet } from "@/src/components/GameStreamSheet";
 import { ClipEditor } from "@/src/components/ClipEditor";
@@ -558,6 +559,8 @@ export default function StreamScreen() {
       )}
       {isHost && isLive === false && (
         <View style={{ position: "absolute", left: spacing.lg, right: spacing.lg, bottom: insets.bottom + spacing.xl, zIndex: 50, elevation: 50 }}>
+          <LiveRecapCard sid={id} />
+          <View style={{ height: spacing.sm }} />
           <MissedRecap sid={id} testID="stream-missed-recap" />
         </View>
       )}

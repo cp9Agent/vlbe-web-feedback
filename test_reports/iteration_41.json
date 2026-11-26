@@ -1,0 +1,38 @@
+{
+  "summary": "Iteration 41: tested Live Recap Stats, hiding suggestions and Scheduled lives with pytest (8 tests, all passed) and in the UI at 390x844 using TEST accounts. All passed. Backend: recap (peak from host heartbeat $max, total viewers, gifts, diamonds with admin test gifts left out, gifters, top gifter, new followers counted only from live start to end +5 min, minutes, chat, 404 for non-host/unknown); hide suggestion (left out of the next fetch, safe to repeat, needs login); scheduled lives (400 for <5 min, >30 days, a bad date or an empty title; max 10; 403 for teens; list sorted by time; only the owner can cancel, others get 404; cancelling twice gives 404); going live within 2h starts the schedule with stream_id and alerts every follower except a follower who is live; alert_all_at is set so a manual alert-all gives 429; a schedule 5h away stays upcoming; going live with no schedule sends no automatic alert. UI: the ended-live recap card shows the right values, profile upcoming lives and Cancel work, the Go Live schedule form handles a missing title, a bad time and a past time and then a valid schedule that shows on the profile, and hiding a suggestion with X keeps the user on /buddies and is saved. No deprecated Expo packages detected. Only minor design issues.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/me/suggestions/{uid}/hide", "issue": "Doesn't check that uid exists. hidden_suggestions has no size limit and there is no way to unhide."},
+      {"endpoint": "GET /api/me/suggestions", "issue": "mutual_count includes follows by people who are hidden, ghost or suspended, but 'via' leaves them out. The card can then say '+N more' with the wrong count, or '@undefined' if both via users are left out (Suggestions.tsx:46)."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Interactions > Friends of friends", "issues": ["Cards are 136px wide and the mutual text has numberOfLines=2, so with normal usernames the end gets cut off. For example 'Followed by @test_i41ui_c8133 and @test_i41ui_d685b + 1 more' shows as '...@test_i41ui_c8133 ...', which hides the second name and '+ N more'."]},
+      {"screen": "Ended live (host) /stream/[id]", "issues": ["The recap card is absolutely positioned at bottom insets+xl and overlaps the 'Send a message' chat input, which still shows after the live ended. Hide the chat input when isLive===false, or lift the card above it.", "LiveRecapCard has no loading or error state and returns null."]},
+      {"screen": "Profile Upcoming lives", "issues": ["Cancel has no confirmation and no loading state."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter41_recap_suggest_hide_scheduled.py", "/app/backend/tests/ui_setup_iter41.py", "/app/test_reports/pytest/iter41.xml"],
+  "action_items": [
+    "Optional: build the suggestion text from the via names actually returned, use (mutual_count - via.length) for '+N more', and allow 3 lines or shorter names.",
+    "Optional: hide the chat input on an ended live, or move LiveRecapCard above it.",
+    "Optional: check uid in hide_suggestion and cap the size of hidden_suggestions."
+  ],
+  "critical_code_review_comments": [
+    "start_scheduled runs in the background after go_live returns. If the host taps alert-all within a few ms there is a tiny race, but it doesn't matter in practice.",
+    "A schedule up to 2h in the future also counts as 'started' when the host goes live early (as designed). After that, a restart inside the window sends no automatic alert because the schedule is already started.",
+    "server.py is about 4900 lines; it should be split into modules."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter41_recap_suggest_hide_scheduled.py", "/app/backend/tests/ui_setup_iter41.py"],
+  "success_rate": {"backend": "100% (8/8)", "frontend": "100% of tested flows"},
+  "seed_data_creation": "Only TEST_ @example.com users, streams and schedules. All removed by id (pytest fixture and ui_setup_iter41.py cleanup). Demo users not touched.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: cd /app/backend; set -a; . ./.env; . /app/frontend/.env; set +a; pytest tests/test_iter41_recap_suggest_hide_scheduled.py -n 0. UI data: python tests/ui_setup_iter41.py (writes /tmp/i41.json; host password test1234), then python tests/ui_setup_iter41.py cleanup. Scheduled auto-start is tested by inserting scheduled_lives docs straight into Mongo with starts_at = now+20min.",
+  "rca_of_issue": ""
+}

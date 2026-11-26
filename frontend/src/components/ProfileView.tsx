@@ -11,6 +11,7 @@ import { AdminBanSheet, BlockSheet } from "@/src/components/Contacts";
 import { MySpaceSections, pageInk, ThemeBackdrop } from "@/src/components/MySpace";
 import { StyledHandle, StyledName } from "@/src/components/NameText";
 import { SubscribeButton, SubscriptionSetup } from "@/src/components/Subscriptions";
+import { UpcomingLives } from "@/src/components/ScheduleLive";
 import { TopSupporters } from "@/src/components/TopSupporters";
 import { Avatar, Button, Empty, Icon, Loading, toast } from "@/src/components/ui";
 import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
@@ -119,6 +120,7 @@ export function ProfileView({ uid, bottomPad = 0 }: { uid: string; bottomPad?: n
         )}
       </View>
       <MySpaceSections p={p as any} badges={me?.is_minor ? undefined : badgesNode} />
+      <UpcomingLives uid={uid} />
       <TopSupporters uid={uid} name={p.name} />
       {!me?.is_minor && p.is_me && <CashOutCard />}
       {me?.is_minor ? null : p.is_me ? <SubscriptionSetup info={p as any} uid={uid} /> : <SubscribeButton info={p as any} uid={uid} name={p.name} />}

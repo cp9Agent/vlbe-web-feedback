@@ -2268,18 +2268,86 @@ async def join_alert(sid: str, body: JoinAlertIn, user=Depends(current_user)):
             last = _aware(st["alert_all_at"])
             mins = max(1, int((last + ALERT_GAP - now()).total_seconds() // 60) + 1)
             raise HTTPException(429, f"You can alert all followers again in {mins} min")
-        targets = [f["follower_id"] async for f in db.follows.find({"following_id": user["user_id"]}, {"follower_id": 1}).limit(5000)]
-    hid = set(await hidden_for(user))
+        targets = await follower_ids(user["user_id"])
+    sent, live = await fanout_join_alerts(user, st, targets)
+    if body.user_id and not sent:
+        raise HTTPException(409, "They're live right now, so VYBΞ won't interrupt them" if live else "You can't alert this person")
+    return {"sent": sent, "skipped_live": len(live), "next_all_at": iso(now() + ALERT_GAP) if not body.user_id else None}
+
+
+async def fanout_join_alerts(host: dict, st: dict, targets: list):
+    """In-app alert (+ text/email for opted-in followers). Skips anyone live right now, hidden or suspended."""
+    hid = set(await hidden_for(host))
     live = await live_now_ids(targets)
     ok = [u async for u in db.users.find({"user_id": {"$in": [t for t in targets if t not in hid and t not in live]}, "suspended": {"$ne": True}}, {"_id": 0})]
-    if body.user_id and not ok:
-        raise HTTPException(409, "They're live right now, so VYBΞ won't interrupt them" if live else "You can't alert this person")
-    docs = [{"alert_id": new_id("la"), "user_id": u["user_id"], "host_id": user["user_id"], "stream_id": sid, "title": st.get("title", ""),
+    docs = [{"alert_id": new_id("la"), "user_id": u["user_id"], "host_id": host["user_id"], "stream_id": st["stream_id"], "title": st.get("title", ""),
              "created_at": now()} for u in ok]
     if docs:
         await db.live_alerts.insert_many([dict(d) for d in docs])
-        bg(deliver_join_alerts(user, st, ok))
-    return {"sent": len(docs), "skipped_live": len(live), "next_all_at": iso(now() + ALERT_GAP) if not body.user_id else None}
+        bg(deliver_join_alerts(host, st, ok))
+    return len(docs), live
+
+
+async def follower_ids(uid: str) -> list:
+    return [f["follower_id"] async for f in db.follows.find({"following_id": uid}, {"follower_id": 1}).limit(5000)]
+
+
+# ---------------- Scheduled lives ----------------
+class ScheduleIn(BaseModel):
+    title: str
+    category: Optional[str] = None
+    starts_at: str  # ISO time
+
+
+def sched_out(x: dict) -> dict:
+    return {"schedule_id": x["schedule_id"], "user_id": x["user_id"], "title": x["title"], "category": x.get("category"),
+            "starts_at": iso(x["starts_at"]), "status": x["status"], "stream_id": x.get("stream_id")}
+
+
+@api.post("/scheduled-lives")
+async def schedule_live(body: ScheduleIn, user=Depends(adult_user)):
+    """Plan a live. When the streamer goes live within 2 hours of the planned time, every follower gets a join alert."""
+    title = body.title.strip()[:80]
+    if not title:
+        raise HTTPException(400, "Title is required")
+    await check_text(user, title, where="stream_title", gaming=body.category == "Gaming")
+    try:
+        at = _aware(datetime.fromisoformat(body.starts_at.replace("Z", "+00:00")))
+    except ValueError:
+        raise HTTPException(400, "Pick a valid date and time")
+    if at < now() + timedelta(minutes=5) or at > now() + timedelta(days=30):
+        raise HTTPException(400, "Pick a time at least 5 minutes from now and within 30 days")
+    if await db.scheduled_lives.count_documents({"user_id": user["user_id"], "status": "upcoming", "starts_at": {"$gte": now() - timedelta(hours=2)}}) >= 10:
+        raise HTTPException(400, "You can have up to 10 upcoming lives")
+    x = {"schedule_id": new_id("sch"), "user_id": user["user_id"], "title": title, "category": body.category, "starts_at": at, "status": "upcoming", "created_at": now()}
+    await db.scheduled_lives.insert_one(dict(x))
+    return sched_out(x)
+
+
+@api.get("/users/{uid}/scheduled-lives")
+async def user_scheduled(uid: str, user=Depends(current_user)):
+    if not await can_see(user, uid):
+        raise HTTPException(404, "User not found")
+    rows = await db.scheduled_lives.find({"user_id": uid, "status": "upcoming", "starts_at": {"$gte": now() - timedelta(hours=2)}}, {"_id": 0}).sort("starts_at", 1).to_list(10)
+    return [sched_out(x) for x in rows]
+
+
+@api.delete("/scheduled-lives/{sch}")
+async def cancel_scheduled(sch: str, user=Depends(current_user)):
+    r = await db.scheduled_lives.update_one({"schedule_id": sch, "user_id": user["user_id"], "status": "upcoming"}, {"$set": {"status": "cancelled"}})
+    if not r.modified_count:
+        raise HTTPException(404, "Scheduled live not found")
+    return {"ok": True}
+
+
+async def start_scheduled(host: dict, st: dict):
+    """Going live close to a planned time (2h before to 2h after) starts it and alerts all followers."""
+    x = await db.scheduled_lives.find_one_and_update(
+        {"user_id": host["user_id"], "status": "upcoming", "starts_at": {"$gte": now() - timedelta(hours=2), "$lte": now() + timedelta(hours=2)}},
+        {"$set": {"status": "started", "stream_id": st["stream_id"], "started_at": now()}}, sort=[("starts_at", 1)])
+    if x:
+        await db.streams.update_one({"stream_id": st["stream_id"]}, {"$set": {"alert_all_at": now(), "schedule_id": x["schedule_id"]}})
+        await fanout_join_alerts(host, st, await follower_ids(host["user_id"]))
 
 
 async def deliver_join_alerts(host: dict, st: dict, users: list):
@@ -2359,6 +2427,32 @@ async def missed_recap(sid: Optional[str] = None, user=Depends(current_user)):
     return [{"user": public_user(us[k]), "reason": v["reason"], "stream_title": streams.get(v["stream_id"], {}).get("title", ""), "at": iso(v["at"])} for k, v in rows]
 
 
+@api.get("/streams/{sid}/recap")
+async def stream_recap(sid: str, user=Depends(current_user)):
+    """Streamer-only summary of a live: length, peak viewers, gifts earned and new followers."""
+    st = await db.streams.find_one({"stream_id": sid}, {"_id": 0})
+    if not st or st["user_id"] != user["user_id"]:
+        raise HTTPException(404, "Stream not found")
+    start, end = _aware(st["created_at"]), _aware(st.get("ended_at") or now())
+    gifts = await db.stream_gifts.aggregate([{"$match": {"stream_id": sid, "test": {"$ne": True}}},
+                                             {"$group": {"_id": "$sender_id", "coins": {"$sum": "$coins"}, "n": {"$sum": 1}}}, {"$sort": {"coins": -1}}]).to_list(500)
+    top = await db.users.find_one({"user_id": gifts[0]["_id"]}, {"_id": 0}) if gifts else None
+    new_f = await db.follows.count_documents({"following_id": user["user_id"], "created_at": {"$gte": start.replace(tzinfo=None), "$lte": (end + timedelta(minutes=5)).replace(tzinfo=None)}})
+    return {"stream_id": sid, "title": st.get("title", ""), "is_live": bool(st.get("is_live")),
+            "minutes": max(0, int((end - start).total_seconds() // 60)),
+            "peak_viewers": max(st.get("peak_active", 0), 0), "total_viewers": await db.stream_viewers.count_documents({"stream_id": sid}),
+            "gifts": sum(g["n"] for g in gifts), "diamonds_earned": sum(g["coins"] for g in gifts), "gifters": len(gifts),
+            "top_gifter": public_user(top) if top else None, "new_followers": new_f,
+            "chat_messages": await db.stream_chat.count_documents({"stream_id": sid, "user_id": {"$ne": None}}), "likes": st.get("likes", 0)}
+
+
+@api.post("/me/suggestions/{uid}/hide")
+async def hide_suggestion(uid: str, user=Depends(current_user)):
+    if uid not in (user.get("hidden_suggestions") or []):
+        await db.users.update_one({"user_id": user["user_id"]}, {"$push": {"hidden_suggestions": {"$each": [uid], "$slice": -500}}})
+    return {"ok": True}
+
+
 @api.get("/me/suggestions")
 async def friend_suggestions(user=Depends(current_user)):
     """Friends of friends: people followed by the people you follow (including friends found from contacts)."""
@@ -2368,17 +2462,19 @@ async def friend_suggestions(user=Depends(current_user)):
         return []
     hid = await hidden_for(user)
     rows = await db.follows.aggregate([
-        {"$match": {"follower_id": {"$in": following}, "following_id": {"$nin": following + hid + [me]}}},
+        {"$match": {"follower_id": {"$in": following}, "following_id": {"$nin": following + hid + [me] + (user.get("hidden_suggestions") or [])}}},
         {"$group": {"_id": "$following_id", "n": {"$sum": 1}, "via": {"$addToSet": "$follower_id"}}},
         {"$sort": {"n": -1}}, {"$limit": 40}]).to_list(40)
-    us = {u["user_id"]: u async for u in db.users.find({"user_id": {"$in": [r["_id"] for r in rows] + [v for r in rows for v in r["via"][:2]]},
+    us = {u["user_id"]: u async for u in db.users.find({"user_id": {"$in": [r["_id"] for r in rows] + [v for r in rows for v in r["via"]]},
                                                         "ghost": {"$ne": True}, "suspended": {"$ne": True}}, {"_id": 0})}
     out = []
     for r in rows:
         if r["_id"] not in us:
             continue
-        names = [us[v].get("username") or us[v]["name"] for v in r["via"][:2] if v in us]
-        out.append({**public_user(us[r["_id"]]), "mutual_count": r["n"], "via": names})
+        names = [us[v].get("username") or us[v]["name"] for v in r["via"] if v in us]
+        if not names:
+            continue
+        out.append({**public_user(us[r["_id"]]), "mutual_count": len(names), "via": names[:2]})
     return out[:15]
 
 
@@ -2538,6 +2634,8 @@ async def heartbeat(sid: str, away: bool = False, user=Depends(current_user)):
                                     {"$set": {"last_heartbeat": now()}})
     if not r.matched_count:
         raise HTTPException(404, "Live stream not found")
+    active = await db.stream_viewers.count_documents({"stream_id": sid, "last_seen": {"$gte": now() - timedelta(seconds=25)}})
+    await db.streams.update_one({"stream_id": sid}, {"$max": {"peak_active": active}})
     if away:  # streamer is browsing another screen of the app: the live stays on, viewers see "be right back"
         await db.streams.update_one({"stream_id": sid, "paused_reason": {"$nin": ["minor_detected", "nudity_warning", "away"]}},
                                     {"$set": {"paused": True, "paused_reason": "away", "paused_at": now()}})
@@ -2600,6 +2698,7 @@ async def go_live(body: StreamIn, user=Depends(adult_user)):
     await db.streams.insert_one(dict(s))
     bg(sms_live_alerts(user, s["title"]))
     bg(discord_live_post(user, s))
+    bg(start_scheduled(user, s))
     return await stream_out(s)
 
 
@@ -4369,6 +4468,7 @@ CHANGELOG = [
     ("2026-06-fair-play", "update", "No fake viewers", "VYBΞ now detects fake viewers and bots. First time is a warning, the second time is a ban."),
     ("2026-06-contacts", "update", "Find friends from contacts", "Tap Contacts on the Interactions tab to find friends on VYBΞ and invite the rest."),
     ("2026-06-live-calls", "update", "Call followers from your live", "Tap the + person button while live to call a follower or send them a join alert. They pick on or off stream."),
+    ("2026-06-live-recap", "update", "Live recap & scheduled lives", "See peak viewers, diamonds and new followers after every live, and schedule lives so followers get a join alert."),
 ]
 
 

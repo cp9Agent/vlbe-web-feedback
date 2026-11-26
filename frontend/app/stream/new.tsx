@@ -6,6 +6,7 @@ import { useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import { Linking, Platform, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
+import { ScheduleLive } from "@/src/components/ScheduleLive";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { api, imgSrc, Stream, StreamerInfo, uploadImage } from "@/src/api";
@@ -138,6 +139,7 @@ export default function GoLive() {
         </Pressable>
         {blocked && <Button testID="open-settings-button" title="Enable photo access in Settings" variant="secondary" onPress={() => Linking.openSettings()} />}
         <Button testID="start-stream-button" title="Start streaming" icon="radio" loading={busy} onPress={start} />
+        <ScheduleLive title={title} category={cat} />
       </KeyboardAwareScrollView>
     </View>
   );
