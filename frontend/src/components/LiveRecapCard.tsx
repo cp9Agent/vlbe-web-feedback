@@ -1,7 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
-import { StyleSheet, Text, View } from "react-native";
+import { Pressable, StyleSheet, Text, View } from "react-native";
 
-import { api, User } from "@/src/api";
+import { api, BASE, User } from "@/src/api";
+import { useAuth } from "@/src/auth";
+import { Icon } from "@/src/components/ui";
+import { shareLink } from "@/src/share";
 import { font, radius, spacing } from "@/src/theme";
 
 type Recap = { minutes: number; peak_viewers: number; total_viewers: number; gifts: number; diamonds_earned: number; gifters: number;
@@ -12,8 +15,11 @@ const WHITE = "#FFFFFF";
 const BG = "#17151C";
 const GOLD = "#F5B301";
 
+const n = (v: number, w: string) => `${v.toLocaleString()} ${w}${v === 1 ? "" : "s"}`;
+
 // Streamer-only summary shown once a live ends.
 export function LiveRecapCard({ sid }: { sid: string }) {
+  const { user } = useAuth();
   const q = useQuery({ queryKey: ["stream-recap", sid], queryFn: () => api<Recap>(`/streams/${sid}/recap`) });
   const r = q.data;
   if (!r) return null;
@@ -27,7 +33,14 @@ export function LiveRecapCard({ sid }: { sid: string }) {
   ];
   return (
     <View testID="live-recap-card" style={s.box}>
-      <Text style={s.title}>Your live recap</Text>
+      <View style={{ flexDirection: "row", alignItems: "center" }}>
+        <Text style={[s.title, { flex: 1 }]}>Your live recap</Text>
+        <Pressable testID="recap-share" style={s.share} onPress={() => shareLink(
+          `My VYBΞ live recap: ${n(r.peak_viewers, "peak viewer")}, ${r.diamonds_earned.toLocaleString()} 💎, ${n(r.gifts, "gift")} and ${n(r.new_followers, "new follower")}${r.minutes ? ` in ${r.minutes} min` : ""}! Follow me for the next one`,
+          `${BASE}/user/${user?.user_id ?? ""}`)}>
+          <Icon name="share-social" size={16} color="#000000" /><Text style={s.shareText}>Share</Text>
+        </Pressable>
+      </View>
       <View style={s.grid}>
         {stats.map((x) => (
           <View key={x.k} style={s.cell}>
@@ -48,5 +61,7 @@ const s = StyleSheet.create({
   cell: { width: "33.33%", alignItems: "center" },
   num: { color: WHITE, fontFamily: font, fontWeight: "900", fontSize: 20 },
   lbl: { color: "rgba(255,255,255,0.65)", fontFamily: font, fontSize: 11 },
+  share: { flexDirection: "row", alignItems: "center", gap: 4, backgroundColor: GOLD, borderRadius: radius.pill, minHeight: 44, paddingHorizontal: spacing.md },
+  shareText: { color: "#000000", fontFamily: font, fontWeight: "800", fontSize: 13 },
   top: { color: GOLD, fontFamily: font, fontWeight: "800", fontSize: 13 },
 });

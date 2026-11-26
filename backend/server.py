@@ -2324,6 +2324,34 @@ async def schedule_live(body: ScheduleIn, user=Depends(adult_user)):
     return sched_out(x)
 
 
+@api.get("/me/best-times")
+async def best_times(user=Depends(current_user)):
+    """When your followers are most active (last 30 days of watching, chatting and posting), as the next 3 upcoming time slots."""
+    fids = await follower_ids(user["user_id"])
+    since = now() - timedelta(days=30)
+    seen: set = set()  # one vote per follower per date+hour, so one very active follower can't dominate a slot
+    for col, field, uf in ((db.stream_viewers, "joined_at", "user_id"), (db.stream_chat, "created_at", "user_id"), (db.posts, "created_at", "user_id")):
+        async for d in col.find({uf: {"$in": fids}, field: {"$gte": since.replace(tzinfo=None)}}, {"_id": 0, field: 1, uf: 1}).limit(20000):
+            t = d.get(field)
+            if isinstance(t, datetime):
+                seen.add((t.date(), t.hour, d.get(uf)))
+    counts: dict = defaultdict(int)
+    for day, hr, _ in seen:
+        counts[(day.weekday(), hr)] += 1
+    total = sum(counts.values())
+    if total < 3:  # need at least 3 follower visits (one per follower per date+hour)
+        return {"enough_data": False, "slots": [], "followers": len(fids)}
+    base = now().replace(minute=0, second=0, microsecond=0)
+    slots = []
+    for (wd, hr), n in sorted(counts.items(), key=lambda kv: -kv[1])[:3]:
+        t = base.replace(hour=hr)
+        t += timedelta(days=(wd - t.weekday()) % 7)
+        if t < now() + timedelta(minutes=10):
+            t += timedelta(days=7)
+        slots.append({"starts_at": iso(t), "share": round(n / total, 2)})
+    return {"enough_data": True, "slots": sorted(slots, key=lambda x: x["starts_at"]), "followers": len(fids)}
+
+
 @api.get("/users/{uid}/scheduled-lives")
 async def user_scheduled(uid: str, user=Depends(current_user)):
     if not await can_see(user, uid):

@@ -87,3 +87,4 @@ Feed with photos + 1:1 chat + profiles/follow, AIM-style chat-first, photo-first
 - /contacts/match (5/hr), /streams/{sid}/followers, /streams/{sid}/call (accept ?mode=on|off), /streams/{sid}/join-alert (15 min caps; live users skipped), /me/join-alerts. Email via Emergent managed Resend (EMERGENT_EMAIL_KEY, EMAIL_FROM_NAME). Live calls auto-end with live/guest box/offstream slot.
 - Explore tab, diamonds visible, top-3 trophies, bot detection (warn then ban), owner weekly earnings chart, rename to VYBΞ.
 - Pending: valid LIVEKIT_URL/KEY/SECRET, FREESOUND_API_KEY (401), YOUTUBE_API_KEY, Twilio for SMS.
+- Iter 42: best-time tips (/me/best-times, 1 vote per follower per date+hour, min 3), live countdown on profile, recap share. Keys: all 8 secrets hold the same 13-char value (invalid).

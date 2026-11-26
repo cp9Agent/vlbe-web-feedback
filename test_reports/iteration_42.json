@@ -1,0 +1,40 @@
+{
+  "summary": "Iteration 42: tested Best Time Tips (backend and UI), Live Countdown, and Recap Sharing. Backend: 5/5 new pytest pass, and the iter41 regression passes 8/8. GET /api/me/best-times returns enough_data:false with fewer than 10 events. It ignores events older than 30 days and events from non-followers. With seeded follower stream_viewers.joined_at, stream_chat.created_at and posts.created_at it returns the top 3 UTC weekday+hour slots with the right share (8/15, 4/15, 2/15), as future on-the-hour starts_at within 7 days, sorted by time. If the current hour has already started, that slot moves to next week. UI at 390x844: the countdown ticks every second for other viewers and for the owner ('Starts in 02:41' -> '02:38' ... '00:04' -> 'Starting now'; also '1h 5m' and '2d 3h'). Only the owner sees the Cancel button. Best-times chips render, and the best-times-empty fallback shows for a user with no follower activity. Ended-live recap-share (81x44) copies the message and the /user/{id} link and shows the toast 'Link copied...' with no errors. One bug: a best-time chip that lands 7 days ahead (same weekday as today but an earlier hour) selects the wrong day.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/me/best-times", "issue": "Counts raw events, not distinct users, so one very active follower (for example, a chat spammer) can dominate the slots. Consider counting distinct (user, slot) pairs."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "ScheduleLive pick()", "issue": "A best-time slot 7 days ahead (same weekday as today, earlier hour; the backend adds +7 days) gets a day index of 7, which Math.min(6, ...) clamps to 6. The wrong day is selected. Reproduced on Thu Nov 26: tapping the 'Thu 8 AM · 47%' chip (Dec 3) selected '2 Wed', and Schedule created 'Scheduled for Wed, Dec 2, 8:00 AM'. Reference: /app/frontend/src/components/ScheduleLive.tsx:38 (days array is only 7 long, line 29).", "testID": "best-time-{i}", "priority": "HIGH"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Profile Upcoming lives", "issues": ["Countdown text color accent1 rgb(127,175,106) on the white surface has a contrast of about 2.5:1 (13px bold). This fails WCAG AA; use a darker green."]},
+      {"screen": "Ended live (host)", "issues": ["Recap message grammar: '1 peak viewers', '0 min'. Pluralize the counts.", "The recap card's bottom edge slightly overlaps the 'Send a message' chat input."]},
+      {"screen": "Go Live best-times", "issues": ["Chips are sorted by time, so the top slot (47%) appears last. Consider sorting by share or marking the best slot. A tapped chip has no selected state."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter42_best_times.py", "/app/backend/tests/ui_setup_iter42.py", "/app/test_reports/pytest/pytest_iter42.xml"],
+  "action_items": [
+    "Fix ScheduleLive day selection for best-time slots up to 7 days ahead. Options: make the days array 8 long, or store the selected date directly (instead of a 0-6 index) when a chip is tapped. The chip's exact time must be what gets scheduled.",
+    "Darken the countdown text color (accent1) for contrast on light surfaces.",
+    "Optional: on web, if navigator.share throws a non-AbortError (for example NotAllowedError), copy to the clipboard instead of showing only an error toast (src/share.ts:22).",
+    "Optional: pluralize the recap share message."
+  ],
+  "critical_code_review_comments": [
+    "best_times buckets by UTC weekday/hour, and the frontend shows times in local time from the ISO starts_at. This is correct, but the chip label shows only weekday+hour, which is fine.",
+    "UpcomingLives keeps showing 'Starting now' for up to 2h after the start time, even if the streamer never goes live (the backend window is -2h). Consider 'Starting soon / Waiting for host'.",
+    "The share URL uses BASE (EXPO_PUBLIC_BACKEND_URL) as the app URL. This works in preview because it is the same domain. Make sure it is the same in production, or use PUBLIC_APP_URL."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter42_best_times.py", "/app/backend/tests/ui_setup_iter42.py"],
+  "success_rate": {"backend": "100% (5/5 new + 8/8 iter41 regression)", "frontend": "90% (all flows work; the best-time chip day selection is wrong for 7-day-ahead slots)"},
+  "seed_data_creation": "TEST users @example.com with tagged stream_chat/stream_viewers/posts and scheduled_lives inserted directly into Mongo. All of it was cleaned up by id/tag (verified 0 remaining).",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: set -a; . backend/.env; . frontend/.env; set +a; pytest tests/test_iter42_best_times.py -n 0. UI setup: python tests/ui_setup_iter42.py (writes /tmp/i42.json; slot A is the same weekday as today, 2h earlier, which reproduces the 7-day bug), then 'cleanup'. Headless Chromium has no navigator.share, so the clipboard path is exercised; grant clipboard permissions to read it back.",
+  "rca_of_issue": "ScheduleLive.pick computes the day offset (start - today)/86400000. The backend returns the next occurrence, which can be exactly 7 days ahead when the slot hour today has already passed (or is within 10 min). The days[] array covers offsets 0-6 only, so Math.min(6, 7) selects the day before the slot."
+}

@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
 
 import { api } from "@/src/api";
@@ -10,16 +10,34 @@ import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 export type Scheduled = { schedule_id: string; user_id: string; title: string; category?: string | null; starts_at: string; status: string };
 
 const dayLabel = (d: Date, i: number) => (i === 0 ? "Today" : i === 1 ? "Tomorrow" : d.toLocaleDateString(undefined, { weekday: "short", day: "numeric" }));
+const pad = (n: number) => String(n).padStart(2, "0");
+function countdown(iso: string, nowMs: number) {
+  const ms = new Date(iso).getTime() - nowMs;
+  if (ms <= 0) return "Starting now";
+  const m = Math.floor(ms / 60000), d = Math.floor(m / 1440), h = Math.floor((m % 1440) / 60);
+  if (d > 0) return `Starts in ${d}d ${h}h`;
+  if (h > 0) return `Starts in ${h}h ${m % 60}m`;
+  return `Starts in ${pad(m)}:${pad(Math.floor((ms % 60000) / 1000))}`;
+}
+type Best = { enough_data: boolean; slots: { starts_at: string; share: number }[] };
 const when = (iso: string) => new Date(iso).toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
 // Go Live screen: plan a live for later. Followers get a join alert when it starts.
 export function ScheduleLive({ title, category }: { title: string; category: string }) {
   const s = useStyles();
   const qc = useQueryClient();
-  const days = Array.from({ length: 7 }, (_, i) => new Date(Date.now() + i * 86400000));
+  const days = Array.from({ length: 8 }, (_, i) => new Date(Date.now() + i * 86400000));
   const [day, setDay] = useState(1);
   const [time, setTime] = useState("19:00");
   const [busy, setBusy] = useState(false);
+  const best = useQuery({ queryKey: ["best-times"], queryFn: () => api<Best>("/me/best-times") });
+  const pick = (iso: string) => {
+    const t = new Date(iso);
+    const today = new Date(); today.setHours(0, 0, 0, 0);
+    const start = new Date(t); start.setHours(0, 0, 0, 0);
+    setDay(Math.min(7, Math.round((start.getTime() - today.getTime()) / 86400000)));
+    setTime(`${pad(t.getHours())}:${pad(t.getMinutes())}`);
+  };
   const save = async () => {
     if (!title.trim()) return toast("Give your stream a title first");
     const m = time.match(/^(\d{1,2}):(\d{2})$/);
@@ -40,6 +58,18 @@ export function ScheduleLive({ title, category }: { title: string; category: str
     <View testID="schedule-live" style={s.box}>
       <Text style={s.title}>Or schedule it for later</Text>
       <Text style={s.sub}>Followers get a join alert when you go live within 2 hours of this time.</Text>
+      <View testID="best-times" style={s.best}>
+        <Text style={s.bestTitle}>✨ Best times for your followers</Text>
+        {best.data?.enough_data ? (
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: spacing.sm }}>
+            {[...best.data.slots].sort((a, b) => b.share - a.share).map((b, i) => (
+              <Pressable key={b.starts_at} testID={`best-time-${i}`} style={s.chip} onPress={() => pick(b.starts_at)}>
+                <Text style={s.chipText}>{new Date(b.starts_at).toLocaleString(undefined, { weekday: "short", hour: "numeric" })} · {Math.round(b.share * 100)}%</Text>
+              </Pressable>
+            ))}
+          </View>
+        ) : <Text testID="best-times-empty" style={s.sub}>Not enough follower activity yet. Evenings (7–9pm) and weekends usually work best.</Text>}
+      </View>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: spacing.sm }}>
         {days.map((d, i) => (
           <Pressable key={i} testID={`schedule-day-${i}`} onPress={() => setDay(i)} style={[s.chip, day === i && s.chipOn]}>
@@ -60,9 +90,14 @@ export function UpcomingLives({ uid }: { uid: string }) {
   const s = useStyles();
   const { colors } = useTheme();
   const { user } = useAuth();
-  const q = useQuery({ queryKey: ["scheduled", uid], queryFn: () => api<Scheduled[]>(`/users/${uid}/scheduled-lives`) });
-  if (!q.data?.length) return null;
+  const q = useQuery({ queryKey: ["scheduled", uid], queryFn: () => api<Scheduled[]>(`/users/${uid}/scheduled-lives`), refetchInterval: 60000 });
   const mine = user?.user_id === uid;
+  const [nowMs, setNowMs] = useState(Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
+  if (!q.data?.length) return null;
   const cancel = async (x: Scheduled) => {
     try {
       await api(`/scheduled-lives/${x.schedule_id}`, { method: "DELETE" });
@@ -80,6 +115,7 @@ export function UpcomingLives({ uid }: { uid: string }) {
           <View style={{ flex: 1 }}>
             <Text numberOfLines={1} style={s.rowTitle}>{x.title}</Text>
             <Text style={s.sub}>{when(x.starts_at)}{x.category ? ` · ${x.category}` : ""}</Text>
+            <Text testID={`countdown-${x.schedule_id}`} style={s.count}>{countdown(x.starts_at, nowMs)}</Text>
           </View>
           {mine && (
             <Pressable testID={`upcoming-cancel-${x.schedule_id}`} hitSlop={8} style={s.cancel} onPress={() => cancel(x)}>
@@ -102,6 +138,9 @@ const useStyles = makeStyles((c) => ({
   chipTextOn: { color: c.surface },
   input: { width: 96, minHeight: 48, borderRadius: radius.md, borderWidth: 2, borderColor: c.onSurface, paddingHorizontal: spacing.md, fontFamily: font, fontSize: 16, color: c.onSurface, textAlign: "center" },
   row: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
+  count: { fontFamily: font, fontWeight: "900", fontSize: 13, color: c.onSurface },
+  best: { gap: spacing.xs, padding: spacing.sm, borderRadius: radius.md, backgroundColor: c.surfaceTertiary },
+  bestTitle: { fontFamily: font, fontWeight: "800", fontSize: 13, color: c.onSurface },
   rowTitle: { fontFamily: font, fontWeight: "800", fontSize: 14, color: c.onSurface },
   cancel: { minHeight: 44, justifyContent: "center", paddingHorizontal: spacing.sm },
   cancelText: { fontFamily: font, fontWeight: "800", color: c.error },
