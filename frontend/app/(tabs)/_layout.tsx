@@ -9,6 +9,7 @@ import { font, useTheme } from "@/src/theme";
 const TABS = [
   { name: "index", label: "Home", icon: "home", sf: "house.fill" },
   { name: "live", label: "Live", icon: "radio", sf: "dot.radiowaves.left.and.right" },
+  { name: "explore", label: "Explore", icon: "compass", sf: "safari.fill" },
   { name: "buddies", label: "Interactions", icon: "chatbubbles", sf: "bubble.left.and.bubble.right.fill" },
   { name: "profile", label: "Profile", icon: "person-circle", sf: "person.crop.circle.fill" },
 ] as const;

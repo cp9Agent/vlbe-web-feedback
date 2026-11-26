@@ -7,6 +7,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { api, Stream, User } from "@/src/api";
 import { useAuth } from "@/src/auth";
 import { AdminWalletCard } from "@/src/components/AdminWalletCard";
+import { OwnerEarningsCard } from "@/src/components/OwnerEarningsCard";
 import { Avatar, Header, Icon, IconButton, toast } from "@/src/components/ui";
 import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 
@@ -116,7 +117,7 @@ export default function Admin() {
           testID="admin-payout-list"
           data={payouts.data ?? []}
           keyExtractor={(p) => p.payout_id}
-          ListHeaderComponent={<AdminWalletCard />}
+          ListHeaderComponent={<View><OwnerEarningsCard /><AdminWalletCard /></View>}
           contentContainerStyle={{ padding: spacing.lg, gap: spacing.sm, paddingBottom: insets.bottom + spacing.xl }}
           ListEmptyComponent={<Text style={s.muted}>No cash-out requests yet.</Text>}
           renderItem={({ item }) => (

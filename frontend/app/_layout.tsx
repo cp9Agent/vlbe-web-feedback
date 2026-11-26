@@ -76,7 +76,7 @@ function Gate() {
           <View testID="final-warning-modal" style={{ backgroundColor: colors.surface, borderRadius: 20, padding: 24, gap: 12 }}>
             <Text style={{ fontFamily: font, fontWeight: "800", fontSize: 20, color: colors.onSurface }}>Final warning</Text>
             <Text style={{ fontFamily: font, fontSize: 14, color: colors.onSurfaceSecondary, lineHeight: 20 }}>
-              Your 1-day ban for nudity on camera has ended. Nudity is not allowed on VYBE. Your next nudity strike will permanently ban your account.
+              Your 1-day ban for nudity on camera has ended. Nudity is not allowed on VYBΞ. Your next nudity strike will permanently ban your account.
             </Text>
             <Button testID="final-warning-ack" title="I understand" onPress={ack} />
           </View>

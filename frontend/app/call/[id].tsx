@@ -86,7 +86,7 @@ export default function CallScreen() {
           </View>
         )}
         {c?.status === "accepted" && (!c.media_ready || media === "unavailable") && (
-          <Text testID="call-media-pending" style={s.pending}>{c.media_ready ? "Open the VYBE app build to hear and see each other (not available in this preview)." : "Live audio/video is switched on once calling is fully set up for VYBE."}</Text>
+          <Text testID="call-media-pending" style={s.pending}>{c.media_ready ? "Open the VYBΞ app build to hear and see each other (not available in this preview)." : "Live audio/video is switched on once calling is fully set up for VYBΞ."}</Text>
         )}
       </View>
 

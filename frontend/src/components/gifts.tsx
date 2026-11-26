@@ -15,7 +15,17 @@ import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 // Gift/coin colors are item artwork: identical in light and dark themes.
 export const COIN = "#F5B301";
 const WHITE = "#FFFFFF";
-const RANK = ["#F5B301", "#C0C7D1", "#CD7F32"];
+export const RANK = ["#F5B301", "#C0C7D1", "#CD7F32"];
+
+// (1) gold, (2) silver, (3) bronze trophy for the stream's top 3 gifters.
+export function RankTrophy({ rank, testID }: { rank: number; testID?: string }) {
+  return (
+    <View testID={testID} style={{ flexDirection: "row", alignItems: "center", gap: 1, backgroundColor: RANK[rank - 1], borderRadius: 8, paddingHorizontal: 4, paddingVertical: 1 }}>
+      <Ionicons name="trophy" size={10} color="#000000" />
+      <Text style={{ color: "#000000", fontFamily: font, fontWeight: "900", fontSize: 10 }}>{rank}</Text>
+    </View>
+  );
+}
 
 export function Coin({ size = 14 }: { size?: number }) {
   return (
@@ -345,6 +355,7 @@ export function TopGifters({ list }: { list: TopGifter[] }) {
             <View style={[s.topRing, { borderColor: RANK[i] }]}><Avatar uri={t.avatar} name={t.name} size={26} /></View>
             <View style={[s.crown, { backgroundColor: RANK[i] }]}><Ionicons name="trophy" size={8} color="#000000" /></View>
           </View>
+          <View style={s.topName}><RankTrophy rank={i + 1} testID={`top-gifter-trophy-${i + 1}`} /><Text numberOfLines={1} style={s.topNameText}>{t.name}</Text></View>
           <View style={s.cost}><Coin size={10} /><Text style={s.topCoins}>{t.coins.toLocaleString()}</Text></View>
         </View>
       ))}
@@ -405,6 +416,8 @@ const useStyles = makeStyles((c) => ({
   topItem: { alignItems: "center", gap: 2 },
   topRing: { borderWidth: 2, borderRadius: 16, padding: 1 },
   crown: { position: "absolute", top: -4, right: -4, width: 14, height: 14, borderRadius: 7, alignItems: "center", justifyContent: "center" },
+  topName: { flexDirection: "row", alignItems: "center", gap: 3, maxWidth: 96 },
+  topNameText: { color: WHITE, fontFamily: font, fontSize: 10, fontWeight: "800", flexShrink: 1 },
   topCoins: { color: WHITE, fontFamily: font, fontSize: 10, fontWeight: "700" },
   goal: { marginHorizontal: spacing.lg, marginTop: spacing.sm, backgroundColor: "rgba(0,0,0,0.45)", borderRadius: radius.md, padding: spacing.sm, gap: 6 },
   goalRow: { flexDirection: "row", justifyContent: "space-between", gap: spacing.sm },

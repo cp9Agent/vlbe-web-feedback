@@ -12,7 +12,7 @@ const WHITE = "#FFFFFF";
 const SHEET = "#17151C";
 const DIM = "rgba(0,0,0,0.5)";
 
-type Viewer = User & { security: boolean; guest: boolean };
+type Viewer = User & { security: boolean; guest: boolean; diamonds?: number | null };
 
 // Streamer taps the view count: who is watching right now. Tap someone to see their profile.
 export function ViewersSheet({ sid, visible, onClose, onPick }: { sid: string; visible: boolean; onClose: () => void; onPick: (u: Viewer) => void }) {
@@ -31,7 +31,7 @@ export function ViewersSheet({ sid, visible, onClose, onPick }: { sid: string; v
                 <Avatar uri={item.avatar} name={item.name} size={40} />
                 <View style={{ flex: 1 }}>
                   <Text numberOfLines={1} style={s.name}>{item.name}</Text>
-                  <Text numberOfLines={1} style={s.sub}>@{item.username}{item.guest ? " · in a guest box" : ""}</Text>
+                  <Text numberOfLines={1} style={s.sub}>@{item.username}{item.guest ? " · in a guest box" : ""}{item.diamonds != null ? ` · 💎 ${item.diamonds.toLocaleString()}` : ""}</Text>
                 </View>
                 {item.security && <GoldRibbon testID={`viewer-security-${item.user_id}`} size={18} />}
               </Pressable>

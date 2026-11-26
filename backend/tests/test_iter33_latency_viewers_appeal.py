@@ -135,7 +135,7 @@ class TestAppealContact:
         assert r.status_code == 200, r.text
         d = r.json()
         print(d)
-        assert d["name"] == "VYBE Admin" and d["admin_contact"] is True
+        assert d["name"] == "VYBΞ Admin" and d["admin_contact"] is True
         real = db.users.find_one({"user_id": aid}, {"_id": 0, "email": 1, "username": 1, "name": 1})
         txt = str(d)
         assert real["email"] not in txt and (real.get("username") or "zzz") not in txt, "real admin identity leaked"

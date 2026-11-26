@@ -9,7 +9,7 @@ import { Button, Icon, toast } from "@/src/components/ui";
 import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 
 // Banned accounts can sign in and look around only. This pops up on sign-in and stays as a
-// "Contact admin" button so they can message the VYBE admin directly to appeal.
+// "Contact admin" button so they can message the VYBΞ admin directly to appeal.
 export function BannedGate() {
   const { user } = useAuth();
   const s = useStyles();
@@ -27,7 +27,7 @@ export function BannedGate() {
     setBusy(true);
     try {
       await api("/appeal", { method: "POST", body: { text } });
-      toast("Sent to the VYBE admin. You'll get a reply in your messages.");
+      toast("Sent to the VYBΞ admin. You'll get a reply in your messages.");
       setText("");
       setOpen(false);
     } catch (e: any) { toast(e.message); }
@@ -46,7 +46,7 @@ export function BannedGate() {
           <View testID="banned-popup" style={s.card}>
             <Text style={s.h}>Your account is banned</Text>
             <Text style={s.body}>{banned}</Text>
-            <Text style={s.body}>You can still look around VYBE, but you can't use any features. If you think this is a mistake, message the admin to appeal.</Text>
+            <Text style={s.body}>You can still look around VYBΞ, but you can't use any features. If you think this is a mistake, message the admin to appeal.</Text>
             <TextInput testID="appeal-input" style={s.input} value={text} onChangeText={setText} multiline maxLength={1500}
               placeholder="Tell the admin why your account should be unbanned" placeholderTextColor={colors.muted} />
             <Button testID="appeal-send" title="Contact admin" icon="send" loading={busy} disabled={!text.trim()} onPress={send} />

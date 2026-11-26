@@ -11,7 +11,7 @@ import { font, makeStyles, spacing, useTheme } from "@/src/theme";
 const MAX_MS = 120_000;
 
 // Tap to talk, tap again to stop; your words come back as text.
-export function MicButton({ onText, testID = "mic-dictate-button", size = 44, why = "VYBE uses your microphone only while you talk, to type your words for you." }: {
+export function MicButton({ onText, testID = "mic-dictate-button", size = 44, why = "VYBΞ uses your microphone only while you talk, to type your words for you." }: {
   onText: (text: string) => void; testID?: string; size?: number; why?: string;
 }) {
   const s = useStyles();
@@ -89,7 +89,7 @@ export function MicButton({ onText, testID = "mic-dictate-button", size = 44, wh
         <View style={s.backdrop}>
           <View testID="dictate-permission-card" style={s.card}>
             <Text style={s.cardTitle}>Talk instead of typing</Text>
-            <Text style={s.cardText}>{ask === "blocked" ? "Microphone access is off for VYBE. Turn it on in Settings to talk instead of typing." : why}</Text>
+            <Text style={s.cardText}>{ask === "blocked" ? "Microphone access is off for VYBΞ. Turn it on in Settings to talk instead of typing." : why}</Text>
             <View style={{ flexDirection: "row", gap: spacing.sm }}>
               <Button testID="dictate-not-now" title="Not now" variant="secondary" style={{ flex: 1 }} onPress={() => setAsk(null)} />
               {ask === "blocked"

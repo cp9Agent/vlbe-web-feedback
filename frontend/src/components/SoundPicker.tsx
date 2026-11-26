@@ -214,7 +214,7 @@ function AddOwnSound({ onAdded }: { onAdded: (soundId: string) => void }) {
       {phase === "checking" && <Text testID="own-sound-checking" style={s.note}>Checking your sound for offensive words…</Text>}
       {!!ask && (
         <View style={s.permBox}>
-          <Text style={s.sub}>{ask === "blocked" ? "Microphone access is off. Turn it on in Settings to record sounds." : "VYBE uses your microphone only while you record a sound for your live."}</Text>
+          <Text style={s.sub}>{ask === "blocked" ? "Microphone access is off. Turn it on in Settings to record sounds." : "VYBΞ uses your microphone only while you record a sound for your live."}</Text>
           {ask === "blocked" ? <Button testID="own-sound-open-settings" title="Open Settings" onPress={() => { setAsk(null); Linking.openSettings(); }} />
             : <Button testID="own-sound-allow-mic" title="Allow microphone" onPress={allow} />}
           <Button testID="own-sound-mic-not-now" title="Not now" variant="secondary" onPress={() => setAsk(null)} />

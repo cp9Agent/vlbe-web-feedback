@@ -44,9 +44,9 @@ export function PhoneGate() {
   const { refresh, logout } = useAuth();
   return (
     <View testID="phone-gate" style={s.root}>
-      <Text style={s.brand}>VYBE</Text>
+      <Text style={s.brand}>VYBΞ</Text>
       <Text style={s.title}>Verify your phone</Text>
-      <Text style={s.body}>We'll text you a code to make sure every VYBE account belongs to a real person. Standard message rates may apply.</Text>
+      <Text style={s.body}>We'll text you a code to make sure every VYBΞ account belongs to a real person. Standard message rates may apply.</Text>
       <PhoneVerify onDone={refresh} />
       <Button testID="phone-gate-logout" title="Log out" variant="ghost" onPress={logout} />
     </View>

@@ -45,7 +45,7 @@ export function PrivacyChoices() {
             trackColor={{ true: colors.brandPrimary, false: colors.border }} />
         </View>
       ))}
-      <Text style={s.hint}>Safety checks that protect kids and block hate, threats and nudity always stay on. VYBE never sells your data.</Text>
+      <Text style={s.hint}>Safety checks that protect kids and block hate, threats and nudity always stay on. VYBΞ never sells your data.</Text>
     </View>
   );
 }

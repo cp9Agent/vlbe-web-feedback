@@ -1,4 +1,4 @@
-# Iteration 28: admins are VYBE security on every live (unblockable/unkickable) + admin gift coins convert to coins / cash-out boost
+# Iteration 28: admins are VYBΞ security on every live (unblockable/unkickable) + admin gift coins convert to coins / cash-out boost
 import io
 import os
 import time
@@ -69,7 +69,7 @@ def ctx():
     db.clip_jobs.delete_many({"stream_id": {"$in": sids}})
 
 
-# --- VYBE security role ---
+# --- VYBΞ security role ---
 def test_admin_role_security_on_others_live(ctx):
     r = requests.get(f"{BASE}/streams/{ctx['sa']}/live", headers=H(ctx["admin"]["token"]))
     assert r.status_code == 200, r.text

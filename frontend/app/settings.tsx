@@ -26,12 +26,12 @@ const PROTECTIONS = [
   ["lock-closed-outline", "Passwords are hashed with Argon2 and never stored in plain text."],
   ["key-outline", "Your sign-in token is kept in your phone's secure keychain."],
   ["chatbubbles-outline", "Private messages are visible only to you and the person you chat with."],
-  ["card-outline", "Card and Cash App details are handled by Stripe and never touch VYBE servers."],
+  ["card-outline", "Card and Cash App details are handled by Stripe and never touch VYBΞ servers."],
   ["shield-checkmark-outline", "Sign-in locks for 15 minutes after 5 wrong passwords to stop break-ins."],
   ["eye-outline", "AI safety checks protect kids and block hate, threats, nudity and solicitation."],
   ["download-outline", "You can download or permanently erase your data at any time."],
-  ["ban-outline", "VYBE never sells your data or shares it for ads. Outside services only get what a feature needs."],
-  ["images-outline", "Photos, videos, sounds and lives only open for signed-in VYBE users, with links that expire."],
+  ["ban-outline", "VYBΞ never sells your data or shares it for ads. Outside services only get what a feature needs."],
+  ["images-outline", "Photos, videos, sounds and lives only open for signed-in VYBΞ users, with links that expire."],
   ["eye-off-outline", "Your email, phone number and birthday are never shown to other users."],
 ] as const;
 
@@ -88,7 +88,7 @@ export default function Settings() {
         a.click();
         return toast("Your data was downloaded");
       }
-      await Share.share({ message: body, title: "My VYBE data" });
+      await Share.share({ message: body, title: "My VYBΞ data" });
     } catch (e: any) {
       toast(e.message);
     }
@@ -157,7 +157,7 @@ export default function Settings() {
           ))}
         </View>
 
-        <Text style={s.section}>Learn VYBE</Text>
+        <Text style={s.section}>Learn VYBΞ</Text>
         <Pressable testID="open-tutorial-button" style={[s.card, s.linkRow]} onPress={() => router.push("/tutorial" as any)}>
           <Icon name="school-outline" size={20} color={colors.onSurface} />
           <Text style={[s.rowText, { color: colors.onSurface, fontWeight: "700", flex: 1 }]}>App tutorial</Text>
@@ -228,7 +228,7 @@ export default function Settings() {
           <Icon name="trash-outline" size={18} color={colors.error} />
           <Text style={s.dangerText}>Delete profile</Text>
         </Pressable>
-        <Text style={s.small}>Deleting your profile permanently erases your account, posts, messages, streams, coins and earnings from VYBE. This cannot be undone.</Text>
+        <Text style={s.small}>Deleting your profile permanently erases your account, posts, messages, streams, coins and earnings from VYBΞ. This cannot be undone.</Text>
       </ScrollView>
 
       <Modal visible={confirm} transparent animationType="slide" onRequestClose={() => setConfirm(false)}>

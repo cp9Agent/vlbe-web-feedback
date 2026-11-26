@@ -1,4 +1,4 @@
-# Iteration 32: retest of iter31 fixes — appeal reply visibility, ghost "VYBE Team" join notice, join dedupe, pad stop validation/rate limit, viewers count parity
+# Iteration 32: retest of iter31 fixes — appeal reply visibility, ghost "VYBΞ Team" join notice, join dedupe, pad stop validation/rate limit, viewers count parity
 import os
 import time
 import uuid
@@ -47,12 +47,12 @@ def chat(c, who="viewer"):
     return r.json()
 
 
-# --- Bug3: ghost admin join shows as "VYBE Team", no id leak; dedupe within 10 min ---
+# --- Bug3: ghost admin join shows as "VYBΞ Team", no id leak; dedupe within 10 min ---
 class TestJoinNotice:
     def test_ghost_admin_join_is_vybe_team_without_id(self, c):
         for _ in range(2):
             assert requests.get(f"{BASE}/streams/{c['sid']}?join=true", headers=H(c["admin"])).status_code == 200
-        joins = [m for m in chat(c)["chat"] if m.get("kind") == "join" and m["name"] == "VYBE Team"]
+        joins = [m for m in chat(c)["chat"] if m.get("kind") == "join" and m["name"] == "VYBΞ Team"]
         assert len(joins) == 1, joins
         assert joins[0]["user_id"] is None and joins[0]["sec"] is True
         assert all(m.get("user_id") != c["admin_id"] for m in chat(c)["chat"]), "admin id leaked in chat"
@@ -131,7 +131,7 @@ class TestAppealReply:
         adm = [x for x in convs if x["user"]["user_id"] == aid]
         assert adm, convs
         u = adm[0]["user"]
-        assert u["name"] == "VYBE Admin" and u["username"] == "vybe_admin"
+        assert u["name"] == "VYBΞ Admin" and u["username"] == "vybe_admin"
         assert "email" not in u
         assert adm[0]["last_message"]["text"] == "TEST i32 admin reply"
         th = requests.get(f"{BASE}/messages/{aid}", headers=vt)
@@ -148,9 +148,9 @@ class TestAppealReply:
 
     def test_banned_profile_of_admin_hidden(self, c):
         _, oid = owner_token()
-        # iter33: appealed banned user gets a masked "VYBE Admin" contact card (no real identity)
+        # iter33: appealed banned user gets a masked "VYBΞ Admin" contact card (no real identity)
         r = requests.get(f"{BASE}/users/{oid}", headers=H(c["victim"]["token"]))
-        assert r.status_code == 200 and r.json()["name"] == "VYBE Admin" and r.json()["admin_contact"] is True
+        assert r.status_code == 200 and r.json()["name"] == "VYBΞ Admin" and r.json()["admin_contact"] is True
 
     def test_banned_write_403_contact_admin(self, c):
         r = requests.post(f"{BASE}/users/{c['host']['id']}/follow", headers=H(c["victim"]["token"]))

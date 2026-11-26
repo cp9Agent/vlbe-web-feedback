@@ -15,7 +15,7 @@ import { TopSupporters } from "@/src/components/TopSupporters";
 import { Avatar, Button, Empty, Icon, Loading, toast } from "@/src/components/ui";
 import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 
-type Profile = User & StreamerInfo & { page_style?: PageStyle; profile_theme?: string; mood?: string; followers: number; following: number; posts_count: number; is_following: boolean; is_me: boolean };
+type Profile = User & StreamerInfo & { page_style?: PageStyle; profile_theme?: string; mood?: string; followers: number; following: number; posts_count: number; is_following: boolean; is_me: boolean; diamonds?: number | null };
 const TILE = (Dimensions.get("window").width - 4) / 3;
 
 export function ProfileView({ uid, bottomPad = 0 }: { uid: string; bottomPad?: number }) {
@@ -58,6 +58,7 @@ export function ProfileView({ uid, bottomPad = 0 }: { uid: string; bottomPad?: n
       <View testID="streamer-level" style={s.levelRow}>
         <View style={s.levelPill}><Icon name="radio" size={12} color={colors.onBrandPrimary} /><Text style={s.levelText}>Streamer Lv {p.streamer_level}</Text></View>
         <Text style={s.levelSub}>{p.diamonds_earned.toLocaleString()} / {p.next_level_at.toLocaleString()} diamonds to next level</Text>
+        {p.diamonds != null && <Text testID="profile-diamonds" style={s.levelSub}>💎 {p.diamonds.toLocaleString()} diamonds</Text>}
       </View>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.badges} testID="profile-badges">
         {p.badges.map((b) => (
@@ -169,10 +170,10 @@ export function ProfileView({ uid, bottomPad = 0 }: { uid: string; bottomPad?: n
 
 function reportAge(uid: string) {
   const go = async () => {
-    try { await api(`/users/${uid}/report-age`, { method: "POST", body: {} }); toast("Thanks. VYBE will review this report."); } catch (e: any) { toast(e.message); }
+    try { await api(`/users/${uid}/report-age`, { method: "POST", body: {} }); toast("Thanks. VYBΞ will review this report."); } catch (e: any) { toast(e.message); }
   };
   if (Platform.OS === "web") return window.confirm("Report this person for pretending to be a child or an adult?") && go();
-  Alert.alert("Report age?", "Report this person for pretending to be a child or an adult? VYBE reviews every report.", [{ text: "Cancel", style: "cancel" }, { text: "Report", style: "destructive", onPress: go }]);
+  Alert.alert("Report age?", "Report this person for pretending to be a child or an adult? VYBΞ reviews every report.", [{ text: "Cancel", style: "cancel" }, { text: "Report", style: "destructive", onPress: go }]);
 }
 
 const useStyles = makeStyles((c) => ({

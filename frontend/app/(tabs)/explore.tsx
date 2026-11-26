@@ -1,0 +1,115 @@
+import { useQuery } from "@tanstack/react-query";
+import { Image } from "expo-image";
+import { useState } from "react";
+import { FlatList, Linking, Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+
+import { api, Post } from "@/src/api";
+import { AppWallpaper } from "@/src/components/Appearance";
+import { PostCard } from "@/src/components/PostCard";
+import { Button, Empty, Header, Icon, Loading } from "@/src/components/ui";
+import { usesNativeTabs } from "@/src/navigation";
+import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
+
+type YtVideo = { id: string; title: string; channel: string; thumbnail?: string | null; views?: number | null; url: string };
+type YtResp = { configured: boolean; items: YtVideo[]; error?: string };
+
+// TikTok, Instagram and Facebook don't share their explore feeds, so these open in their own app/site.
+// Brand colours stay the same in light and dark themes.
+const OUTSIDE = [
+  { id: "tiktok", label: "TikTok", icon: "logo-tiktok", color: "#000000", url: "https://www.tiktok.com/explore" },
+  { id: "instagram", label: "Instagram", icon: "logo-instagram", color: "#C13584", url: "https://www.instagram.com/explore/" },
+  { id: "facebook", label: "Facebook", icon: "logo-facebook", color: "#1877F2", url: "https://www.facebook.com/watch" },
+  { id: "youtube", label: "YouTube", icon: "logo-youtube", color: "#FF0000", url: "https://www.youtube.com/feed/trending" },
+] as const;
+
+const TABS = ["VYBΞ", "YouTube"] as const;
+
+export default function Explore() {
+  const s = useStyles();
+  const { colors } = useTheme();
+  const insets = useSafeAreaInsets();
+  const bottom = (usesNativeTabs ? insets.bottom : 0) + spacing.xl;
+  const [tab, setTab] = useState<(typeof TABS)[number]>("VYBΞ");
+  const vybe = useQuery({ queryKey: ["explore-vybe"], queryFn: () => api<Post[]>("/explore/vybe"), enabled: tab === "VYBΞ" });
+  const yt = useQuery({ queryKey: ["explore-youtube"], queryFn: () => api<YtResp>("/explore/youtube"), enabled: tab === "YouTube" });
+
+  const head = (
+    <View style={{ gap: spacing.md }}>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.outRow}>
+        {OUTSIDE.map((o) => (
+          <Pressable key={o.id} testID={`explore-open-${o.id}`} style={[s.outBtn, { backgroundColor: o.color }]} onPress={() => Linking.openURL(o.url)}>
+            <Icon name={o.icon as any} size={18} color="#FFFFFF" />
+            <Text style={s.outText}>{o.label} explore</Text>
+            <Icon name="open-outline" size={14} color="#FFFFFF" />
+          </Pressable>
+        ))}
+      </ScrollView>
+      <View style={s.segment}>
+        {TABS.map((t) => (
+          <Pressable key={t} testID={`explore-tab-${t.toLowerCase()}`} onPress={() => setTab(t)} style={[s.seg, tab === t && { backgroundColor: colors.onSurface }]}>
+            <Text style={[s.segText, tab === t && { color: colors.surface }]}>{t === "VYBΞ" ? "Trending on VYBΞ" : "Trending on YouTube"}</Text>
+          </Pressable>
+        ))}
+      </View>
+    </View>
+  );
+
+  return (
+    <View testID="explore-screen" style={s.root}>
+      <AppWallpaper />
+      <Header large title="Explore" />
+      {tab === "VYBΞ" ? (
+        <FlatList
+          testID="explore-vybe-list"
+          data={vybe.data ?? []}
+          keyExtractor={(p) => p.post_id}
+          ListHeaderComponent={head}
+          contentContainerStyle={{ padding: spacing.lg, gap: spacing.lg, paddingBottom: bottom }}
+          refreshControl={<RefreshControl refreshing={vybe.isRefetching} onRefresh={() => { vybe.refetch(); }} />}
+          ListEmptyComponent={vybe.isLoading ? <Loading /> : vybe.isError
+            ? <Empty icon="cloud-offline-outline" title="Couldn't load Explore" action={<Button title="Retry" onPress={() => vybe.refetch()} />} />
+            : <Empty icon="compass-outline" title="Nothing trending yet" subtitle="Post something and it could show up here!" />}
+          renderItem={({ item }) => <PostCard post={item} />}
+        />
+      ) : (
+        <FlatList
+          testID="explore-youtube-list"
+          data={yt.data?.items ?? []}
+          keyExtractor={(v) => v.id}
+          ListHeaderComponent={head}
+          contentContainerStyle={{ padding: spacing.lg, gap: spacing.md, paddingBottom: bottom }}
+          refreshControl={<RefreshControl refreshing={yt.isRefetching} onRefresh={() => { yt.refetch(); }} />}
+          ListEmptyComponent={yt.isLoading ? <Loading /> : (
+            <Empty testID="explore-youtube-empty" icon="logo-youtube" title={yt.data && !yt.data.configured ? "YouTube trending is coming soon" : "Couldn't load YouTube trending"}
+              subtitle={yt.data && !yt.data.configured ? "Use the YouTube button above to watch trending videos for now." : yt.data?.error}
+              action={yt.data?.configured === false ? undefined : <Button title="Retry" onPress={() => yt.refetch()} />} />
+          )}
+          renderItem={({ item }) => (
+            <Pressable testID={`yt-video-${item.id}`} style={s.yt} onPress={() => Linking.openURL(item.url)}>
+              {item.thumbnail ? <Image source={{ uri: item.thumbnail }} style={s.thumb} contentFit="cover" /> : <View style={s.thumb} />}
+              <View style={{ padding: spacing.md, gap: 2 }}>
+                <Text numberOfLines={2} style={s.ytTitle}>{item.title}</Text>
+                <Text numberOfLines={1} style={s.ytMeta}>{item.channel}{item.views != null ? ` · ${item.views.toLocaleString()} views` : ""}</Text>
+              </View>
+            </Pressable>
+          )}
+        />
+      )}
+    </View>
+  );
+}
+
+const useStyles = makeStyles((c) => ({
+  root: { flex: 1, backgroundColor: c.surface },
+  outRow: { gap: spacing.sm },
+  outBtn: { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: spacing.md, minHeight: 44, borderRadius: radius.pill },
+  outText: { fontFamily: font, fontWeight: "800", fontSize: 13, color: "#FFFFFF" },
+  segment: { flexDirection: "row", gap: spacing.sm },
+  seg: { flex: 1, minHeight: 44, alignItems: "center", justifyContent: "center", borderRadius: radius.pill, borderWidth: 2, borderColor: c.onSurface, backgroundColor: c.surface },
+  segText: { fontFamily: font, fontWeight: "800", fontSize: 13, color: c.onSurface },
+  yt: { backgroundColor: c.surface, borderRadius: radius.lg, overflow: "hidden", borderWidth: 2, borderColor: c.onSurface },
+  thumb: { width: "100%", aspectRatio: 16 / 9, backgroundColor: c.surfaceTertiary },
+  ytTitle: { fontFamily: font, fontWeight: "800", fontSize: 15, color: c.onSurface },
+  ytMeta: { fontFamily: font, fontSize: 12, color: c.muted },
+}));

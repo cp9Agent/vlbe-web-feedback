@@ -6,7 +6,7 @@ import { useAuth } from "@/src/auth";
 import { Button, toast } from "@/src/components/ui";
 import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 
-// Streamers connect a Discord channel; VYBE posts "X is live" there every time they go live.
+// Streamers connect a Discord channel; VYBΞ posts "X is live" there every time they go live.
 export function DiscordConnect() {
   const s = useStyles();
   const { colors } = useTheme();
@@ -26,7 +26,7 @@ export function DiscordConnect() {
   if (user?.discord_connected) {
     return (
       <View style={{ gap: spacing.sm }}>
-        <Text testID="discord-connected" style={s.label}>✅ Discord connected. VYBE posts in your channel each time you go live.</Text>
+        <Text testID="discord-connected" style={s.label}>✅ Discord connected. VYBΞ posts in your channel each time you go live.</Text>
         <Button testID="discord-disconnect" title="Disconnect Discord" variant="secondary" loading={busy} onPress={() => save(null)} />
       </View>
     );

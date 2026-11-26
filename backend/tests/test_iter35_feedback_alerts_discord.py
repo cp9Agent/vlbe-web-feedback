@@ -1,4 +1,4 @@
-# Iteration 35: feedback (user -> admin review), VYBE alerts (changelog + admin events + unread), Discord webhook connect
+# Iteration 35: feedback (user -> admin review), VYBΞ alerts (changelog + admin events + unread), Discord webhook connect
 import uuid
 
 import pytest

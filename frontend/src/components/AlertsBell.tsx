@@ -9,7 +9,7 @@ import { font, useTheme } from "@/src/theme";
 export type AppAlert = { alert_id: string; kind: "update" | "event"; title: string; body: string; created_at: string; unread: boolean };
 export const useAlerts = () => useQuery({ queryKey: ["alerts"], queryFn: () => api<{ alerts: AppAlert[]; unread: number }>("/alerts"), refetchInterval: 60000 });
 
-// Top-right bell: VYBE news — new features and events — with an unread count.
+// Top-right bell: VYBΞ news — new features and events — with an unread count.
 export function AlertsBell() {
   const router = useRouter();
   const { colors } = useTheme();

@@ -20,7 +20,7 @@ type Wallet = {
   min_payout_diamonds: number; transactions: { tx_id: string; type: string; amount: number; created_at: string }[];
   payouts: { payout_id: string; usd: number; status: string; created_at: string }[];
 };
-const TX_LABEL: Record<string, string> = { purchase: "Coins purchased", gift_sent: "Gift sent", gift_received: "Gift received (diamonds)", payout_request: "Cash-out requested", admin_gift_received: "VYBE gift (admin gift coins)", admin_gift_convert: "Admin gift coins converted" };
+const TX_LABEL: Record<string, string> = { purchase: "Coins purchased", gift_sent: "Gift sent", gift_received: "Gift received (diamonds)", payout_request: "Cash-out requested", admin_gift_received: "VYBΞ gift (admin gift coins)", admin_gift_convert: "Admin gift coins converted" };
 
 export default function WalletScreen() {
   const s = useStyles();
@@ -161,11 +161,11 @@ export default function WalletScreen() {
         <Text style={s.section}>Streamer earnings</Text>
         <View style={s.card}>
           <View style={s.row}><Icon name="diamond" size={20} color={colors.info} /><Text testID="wallet-diamonds" style={s.cardNum}>{(d?.diamonds_balance ?? 0).toLocaleString()} diamonds</Text></View>
-          <Text style={s.cardSub}>Worth about ${d?.cash_value.toFixed(2)} before the 10% VYBE platform fee · Lifetime {d?.diamonds_earned.toLocaleString()} earned</Text>
+          <Text style={s.cardSub}>Worth about ${d?.cash_value.toFixed(2)} before the 10% VYBΞ platform fee · Lifetime {d?.diamonds_earned.toLocaleString()} earned</Text>
           {(d?.admin_gift_coins ?? 0) > 0 && (
             <View testID="admin-gift-card" style={s.card}>
               <View style={s.row}><Icon name="gift" size={20} color={colors.live} /><Text testID="admin-gift-coins" style={s.cardNum}>{d!.admin_gift_coins.toLocaleString()} admin gift coins</Text></View>
-              <Text style={{ fontFamily: font, color: colors.muted, marginVertical: spacing.sm }}>Gifts from VYBE. Turn them into coins to gift other streamers, or use them to speed up your next cash-out.</Text>
+              <Text style={{ fontFamily: font, color: colors.muted, marginVertical: spacing.sm }}>Gifts from VYBΞ. Turn them into coins to gift other streamers, or use them to speed up your next cash-out.</Text>
               <View style={s.row}>
                 <Pressable testID="convert-to-coins" style={[s.convertBtn, { backgroundColor: colors.brandPrimary }]} disabled={converting} onPress={() => convert("coins")}><Text style={s.convertTxt}>Turn into coins</Text></Pressable>
                 <Pressable testID="convert-to-boost" style={[s.convertBtn, { borderColor: colors.brandPrimary, borderWidth: 1 }]} disabled={converting} onPress={() => convert("boost")}><Text style={[s.convertTxt, { color: colors.brandPrimary }]}>Faster cash-out</Text></Pressable>
@@ -174,7 +174,7 @@ export default function WalletScreen() {
           )}
           {d?.cashout_boost && <Text testID="boost-active" style={{ fontFamily: font, color: colors.success, marginBottom: spacing.sm }}>⚡ Your next cash-out goes to the front of the review line</Text>}
           <CashOutCard />
-          <Text style={s.cardSub}>Cash-outs are reviewed for fraud and paid out by the VYBE team within 7 business days.</Text>
+          <Text style={s.cardSub}>Cash-outs are reviewed for fraud and paid out by the VYBΞ team within 7 business days.</Text>
           {d?.payouts.map((p) => (
             <Text key={p.payout_id} style={s.cardSub}>${p.usd.toFixed(2)} · {p.status} · {timeAgo(p.created_at)} ago</Text>
           ))}

@@ -1,0 +1,41 @@
+{
+  "summary": "FRONTEND-only test of iteration-38 features on Expo web preview (390x844). I seeded TEST_ data through the API and DB: a streamer, 3 gifters with coins, gifts, chat, a normal post, a clip post and a temporary owner session. All 8 requested flows passed: Explore tab (4 link-out buttons open the right URLs, Trending on VYBE list of PostCards, the YouTube 'coming soon' empty state), profile-diamonds on another user's profile, top-gifters with trophies 1-3, chat-trophy on the top gifters' chat messages, diamonds on ViewersSheet rows, replay-share and post-share (clipboard copy plus 'Link copied' toast, and navigator.share when available), and owner-earnings-card visible to the owner only (@arelmasin sees only admin-wallet-card). Found a few minor issues (below). No deprecated Expo packages in the changed files.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/streams/{sid}/viewers", "issue": "Code review: rows always include diamonds_balance (server.py:2378). The owner-hidden rule (OWNER_EMAIL -> null) is applied on the profile (server.py:1051) but not here, so the owner's diamonds show to a host if the owner watches a live."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "shareLink (src/share.ts:21)", "issue": "The empty catch {} swallows Clipboard.setStringAsync failures. Without clipboard permission or a secure context, the share tap does nothing and shows no feedback. Reproduced in headless Chromium before granting clipboard-write. Show a fallback toast, or a dialog with the link to copy by hand.", "testID": "post-share-{id} / replay-share", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Bottom tab bar", "issues": ["With the new 5th tab (Explore), each tab is ~66px wide at 390px, and the 'Interactions' label is cut off as 'Interacti...'. Use a shorter label (e.g. 'Chats'/'Social') or a smaller font."]},
+      {"screen": "Admin > Payouts > OwnerEarningsCard", "issues": ["Week labels use fontSize 8 (OwnerEarningsCard.tsx:45), which is too small to read on mobile. Use at least 10-11 or show every other label.", "With all-zero data, the chart is 12 flat 2% stubs with a lot of empty space. Consider an empty-state line such as 'No cash-outs yet'."]},
+      {"screen": "Replay /replay/{id}", "issues": ["The 'Link copied' toast is drawn at the top and covers the replay-back and replay-share buttons for its duration."]},
+      {"screen": "Profile (other user)", "issues": ["profile-diamonds ('💎 2,501 diamonds') sits right under '2,501 / 2,880 diamonds to next level', so the same number shows twice. Consider labelling it 'diamond balance' or merging the lines."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/seed_iter39_ui.py"],
+  "action_items": [
+    "Hide the owner's diamonds (null) in GET /streams/{sid}/viewers, as the profile endpoint does (server.py:2378).",
+    "src/share.ts: give feedback when the clipboard write fails instead of failing silently.",
+    "Shorten or fit the 'Interactions' tab label now that there are 5 tabs.",
+    "OwnerEarningsCard: raise the week-label font size above 8."
+  ],
+  "critical_code_review_comments": [
+    "explore.tsx: Linking.openURL calls are not awaited or caught, so a failed open is an unhandled promise rejection (minor).",
+    "stream/[id].tsx is 591 lines and close to the 700-line limit.",
+    "TopGifters and chat show the @username (sender_name = username), while the stream header shows the display name. Intentional but inconsistent."
+  ],
+  "updated_files": ["/app/backend/tests/seed_iter39_ui.py (new: seed/cleanup helper for UI tests)"],
+  "success_rate": {"backend": "not retested (12/12 in iteration 38 per main agent)", "frontend": "100% (8/8 requested flows)"},
+  "seed_data_creation": "Created through seed_iter39_ui.py: 4 TEST_ users (test_i39_*@example.com), 1 live stream, gifts, chat, 2 TEST_ posts and a temporary owner session. All removed by id with 'cleanup'. Also removed the single leo->maya profile_views record my test created. Demo users' coins and ban status are unchanged (ava/leo/sam 2000, maya 1219). Collection counts match the pre-test baseline.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "The posts collection is empty in this DB, so seed posts before testing Explore. Gift catalog is GET /api/gifts/catalog, not /api/gifts. A live stream ends ~50s after the last heartbeat (ended_reason app_closed), so run a background heartbeat loop with the host token. For owner checks, insert a user_sessions token for user_e1fb436ac3f2 and set localStorage auth_token = JSON.stringify(token). Grant clipboard-read/write permissions in Playwright to test the share toast.",
+  "rca_of_issue": ""
+}

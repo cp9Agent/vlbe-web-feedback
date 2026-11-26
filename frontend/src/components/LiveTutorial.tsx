@@ -14,7 +14,7 @@ const STEPS: { icon: any; title: string; body: string }[] = [
   { icon: "people", title: "Guests & viewers", body: "Up to 5 viewers can join in guest boxes. Tap the view count to see who's watching." },
   { icon: "musical-notes", title: "Sound board & gifts", body: "Play sound board pads for everyone, and choose your own gift sounds in Settings." },
   { icon: "shield-checkmark", title: "Security & safety", body: "Tap a name in chat to make them security, mute or remove them. Security get a gold ribbon." },
-  { icon: "film", title: "Clips", body: "Viewers can clip your live, and VYBE auto-clips big moments. Clips post to your Saved Lives." },
+  { icon: "film", title: "Clips", body: "Viewers can clip your live, and VYBΞ auto-clips big moments. Clips post to your Saved Lives." },
 ];
 
 // First live only: a short tutorial, then 3-2-1 and the live begins.

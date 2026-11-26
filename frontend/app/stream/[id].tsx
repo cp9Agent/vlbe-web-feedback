@@ -12,7 +12,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { api, authHeader, BASE, frameUrl, Gift, GiftEvent, imgSrc, LiveState, Stream, StreamerInfo, uploadImage } from "@/src/api";
 import { useAuth } from "@/src/auth";
 import { FilterOverlay, FilterPicker } from "@/src/components/filters";
-import { COIN, GiftLayer, GiftSheet, GoalBar, TopGifters } from "@/src/components/gifts";
+import { COIN, GiftLayer, GiftSheet, GoalBar, RankTrophy, TopGifters } from "@/src/components/gifts";
 import { LiveLikes } from "@/src/components/LiveLikes";
 import { LiveRoom } from "@/src/components/LiveRoom";
 import { SubscribeButton } from "@/src/components/Subscriptions";
@@ -98,6 +98,7 @@ export default function StreamScreen() {
   const lv = live.data;
   const isHost = st?.host.user_id === user?.user_id;
   const isLive = lv?.is_live ?? st?.is_live;
+  const topRank: Record<string, number> = Object.fromEntries((lv?.top_gifters ?? []).map((t, i) => [t.user_id, i + 1]));
   const activeFilter = filter ?? lv?.filter ?? "none";
   const [hostMedia, setHostMedia] = useState<"connecting" | "connected" | "unavailable">(Platform.OS === "web" ? "unavailable" : "connecting");
   const lkHost = !!(isHost && isLive && (st as any)?.media_ready && hostMedia !== "unavailable");
@@ -467,6 +468,7 @@ export default function StreamScreen() {
               onPress={() => setChatUser({ user_id: item.user_id!, name: item.name })} style={[s.chatBubble, { backgroundColor: c }]}>
               <View style={s.chatLine}>
                 {item.sec && <GoldRibbon testID={`chat-security-ribbon-${item.id}`} size={15} />}
+                {!!item.user_id && topRank[item.user_id] && <RankTrophy rank={topRank[item.user_id]} testID={`chat-trophy-${item.id}`} />}
                 <Text style={[s.chatBubbleText, { flexShrink: 1 }]}>{item.sub && <Text testID="chat-sub-badge">★ </Text>}<Text style={[{ fontWeight: "900" }, nameTextStyle(item.ns)]}>{item.name}</Text>{!!item.fam && <Text testID={`chat-family-${item.id}`} style={s.famTag}> 👪{item.fam}</Text>}{item.kind === "join" ? <Text testID={`chat-join-${item.id}`} style={{ fontStyle: "italic" }}> {item.sec ? "(security) " : ""}{item.text}</Text> : <><Text style={{ fontWeight: "900" }}>: </Text>{item.text}</>}</Text>
               </View>
             </Pressable>
@@ -533,7 +535,7 @@ export default function StreamScreen() {
         <View testID="nudity-warning-overlay" style={[s.video, s.paused]}>
           <Icon name="warning" size={56} color={COIN} />
           <Text style={s.pausedTitle}>Warning: nudity detected</Text>
-          <Text style={s.pausedSub}>Nudity is not allowed on VYBE. Your live is paused and your account will be banned for 24 hours. A second strike means a permanent ban.</Text>
+          <Text style={s.pausedSub}>Nudity is not allowed on VYBΞ. Your live is paused and your account will be banned for 24 hours. A second strike means a permanent ban.</Text>
         </View>
       )}
       <GiftSheet visible={giftOpen} onClose={() => setGiftOpen(false)} gifts={catalog.data?.gifts ?? []} balance={user?.role === "admin" ? Infinity : wallet.data?.coins ?? 0}

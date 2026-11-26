@@ -2,9 +2,11 @@ import { useQuery } from "@tanstack/react-query";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
+
+import { shareLink } from "@/src/share";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { api, Post } from "@/src/api";
+import { api, Post, shareUrl } from "@/src/api";
 import { ClipFrames } from "@/src/components/PostCard";
 import { Icon, IconButton, Loading } from "@/src/components/ui";
 import { font, radius, spacing } from "@/src/theme";
@@ -39,6 +41,8 @@ export default function Replay() {
           <Text numberOfLines={1} style={s.title}>{lv?.title || post.data?.caption || "Live replay"}</Text>
           <Text numberOfLines={1} style={s.sub}>{lv?.clip ? (lv.clipped_by?.auto ? `Auto-clip · ${lv.clipped_by?.reason ?? "big moment"}` : `Clipped by: @${lv.clipped_by?.username ?? "a viewer"}`) : `Live recap · ${lv?.minutes ?? 0} min · 👀 ${lv?.peak_viewers ?? 0}`}</Text>
         </View>
+        {!!lv && <IconButton testID="replay-share" name="share-social" color={WHITE}
+          onPress={() => shareLink(`${lv.clip ? "Clip" : "Live replay"} on VYBΞ: ${lv.title || post.data?.caption || ""}`, shareUrl(id))} />}
       </View>
       {frames.length > 1 && (
         <View style={[s.bar, { bottom: insets.bottom + spacing.lg }]}>

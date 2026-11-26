@@ -76,7 +76,7 @@ export function AdminBanSheet({ user, banned, visible, onClose, onDone }: { user
       <Pressable style={s.backdrop} onPress={onClose} />
       <View testID="admin-ban-sheet" style={[s.sheet, { paddingBottom: insets.bottom + spacing.lg }]}>
         <Text style={s.title}>{banned ? `Unban ${user.name}?` : `Permanently ban ${user.name}?`}</Text>
-        <Text style={s.sub}>{banned ? "They'll be able to use every VYBE feature again." : "They can still sign in and look around, but can't post, chat, go live, gift or comment. They can only message you to appeal."}</Text>
+        <Text style={s.sub}>{banned ? "They'll be able to use every VYBΞ feature again." : "They can still sign in and look around, but can't post, chat, go live, gift or comment. They can only message you to appeal."}</Text>
         {banned ? <Button testID="admin-unban-confirm" title="Unban account" loading={busy} onPress={act} /> : (
           <Pressable testID="admin-ban-confirm" disabled={busy} onPress={act} style={[s.ban, busy && { opacity: 0.6 }]}>
             <Text style={s.banText}>{busy ? "Banning…" : "Ban permanently"}</Text>

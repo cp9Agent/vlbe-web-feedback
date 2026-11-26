@@ -1,7 +1,7 @@
 import { Platform } from "react-native";
 
 // App Store / Google Play coin packs via RevenueCat. Native builds only (not Expo Go or web).
-// Product IDs in the stores must match VYBE's pack ids (coins_100, coins_550, coins_1200, coins_6500).
+// Product IDs in the stores must match VYBΞ's pack ids (coins_100, coins_550, coins_1200, coins_6500).
 const KEY = Platform.select({ ios: process.env.EXPO_PUBLIC_RC_IOS_KEY, android: process.env.EXPO_PUBLIC_RC_ANDROID_KEY }) ?? "";
 let Purchases: any = null;
 let configured = false;

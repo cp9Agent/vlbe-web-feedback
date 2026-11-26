@@ -15,7 +15,7 @@ const DIM = "rgba(255,255,255,0.7)";
 
 type Draft = { status: string; frames: string[]; highlights: { start: number; end: number; label: string }[]; posted: boolean };
 
-// After a viewer stops their clip: pick which part to post, or use VYBE's highlights.
+// After a viewer stops their clip: pick which part to post, or use VYBΞ's highlights.
 export function ClipEditor({ sid, job, onClose }: { sid: string; job: string | null; onClose: () => void }) {
   const insets = useSafeAreaInsets();
   const [d, setD] = useState<Draft | null>(null);
@@ -73,7 +73,7 @@ export function ClipEditor({ sid, job, onClose }: { sid: string; job: string | n
           : !frames.length ? <Text style={s.note}>Nothing was captured — the live may have been paused.</Text> : (
           <>
             <Image testID="clip-editor-preview" source={imgSrc(frames[preview])} style={s.preview} contentFit="cover" transition={0} />
-            <Text style={s.h}>VYBE highlights</Text>
+            <Text style={s.h}>VYBΞ highlights</Text>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: spacing.sm }}>
               <Pressable testID="clip-pick-all" style={[s.chip, range?.[0] === 0 && range?.[1] === Math.min(frames.length - 1, 119) && s.chipOn]} onPress={() => setRange([0, Math.min(frames.length - 1, 119)])}>
                 <Text style={s.chipText}>Whole clip</Text>
