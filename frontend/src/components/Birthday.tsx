@@ -1,3 +1,4 @@
+import { BrandName } from "@/src/components/BrandName";
 import { useState } from "react";
 import { Text, TextInput, View } from "react-native";
 
@@ -43,7 +44,7 @@ export function BirthdayGate() {
   };
   return (
     <View testID="birthday-gate" style={s.root}>
-      <Text style={s.brand}>VYBΞ</Text>
+      <BrandName style={s.brand} />
       <Text style={s.title}>When's your birthday?</Text>
       <Text style={s.body}>{AGE_RULES} You can't change it later.</Text>
       <BirthdayField value={bd} onChange={setBd} />

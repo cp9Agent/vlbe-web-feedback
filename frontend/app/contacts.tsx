@@ -15,7 +15,7 @@ const digits = (p: string) => p.replace(/[^\d]/g, "");
 const norm = (p: string) => (p.trim().startsWith("+") ? "+" + digits(p) : digits(p).length === 10 ? "+1" + digits(p) : "+" + digits(p));
 const APP_LINK = process.env.EXPO_PUBLIC_BACKEND_URL ?? "";
 
-// Sync contacts: find friends already on VYBΞ and text an invite to the rest. Contacts are only compared, never saved.
+// Sync contacts: find friends already on VlBΞ and text an invite to the rest. Contacts are only compared, never saved.
 export default function ContactsScreen() {
   const s = useStyles();
   const { colors } = useTheme();
@@ -69,7 +69,7 @@ export default function ContactsScreen() {
   };
 
   const invite = (r: Row) => {
-    const body = encodeURIComponent(`Come hang out with me on VYBΞ! ${APP_LINK}`);
+    const body = encodeURIComponent(`Come hang out with me on VlBΞ! ${APP_LINK}`);
     Linking.openURL(`sms:${r.phone}${Platform.OS === "ios" ? "&" : "?"}body=${body}`).catch(() => toast("Couldn't open your messages app"));
   };
 
@@ -78,12 +78,12 @@ export default function ContactsScreen() {
     <View testID="contacts-screen" style={s.root}>
       <Header title="Find friends" left={<IconButton testID="back-button" name="chevron-back" onPress={() => router.back()} />} />
       {Platform.OS === "web" ? (
-        <Empty testID="contacts-web" icon="phone-portrait-outline" title="Use the VYBΞ phone app" subtitle="Contact sync works on iPhone and Android, where your contacts live." />
+        <Empty testID="contacts-web" icon="phone-portrait-outline" title="Use the VlBΞ phone app" subtitle="Contact sync works on iPhone and Android, where your contacts live." />
       ) : state === "intro" || state === "blocked" ? (
         <View style={s.intro}>
           <View style={s.iconWrap}><Icon name="people" size={40} color={colors.onSurface} /></View>
-          <Text style={s.h}>Find your friends on VYBΞ</Text>
-          <Text style={s.p}>We check your contacts' numbers and emails against VYBΞ accounts so you can follow them, and you can text an invite to everyone else. Your contacts are never saved or shared.</Text>
+          <Text style={s.h}>Find your friends on VlBΞ</Text>
+          <Text style={s.p}>We check your contacts' numbers and emails against VlBΞ accounts so you can follow them, and you can text an invite to everyone else. Your contacts are never saved or shared.</Text>
           {state === "blocked" ? (
             <>
               <Text testID="contacts-denied" style={s.p}>Contacts access is off. Turn it on in Settings to find friends.</Text>
@@ -98,14 +98,14 @@ export default function ContactsScreen() {
           data={rows}
           keyExtractor={(r) => r.key}
           contentContainerStyle={{ padding: spacing.lg, gap: spacing.sm, paddingBottom: insets.bottom + spacing.xl }}
-          ListHeaderComponent={<Text style={s.count}>{found} {found === 1 ? "friend is" : "friends are"} on VYBΞ</Text>}
+          ListHeaderComponent={<Text style={s.count}>{found} {found === 1 ? "friend is" : "friends are"} on VlBΞ</Text>}
           ListEmptyComponent={<Empty icon="people-outline" title="No contacts found" />}
           renderItem={({ item }) => (
             <View testID={`contact-row-${item.key}`} style={s.row}>
               <Avatar uri={item.user?.avatar} name={item.user?.name ?? item.name} size={44} />
               <Pressable style={{ flex: 1 }} disabled={!item.user} onPress={() => item.user && router.push(`/user/${item.user.user_id}` as any)}>
                 <Text numberOfLines={1} style={s.name}>{item.name}</Text>
-                <Text numberOfLines={1} style={s.sub}>{item.user ? `@${item.user.username} on VYBΞ` : "Not on VYBΞ yet"}</Text>
+                <Text numberOfLines={1} style={s.sub}>{item.user ? `@${item.user.username} on VlBΞ` : "Not on VlBΞ yet"}</Text>
               </Pressable>
               {item.user ? (
                 <Button testID={`contact-follow-${item.key}`} title={item.user.is_following ? "Following" : "Follow"} variant={item.user.is_following ? "secondary" : "primary"}

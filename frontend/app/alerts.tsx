@@ -10,7 +10,7 @@ import { useAlerts } from "@/src/components/AlertsBell";
 import { Button, Header, Icon, IconButton, Loading, timeAgo, toast } from "@/src/components/ui";
 import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 
-// VYBΞ news: every app update posts here automatically, plus events the VYBΞ team announces.
+// VlBΞ news: every app update posts here automatically, plus events the VlBΞ team announces.
 export default function Alerts() {
   const s = useStyles();
   const { colors } = useTheme();

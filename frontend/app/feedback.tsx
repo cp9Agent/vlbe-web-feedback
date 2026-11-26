@@ -13,7 +13,7 @@ import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 const TOPICS = [{ id: "idea", label: "💡 Idea" }, { id: "live", label: "🔴 Lives" }, { id: "bug", label: "🐞 Something's broken" }, { id: "other", label: "💬 Other" }];
 type Feedback = { feedback_id: string; topic: string; text: string; status: string; created_at: string; user?: User | null; votes?: number };
 
-// Streamers send advice for future updates; the VYBΞ team admin reviews everything here.
+// Streamers send advice for future updates; the VlBΞ team admin reviews everything here.
 export default function FeedbackScreen() {
   const { user } = useAuth();
   const router = useRouter();
@@ -47,7 +47,7 @@ function UserFeedback() {
   );
 }
 
-// Streamers upvote each other's ideas; the most wanted rise to the top for the VYBΞ team.
+// Streamers upvote each other's ideas; the most wanted rise to the top for the VlBΞ team.
 function Ideas() {
   const s = useStyles();
   const { colors } = useTheme();
@@ -62,7 +62,7 @@ function Ideas() {
       renderItem={({ item }) => (
         <View testID={`idea-${item.feedback_id}`} style={[s.card, { flexDirection: "row", alignItems: "center" }]}>
           <View style={{ flex: 1, gap: 4 }}>
-            <Text style={s.meta}>@{item.user?.username ?? "someone"} · {TOPICS.find((t) => t.id === item.topic)?.label ?? item.topic}{item.status === "reviewed" ? " · ✓ Seen by VYBΞ" : ""}</Text>
+            <Text style={s.meta}>@{item.user?.username ?? "someone"} · {TOPICS.find((t) => t.id === item.topic)?.label ?? item.topic}{item.status === "reviewed" ? " · ✓ Seen by VlBΞ" : ""}</Text>
             <Text style={s.body}>{item.text}</Text>
           </View>
           <Pressable testID={`idea-vote-${item.feedback_id}`} disabled={item.mine} onPress={() => vote(item.feedback_id)}
@@ -84,13 +84,13 @@ function SendFeedback() {
   const [busy, setBusy] = useState(false);
   const send = async () => {
     setBusy(true);
-    try { await api("/feedback", { method: "POST", body: { topic, text } }); setText(""); toast("Thanks! The VYBΞ team reads every message."); } catch (e: any) { toast(e.message); }
+    try { await api("/feedback", { method: "POST", body: { topic, text } }); setText(""); toast("Thanks! The VlBΞ team reads every message."); } catch (e: any) { toast(e.message); }
     setBusy(false);
   };
   return (
     <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
       <ScrollView contentContainerStyle={{ padding: spacing.lg, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl }} keyboardShouldPersistTaps="handled">
-        <Text style={s.body}>What should VYBΞ build or improve next? Your advice goes straight to the VYBΞ team.</Text>
+        <Text style={s.body}>What should VlBΞ build or improve next? Your advice goes straight to the VlBΞ team.</Text>
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: spacing.sm }}>
           {TOPICS.map((t) => (
             <Pressable key={t.id} testID={`feedback-topic-${t.id}`} onPress={() => setTopic(t.id)} style={[s.chip, topic === t.id && { backgroundColor: colors.brandPrimary }]}>

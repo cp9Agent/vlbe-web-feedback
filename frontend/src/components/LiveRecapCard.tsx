@@ -5,6 +5,7 @@ import { api, BASE, User } from "@/src/api";
 import { useAuth } from "@/src/auth";
 import { Icon } from "@/src/components/ui";
 import { shareLink } from "@/src/share";
+import { shareImage } from "@/src/shareImage";
 import { font, radius, spacing } from "@/src/theme";
 
 type Recap = { minutes: number; peak_viewers: number; total_viewers: number; gifts: number; diamonds_earned: number; gifters: number;
@@ -36,9 +37,12 @@ export function LiveRecapCard({ sid }: { sid: string }) {
       <View style={{ flexDirection: "row", alignItems: "center" }}>
         <Text style={[s.title, { flex: 1 }]}>Your live recap</Text>
         <Pressable testID="recap-share" style={s.share} onPress={() => shareLink(
-          `My VYBΞ live recap: ${n(r.peak_viewers, "peak viewer")}, ${r.diamonds_earned.toLocaleString()} 💎, ${n(r.gifts, "gift")} and ${n(r.new_followers, "new follower")}${r.minutes ? ` in ${r.minutes} min` : ""}! Follow me for the next one`,
+          `My VlBΞ live recap: ${n(r.peak_viewers, "peak viewer")}, ${r.diamonds_earned.toLocaleString()} 💎, ${n(r.gifts, "gift")} and ${n(r.new_followers, "new follower")}${r.minutes ? ` in ${r.minutes} min` : ""}! Follow me for the next one`,
           `${BASE}/user/${user?.user_id ?? ""}`)}>
           <Icon name="share-social" size={16} color="#000000" /><Text style={s.shareText}>Share</Text>
+        </Pressable>
+        <Pressable testID="recap-share-image" style={[s.share, { marginLeft: spacing.sm }]} onPress={() => shareImage(`/api/streams/${sid}/recap-card.png`, "live-recap.png", "My live recap")}>
+          <Icon name="image" size={16} color="#000000" /><Text style={s.shareText}>Picture</Text>
         </Pressable>
       </View>
       <View style={s.grid}>

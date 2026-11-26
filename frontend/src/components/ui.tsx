@@ -1,3 +1,4 @@
+import { BrandName } from "@/src/components/BrandName";
 import { Ionicons, IoniconsIconName } from "@react-native-vector-icons/ionicons";
 import { Image } from "expo-image";
 import * as ImagePicker from "expo-image-picker";
@@ -67,7 +68,9 @@ export function Header({ title, left, right, large }: { title: string; left?: Re
   return (
     <View style={[s.header, { paddingTop: insets.top + spacing.xs }]}>
       {left}
-      <Text numberOfLines={1} style={[large ? s.headerLarge : s.headerTitle, { flex: 1, marginLeft: left ? spacing.xs : spacing.lg }]}>{title}</Text>
+      {large && title === "VlBΞ"
+        ? <BrandName style={[s.headerLarge, { flex: 1, marginLeft: left ? spacing.xs : spacing.lg }]} />
+        : <Text numberOfLines={1} style={[large ? s.headerLarge : s.headerTitle, { flex: 1, marginLeft: left ? spacing.xs : spacing.lg }]}>{title}</Text>}
       <View style={s.row}>{right}</View>
     </View>
   );

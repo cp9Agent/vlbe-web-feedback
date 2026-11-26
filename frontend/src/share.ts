@@ -10,7 +10,7 @@ export async function shareLink(message: string, url: string) {
     if (Platform.OS === "web") {
       const nav: any = typeof navigator !== "undefined" ? navigator : null;
       if (nav?.share) {
-        await nav.share({ title: "VYBΞ", text: message, url });
+        await nav.share({ title: "VlBΞ", text: message, url });
         return;
       }
       await Clipboard.setStringAsync(`${message}\n${url}`);

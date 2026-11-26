@@ -49,7 +49,7 @@ export default function Home() {
     <View style={s.root}>
       <AppWallpaper />
       <AbstractBackground />
-      <Header large title="VYBΞ" right={
+      <Header large title="VlBΞ" right={
         <>
           <IconButton testID="header-feedback-button" name="bulb-outline" onPress={() => router.push("/feedback" as any)} />
           <AlertsBell />

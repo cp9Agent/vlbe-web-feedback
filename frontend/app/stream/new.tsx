@@ -111,13 +111,13 @@ export default function GoLive() {
           </View>
         ) : (
           <PermissionCard testID="camera-permission-card" icon="videocam-outline" title="Show your camera" perm={cam} request={reqCam}
-            reason="VYBΞ uses your camera so viewers can see you while you're live." />
+            reason="VlBΞ uses your camera so viewers can see you while you're live." />
         )}
         {cam?.granted && (mic?.granted ? (
           <View testID="mic-ready" style={s.ready}><Icon name="mic" size={18} color={colors.success} /><Text style={s.readyText}>Camera and microphone ready</Text></View>
         ) : (
           <PermissionCard testID="mic-permission-card" icon="mic-outline" title="Let viewers hear you" perm={mic} request={reqMic}
-            reason="VYBΞ uses your microphone so your voice comes through on stream." />
+            reason="VlBΞ uses your microphone so your voice comes through on stream." />
         ))}
         <Text style={s.label}>Filters · streamer level {me.data?.streamer_level ?? 1}</Text>
         <View style={s.filterBox}>

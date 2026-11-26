@@ -71,7 +71,7 @@ export default function Buddies() {
         <Pressable testID="ai-buddy-row" style={s.aiRow} onPress={() => router.push("/ai-buddy" as any)}>
           <View style={s.aiIcon}><Icon name="sparkles" size={22} color={colors.onAccent} /></View>
           <View style={{ flex: 1 }}>
-            <Text style={s.aiName}>VYBΞ Buddy</Text>
+            <Text style={s.aiName}>VlBΞ Buddy</Text>
             <Text numberOfLines={1} style={s.aiSub}>AI pal · Claude, ChatGPT, Gemini or Perplexity</Text>
           </View>
           <Icon name="chevron-forward" size={18} color={colors.onAccent} />

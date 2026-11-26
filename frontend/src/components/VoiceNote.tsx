@@ -55,7 +55,7 @@ export function VoiceRecorder({ onDone }: { onDone: (r: Recording) => void }) {
       {ask && (
         <View testID="mic-permission-card" style={s.card}>
           <Text style={s.cardTitle}>Leave voice notes</Text>
-          <Text style={s.cardText}>{ask === "blocked" ? "Microphone access is off for VYBΞ. Turn it on in Settings to record voice comments." : "VYBΞ uses your microphone only while you record a voice comment."}</Text>
+          <Text style={s.cardText}>{ask === "blocked" ? "Microphone access is off for VlBΞ. Turn it on in Settings to record voice comments." : "VlBΞ uses your microphone only while you record a voice comment."}</Text>
           <View style={{ flexDirection: "row", gap: spacing.sm }}>
             <Button testID="mic-not-now" title="Not now" variant="secondary" style={{ flex: 1 }} onPress={() => setAsk(null)} />
             {ask === "blocked"

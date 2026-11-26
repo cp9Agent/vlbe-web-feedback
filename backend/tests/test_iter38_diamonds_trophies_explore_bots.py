@@ -1,4 +1,4 @@
-# Iteration 38: visible diamond counts, top-3 gifter trophies, Explore (VYBΞ/YouTube), owner earnings chart, fake-viewer/bot detection, 100% gift value
+# Iteration 38: visible diamond counts, top-3 gifter trophies, Explore (VlBΞ/YouTube), owner earnings chart, fake-viewer/bot detection, 100% gift value
 import os
 import time
 import uuid
@@ -218,11 +218,11 @@ class TestBotDetection:
         h = db.users.find_one({"user_id": host["id"]})
         assert h.get("fake_viewer_strikes") == 1 and not h.get("suspended")
         assert st["is_live"]
-        warn = db.stream_chat.find_one({"stream_id": sid, "name": "VYBΞ Team", "kind": "warning"})
+        warn = db.stream_chat.find_one({"stream_id": sid, "name": "VlBΞ Team", "kind": "warning"})
         assert warn and "fake viewers" in warn["text"]
         # the warning shows in the live chat with no user id
         live = watch(n_av, sid, ip).json()
-        assert any(c["name"] == "VYBΞ Team" and c["kind"] == "warning" and c["user_id"] is None for c in live["chat"])
+        assert any(c["name"] == "VlBΞ Team" and c["kind"] == "warning" and c["user_id"] is None for c in live["chat"])
         # second offence -> streamer banned
         bots2 = [register(f"TEST_I38BotB{i}") for i in range(5)]
         for u in bots2:

@@ -23,15 +23,15 @@ const OUTSIDE = [
   { id: "youtube", label: "YouTube", icon: "logo-youtube", color: "#FF0000", url: "https://www.youtube.com/feed/trending" },
 ] as const;
 
-const TABS = ["VYBΞ", "YouTube"] as const;
+const TABS = ["VlBΞ", "YouTube"] as const;
 
 export default function Explore() {
   const s = useStyles();
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
   const bottom = (usesNativeTabs ? insets.bottom : 0) + spacing.xl;
-  const [tab, setTab] = useState<(typeof TABS)[number]>("VYBΞ");
-  const vybe = useQuery({ queryKey: ["explore-vybe"], queryFn: () => api<Post[]>("/explore/vybe"), enabled: tab === "VYBΞ" });
+  const [tab, setTab] = useState<(typeof TABS)[number]>("VlBΞ");
+  const vybe = useQuery({ queryKey: ["explore-vybe"], queryFn: () => api<Post[]>("/explore/vybe"), enabled: tab === "VlBΞ" });
   const yt = useQuery({ queryKey: ["explore-youtube"], queryFn: () => api<YtResp>("/explore/youtube"), enabled: tab === "YouTube" });
 
   const head = (
@@ -48,7 +48,7 @@ export default function Explore() {
       <View style={s.segment}>
         {TABS.map((t) => (
           <Pressable key={t} testID={`explore-tab-${t.toLowerCase()}`} onPress={() => setTab(t)} style={[s.seg, tab === t && { backgroundColor: colors.onSurface }]}>
-            <Text style={[s.segText, tab === t && { color: colors.surface }]}>{t === "VYBΞ" ? "Trending on VYBΞ" : "Trending on YouTube"}</Text>
+            <Text style={[s.segText, tab === t && { color: colors.surface }]}>{t === "VlBΞ" ? "Trending on VlBΞ" : "Trending on YouTube"}</Text>
           </Pressable>
         ))}
       </View>
@@ -59,7 +59,7 @@ export default function Explore() {
     <View testID="explore-screen" style={s.root}>
       <AppWallpaper />
       <Header large title="Explore" />
-      {tab === "VYBΞ" ? (
+      {tab === "VlBΞ" ? (
         <FlatList
           testID="explore-vybe-list"
           data={vybe.data ?? []}

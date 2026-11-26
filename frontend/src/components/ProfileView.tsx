@@ -172,10 +172,10 @@ export function ProfileView({ uid, bottomPad = 0 }: { uid: string; bottomPad?: n
 
 function reportAge(uid: string) {
   const go = async () => {
-    try { await api(`/users/${uid}/report-age`, { method: "POST", body: {} }); toast("Thanks. VYBΞ will review this report."); } catch (e: any) { toast(e.message); }
+    try { await api(`/users/${uid}/report-age`, { method: "POST", body: {} }); toast("Thanks. VlBΞ will review this report."); } catch (e: any) { toast(e.message); }
   };
   if (Platform.OS === "web") return window.confirm("Report this person for pretending to be a child or an adult?") && go();
-  Alert.alert("Report age?", "Report this person for pretending to be a child or an adult? VYBΞ reviews every report.", [{ text: "Cancel", style: "cancel" }, { text: "Report", style: "destructive", onPress: go }]);
+  Alert.alert("Report age?", "Report this person for pretending to be a child or an adult? VlBΞ reviews every report.", [{ text: "Cancel", style: "cancel" }, { text: "Report", style: "destructive", onPress: go }]);
 }
 
 const useStyles = makeStyles((c) => ({

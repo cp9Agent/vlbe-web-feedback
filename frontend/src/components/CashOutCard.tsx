@@ -30,7 +30,7 @@ export function CashOutCard() {
     setBusy(true);
     try {
       const r = await api<{ usd: number }>("/wallet/payout", { method: "POST", body: { diamonds: d.diamonds_balance, destination: dest, method } });
-      toast(`Cash-out requested: $${r.usd.toFixed(2)} to you after the 10% VYBΞ fee`);
+      toast(`Cash-out requested: $${r.usd.toFixed(2)} to you after the 10% VlBΞ fee`);
       setDest("");
       w.refetch();
     } catch (e: any) {
@@ -57,7 +57,7 @@ export function CashOutCard() {
       <TextInput testID="payout-destination-input" style={s.input} value={dest} onChangeText={setDest} autoCapitalize="none"
         placeholder={METHODS.find((m) => m.id === method)!.hint} placeholderTextColor={colors.muted} />
       {method !== "manual" && (
-        <Text style={s.sub}>{(method === "paypal" ? prov.data?.payout_paypal : prov.data?.payout_upi) ? "Sent automatically once VYBΞ approves it." : "Sent by VYBΞ after review."}</Text>
+        <Text style={s.sub}>{(method === "paypal" ? prov.data?.payout_paypal : prov.data?.payout_upi) ? "Sent automatically once VlBΞ approves it." : "Sent by VlBΞ after review."}</Text>
       )}
       <Button testID="profile-cash-out-button" title={d.diamonds_balance >= d.min_payout_diamonds ? `Cash out $${d.cash_value.toFixed(2)}` : "Keep streaming to cash out"}
         disabled={!can} loading={busy} onPress={cash} />

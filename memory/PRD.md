@@ -88,3 +88,4 @@ Feed with photos + 1:1 chat + profiles/follow, AIM-style chat-first, photo-first
 - Explore tab, diamonds visible, top-3 trophies, bot detection (warn then ban), owner weekly earnings chart, rename to VYBΞ.
 - Pending: valid LIVEKIT_URL/KEY/SECRET, FREESOUND_API_KEY (401), YOUTUBE_API_KEY, Twilio for SMS.
 - Iter 42: best-time tips (/me/best-times, 1 vote per follower per date+hour, min 3), live countdown on profile, recap share. Keys: all 8 secrets hold the same 13-char value (invalid).
+- Renamed app to VlBΞ (BrandName component draws lowercase l in regular font since graffiti font is caps-only). Store listing name: 'VIBΞ: multimedia'. Remind me, recap PNG, streak badge built (iter 43).

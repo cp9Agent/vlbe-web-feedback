@@ -1,3 +1,4 @@
+import { BrandName } from "@/src/components/BrandName";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Switch, Text, TextInput, View } from "react-native";
@@ -44,9 +45,9 @@ export function PhoneGate() {
   const { refresh, logout } = useAuth();
   return (
     <View testID="phone-gate" style={s.root}>
-      <Text style={s.brand}>VYBΞ</Text>
+      <BrandName style={s.brand} />
       <Text style={s.title}>Verify your phone</Text>
-      <Text style={s.body}>We'll text you a code to make sure every VYBΞ account belongs to a real person. Standard message rates may apply.</Text>
+      <Text style={s.body}>We'll text you a code to make sure every VlBΞ account belongs to a real person. Standard message rates may apply.</Text>
       <PhoneVerify onDone={refresh} />
       <Button testID="phone-gate-logout" title="Log out" variant="ghost" onPress={logout} />
     </View>

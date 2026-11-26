@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "VYBΞ",
+    "name": "VlBΞ",
     "slug": "frontend",
     "version": "1.0.0",
     "orientation": "portrait",
@@ -70,7 +70,8 @@
       "expo-video",
       "@livekit/react-native-expo-plugin",
       "@config-plugins/react-native-webrtc",
-      "expo-asset"
+      "expo-asset",
+      "expo-sharing"
     ],
     "experiments": {
       "typedRoutes": true

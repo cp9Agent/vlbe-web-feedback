@@ -7,7 +7,7 @@ import { useAuth } from "@/src/auth";
 import { Button, Icon, toast } from "@/src/components/ui";
 import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 
-export type Scheduled = { schedule_id: string; user_id: string; title: string; category?: string | null; starts_at: string; status: string };
+export type Scheduled = { schedule_id: string; user_id: string; title: string; category?: string | null; starts_at: string; status: string; reminded: boolean; reminder_count: number };
 
 const dayLabel = (d: Date, i: number) => (i === 0 ? "Today" : i === 1 ? "Tomorrow" : d.toLocaleDateString(undefined, { weekday: "short", day: "numeric" }));
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -98,6 +98,15 @@ export function UpcomingLives({ uid }: { uid: string }) {
     return () => clearInterval(t);
   }, []);
   if (!q.data?.length) return null;
+  const remind = async (x: Scheduled) => {
+    try {
+      const r = await api<Scheduled>(`/scheduled-lives/${x.schedule_id}/remind`, { method: "POST" });
+      toast(r.reminded ? "We'll remind you 10 minutes before" : "Reminder off");
+      q.refetch();
+    } catch (e: any) {
+      toast(e.message);
+    }
+  };
   const cancel = async (x: Scheduled) => {
     try {
       await api(`/scheduled-lives/${x.schedule_id}`, { method: "DELETE" });
@@ -117,6 +126,13 @@ export function UpcomingLives({ uid }: { uid: string }) {
             <Text style={s.sub}>{when(x.starts_at)}{x.category ? ` · ${x.category}` : ""}</Text>
             <Text testID={`countdown-${x.schedule_id}`} style={s.count}>{countdown(x.starts_at, nowMs)}</Text>
           </View>
+          {mine && x.reminder_count > 0 && <Text style={s.sub}>🔔 {x.reminder_count}</Text>}
+          {!mine && (
+            <Pressable testID={`upcoming-remind-${x.schedule_id}`} style={[s.remind, x.reminded && s.remindOn]} onPress={() => remind(x)}>
+              <Icon name={x.reminded ? "notifications" : "notifications-outline"} size={16} color={x.reminded ? colors.surface : colors.onSurface} />
+              <Text style={[s.remindText, x.reminded && { color: colors.surface }]}>{x.reminded ? "Reminder set" : "Remind me"}</Text>
+            </Pressable>
+          )}
           {mine && (
             <Pressable testID={`upcoming-cancel-${x.schedule_id}`} hitSlop={8} style={s.cancel} onPress={() => cancel(x)}>
               <Text style={s.cancelText}>Cancel</Text>
@@ -142,6 +158,9 @@ const useStyles = makeStyles((c) => ({
   best: { gap: spacing.xs, padding: spacing.sm, borderRadius: radius.md, backgroundColor: c.surfaceTertiary },
   bestTitle: { fontFamily: font, fontWeight: "800", fontSize: 13, color: c.onSurface },
   rowTitle: { fontFamily: font, fontWeight: "800", fontSize: 14, color: c.onSurface },
+  remind: { flexDirection: "row", alignItems: "center", gap: 4, minHeight: 44, paddingHorizontal: spacing.md, borderRadius: radius.pill, borderWidth: 2, borderColor: c.onSurface },
+  remindOn: { backgroundColor: c.onSurface },
+  remindText: { fontFamily: font, fontWeight: "800", fontSize: 12, color: c.onSurface },
   cancel: { minHeight: 44, justifyContent: "center", paddingHorizontal: spacing.sm },
   cancelText: { fontFamily: font, fontWeight: "800", color: c.error },
 }));

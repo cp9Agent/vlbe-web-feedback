@@ -1,3 +1,4 @@
+import { BrandName } from "@/src/components/BrandName";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useState } from "react";
 import { Text, View } from "react-native";
@@ -13,7 +14,7 @@ import { font, graffiti, makeStyles, spacing, useTheme } from "@/src/theme";
 const STEPS = [
   { icon: "home", key: "accent1", title: "Your home", body: "Scroll posts, reels and saved lives from people you follow. The Top 10 Live shows who's most watched right now — hold a card for a 10-second preview." },
   { icon: "radio", key: "accent3", title: "Going live", body: "Tap Go Live, pick a title and category, then allow your camera and mic. Flip the camera, add filters, set a gift goal, mute gift sounds or make chat subscribers-only." },
-  { icon: "gift", key: "accent4", title: "Gifts & earnings", body: "Viewers send 3D gifts with coins. Every coin becomes a diamond for you. Cash out from your Wallet — VYBΞ keeps 10% when you cash out." },
+  { icon: "gift", key: "accent4", title: "Gifts & earnings", body: "Viewers send 3D gifts with coins. Every coin becomes a diamond for you. Cash out from your Wallet — VlBΞ keeps 10% when you cash out." },
   { icon: "chatbubbles", key: "accent5", title: "Chat & calls", body: "Message anyone (they accept your first message). Call people you follow — they allow your first call. Block anyone from Settings." },
   { icon: "color-palette", key: "accent2", title: "Make your page yours", body: "Pick a theme, banner, theme song and your Top 8. After a live ends you can post it to your page's Lives tab." },
   { icon: "shield-checkmark", key: "accent1", title: "Stay safe", body: "Lives are checked for safety. Nudity, hate, threats, and selling sex lead to warnings or bans. Kids on camera pause the live — you can resume right away." },
@@ -40,7 +41,7 @@ export default function Tutorial() {
   return (
     <View testID="tutorial-screen" style={[s.root, { paddingTop: insets.top + spacing.lg, paddingBottom: insets.bottom + spacing.lg }]}>
       <View style={s.topRow}>
-        <Text style={s.brand}>VYBΞ</Text>
+        <BrandName style={s.brand} />
         <Text testID="tutorial-skip" onPress={() => finish("skipped")} style={s.skip}>Skip for now</Text>
       </View>
       <View style={s.dots}>

@@ -126,8 +126,8 @@ async def send_email(to: str, subject: str, html: str) -> bool:
 
 def email_shell(title: str, body_html: str) -> str:
     return (f"<div style='font-family:Arial,sans-serif;max-width:520px;margin:auto;padding:24px;border:3px solid #000'>"
-            f"<h1 style='font-family:Impact,sans-serif;margin:0 0 8px'>VYBΞ</h1><h2 style='margin:0 0 16px'>{title}</h2>{body_html}"
-            f"<p style='color:#777;font-size:12px;margin-top:24px'>You're getting this because you have a VYBΞ account.</p></div>")
+            f"<h1 style='font-family:Impact,sans-serif;margin:0 0 8px'>VlBΞ</h1><h2 style='margin:0 0 16px'>{title}</h2>{body_html}"
+            f"<p style='color:#777;font-size:12px;margin-top:24px'>You're getting this because you have a VlBΞ account.</p></div>")
 
 
 # ---------------- PayPal (Orders v2 + Payouts) ----------------
@@ -152,7 +152,7 @@ async def paypal_create_order(order_id: str, usd: float, desc: str, return_url: 
                           json={"intent": "CAPTURE",
                                 "purchase_units": [{"reference_id": order_id, "custom_id": order_id, "description": desc,
                                                     "amount": {"currency_code": "USD", "value": f"{usd:.2f}"}}],
-                                "application_context": {"brand_name": "VYBΞ", "user_action": "PAY_NOW", "shipping_preference": "NO_SHIPPING",
+                                "application_context": {"brand_name": "VlBΞ", "user_action": "PAY_NOW", "shipping_preference": "NO_SHIPPING",
                                                         "return_url": return_url, "cancel_url": cancel_url}})
         r.raise_for_status()
         d = r.json()
@@ -182,9 +182,9 @@ async def paypal_payout(pay_id: str, email: str, usd: float) -> str:
     async with httpx.AsyncClient(timeout=20) as cl:
         tok = await _pp_token(cl)
         r = await cl.post(f"{_pp_base()}/v1/payments/payouts", headers={"Authorization": f"Bearer {tok}"},
-                          json={"sender_batch_header": {"sender_batch_id": pay_id, "email_subject": "Your VYBΞ cash-out"},
+                          json={"sender_batch_header": {"sender_batch_id": pay_id, "email_subject": "Your VlBΞ cash-out"},
                                 "items": [{"recipient_type": "EMAIL", "receiver": email, "sender_item_id": pay_id,
-                                           "amount": {"value": f"{usd:.2f}", "currency": "USD"}, "note": "VYBΞ streamer cash-out"}]})
+                                           "amount": {"value": f"{usd:.2f}", "currency": "USD"}, "note": "VlBΞ streamer cash-out"}]})
         r.raise_for_status()
         return r.json()["batch_header"]["payout_batch_id"]
 
@@ -231,13 +231,13 @@ def razorpay_webhook_ok(raw: bytes, signature: str) -> bool:
 async def razorpayx_upi_payout(pay_id: str, name: str, vpa: str, paise: int) -> str:
     auth = (env("RAZORPAYX_KEY_ID"), env("RAZORPAYX_KEY_SECRET"))
     async with httpx.AsyncClient(timeout=20, auth=auth) as cl:
-        c = await cl.post("https://api.razorpay.com/v1/contacts", json={"name": name[:50] or "VYBΞ streamer", "type": "vendor", "reference_id": pay_id})
+        c = await cl.post("https://api.razorpay.com/v1/contacts", json={"name": name[:50] or "VlBΞ streamer", "type": "vendor", "reference_id": pay_id})
         c.raise_for_status()
         fa = await cl.post("https://api.razorpay.com/v1/fund_accounts", json={"contact_id": c.json()["id"], "account_type": "vpa", "vpa": {"address": vpa}})
         fa.raise_for_status()
         p = await cl.post("https://api.razorpay.com/v1/payouts", headers={"X-Payout-Idempotency": pay_id},
                           json={"account_number": env("RAZORPAYX_ACCOUNT_NUMBER"), "fund_account_id": fa.json()["id"], "amount": paise, "currency": "INR",
-                                "mode": "UPI", "purpose": "payout", "queue_if_low_balance": True, "reference_id": pay_id, "narration": "VYBΞ cash-out"})
+                                "mode": "UPI", "purpose": "payout", "queue_if_low_balance": True, "reference_id": pay_id, "narration": "VlBΞ cash-out"})
         p.raise_for_status()
         return p.json()["id"]
 

@@ -40,7 +40,7 @@ requests.get(f"{BASE}/streams/{c['sid']}?join=true", headers=H(c["sec"]["token"]
 requests.post(f"{BASE}/streams/{c['sid']}/chat", headers=H(c["sec"]["token"]), json={"text": "TEST security here"})
 requests.post(f"{BASE}/streams/{c['sid']}/chat", headers=H(c["viewer"]["token"]), json={"text": "TEST viewer hello"})
 adm = requests.post(f"{BASE}/auth/login", json={"email": "aremasin@gmail.com", "password": "8643543188"}).json()["token"]
-requests.get(f"{BASE}/streams/{c['sid']}?join=true", headers=H(adm))  # ghost admin join -> "VYBΞ Team"
+requests.get(f"{BASE}/streams/{c['sid']}?join=true", headers=H(adm))  # ghost admin join -> "VlBΞ Team"
 requests.post(f"{BASE}/admin/users/{c['victim']['id']}/ban", headers=H(adm), json={"reason": "TEST i32 ui"})
 c["victim"]["token"] = requests.post(f"{BASE}/auth/login", json={"email": c["victim"]["email"], "password": "test1234"}).json()["token"]
 ap = requests.post(f"{BASE}/appeal", headers=H(c["victim"]["token"]), json={"text": "TEST i32 ui appeal"}).json()

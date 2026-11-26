@@ -63,7 +63,7 @@ export function PostCard({ post, onDeleted }: { post: Post; onDeleted?: () => vo
   const link = shareUrl(post.post_id);
   const share = async () => {
     try {
-      await shareLink(`${post.author.name} on VYBΞ: ${post.caption || "Check out this post"}`, link);
+      await shareLink(`${post.author.name} on VlBΞ: ${post.caption || "Check out this post"}`, link);
     } catch {}
   };
   const [reposted, setReposted] = useState(!!post.reposted);
@@ -130,7 +130,7 @@ export function PostCard({ post, onDeleted }: { post: Post; onDeleted?: () => vo
         {post.live?.clip ? (
           <Pressable testID={`post-clipped-by-${post.post_id}`} style={[s.liveStrip, { backgroundColor: colors.accent5 }]}
             onPress={() => (post.live?.clipped_by?.auto || !post.live?.clipped_by ? router.push(`/replay/${post.post_id}` as any) : router.push(`/user/${post.live.clipped_by.user_id}` as any))}>
-            <Text style={s.liveStripText}>{post.live.clipped_by?.auto ? `⚡ AUTO-CLIP · ${post.live.clipped_by.reason ?? "big moment"} · clipped by: VYBΞ` : `🎬 CLIP · clipped by: @${post.live.clipped_by?.username ?? "a viewer"}`}</Text>
+            <Text style={s.liveStripText}>{post.live.clipped_by?.auto ? `⚡ AUTO-CLIP · ${post.live.clipped_by.reason ?? "big moment"} · clipped by: VlBΞ` : `🎬 CLIP · clipped by: @${post.live.clipped_by?.username ?? "a viewer"}`}</Text>
           </Pressable>
         ) : post.kind === "live" && post.live && (
           <Pressable testID={`post-live-replay-${post.post_id}`} style={[s.liveStrip, { backgroundColor: colors.live }]} onPress={() => router.push(`/replay/${post.post_id}` as any)}>

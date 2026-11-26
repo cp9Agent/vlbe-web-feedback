@@ -1,4 +1,4 @@
-# Iteration 23: VYBΞ rename (backend msgs), family tag in live chat (fam), weekly top-supporters board
+# Iteration 23: VlBΞ rename (backend msgs), family tag in live chat (fam), weekly top-supporters board
 # Run: set -a; . frontend/.env; set +a; pytest backend/tests/test_iter23_vybe_family_supporters.py -v   (tests share module state)
 import os
 import uuid
@@ -71,7 +71,7 @@ def setup_teardown():
     DB.users.delete_many({"user_id": {"$in": USERS}})
 
 
-# --- VYBΞ rename: backend
+# --- VlBΞ rename: backend
 def test_root_or_health_no_tapin():
     r = requests.get(f"{BASE}/")
     assert "tapin" not in r.text.lower()

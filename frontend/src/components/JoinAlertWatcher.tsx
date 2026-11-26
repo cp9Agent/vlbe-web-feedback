@@ -8,7 +8,7 @@ import { api, User } from "@/src/api";
 import { Avatar } from "@/src/components/ui";
 import { font, radius, spacing } from "@/src/theme";
 
-type JoinAlert = { alert_id: string; stream_id: string; title: string; host: User; created_at: string };
+type JoinAlert = { alert_id: string; kind: "join" | "reminder"; stream_id: string | null; title: string; host: User; starts_at?: string | null; created_at: string };
 
 // Fixed colours: this banner floats over any screen.
 const WHITE = "#FFFFFF";
@@ -22,7 +22,7 @@ export function JoinAlertWatcher() {
   const insets = useSafeAreaInsets();
   const [gone, setGone] = useState<Set<string>>(new Set());
   const q = useQuery({ queryKey: ["join-alerts"], queryFn: () => api<JoinAlert[]>("/me/join-alerts"), refetchInterval: 15000 });
-  const a = (q.data ?? []).find((x) => !gone.has(x.alert_id) && !path.startsWith(`/stream/${x.stream_id}`));
+  const a = (q.data ?? []).find((x) => !gone.has(x.alert_id) && !(x.stream_id && path.startsWith(`/stream/${x.stream_id}`)));
   if (!a) return null;
   const close = () => {
     setGone((g) => new Set(g).add(a.alert_id));
@@ -32,12 +32,14 @@ export function JoinAlertWatcher() {
     <View testID="join-alert-banner" style={[s.box, { top: insets.top + spacing.sm }]}>
       <Avatar uri={a.host.avatar} name={a.host.name} size={40} />
       <View style={{ flex: 1 }}>
-        <Text numberOfLines={2} style={s.title}>@{a.host.username} wants you to join their live</Text>
+        <Text numberOfLines={2} style={s.title}>{a.kind === "reminder"
+          ? `@${a.host.username} goes live in ${Math.max(1, Math.round((new Date(a.starts_at ?? a.created_at).getTime() - Date.now()) / 60000))} min`
+          : `@${a.host.username} wants you to join their live`}</Text>
         {!!a.title && <Text numberOfLines={1} style={s.sub}>{a.title}</Text>}
       </View>
       <Pressable testID="join-alert-dismiss" hitSlop={8} style={s.later} onPress={close}><Text style={s.laterText}>Later</Text></Pressable>
-      <Pressable testID="join-alert-join" style={s.join} onPress={() => { close(); router.push(`/stream/${a.stream_id}` as any); }}>
-        <Text style={s.joinText}>Join</Text>
+      <Pressable testID="join-alert-join" style={s.join} onPress={() => { close(); router.push((a.stream_id ? `/stream/${a.stream_id}` : `/user/${a.host.user_id}`) as any); }}>
+        <Text style={s.joinText}>{a.stream_id ? "Join" : "View"}</Text>
       </Pressable>
     </View>
   );

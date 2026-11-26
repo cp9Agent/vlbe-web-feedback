@@ -115,7 +115,7 @@ class TestLibrary:
     def test_upload_slur_title_422(self, ctx):
         r = requests.post(f"{BASE}/sounds/upload", headers=H(ctx["host"]["token"]), data={"title": "TEST white power anthem"},
                           files={"file": ("beep.wav", io.BytesIO(wav_bytes()), "audio/wav")}, timeout=90)
-        assert r.status_code == 422 and "can't be used on VYBΞ" in r.json()["detail"]
+        assert r.status_code == 422 and "can't be used on VlBΞ" in r.json()["detail"]
 
     def test_upload_too_small_and_bad_ext(self, ctx):
         h = H(ctx["host"]["token"])

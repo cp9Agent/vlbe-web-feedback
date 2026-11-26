@@ -136,11 +136,11 @@ import base64
 
 SAFETY_MODEL = ("openai", "gpt-5.4-mini")
 BAN_MSGS = {
-    "solicitation": "Your account has been permanently blocked for violating VYBΞ's policy against prostitution and paid sexual services.",
+    "solicitation": "Your account has been permanently blocked for violating VlBΞ's policy against prostitution and paid sexual services.",
     "hate": "Your account has been permanently blocked for spreading hate or racism.",
     "threat": "Your account has been permanently blocked for threatening to harm or kill someone.",
     "nudity": "Your account has been permanently banned for repeated nudity on camera.",
-    "admin": "Your account has been permanently banned by VYBΞ for violating our community rules.",
+    "admin": "Your account has been permanently banned by VlBΞ for violating our community rules.",
     "fake_viewers": "Your account has been permanently banned for using fake viewers or bots. Tap Contact admin to appeal.",
     "age_fraud": "Your account has been permanently banned for pretending to be a different age. This has been reported to the authorities.",
 }
@@ -440,7 +440,7 @@ async def current_user(request: Request, authorization: Annotated[Optional[str],
     if request.method != "GET" and not (request.method == "DELETE" and request.url.path == "/api/me") and request.url.path not in BANNED_OK:
         msg = ban_message(user)
         if msg:
-            raise HTTPException(403, f"{msg} Your account can only view VYBΞ. Tap Contact admin to appeal.")
+            raise HTTPException(403, f"{msg} Your account can only view VlBΞ. Tap Contact admin to appeal.")
     await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"last_seen": now()}})
     return user
 
@@ -480,7 +480,7 @@ def check_birthdate(bd: _date) -> str:
         raise HTTPException(400, "Enter your real birthday")
     iso = bd.isoformat()
     if age_on(iso) < MIN_AGE:
-        raise HTTPException(400, f"You must be at least {MIN_AGE} to use VYBΞ")
+        raise HTTPException(400, f"You must be at least {MIN_AGE} to use VlBΞ")
     return iso
 
 
@@ -507,8 +507,8 @@ async def register(body: RegisterIn):
             "username": await unique_username(email.split("@")[0]), "password_hash": pwd.hash(body.password),
             "avatar": None, "bio": "", "away_message": "", "last_seen": now(), "created_at": now(), "phone_required": True}
     await db.users.insert_one(user)
-    bg(ig.send_email(email, "Welcome to VYBΞ!", ig.email_shell(f"Hey {h(user['name'])}, you're in! 🎉",
-        "<p>Follow friends, go live, send gifts and make your page your own. See you on VYBΞ!</p>")))
+    bg(ig.send_email(email, "Welcome to VlBΞ!", ig.email_shell(f"Hey {h(user['name'])}, you're in! 🎉",
+        "<p>Follow friends, go live, send gifts and make your page your own. See you on VlBΞ!</p>")))
     return {"token": issue_token(user["user_id"]), "user": {**public_user(user), "email": email, "role": "user", "is_minor": is_minor(user),
             "needs_birthday": False, "needs_phone": ig.twilio_ready()}}
 
@@ -547,8 +547,8 @@ async def google_session(body: SessionIn):
                 "bio": "", "away_message": "", "last_seen": now(), "created_at": now(), "phone_required": True}
         await db.users.insert_one(dict(user))
         user.pop("_id", None)
-        bg(ig.send_email(email, "Welcome to VYBΞ!", ig.email_shell(f"Hey {h(user['name'])}, you're in! 🎉",
-            "<p>Follow friends, go live, send gifts and make your page your own. See you on VYBΞ!</p>")))
+        bg(ig.send_email(email, "Welcome to VlBΞ!", ig.email_shell(f"Hey {h(user['name'])}, you're in! 🎉",
+            "<p>Follow friends, go live, send gifts and make your page your own. See you on VlBΞ!</p>")))
     token = data["session_token"]
     await db.user_sessions.update_one({"session_token": token}, {"$set": {
         "session_token": token, "user_id": user["user_id"], "expires_at": now() + timedelta(days=7), "created_at": now()}}, upsert=True)
@@ -744,7 +744,7 @@ async def forgot_password(body: ForgotIn):
             code = f"{pysecrets.randbelow(1_000_000):06d}"
             await db.password_resets.insert_one({"user_id": u["user_id"], "code_hash": ig.code_hash(code), "attempts": 0, "used": False,
                                                  "expires_at": now() + timedelta(minutes=15), "created_at": now()})
-            await ig.send_email(u["email"], "Your VYBΞ reset code", ig.email_shell("Reset your password",
+            await ig.send_email(u["email"], "Your VlBΞ reset code", ig.email_shell("Reset your password",
                 f"<p>Your code is:</p><p style='font-size:32px;font-weight:bold;letter-spacing:6px'>{code}</p><p>It expires in 15 minutes. If you didn't ask for this, ignore this email.</p>"))
     return {"ok": True}  # same answer whether or not the email exists
 
@@ -840,7 +840,7 @@ async def sms_live_alerts(host: dict, title: str):
         if u["user_id"] in hidden or not shares(u, "alerts") or await db.sms_log.find_one({"user_id": u["user_id"], "host_id": host["user_id"], "created_at": {"$gte": since}}, {"_id": 1}):
             continue
         name = host.get("username") or host["name"]
-        if await ig.send_sms(u["phone"], f"VYBΞ: @{name} is live now — {title[:60]}. Reply STOP to opt out."):
+        if await ig.send_sms(u["phone"], f"VlBΞ: @{name} is live now — {title[:60]}. Reply STOP to opt out."):
             await db.sms_log.insert_one({"user_id": u["user_id"], "host_id": host["user_id"], "created_at": now()})
 
 
@@ -867,7 +867,7 @@ async def send_digests():
                                                       "created_at": {"$gte": cutoff}})
             await db.users.update_one({"user_id": uid}, {"$set": {"last_digest_at": now()}})
             if (followers or comments or lives) and shares(u, "alerts"):
-                await ig.send_email(u.get("email"), "Your week on VYBΞ", ig.email_shell(f"Here's your week, {h(u['name'])}",
+                await ig.send_email(u.get("email"), "Your week on VlBΞ", ig.email_shell(f"Here's your week, {h(u['name'])}",
                     f"<ul><li><b>{followers}</b> new followers</li><li><b>{comments}</b> new comments on your posts</li>"
                     f"<li><b>{lives}</b> lives from people you follow</li></ul><p>Turn these emails off anytime in Settings.</p>"))
 
@@ -911,7 +911,7 @@ class BirthdayIn(BaseModel):
 @api.post("/me/birthday")
 async def set_birthday(body: BirthdayIn, user=Depends(current_user)):
     if user.get("birthdate"):
-        raise HTTPException(409, "Your birthday is already set. Contact VYBΞ support to change it.")
+        raise HTTPException(409, "Your birthday is already set. Contact VlBΞ support to change it.")
     bd = check_birthdate(body.birthdate)
     await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"birthdate": bd}})
     return {"ok": True, "is_minor": bd > adult_cutoff()}
@@ -1182,7 +1182,7 @@ async def ai_write(body: AIWriteIn, user=Depends(current_user)):
     limits = {"caption": "under 150 characters, with 1-3 fitting emojis and up to 3 hashtags", "bio": "under 150 characters, fun and personal",
               "title": "under 60 characters, catchy, for a live stream"}
     chat = LlmChat(api_key=os.environ["EMERGENT_LLM_KEY"], session_id=new_id("aiw"),
-                   system_message="You write short social media text for VYBΞ, a live-streaming social app. Reply with ONLY the text, no quotes.").with_model(*AI_MODELS[body.model])
+                   system_message="You write short social media text for VlBΞ, a live-streaming social app. Reply with ONLY the text, no quotes.").with_model(*AI_MODELS[body.model])
     out = ""
     try:
         async for ev in chat.stream_message(UserMessage(text=f"Write a {body.kind} {limits[body.kind]}. About: {body.hint.strip()[:300] or 'something fun'}")):
@@ -1393,7 +1393,7 @@ async def tts_voices(user=Depends(current_user)):
 
 # ---------------- AI chat buddy (Claude / ChatGPT / Gemini / Perplexity) ----------------
 BUDDY_MODELS = (*AI_MODELS, "perplexity")
-BUDDY_SYSTEM = ("You are VYBΞ Buddy, a friendly, upbeat AI pal inside VYBΞ, a social and live-streaming app. Keep replies short and casual "
+BUDDY_SYSTEM = ("You are VlBΞ Buddy, a friendly, upbeat AI pal inside VlBΞ, a social and live-streaming app. Keep replies short and casual "
                 "(1-4 sentences unless asked for more), use the occasional emoji, plain text only (no markdown), help with stream ideas, captions, and life chat. Never pretend to be human.")
 
 
@@ -1735,7 +1735,7 @@ async def gifs(q: str = Query("", max_length=50), offset: int = 0, user=Depends(
     return {"enabled": True, "data": data}
 
 
-# ---------------- Public share pages (all VYBΞ accounts are public) ----------------
+# ---------------- Public share pages (all VlBΞ accounts are public) ----------------
 from html import escape as h
 
 
@@ -1743,19 +1743,19 @@ from html import escape as h
 async def share_page(pid: str, request: Request):
     p = await db.posts.find_one({"post_id": pid}, {"_id": 0})
     if not p:
-        return Response("<h2 style='font-family:sans-serif;text-align:center;padding:60px'>This post is no longer on VYBΞ.</h2>", media_type="text/html", status_code=404)
+        return Response("<h2 style='font-family:sans-serif;text-align:center;padding:60px'>This post is no longer on VlBΞ.</h2>", media_type="text/html", status_code=404)
     u = await db.users.find_one({"user_id": p["user_id"]}, {"_id": 0}) or {}
     media = f"{public_base(request)}/api/p/{pid}/media"
     cap = h(p.get("caption") or "")
     who = h(f"{u.get('name', 'Someone')} (@{u.get('username', '')})")
     tag = (f"<video src='{media}' controls playsinline style='width:100%;border-radius:16px'></video>" if p.get("media_type") == "video"
            else f"<img src='{media}' style='width:100%;border-radius:16px'/>")
-    html = (f"<!doctype html><html><head><meta name='viewport' content='width=device-width,initial-scale=1'/><title>{who} on VYBΞ</title>"
-            f"<meta property='og:title' content='{who} on VYBΞ'/><meta property='og:description' content='{cap}'/>"
+    html = (f"<!doctype html><html><head><meta name='viewport' content='width=device-width,initial-scale=1'/><title>{who} on VlBΞ</title>"
+            f"<meta property='og:title' content='{who} on VlBΞ'/><meta property='og:description' content='{cap}'/>"
             f"<meta property='og:image' content='{media}'/></head>"
             f"<body style='margin:0;background:#000;color:#fff;font-family:-apple-system,sans-serif'><div style='max-width:520px;margin:0 auto;padding:20px'>"
-            f"<h2 style='margin:0 0 4px'>VYBΞ</h2><p style='opacity:.7;margin:0 0 16px'>{who}</p>{tag}<p>{cap}</p>"
-            f"<p style='opacity:.6'>{len(p.get('likes', []))} likes · {p.get('comment_count', 0)} comments · Open VYBΞ to like and comment.</p></div></body></html>")
+            f"<h2 style='margin:0 0 4px'>VlBΞ</h2><p style='opacity:.7;margin:0 0 16px'>{who}</p>{tag}<p>{cap}</p>"
+            f"<p style='opacity:.6'>{len(p.get('likes', []))} likes · {p.get('comment_count', 0)} comments · Open VlBΞ to like and comment.</p></div></body></html>")
     return Response(html, media_type="text/html")
 
 
@@ -1812,7 +1812,7 @@ async def meta_start(request: Request, user=Depends(current_user)):
 
 def _done_page(msg: str):
     return Response(f"<html><body style='font-family:sans-serif;text-align:center;padding:60px;background:#000;color:#fff'><h2>{h(msg)}</h2>"
-                    "<p>You can close this window and return to VYBΞ.</p><script>setTimeout(()=>window.close(),1500)</script></body></html>", media_type="text/html")
+                    "<p>You can close this window and return to VlBΞ.</p><script>setTimeout(()=>window.close(),1500)</script></body></html>", media_type="text/html")
 
 
 @api.get("/meta/callback")
@@ -1841,7 +1841,7 @@ async def meta_callback(request: Request, code: str = "", state: str = "", error
     await db.meta_connections.update_one({"user_id": row["user_id"]}, {"$set": {
         "user_id": row["user_id"], "token": token, "fb_id": me_r.get("id"), "fb_name": me_r.get("name"),
         "ig_id": ig.get("id"), "ig_username": ig.get("username"), "updated_at": now()}}, upsert=True)
-    return _done_page("Connected to VYBΞ!")
+    return _done_page("Connected to VlBΞ!")
 
 
 @api.get("/meta/media")
@@ -1927,7 +1927,7 @@ async def conversations(user=Depends(current_user)):
             for r, oid in zip(rows, other_ids) if users.get(oid)]
 
 
-ADMIN_CONTACT = {"name": "VYBΞ Admin", "username": "vybe_admin", "avatar": None, "bio": "", "away_message": "", "online": False, "last_seen": None, "style": None}
+ADMIN_CONTACT = {"name": "VlBΞ Admin", "username": "vybe_admin", "avatar": None, "bio": "", "away_message": "", "online": False, "last_seen": None, "style": None}
 
 
 async def appeal_admin_id(user: dict) -> Optional[str]:
@@ -2052,7 +2052,7 @@ async def block_user(uid: str, body: BlockIn, user=Depends(current_user)):
     if not target:
         raise HTTPException(404, "User not found")
     if target.get("role") == "admin":
-        raise HTTPException(403, "VYBΞ security can't be blocked")
+        raise HTTPException(403, "VlBΞ security can't be blocked")
     q = {"blocker_id": user["user_id"], "blocked_id": uid}
     if not body.chat and not body.call:
         await db.blocks.delete_one(q)
@@ -2204,7 +2204,7 @@ async def live_call(sid: str, body: LiveCallIn, user=Depends(current_user)):
     if await is_blocked(them, user["user_id"], "call"):
         raise HTTPException(403, "This user isn't taking calls from you.")
     if await live_now_ids([them]):
-        raise HTTPException(409, "They're live right now, so VYBΞ won't interrupt them")
+        raise HTTPException(409, "They're live right now, so VlBΞ won't interrupt them")
     await db.calls.update_many({"caller_id": user["user_id"], "callee_id": them, "status": "ringing"}, {"$set": {"status": "ended"}})
     c = {"call_id": new_id("call"), "caller_id": user["user_id"], "callee_id": them, "kind": "audio", "status": "ringing",
          "first_time": False, "stream_id": sid, "live_title": st.get("title", ""), "created_at": now()}
@@ -2271,7 +2271,7 @@ async def join_alert(sid: str, body: JoinAlertIn, user=Depends(current_user)):
         targets = await follower_ids(user["user_id"])
     sent, live = await fanout_join_alerts(user, st, targets)
     if body.user_id and not sent:
-        raise HTTPException(409, "They're live right now, so VYBΞ won't interrupt them" if live else "You can't alert this person")
+        raise HTTPException(409, "They're live right now, so VlBΞ won't interrupt them" if live else "You can't alert this person")
     return {"sent": sent, "skipped_live": len(live), "next_all_at": iso(now() + ALERT_GAP) if not body.user_id else None}
 
 
@@ -2299,9 +2299,60 @@ class ScheduleIn(BaseModel):
     starts_at: str  # ISO time
 
 
-def sched_out(x: dict) -> dict:
+def sched_out(x: dict, me: Optional[str] = None) -> dict:
     return {"schedule_id": x["schedule_id"], "user_id": x["user_id"], "title": x["title"], "category": x.get("category"),
-            "starts_at": iso(x["starts_at"]), "status": x["status"], "stream_id": x.get("stream_id")}
+            "starts_at": iso(x["starts_at"]), "status": x["status"], "stream_id": x.get("stream_id"),
+            "reminded": me in (x.get("reminders") or []), "reminder_count": len(x.get("reminders") or [])}
+
+
+@api.post("/scheduled-lives/{sch}/remind")
+async def toggle_remind(sch: str, user=Depends(current_user)):
+    """Remind me: a heads-up 10 minutes before the planned start (in-app, plus email if turned on). Tap again to turn off."""
+    x = await db.scheduled_lives.find_one({"schedule_id": sch, "status": "upcoming"}, {"_id": 0})
+    if not x or not await can_see(user, x["user_id"]):
+        raise HTTPException(404, "Scheduled live not found")
+    if x["user_id"] == user["user_id"]:
+        raise HTTPException(400, "This is your own live")
+    on = user["user_id"] not in (x.get("reminders") or [])
+    await db.scheduled_lives.update_one({"schedule_id": sch}, {"$addToSet" if on else "$pull": {"reminders": user["user_id"]}})
+    x = await db.scheduled_lives.find_one({"schedule_id": sch}, {"_id": 0})
+    if on and x.get("reminders_sent"):  # opted in after the 10-minute heads-up went out: send theirs right away
+        await db.live_alerts.insert_one({"alert_id": new_id("la"), "kind": "reminder", "user_id": user["user_id"], "host_id": x["user_id"],
+                                         "stream_id": None, "schedule_id": sch, "title": x["title"], "created_at": now()})
+    return sched_out(x, user["user_id"])
+
+
+async def reminder_loop():
+    while True:
+        await asyncio.sleep(30)
+        with suppress(Exception):
+            await send_due_reminders()
+
+
+async def send_due_reminders():
+    while True:
+        x = await db.scheduled_lives.find_one_and_update(
+            {"status": "upcoming", "reminders_sent": {"$ne": True}, "starts_at": {"$lte": now() + timedelta(minutes=10), "$gte": now() - timedelta(minutes=5)}},
+            {"$set": {"reminders_sent": True}})
+        if not x:
+            return
+        ids = x.get("reminders") or []
+        host = await db.users.find_one({"user_id": x["user_id"]}, {"_id": 0})
+        if not ids or not host:
+            continue
+        live = await live_now_ids(ids)
+        users = [u async for u in db.users.find({"user_id": {"$in": [i for i in ids if i not in live]}, "suspended": {"$ne": True}}, {"_id": 0})]
+        if users:
+            await db.live_alerts.insert_many([{"alert_id": new_id("la"), "kind": "reminder", "user_id": u["user_id"], "host_id": host["user_id"],
+                                               "stream_id": None, "schedule_id": x["schedule_id"], "title": x["title"], "created_at": now()} for u in users])
+        name = host.get("username") or host["name"]
+        when = _aware(x["starts_at"])
+        for u in users:
+            if ig.email_ready() and u.get("email_live_alerts") and u.get("email") and shares(u, "alerts"):
+                mins = max(1, int((when - now()).total_seconds() // 60))
+                body = (f"<p><b>@{h(name)}</b> goes live in about {mins} minutes: {h(x['title'])}</p>"
+                        "<p>Open the VlBΞ app to watch.</p><p style='font-size:12px;color:#777'>Turn these emails off in Settings › Notifications.</p>")
+                bg(ig.send_email(u["email"], f"@{name} goes live soon on VlBΞ", ig.email_shell("Starting soon!", body)))
 
 
 @api.post("/scheduled-lives")
@@ -2357,7 +2408,7 @@ async def user_scheduled(uid: str, user=Depends(current_user)):
     if not await can_see(user, uid):
         raise HTTPException(404, "User not found")
     rows = await db.scheduled_lives.find({"user_id": uid, "status": "upcoming", "starts_at": {"$gte": now() - timedelta(hours=2)}}, {"_id": 0}).sort("starts_at", 1).to_list(10)
-    return [sched_out(x) for x in rows]
+    return [sched_out(x, user["user_id"]) for x in rows]
 
 
 @api.delete("/scheduled-lives/{sch}")
@@ -2387,12 +2438,12 @@ async def deliver_join_alerts(host: dict, st: dict, users: list):
             continue  # max one text/email per streamer per hour
         sent = False
         if ig.sms_ready() and u.get("sms_alerts") and u.get("phone_verified"):
-            sent = await ig.send_sms(u["phone"], f"VYBΞ: @{name} wants you to join their live: {st.get('title', '')[:50]}. Reply STOP to opt out.")
+            sent = await ig.send_sms(u["phone"], f"VlBΞ: @{name} wants you to join their live: {st.get('title', '')[:50]}. Reply STOP to opt out.")
         if ig.email_ready() and u.get("email_live_alerts") and u.get("email"):
             body = f"<p><b>@{h(name)}</b> is live and wants you to join: {h(st.get('title', ''))}</p>"
-            body += f"<p><a href='{link}'>Join the live</a></p>" if link else "<p>Open the VYBΞ app and tap the alert to join.</p>"
-            body += "<p style='font-size:12px;color:#777'>Turn these emails off in VYBΞ Settings › Notifications.</p>"
-            sent = await ig.send_email(u["email"], f"@{name} is live on VYBΞ", ig.email_shell("Come join the live!", body)) or sent
+            body += f"<p><a href='{link}'>Join the live</a></p>" if link else "<p>Open the VlBΞ app and tap the alert to join.</p>"
+            body += "<p style='font-size:12px;color:#777'>Turn these emails off in VlBΞ Settings › Notifications.</p>"
+            sent = await ig.send_email(u["email"], f"@{name} is live on VlBΞ", ig.email_shell("Come join the live!", body)) or sent
         if sent:
             await db.alert_log.insert_one({"user_id": u["user_id"], "host_id": host["user_id"], "created_at": now()})
 
@@ -2401,10 +2452,13 @@ async def deliver_join_alerts(host: dict, st: dict, users: list):
 async def my_join_alerts(user=Depends(current_user)):
     rows = await db.live_alerts.find({"user_id": user["user_id"], "seen": {"$ne": True}, "created_at": {"$gte": now() - timedelta(minutes=30)}},
                                      {"_id": 0}).sort("created_at", -1).limit(5).to_list(5)
-    live = set(await db.streams.distinct("stream_id", {"stream_id": {"$in": [r["stream_id"] for r in rows]}, "is_live": True}))
+    live = set(await db.streams.distinct("stream_id", {"stream_id": {"$in": [r["stream_id"] for r in rows if r.get("stream_id")]}, "is_live": True}))
+    upcoming = {x["schedule_id"]: x async for x in db.scheduled_lives.find(
+        {"schedule_id": {"$in": [r.get("schedule_id") for r in rows if r.get("kind") == "reminder"]}, "status": "upcoming"}, {"_id": 0, "schedule_id": 1, "starts_at": 1})}
     hosts = {u["user_id"]: public_user(u) async for u in db.users.find({"user_id": {"$in": [r["host_id"] for r in rows]}}, {"_id": 0})}
-    return [{"alert_id": r["alert_id"], "stream_id": r["stream_id"], "title": r["title"], "host": hosts.get(r["host_id"]), "created_at": iso(r["created_at"])}
-            for r in rows if r["stream_id"] in live and r["host_id"] in hosts]
+    return [{"alert_id": r["alert_id"], "kind": r.get("kind", "join"), "stream_id": r.get("stream_id"), "title": r["title"], "host": hosts.get(r["host_id"]),
+             "starts_at": iso(upcoming[r["schedule_id"]]["starts_at"]) if r.get("kind") == "reminder" else None, "created_at": iso(r["created_at"])}
+            for r in rows if r["host_id"] in hosts and (r.get("stream_id") in live or r.get("schedule_id") in upcoming)]
 
 
 @api.post("/me/join-alerts/{aid}/seen")
@@ -2474,6 +2528,65 @@ async def stream_recap(sid: str, user=Depends(current_user)):
             "chat_messages": await db.stream_chat.count_documents({"stream_id": sid, "user_id": {"$ne": None}}), "likes": st.get("likes", 0)}
 
 
+def _render_recap_png(name: str, title: str, stats: list, avatar: Optional[bytes]) -> bytes:
+    from PIL import Image, ImageDraw, ImageFont, ImageOps
+    W, H = 1080, 1350
+    img = Image.new("RGB", (W, H), (23, 21, 28))
+    d = ImageDraw.Draw(img)
+    for y in range(H):  # red-to-dark glow at the top
+        a = max(0.0, 1 - y / 700)
+        d.line([(0, y), (W, y)], fill=(int(23 + 160 * a), int(21 + 10 * a), int(28 + 20 * a)))
+    F = "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf"
+    f = lambda n: ImageFont.truetype(F, n)
+    d.text((W // 2, 90), "VlBΞ", font=f(72), fill=(255, 255, 255), anchor="mm")
+    d.text((W // 2, 160), "LIVE RECAP", font=f(36), fill=(245, 179, 1), anchor="mm")
+    if avatar:
+        try:
+            av = ImageOps.fit(Image.open(io.BytesIO(avatar)).convert("RGB"), (300, 300))
+            mask = Image.new("L", (300, 300), 0)
+            ImageDraw.Draw(mask).ellipse((0, 0, 300, 300), fill=255)
+            img.paste(av, (W // 2 - 150, 220), mask)
+        except Exception:
+            avatar = None
+    if not avatar:
+        d.ellipse((W // 2 - 150, 220, W // 2 + 150, 520), fill=(239, 68, 68))
+        d.text((W // 2, 370), (name[:1] or "?").upper(), font=f(150), fill=(255, 255, 255), anchor="mm")
+    d.ellipse((W // 2 - 154, 216, W // 2 + 154, 524), outline=(245, 179, 1), width=8)
+    d.text((W // 2, 590), name[:28], font=f(60), fill=(255, 255, 255), anchor="mm")
+    d.text((W // 2, 650), title[:44], font=f(34), fill=(200, 200, 210), anchor="mm")
+    for i, (label, value) in enumerate(stats):
+        cx, cy = 200 + (i % 3) * 340, 790 + (i // 3) * 230
+        d.rounded_rectangle((cx - 150, cy - 90, cx + 150, cy + 100), radius=28, fill=(40, 36, 48))
+        d.text((cx, cy - 10), value, font=f(70), fill=(255, 255, 255), anchor="mm")
+        d.text((cx, cy + 60), label, font=f(28), fill=(190, 190, 200), anchor="mm")
+    d.text((W // 2, H - 70), "Follow me for the next live", font=f(38), fill=(245, 179, 1), anchor="mm")
+    out = io.BytesIO()
+    img.save(out, "PNG", optimize=True)
+    return out.getvalue()
+
+
+@api.get("/streams/{sid}/recap-card.png")
+async def recap_card(sid: str, user=Depends(current_user)):
+    """The live recap as a shareable picture (streamer's photo + stats). Streamer only."""
+    r = await stream_recap(sid, user)
+    av = None
+    a = user.get("avatar")
+    try:
+        if a and a.startswith("https://"):
+            async with httpx.AsyncClient(timeout=8, follow_redirects=False) as cl:
+                resp = await cl.get(a)
+            av = resp.content if resp.status_code == 200 and len(resp.content) < 8_000_000 else None
+        elif a and not a.startswith("http"):
+            av = (await run_in_threadpool(get_object, a))[0]
+    except Exception:
+        av = None
+    k = lambda v: f"{v / 1000:.1f}k" if v >= 10000 else f"{v:,}"
+    stats = [("Peak viewers", k(r["peak_viewers"])), ("Total viewers", k(r["total_viewers"])), ("Diamonds", k(r["diamonds_earned"])),
+             ("Gifts", k(r["gifts"])), ("New followers", k(r["new_followers"])), ("Minutes live", k(r["minutes"]))]
+    png = await run_in_threadpool(_render_recap_png, user.get("name") or "", r["title"] or "", stats, av)
+    return Response(content=png, media_type="image/png", headers={"Cache-Control": "no-store"})
+
+
 @api.post("/me/suggestions/{uid}/hide")
 async def hide_suggestion(uid: str, user=Depends(current_user)):
     if uid not in (user.get("hidden_suggestions") or []):
@@ -2523,7 +2636,7 @@ def norm_phone(p: str) -> str:
 
 @api.post("/contacts/match")
 async def contacts_match(body: ContactsIn, user=Depends(current_user)):
-    """Find people from your phone contacts who are on VYBΞ. Contacts are only compared, never saved."""
+    """Find people from your phone contacts who are on VlBΞ. Contacts are only compared, never saved."""
     if await db.contact_syncs.count_documents({"user_id": user["user_id"], "created_at": {"$gte": now() - timedelta(hours=1)}}) >= 5:
         raise HTTPException(429, "You've synced a lot. Try again in an hour.")
     await db.contact_syncs.insert_one({"user_id": user["user_id"], "created_at": now()})
@@ -2574,7 +2687,7 @@ async def livekit_token(body: LKTokenIn, user=Depends(current_user)):
     return {"server_url": cfg[2], "token": tok.to_jwt(), "publish": publish}
 
 
-# Server-side safety: a hidden VYBΞ participant watches each LiveKit live and scans a frame every few seconds.
+# Server-side safety: a hidden VlBΞ participant watches each LiveKit live and scans a frame every few seconds.
 _monitors: dict = {}
 SCAN_EVERY = 5
 
@@ -2592,7 +2705,7 @@ async def safety_monitor(sid: str, host_id: str):
     cfg = livekit_cfg()
     if not cfg:
         return
-    jwt = (lk.AccessToken(cfg[0], cfg[1]).with_identity(f"safety_{sid}").with_name("VYBΞ Safety").with_ttl(timedelta(hours=12))
+    jwt = (lk.AccessToken(cfg[0], cfg[1]).with_identity(f"safety_{sid}").with_name("VlBΞ Safety").with_ttl(timedelta(hours=12))
            .with_grants(lk.VideoGrants(room_join=True, room=f"stream_{sid}", can_publish=False, can_subscribe=True, hidden=True))).to_jwt()
     room = rtc.Room()
 
@@ -2740,10 +2853,10 @@ async def get_stream(sid: str, join: bool = False, user=Depends(current_user)):
             host_id = (await db.streams.find_one({"stream_id": sid}, {"_id": 0, "user_id": 1}) or {}).get("user_id")
             if host_id and await is_stream_security(host_id, user) and not await db.stream_chat.find_one(
                     {"stream_id": sid, "kind": "join", "joiner": user["user_id"], "created_at": {"$gte": now() - timedelta(minutes=10)}}, {"_id": 1}):
-                # security entering the live is announced with their gold ribbon (the hidden admin shows only as "VYBΞ Team")
+                # security entering the live is announced with their gold ribbon (the hidden admin shows only as "VlBΞ Team")
                 await db.stream_chat.insert_one({"id": new_id("sc"), "stream_id": sid, "user_id": None if user.get("ghost") else user["user_id"],
                                                  "joiner": user["user_id"], "kind": "join", "sec": True,
-                                                 "name": "VYBΞ Team" if user.get("ghost") else (user.get("username") or user["name"]),
+                                                 "name": "VlBΞ Team" if user.get("ghost") else (user.get("username") or user["name"]),
                                                  "ns": None if user.get("ghost") else name_style(user), "text": "joined the live", "created_at": now()})
     s = await db.streams.find_one({"stream_id": sid}, {"_id": 0})
     if not s or not await can_see(user, s["user_id"]):
@@ -2815,7 +2928,7 @@ async def post_stream_chat(sid: str, body: TextIn, user=Depends(current_user)):
     await check_text(user, body.text, where="stream_chat", gaming=(st or {}).get("category") == "Gaming")
     host = (await db.streams.find_one({"stream_id": sid}, {"_id": 0, "user_id": 1}) or {}).get("user_id")
     is_sub = bool(await db.subscriptions.find_one({"subscriber_id": user["user_id"], "streamer_id": host, "expires_at": {"$gt": now()}}, {"_id": 1}))
-    c = {"id": new_id("sc"), "stream_id": sid, "user_id": user["user_id"], "sub": is_sub, "name": "VYBΞ Team" if user.get("ghost") else (user.get("username") or user["name"]),
+    c = {"id": new_id("sc"), "stream_id": sid, "user_id": user["user_id"], "sub": is_sub, "name": "VlBΞ Team" if user.get("ghost") else (user.get("username") or user["name"]),
          "ns": None if user.get("ghost") else name_style(user), "fam": await family_tag(user["user_id"], st["user_id"]),
          "sec": await is_stream_security(st["user_id"], user), "text": body.text.strip()[:300], "created_at": now()}
     await db.stream_chat.insert_one(dict(c))
@@ -2949,7 +3062,7 @@ async def guest_leave(sid: str, user=Depends(current_user)):
 async def guest_kick(sid: str, uid: str, user=Depends(current_user)):
     await mod_stream(sid, user)
     if (await db.users.find_one({"user_id": uid}, {"_id": 0, "role": 1}) or {}).get("role") == "admin":
-        raise HTTPException(403, "VYBΞ security can't be removed from a live")
+        raise HTTPException(403, "VlBΞ security can't be removed from a live")
     await db.streams.update_one({"stream_id": sid}, {"$pull": {"guests": {"user_id": uid}}})
     await db.guest_frames.delete_one({"stream_id": sid, "user_id": uid})
     return {"ok": True}
@@ -2976,7 +3089,7 @@ async def guest_self_mute(sid: str, body: MuteIn, user=Depends(current_user)):
 async def guest_mute(sid: str, uid: str, body: MuteIn, user=Depends(current_user)):
     await mod_stream(sid, user)
     if (await db.users.find_one({"user_id": uid}, {"_id": 0, "role": 1}) or {}).get("role") == "admin":
-        raise HTTPException(403, "VYBΞ security can't be muted")
+        raise HTTPException(403, "VlBΞ security can't be muted")
     r = await db.streams.update_one({"stream_id": sid, "guests.user_id": uid}, {"$set": {"guests.$.muted": body.muted, "guests.$.muted_by": "host" if body.muted else None}})
     if not r.matched_count:
         raise HTTPException(404, "That guest isn't in a box")
@@ -2998,7 +3111,7 @@ async def kick_viewer(sid: str, body: GuestPickIn, user=Depends(current_user)):
     if body.user_id == st["user_id"]:
         raise HTTPException(400, "You can't kick the streamer")
     if (await db.users.find_one({"user_id": body.user_id}, {"_id": 0, "role": 1}) or {}).get("role") == "admin":
-        raise HTTPException(403, "VYBΞ security can't be removed from a live")
+        raise HTTPException(403, "VlBΞ security can't be removed from a live")
     host = await db.users.find_one({"user_id": st["user_id"]}, {"_id": 0, "security_ids": 1}) or {}
     if st["user_id"] != user["user_id"] and body.user_id in (host.get("security_ids") or []):
         raise HTTPException(403, "Only the streamer can kick security")
@@ -3107,7 +3220,7 @@ async def stop_clip(sid: str, user=Depends(current_user)):
     return {"stopped": True}
 
 
-AUTO_CLIPPER = {"user_id": "vybe_auto", "name": "VYBΞ Auto-clip", "username": "VYBΞ Auto-clip"}
+AUTO_CLIPPER = {"user_id": "vybe_auto", "name": "VlBΞ Auto-clip", "username": "VlBΞ Auto-clip"}
 HYPE_WORDS = {
     "laughter": re.compile(r"(lo+l|lmf?ao|ha(ha)+|he(he)+|😂|🤣|💀|dead|crying)", re.I),
     "screaming": re.compile(r"(a{3,}h*|ah{3,}|scream|😱|🙀|no+o+|wha+t+)", re.I),
@@ -3183,7 +3296,7 @@ async def _record_clip(st: dict, viewer: dict, job: str):
     done = await asyncio.gather(*uploads)
     keep = [k for k, pth in enumerate(done) if pth]
     frames, stamps = [done[k] for k in keep], [stamps[k] for k in keep]
-    if not auto:  # viewer picks which part to post (or VYBΞ's highlights) in the clip editor
+    if not auto:  # viewer picks which part to post (or VlBΞ's highlights) in the clip editor
         await db.clip_jobs.update_one({"job_id": job}, {"$set": {"status": "ready", "frames": frames, "stamps": stamps,
                                                                  "highlights": await clip_highlights(st["stream_id"], stamps)}})
         return
@@ -3200,7 +3313,7 @@ async def _record_clip(st: dict, viewer: dict, job: str):
 
 
 async def clip_highlights(sid: str, stamps: list) -> list:
-    """VYBΞ's best moments: the seconds where chat + gifts spiked most (laughs, screams, hype words count extra)."""
+    """VlBΞ's best moments: the seconds where chat + gifts spiked most (laughs, screams, hype words count extra)."""
     if not stamps:
         return []
     lo, hi = stamps[0] - timedelta(seconds=2), stamps[-1] + timedelta(seconds=2)
@@ -3461,10 +3574,10 @@ PACKS = [
 PACK_MAP = {p["id"]: p for p in PACKS}
 WELCOME_COINS = 50
 DIAMOND_USD = 0.005
-PLATFORM_FEE = 0.10          # 10% of streamer cash-outs goes to the VYBΞ admin wallet          # creator earns 1 diamond per coin gifted, worth $0.005 (50% share)
+PLATFORM_FEE = 0.10          # 10% of streamer cash-outs goes to the VlBΞ admin wallet          # creator earns 1 diamond per coin gifted, worth $0.005 (50% share)
 MIN_PAYOUT_DIAMONDS = 10000  # $50
 DAILY_PURCHASE_LIMIT_USD = 500
-TERMS = ("All sales are final. Coins are a digital item for use inside VYBΞ only, have no cash value, "
+TERMS = ("All sales are final. Coins are a digital item for use inside VlBΞ only, have no cash value, "
          "and are non-refundable and non-transferable once purchased. Gifts sent are final and cannot be reversed. "
          "By buying you confirm you are the authorized holder of the payment method and agree not to dispute this charge. "
          "Accounts involved in fraud, chargebacks or abuse may be suspended and their coins and earnings forfeited.")
@@ -3485,7 +3598,7 @@ BADGES = [  # (id, name, icon, required streamer level, color)
     ("crowd_pleaser", "Crowd Pleaser", "people", 4, "#22C55E"),
     ("gift_magnet", "Gift Magnet", "magnet", 6, "#EC4899"),
     ("trendsetter", "Trendsetter", "trending-up", 8, "#06B6D4"),
-    ("icon", "VYBΞ Icon", "diamond", 12, "#8B5CF6"),
+    ("icon", "VlBΞ Icon", "diamond", 12, "#8B5CF6"),
     ("legend", "Legend", "trophy", 20, "#F59E0B"),
 ]
 FILTER_LEVELS = {"none": 1, "glow": 1, "porcelain": 1, "golden": 1, "softfocus": 2, "bubblegum": 1, "vhs": 2, "neon": 3,
@@ -3497,9 +3610,30 @@ async def streamer_info(u: dict) -> dict:
     lvl = streamer_level(d)
     streamed = await db.streams.count_documents({"user_id": u["user_id"]}) > 0
     nxt = (lvl ** 2) * 20
-    return {"streamer_level": lvl, "diamonds_earned": d, "next_level_at": nxt,
+    streak = await schedule_streak(u["user_id"])
+    return {"streamer_level": lvl, "diamonds_earned": d, "next_level_at": nxt, "schedule_streak": streak,
             "badges": [{"id": b[0], "name": b[1], "icon": b[2], "level": b[3], "color": b[4],
-                        "earned": (streamed and lvl >= b[3]) if b[0] == "first_live" else lvl >= b[3]} for b in BADGES]}
+                        "earned": (streamed and lvl >= b[3]) if b[0] == "first_live" else lvl >= b[3]} for b in BADGES]
+            + [{"id": "on_schedule", "name": f"Streak ×{streak}" if streak >= STREAK_WEEKS else "On Schedule",
+                "icon": "calendar", "level": 0, "color": "#0EA5E9", "earned": streak >= STREAK_WEEKS}]}
+
+
+STREAK_WEEKS = 3  # weeks in a row going live on schedule to earn the badge
+
+
+async def schedule_streak(uid: str) -> int:
+    """Consecutive weeks (ending this week or last week) with at least one live started on schedule."""
+    rows = await db.scheduled_lives.find({"user_id": uid, "status": "started", "started_at": {"$gte": now() - timedelta(weeks=60)}},
+                                         {"_id": 0, "started_at": 1}).to_list(500)
+    weeks = {_aware(r["started_at"]).isocalendar()[:2] for r in rows}
+    cur = now()
+    if cur.isocalendar()[:2] not in weeks:
+        cur -= timedelta(weeks=1)  # this week isn't over yet: the streak can still continue
+    n = 0
+    while cur.isocalendar()[:2] in weeks:
+        n += 1
+        cur -= timedelta(weeks=1)
+    return n
 
 
 class FilterIn(BaseModel):
@@ -3602,7 +3736,7 @@ async def checkout(body: CheckoutIn, user=Depends(adult_user), user_agent: Annot
     base = {"order_id": order_id, "user_id": user["user_id"], "pack_id": pack["id"], "coins": total, "usd": pack["usd"], "status": "pending",
             "credited": False, "created_at": now(), "terms_accepted_at": now(), "terms_text": TERMS,
             "ip": (x_forwarded_for or "").split(",")[0].strip(), "user_agent": user_agent, "provider": body.provider}
-    desc = f"{total:,} VYBΞ Coins - all sales final"
+    desc = f"{total:,} VlBΞ Coins - all sales final"
     if body.provider == "paypal":
         if not ig.paypal_ready():
             raise HTTPException(503, "PayPal isn't set up yet")
@@ -3632,14 +3766,14 @@ async def checkout(body: CheckoutIn, user=Depends(adult_user), user_agent: Annot
         session = await run_in_threadpool(lambda: stripe.checkout.Session.create(
             mode="payment",
             line_items=[{"quantity": 1, "price_data": {"currency": "usd", "unit_amount": int(round(pack["usd"] * 100)),
-                                                       "product_data": {"name": f"{total:,} VYBΞ Coins", "description": "All sales are final. Non-refundable."}}}],
+                                                       "product_data": {"name": f"{total:,} VlBΞ Coins", "description": "All sales are final. Non-refundable."}}}],
             success_url=f"{body.return_url}{sep}order_id={order_id}",
             cancel_url=f"{body.return_url}{sep}order_id={order_id}&canceled=1",
             client_reference_id=order_id,
             customer_email=user.get("email"),
             metadata={"order_id": order_id, "user_id": user["user_id"], "pack_id": pack["id"], "terms": "all_sales_final_accepted"},
             payment_intent_data={"metadata": {"order_id": order_id, "user_id": user["user_id"]},
-                                 "description": f"VYBΞ coins ({total}) - all sales final"},
+                                 "description": f"VlBΞ coins ({total}) - all sales final"},
             idempotency_key=order_id,
         ))
     except Exception as e:
@@ -3697,7 +3831,7 @@ async def credit_order(o: dict, extra: Optional[dict] = None) -> bool:
     await ledger(o["user_id"], "purchase", o["coins"], o["order_id"], {"usd": o["usd"]})
     u = await db.users.find_one({"user_id": o["user_id"]}, {"_id": 0, "email": 1, "name": 1})
     price = f"₹{o['inr_paise'] // 100:,}" if o.get("provider") == "razorpay" else f"${o['usd']:.2f}"
-    bg(ig.send_email((u or {}).get("email"), "Your VYBΞ coins receipt", ig.email_shell("Thanks for your purchase!",
+    bg(ig.send_email((u or {}).get("email"), "Your VlBΞ coins receipt", ig.email_shell("Thanks for your purchase!",
         f"<p><b>{o['coins']:,} coins</b> were added to your wallet.</p><p>Paid: {price} via {o.get('provider', 'stripe').capitalize()}<br>"
         f"Order: {o['order_id']}<br>Date: {now().strftime('%b %d, %Y')}</p><p style='font-size:12px'>All sales are final.</p>")))
     return True
@@ -3763,7 +3897,7 @@ async def revenuecat_webhook(request: Request, authorization: Annotated[Optional
 
 @api.get("/payments/return")
 async def payment_return(order_id: str = "", canceled: str = ""):
-    msg = "Payment canceled." if canceled else "Payment received! Return to VYBΞ to see your coins."
+    msg = "Payment canceled." if canceled else "Payment received! Return to VlBΞ to see your coins."
     return Response(content=f"<html><body style='font-family:sans-serif;text-align:center;padding:60px'><h2>{msg}</h2><p>You can close this window.</p></body></html>",
                     media_type="text/html")
 
@@ -3914,7 +4048,7 @@ async def bot_check(s: dict, force: bool = False):
             await ban_user(s["user_id"], "fake_viewers", {"stream_id": sid, "role": "streamer", "removed": len(fake)})
         else:
             await db.moderation_events.insert_one({"user_id": s["user_id"], "type": "fake_viewers_warning", "stream_id": sid, "removed": len(fake), "created_at": now()})
-            await db.stream_chat.insert_one({"id": new_id("sc"), "stream_id": sid, "user_id": None, "name": "VYBΞ Team", "kind": "warning",
+            await db.stream_chat.insert_one({"id": new_id("sc"), "stream_id": sid, "user_id": None, "name": "VlBΞ Team", "kind": "warning",
                                              "text": f"Warning: {len(fake)} fake viewers were removed and banned. Using fake viewers or bots again will get this account banned.",
                                              "created_at": now()})
     except Exception:
@@ -3957,7 +4091,7 @@ async def stream_live(sid: str, request: Request, since: Optional[str] = None, u
         "frame_seq": s.get("frame_seq", 0), "gift_total": s.get("gift_total", 0), "host_muted": bool(s.get("host_muted")), "ingress": bool(s.get("ingress_id")),
         "gift_sound": s.get("gift_sound", True), "gift_anim": s.get("gift_anim", True), "subs_only_chat": s.get("subs_only_chat", False), "likes": s.get("likes", 0), "filter": s.get("filter", "none"), "wallpaper": s.get("wallpaper"), "paused": bool(s.get("paused")), "paused_reason": s.get("paused_reason"),
         "goal": {"title": s["goal_title"], "target": s["goal_target"], "progress": s.get("goal_progress", 0)} if s.get("goal_target") else None,
-        "chat": [{"id": c["id"], "user_id": None if c.get("name") == "VYBΞ Team" else c.get("user_id"), "name": c["name"], "text": c["text"], "sub": c.get("sub", False), "ns": c.get("ns"), "fam": c.get("fam"), "sec": c.get("sec", False), "kind": c.get("kind"), "created_at": iso(c["created_at"])} for c in reversed(cs)],
+        "chat": [{"id": c["id"], "user_id": None if c.get("name") == "VlBΞ Team" else c.get("user_id"), "name": c["name"], "text": c["text"], "sub": c.get("sub", False), "ns": c.get("ns"), "fam": c.get("fam"), "sec": c.get("sec", False), "kind": c.get("kind"), "created_at": iso(c["created_at"])} for c in reversed(cs)],
         **(await guest_state(s, user, role)),
         "gifts": [{**{k: v for k, v in gk.items() if k != "created_at"}, "created_at": iso(gk["created_at"])} for gk in reversed(gifts)],
         "sounds": [{"id": e["id"], "pad": e["pad"], "sound": e["sound"], "stop": e.get("stop", False), "created_at": iso(e["created_at"])} for e in reversed(sfx)],
@@ -3972,7 +4106,7 @@ async def stream_live(sid: str, request: Request, since: Optional[str] = None, u
 # ---------- Explore ----------
 @api.get("/explore/vybe")
 async def explore_vybe(user=Depends(current_user)):
-    """Trending VYBΞ posts from the last 2 weeks (likes, comments and reposts), topped up with the newest posts."""
+    """Trending VlBΞ posts from the last 2 weeks (likes, comments and reposts), topped up with the newest posts."""
     hidden = await hidden_for(user)
     posts = await db.posts.find({"user_id": {"$nin": hidden}, "created_at": {"$gte": now() - timedelta(days=14)}}, {"_id": 0}).to_list(500)
     posts.sort(key=lambda p: len(p.get("likes", [])) * 2 + p.get("comment_count", 0) * 3 + p.get("repost_count", 0) * 4, reverse=True)
@@ -4118,8 +4252,8 @@ async def admin_mail_payout(user=Depends(current_user)):
     rec = {"id": new_id("mail"), "usd": amt, "mail_to": OWNER_MAIL, "status": "requested", "created_at": now()}
     await db.owner_payouts.insert_one(dict(rec))
     await db.admin_ledger.insert_one({"type": "owner_mail_payout", "usd": -amt, "ref": rec["id"], "created_at": now()})
-    bg(ig.send_email(user.get("email"), "VYBΞ profits check requested", ig.email_shell("Check requested",
-        f"<p>${amt:,.2f} in VYBΞ profits is set to be mailed by check to:</p><p>{OWNER_MAIL['name']}<br>{OWNER_MAIL['line1']}<br>"
+    bg(ig.send_email(user.get("email"), "VlBΞ profits check requested", ig.email_shell("Check requested",
+        f"<p>${amt:,.2f} in VlBΞ profits is set to be mailed by check to:</p><p>{OWNER_MAIL['name']}<br>{OWNER_MAIL['line1']}<br>"
         f"{OWNER_MAIL['city']}, {OWNER_MAIL['state']} {OWNER_MAIL['zip']}</p>")))
     rec.pop("_id", None)
     return {**rec, "created_at": iso(rec["created_at"])}
@@ -4261,7 +4395,7 @@ async def subscribe(uid: str, user=Depends(adult_user)):
     r = await db.users.update_one({"user_id": me, "coins": {"$gte": price}}, {"$inc": {"coins": -price, "gifted_total": price}})
     if not r.modified_count:
         raise HTTPException(402, "Not enough coins")
-    # streamer earns diamonds like gifts; VYBΞ's 10% is taken when they cash out
+    # streamer earns diamonds like gifts; VlBΞ's 10% is taken when they cash out
     await ensure_wallet(uid)
     await db.users.update_one({"user_id": uid}, {"$inc": {"diamonds_earned": price, "diamonds_balance": price}})
     cur = await db.subscriptions.find_one({"subscriber_id": me, "streamer_id": uid}, {"_id": 0})
@@ -4335,6 +4469,7 @@ SEED = [
 async def startup():
     app.state.index_task = asyncio.create_task(ensure_indexes())
     app.state.digest_task = asyncio.create_task(digest_loop())
+    app.state.reminder_task = asyncio.create_task(reminder_loop())
     asyncio.create_task(sync_changelog())
     asyncio.get_running_loop().run_in_executor(None, _segmenter)  # warm up the green-screen model
     with suppress(Exception):
@@ -4348,7 +4483,7 @@ async def startup():
     admin_email = os.environ["ADMIN_EMAIL"].lower()
     adm = await db.users.find_one({"email": admin_email})
     if not adm:
-        await db.users.insert_one({"user_id": new_id("user"), "email": admin_email, "name": "VYBΞ Admin", "username": "arelmasin",
+        await db.users.insert_one({"user_id": new_id("user"), "email": admin_email, "name": "VlBΞ Admin", "username": "arelmasin",
                                    "password_hash": pwd.hash(os.environ["ADMIN_PASSWORD"]), "role": "admin", "ghost": True, "avatar": None,
                                    "bio": "", "away_message": "", "last_seen": now(), "created_at": now()})
     elif not pwd.verify(os.environ["ADMIN_PASSWORD"], adm.get("password_hash", "")):
@@ -4406,7 +4541,7 @@ def _clean(d: dict) -> dict:
 
 @api.get("/me/export")
 async def export_my_data(user=Depends(current_user)):
-    """Everything VYBΞ holds about you, as JSON. Never includes password hashes or tokens."""
+    """Everything VlBΞ holds about you, as JSON. Never includes password hashes or tokens."""
     ai_limit(f"export:{user['user_id']}", 5)
     uid = user["user_id"]
 
@@ -4414,7 +4549,7 @@ async def export_my_data(user=Depends(current_user)):
         return [_clean(x) async for x in db[coll].find(q, {"_id": 0}).sort("created_at", -1).limit(n)]
     return {
         "generated_at": iso(now()),
-        "note": "This is all the data VYBΞ stores about your account. VYBΞ never sells your data or shares it for ads.",
+        "note": "This is all the data VlBΞ stores about your account. VlBΞ never sells your data or shares it for ads.",
         "profile": _clean({k: v for k, v in user.items() if k not in ("token_version",)}),
         "posts": await grab("posts", {"user_id": uid}),
         "comments": await grab("comments", {"user_id": uid}),
@@ -4436,7 +4571,7 @@ class AppealIn(BaseModel):
 
 @api.post("/appeal")
 async def appeal(body: AppealIn, user=Depends(current_user)):
-    """Banned users message the VYBΞ admin directly to appeal (the only thing a banned account can do)."""
+    """Banned users message the VlBΞ admin directly to appeal (the only thing a banned account can do)."""
     text = body.text.strip()
     if not text:
         raise HTTPException(400, "Write a message first")
@@ -4479,24 +4614,25 @@ async def stream_ingress(sid: str, user=Depends(adult_user)):
     return {"url": info.url, "stream_key": info.stream_key}
 
 
-# ---------------- Feedback + VYBΞ alerts (new features & events) ----------------
-# Every update adds an entry here; on startup VYBΞ posts any new ones to everyone's Alerts automatically.
+# ---------------- Feedback + VlBΞ alerts (new features & events) ----------------
+# Every update adds an entry here; on startup VlBΞ posts any new ones to everyone's Alerts automatically.
 CHANGELOG = [
     ("2026-06-sounds", "update", "Custom gift sounds & sound board", "Pick any song or sound for your gifts and tap 8 sound board pads during your live."),
     ("2026-06-security", "update", "Gold security ribbons", "Your live security now wears a gold 3D ribbon in chat, with a banner when they arrive."),
-    ("2026-06-replays", "update", "Replays & auto-clips", "Tap any live recap to watch it. VYBΞ now auto-clips the funniest and wildest moments of your lives."),
+    ("2026-06-replays", "update", "Replays & auto-clips", "Tap any live recap to watch it. VlBΞ now auto-clips the funniest and wildest moments of your lives."),
     ("2026-06-games", "update", "Game streaming & screen share", "Share your screen or connect OBS, a capture card or PS/Xbox Remote Play from the controller button on your live."),
-    ("2026-06-feedback", "update", "Feedback & Alerts", "Tell the VYBΞ team what to build next with the feedback button, and catch every new feature and event here."),
-    ("2026-06-discord", "update", "Discord go-live alerts", "Connect a Discord channel in Settings and VYBΞ posts there every time you go live."),
-    ("2026-06-clip-editor", "update", "Clip as long as you want", "Viewer clips have no timer now. Tap clip again to stop, then post the part you want or VYBΞ's best highlights."),
+    ("2026-06-feedback", "update", "Feedback & Alerts", "Tell the VlBΞ team what to build next with the feedback button, and catch every new feature and event here."),
+    ("2026-06-discord", "update", "Discord go-live alerts", "Connect a Discord channel in Settings and VlBΞ posts there every time you go live."),
+    ("2026-06-clip-editor", "update", "Clip as long as you want", "Viewer clips have no timer now. Tap clip again to stop, then post the part you want or VlBΞ's best highlights."),
     ("2026-06-name-colors", "update", "Colour your @username", "Tap Edit profile to change your name and @username colours with the colour wheel."),
-    ("2026-06-idea-voting", "update", "Vote on ideas", "Open Feedback › Vote on ideas to upvote what you want VYBΞ to build next."),
-    ("2026-06-explore", "update", "New Explore tab", "See what's trending on VYBΞ and YouTube, and jump to TikTok, Instagram and Facebook explore."),
+    ("2026-06-idea-voting", "update", "Vote on ideas", "Open Feedback › Vote on ideas to upvote what you want VlBΞ to build next."),
+    ("2026-06-explore", "update", "New Explore tab", "See what's trending on VlBΞ and YouTube, and jump to TikTok, Instagram and Facebook explore."),
     ("2026-06-top-gifters", "update", "Top gifter trophies", "The top 3 gifters in every live get a gold, silver or bronze trophy next to their name."),
-    ("2026-06-fair-play", "update", "No fake viewers", "VYBΞ now detects fake viewers and bots. First time is a warning, the second time is a ban."),
-    ("2026-06-contacts", "update", "Find friends from contacts", "Tap Contacts on the Interactions tab to find friends on VYBΞ and invite the rest."),
+    ("2026-06-fair-play", "update", "No fake viewers", "VlBΞ now detects fake viewers and bots. First time is a warning, the second time is a ban."),
+    ("2026-06-contacts", "update", "Find friends from contacts", "Tap Contacts on the Interactions tab to find friends on VlBΞ and invite the rest."),
     ("2026-06-live-calls", "update", "Call followers from your live", "Tap the + person button while live to call a follower or send them a join alert. They pick on or off stream."),
     ("2026-06-live-recap", "update", "Live recap & scheduled lives", "See peak viewers, diamonds and new followers after every live, and schedule lives so followers get a join alert."),
+    ("2026-06-remind-streaks", "update", "Remind me, recap pictures & streaks", "Tap Remind me on an upcoming live, share your recap as a picture, and earn the On Schedule badge for 3 weeks in a row."),
 ]
 
 
@@ -4610,7 +4746,7 @@ class DiscordIn(BaseModel):
 
 @api.put("/me/discord")
 async def set_discord(body: DiscordIn, user=Depends(adult_user)):
-    """Streamer connects a Discord channel (webhook): VYBΞ posts there when they go live."""
+    """Streamer connects a Discord channel (webhook): VlBΞ posts there when they go live."""
     w = (body.webhook or "").strip()
     if w and not re.match(r"^https://(discord\.com|discordapp\.com|canary\.discord\.com|ptb\.discord\.com)/api/webhooks/\d+/[\w-]+$", w):
         raise HTTPException(400, "Paste a Discord webhook link (Server Settings › Integrations › Webhooks › Copy URL)")
@@ -4632,10 +4768,10 @@ async def discord_live_post(user: dict, s: dict):
     w = user.get("discord_webhook")
     if not w:
         return
-    link = f"{os.environ.get('PUBLIC_APP_URL', '').rstrip('/')}/stream/{s['stream_id']}" if os.environ.get("PUBLIC_APP_URL") else "Open VYBΞ to watch"
+    link = f"{os.environ.get('PUBLIC_APP_URL', '').rstrip('/')}/stream/{s['stream_id']}" if os.environ.get("PUBLIC_APP_URL") else "Open VlBΞ to watch"
     with suppress(Exception):
         async with httpx.AsyncClient(timeout=10) as c:
-            await c.post(w, json={"username": "VYBΞ", "content": f"🔴 **{user.get('name')}** (@{user.get('username')}) is live on VYBΞ: **{s['title']}**\n{link}"})
+            await c.post(w, json={"username": "VlBΞ", "content": f"🔴 **{user.get('name')}** (@{user.get('username')}) is live on VlBΞ: **{s['title']}**\n{link}"})
 
 
 @api.get("/admin/appeals")
@@ -4790,7 +4926,7 @@ async def sound_pick(body: SoundPickIn, user=Depends(adult_user)):
         async with httpx.AsyncClient(timeout=15) as c:
             audio = (await c.get(t["preview"])).content
         if not await sound_is_clean(f"{t['title']} — {t['artist']}", audio, "mp3"):
-            raise HTTPException(422, "That sound can't be used on VYBΞ (offensive content)")
+            raise HTTPException(422, "That sound can't be used on VlBΞ (offensive content)")
         return await save_sound(user, {"source": "deezer", "ext_id": body.ext_id, "title": t["title"][:80], "artist": t["artist"][:60], "duration": t["duration"]})
     if body.source != "freesound":
         raise HTTPException(400, "Unknown sound source")
@@ -4808,7 +4944,7 @@ async def sound_pick(body: SoundPickIn, user=Depends(adult_user)):
     if not audio or len(audio) > 5 * 1024 * 1024:
         raise HTTPException(422, "That sound is too long — pick something under 30 seconds")
     if not await sound_is_clean(x.get("name", ""), audio, "mp3"):
-        raise HTTPException(422, "That sound can't be used on VYBΞ (offensive content)")
+        raise HTTPException(422, "That sound can't be used on VlBΞ (offensive content)")
     path = await store_sound(user, audio, "mp3", "audio/mpeg")
     return await save_sound(user, {"source": "freesound", "ext_id": body.ext_id, "title": (x.get("name") or "Sound")[:80],
                                    "artist": (x.get("username") or "")[:60], "duration": round(min(x.get("duration") or 0, 30), 1), "path": path})
@@ -4828,7 +4964,7 @@ async def sound_upload(file: UploadFile = File(...), title: str = Form("My sound
         raise HTTPException(400, "Use an mp3, m4a, wav or webm audio file")
     title = (title or "My sound").strip()[:80] or "My sound"
     if not await sound_is_clean(title, data, ext if ext in ("mp3", "m4a", "wav", "webm", "mp4") else "m4a"):
-        raise HTTPException(422, "That sound can't be used on VYBΞ (offensive content)")
+        raise HTTPException(422, "That sound can't be used on VlBΞ (offensive content)")
     path = await store_sound(user, data, ext, file.content_type or "audio/mpeg")
     return await save_sound(user, {"source": "upload", "title": title, "artist": user.get("username") or "", "path": path})
 

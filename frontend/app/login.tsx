@@ -1,3 +1,4 @@
+import { BrandName } from "@/src/components/BrandName";
 import { useState } from "react";
 import { Pressable, Text, TextInput, View } from "react-native";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
@@ -43,7 +44,7 @@ export default function Login() {
     <KeyboardAwareScrollView bottomOffset={24} style={s.root} contentContainerStyle={[s.content, { paddingTop: insets.top + spacing.xxl, paddingBottom: insets.bottom + spacing.xl }]} keyboardShouldPersistTaps="handled">
       <Animated.View entering={FadeInDown.duration(500)} style={s.brand}>
         <View style={s.logo}><Icon name="chatbubbles" size={30} color={colors.onBrandPrimary} /></View>
-        <Text style={s.graffiti}>VYBΞ</Text>
+        <BrandName style={s.graffiti} />
         <Text style={s.subtitle}>Chat. Share. Go live. Your buddies, all in one place.</Text>
       </Animated.View>
 

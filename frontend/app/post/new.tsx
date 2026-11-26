@@ -16,7 +16,7 @@ import { Button, Header, Icon, IconButton, pickImage, toast } from "@/src/compon
 import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 
 const SOURCES = [
-  { id: "", label: "VYBΞ", icon: "sparkles-outline" },
+  { id: "", label: "VlBΞ", icon: "sparkles-outline" },
   { id: "instagram", label: "Instagram", icon: "logo-instagram" },
   { id: "facebook", label: "Facebook", icon: "logo-facebook" },
 ] as const;
@@ -96,7 +96,7 @@ export default function NewPost() {
         <Button testID="take-photo-button" title="Take a photo" variant="secondary" icon="camera-outline" onPress={() => (cam?.granted ? snap() : setAskCam(true))} />
         {askCam && (
           <PermissionCard testID="camera-permission-card" icon="camera-outline" title="Use your camera" perm={cam}
-            reason="VYBΞ uses your camera to snap photos you share with buddies."
+            reason="VlBΞ uses your camera to snap photos you share with buddies."
             request={async () => { const r = await reqCam(); if (r.granted) { setAskCam(false); snap(); } return r; }} />
         )}
         <View style={{ gap: spacing.sm }}>

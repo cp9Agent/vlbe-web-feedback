@@ -42,7 +42,7 @@ export default function Replay() {
           <Text numberOfLines={1} style={s.sub}>{lv?.clip ? (lv.clipped_by?.auto ? `Auto-clip · ${lv.clipped_by?.reason ?? "big moment"}` : `Clipped by: @${lv.clipped_by?.username ?? "a viewer"}`) : `Live recap · ${lv?.minutes ?? 0} min · 👀 ${lv?.peak_viewers ?? 0}`}</Text>
         </View>
         {!!lv && <IconButton testID="replay-share" name="share-social" color={WHITE}
-          onPress={() => shareLink(`${lv.clip ? "Clip" : "Live replay"} on VYBΞ: ${lv.title || post.data?.caption || ""}`, shareUrl(id))} />}
+          onPress={() => shareLink(`${lv.clip ? "Clip" : "Live replay"} on VlBΞ: ${lv.title || post.data?.caption || ""}`, shareUrl(id))} />}
       </View>
       {frames.length > 1 && (
         <View style={[s.bar, { bottom: insets.bottom + spacing.lg }]}>

@@ -554,7 +554,7 @@ export default function StreamScreen() {
         <View testID="nudity-warning-overlay" style={[s.video, s.paused]}>
           <Icon name="warning" size={56} color={COIN} />
           <Text style={s.pausedTitle}>Warning: nudity detected</Text>
-          <Text style={s.pausedSub}>Nudity is not allowed on VYBΞ. Your live is paused and your account will be banned for 24 hours. A second strike means a permanent ban.</Text>
+          <Text style={s.pausedSub}>Nudity is not allowed on VlBΞ. Your live is paused and your account will be banned for 24 hours. A second strike means a permanent ban.</Text>
         </View>
       )}
       {isHost && isLive === false && (

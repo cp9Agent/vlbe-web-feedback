@@ -1,0 +1,38 @@
+{
+  "summary": "Iteration 43: tested Remind me, the reminder loop, the recap PNG card, the On Schedule streak badge and the \\/lBΞ name across screens. Backend: 12/12 pytest pass. The remind toggle works: 400 for your own live, 404 for cancelled or missing lives, 401 without a token. Within 80s the loop delivered exactly one kind=reminder join alert (stream_id null, starts_at set, reminders_sent=true) and sent no duplicate after another 35s. recap-card.png returns a valid PNG for the host, 404 for others and 401 without a token. schedule_streak works: weeks 0,1,2 gives 3 and the badge is earned; 0,2,3 gives 1; 1,2 gives 2; 2,3,4 gives 0; 0-3 gives 4. Frontend at 390x844: Remind me / Reminder set toggles and persists after reload. The owner sees the bell count and Cancel but no remind button. The reminder banner reads 'goes live in N min' and its View button opens /user/{host}; after it is seen it doesn't come back on reload. recap-share-image shares a PNG File through navigator.share when it is supported, and otherwise downloads live-recap.png and shows the 'Picture saved' toast. The On Schedule · 3 wk streak badge shows as earned. NAME BUG FOUND AND FIXED: JSX attribute string literals don't process escapes, so 7 props written as \"\\\\/lBΞ\" showed two backslashes. Confirmed on screen for the Home header and the Contacts web empty state (and the AI Buddy empty title). Fixed and re-verified. The Login graffiti, Settings, Feedback, Wallet, Privacy and Explore were already correct.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "send_due_reminders", "issue": "reminders_sent is set as soon as a live enters the 10-minute window, even when no one has opted in. Anyone who taps Remind me after that never gets a heads-up, but the toast still says \"We'll remind you 10 minutes before\". This includes lives scheduled 5-10 minutes ahead."},
+      {"endpoint": "GET /api/streams/{sid}/recap-card.png", "issue": "The server fetches whatever https avatar URL the user has (SSRF surface; mitigated by https-only, no redirects, 8MB cap). Consider allowing only known hosts."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "JSX attribute strings with the app name", "issue": "title/why/reason props written as \"\\\\/lBΞ\" showed a double backslash (Home header, Contacts web empty state, AI Buddy empty title, mic/camera permission reasons). FIXED by tester.", "testID": "contacts-web", "priority": "HIGH (fixed)"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Profile badges", "issues": ["The 'On Schedule · 3 wk streak' badge label gets cut off to 'On Schedu…'"]},
+      {"screen": "Ended stream (host)", "issues": ["The live-recap-card sits on top of the top edge of the 'Send a message' input"]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter43_remind_recap_streak.py", "/app/backend/tests/ui_setup_iter43.py", "/app/test_reports/pytest/pytest_iter43.xml"],
+  "action_items": [
+    "Rule for the app name: in JSX attribute literals (prop=\"...\") and JSX text, write \\/lBΞ with one backslash. Only JS string expressions (\"...\" inside {} or code) need \\\\/lBΞ.",
+    "Reminders: when a reminder has already been sent or the live is less than 10 minutes away, either send the opt-in alert right away or change the toast text.",
+    "Optional: give the badge label 2 lines; add bottom spacing so the recap card doesn't cover the chat input."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 5100+ lines; split it into routers (scheduled lives, streams/recap, badges).",
+    "Reminder emails have no per-host rate limit (alert_log isn't used, unlike join alerts). Low risk because each schedule sends once."
+  ],
+  "updated_files": ["/app/frontend/app/(tabs)/index.tsx", "/app/frontend/app/contacts.tsx", "/app/frontend/app/ai-buddy.tsx", "/app/frontend/app/stream/new.tsx", "/app/frontend/app/post/new.tsx", "/app/backend/tests/test_iter43_remind_recap_streak.py", "/app/backend/tests/ui_setup_iter43.py"],
+  "success_rate": {"backend": "100%", "frontend": "100% after the name fix (7 double-backslash props fixed)"},
+  "seed_data_creation": "TEST_ @example.com users, streams, scheduled_lives and live_alerts were created and then deleted by id/user_id (verified 0 left).",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: set -a; . backend/.env; . frontend/.env; set +a; pytest tests/test_iter43_remind_recap_streak.py -n 0 (takes about 75s because it waits for the 30s reminder loop). UI: python tests/ui_setup_iter43.py (writes /tmp/i43.json), then 'alert' to insert a reminder banner for the viewer, then 'cleanup'. Headless Chromium has no navigator.share; mock canShare/share with add_init_script to test the share path. The browser tool rewrites screenshot paths that contain expressions, so use literal filenames.",
+  "rca_of_issue": "Double backslash: JSX attribute values in quotes are not JS strings (escape sequences aren't processed), so \"\\\\/lBΞ\" stays two backslashes. Fix: use a single backslash in attribute literals."
+}
