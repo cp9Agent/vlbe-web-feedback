@@ -3,6 +3,7 @@ import { useRouter } from "expo-router";
 import { FlatList, Pressable, RefreshControl, Text, View } from "react-native";
 
 import { api, User } from "@/src/api";
+import { addLiveToCalendar } from "@/src/addToCalendar";
 import type { Scheduled } from "@/src/components/ScheduleLive";
 import { Avatar, Empty, Icon, Loading, toast } from "@/src/components/ui";
 import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
@@ -55,6 +56,9 @@ export function ScheduleCalendar({ head, bottom }: { head: React.ReactElement; b
                   <Text numberOfLines={1} style={s.title}>{item.title}</Text>
                   <Text numberOfLines={1} style={s.sub}>@{item.host.username}{item.category ? ` · ${item.category}` : ""}</Text>
                 </View>
+              </Pressable>
+              <Pressable testID={`schedule-calendar-${item.schedule_id}`} hitSlop={6} style={s.bell} onPress={() => addLiveToCalendar(item)}>
+                <Icon name="calendar-outline" size={18} color={colors.onSurface} />
               </Pressable>
               <Pressable testID={`schedule-remind-${item.schedule_id}`} hitSlop={6} style={[s.bell, item.reminded && { backgroundColor: colors.onSurface }]} onPress={() => remind(item)}>
                 <Icon name={item.reminded ? "notifications" : "notifications-outline"} size={18} color={item.reminded ? colors.surface : colors.onSurface} />

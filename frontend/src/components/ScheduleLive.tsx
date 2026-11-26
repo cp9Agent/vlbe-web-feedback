@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
 
+import { addLiveToCalendar } from "@/src/addToCalendar";
 import { api } from "@/src/api";
 import { useAuth } from "@/src/auth";
 import { Button, Icon, toast } from "@/src/components/ui";
@@ -86,7 +87,7 @@ export function ScheduleLive({ title, category }: { title: string; category: str
 }
 
 // Profile: upcoming lives. The owner can cancel them.
-export function UpcomingLives({ uid }: { uid: string }) {
+export function UpcomingLives({ uid, hostName }: { uid: string; hostName?: string }) {
   const s = useStyles();
   const { colors } = useTheme();
   const { user } = useAuth();
@@ -127,6 +128,11 @@ export function UpcomingLives({ uid }: { uid: string }) {
             <Text testID={`countdown-${x.schedule_id}`} style={s.count}>{countdown(x.starts_at, nowMs)}</Text>
           </View>
           {mine && x.reminder_count > 0 && <Text style={s.sub}>🔔 {x.reminder_count}</Text>}
+          {!mine && (
+            <Pressable testID={`upcoming-calendar-${x.schedule_id}`} hitSlop={6} style={[s.remind, { width: 44, justifyContent: "center", paddingHorizontal: 0 }]} onPress={() => addLiveToCalendar(x, hostName)}>
+              <Icon name="calendar-outline" size={16} color={colors.onSurface} />
+            </Pressable>
+          )}
           {!mine && (
             <Pressable testID={`upcoming-remind-${x.schedule_id}`} style={[s.remind, x.reminded && s.remindOn]} onPress={() => remind(x)}>
               <Icon name={x.reminded ? "notifications" : "notifications-outline"} size={16} color={x.reminded ? colors.surface : colors.onSurface} />

@@ -1,0 +1,35 @@
+{
+  "summary": "Iteration 46: Calendar Sync (.ics + buttons), Streak Shield, and Weekly Highlights. Backend: 17/17 pytest pass. The .ics returns 200 text/calendar with no auth needed, with UTC-Z DTSTART/DTEND, escaped SUMMARY '@user live: title', VALARM -PT10M and CRLF line endings. It returns 404 for cancelled, started and unknown lives and for suspended or ghost hosts. Shield: at_risk and can_shield are true. Under 200 coins gives 400 and nothing is charged. Buying works: coins go down 200, the ledger gets one streak_shield -200 entry, streak is 2, shielded_last_week is true, and a second call gives 400. The 8-week cooldown works (cooldown true, 400; allowed again after 9 weeks). A shield plus a live started this week gives streak 3 and the 100-coin milestone is paid. 5 parallel buys charged only once. Weekly highlights numbers match exactly (lives, minutes, peak, best_live, gifts, diamonds, new_fans, top_gifter). This week's streams, older streams and test gifts are excluded. Frontend at 390x844: both calendar buttons (profile upcoming-calendar-{id}, Explore This week schedule-calendar-{id}) GET the .ics and get 200 text/calendar. The own-profile at-risk card and shield button work, the toast reads 'Streak protected! 2 weeks and counting', and the card then shows the shielded state. The Interactions weekly-highlights card values are correct and dismissing it persists after reload. One bug: the wallet shows the raw type 'streak_shield' instead of 'Streak shield'. No deprecated Expo packages found (expo-calendar ~58.0.8; iOS calendar text and Android READ/WRITE_CALENDAR permissions are present).",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Wallet history", "issue": "The streak_shield transaction shows the raw text 'streak_shield'. TX_LABEL in /app/frontend/app/wallet.tsx:23 has no streak_shield entry, so line 188 falls back to t.type. Seen in the UI.", "testID": "n/a", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Own profile Streak rewards (at risk)", "issues": ["The header reads '0 weeks in a row' while the banner says 'Protect your streak before it resets?'. To the user the streak already looks reset. Show the streak being saved, e.g. '2 weeks · at risk' (the backend schedule_streak returns 0 until the shield is bought)."]},
+      {"screen": "Profile Upcoming lives", "issues": ["The upcoming-calendar button is 36x44. hitSlop 6 makes the tap area OK, but it looks smaller than the 44x44 calendar button in Explore."]},
+      {"screen": "Web calendar", "issues": ["window.open of an .ics sent as an attachment leaves an empty about:blank tab on desktop browsers (the popup URL stays ''). Consider Linking.openURL or a hidden anchor with a download attribute."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter46_calendar_shield_highlights.py", "/app/backend/tests/ui_setup_iter46.py", "/app/test_reports/pytest/pytest_iter46.xml"],
+  "action_items": [
+    "Add streak_shield: 'Streak shield' to TX_LABEL in /app/frontend/app/wallet.tsx:23",
+    "(Optional UX) When shield.at_risk is true, show the streak that will be saved rather than '0 weeks in a row'",
+    "(Optional) The WeeklyHighlights dismiss key 'weekly-highlights-{week_start}' is not tied to the user. Another account signing in on the same device inherits the dismissal. Add user_id to the key."
+  ],
+  "critical_code_review_comments": [
+    "Shield purchase is race-safe: an atomic coins filter plus a unique (user_id, week) index with refund on DuplicateKey. Verified with 5 parallel calls: 1 charge.",
+    "schedule_streak handles a shielded week as keep-alive without adding to the count. Verified 2 → 3 once there is a live this week.",
+    "Weekly highlights 'diamonds' is the sum of gift coins on last week's streams, counted whenever the gift was sent. That is fine if diamonds equal coins 1:1.",
+    "WeeklyHighlights.tsx: the AsyncStorage key is per week only, not per user."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter46_calendar_shield_highlights.py (new)", "/app/backend/tests/ui_setup_iter46.py (new)"],
+  "success_rate": {"backend": "100% (17/17)", "frontend": "95% (all flows work; wallet label missing)"},
+  "seed_data_creation": "All data was TEST_ users (test_i46_*/test_i46ui_* @example.com) with their scheduled_lives, streams, stream_gifts, follows, shields and transactions. Everything was deleted by id afterwards (verified 0 left). No seed or real data was changed.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: set -a; . backend/.env; . frontend/.env; set +a; pytest backend/tests/test_iter46_calendar_shield_highlights.py -n 0. Run 'python backend/tests/ui_setup_iter46.py' then '... cleanup' to create/remove a host (at-risk streak, 500 coins, upcoming live tomorrow, last-week highlights) and a viewer following it (password test1234). Cleanup must also delete db.streak_shields and stream_gifts.",
+  "rca_of_issue": "The wallet shows 'streak_shield' because the new ledger type was never added to the frontend TX_LABEL map."
+}

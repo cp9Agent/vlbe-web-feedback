@@ -2456,8 +2456,50 @@ async def award_streak_milestones(uid: str):
 @api.get("/me/streak-rewards")
 async def my_streak_rewards(user=Depends(current_user)):
     got = {r["weeks"] async for r in db.streak_rewards.find({"user_id": user["user_id"]}, {"_id": 0, "weeks": 1})}
-    return {"streak": await schedule_streak(user["user_id"]),
+    return {"streak": await schedule_streak(user["user_id"]), "shield": await shield_state(user["user_id"]),
             "milestones": [{"weeks": w, "coins": c, "earned": w in got} for w, c in STREAK_REWARDS]}
+
+
+@api.get("/me/weekly-highlights")
+async def weekly_highlights(user=Depends(current_user)):
+    """Last week (Mon–Sun, UTC) at a glance: lives, minutes, best crowd, gifts, diamonds and new fans."""
+    today = now().replace(hour=0, minute=0, second=0, microsecond=0)
+    end = today - timedelta(days=today.weekday())
+    start = end - timedelta(days=7)
+    me = user["user_id"]
+    rng = {"$gte": start.replace(tzinfo=None), "$lt": end.replace(tzinfo=None)}
+    lives = await db.streams.find({"user_id": me, "created_at": rng}, {"_id": 0, "stream_id": 1, "created_at": 1, "ended_at": 1, "peak_active": 1, "title": 1}).to_list(200)
+    sids = [l["stream_id"] for l in lives]
+    gifts = await db.stream_gifts.aggregate([{"$match": {"stream_id": {"$in": sids}, "test": {"$ne": True}}},
+                                             {"$group": {"_id": "$sender_id", "coins": {"$sum": "$coins"}, "n": {"$sum": 1}}}, {"$sort": {"coins": -1}}]).to_list(500)
+    top = await db.users.find_one({"user_id": gifts[0]["_id"]}, {"_id": 0}) if gifts else None
+    minutes = sum(max(0, int((_aware(l.get("ended_at") or l["created_at"]) - _aware(l["created_at"])).total_seconds() // 60)) for l in lives)
+    best = max(lives, key=lambda l: l.get("peak_active", 0), default=None)
+    return {"week_start": start.date().isoformat(), "week_end": (end - timedelta(days=1)).date().isoformat(), "lives": len(lives), "minutes": minutes,
+            "peak_viewers": (best or {}).get("peak_active", 0), "best_live": (best or {}).get("title"),
+            "gifts": sum(g["n"] for g in gifts), "diamonds": sum(g["coins"] for g in gifts),
+            "new_fans": await db.follows.count_documents({"following_id": me, "created_at": rng}),
+            "top_gifter": public_user(top) if top else None, "streak": await schedule_streak(me)}
+
+
+@api.get("/scheduled-lives/{sch}.ics")
+async def scheduled_ics(sch: str):
+    """Calendar file for a public scheduled live (used by browsers; phones add it to the calendar directly)."""
+    x = await db.scheduled_lives.find_one({"schedule_id": sch, "status": "upcoming"}, {"_id": 0})
+    if not x:
+        raise HTTPException(404, "Scheduled live not found")
+    host = await db.users.find_one({"user_id": x["user_id"]}, {"_id": 0, "username": 1, "name": 1, "ghost": 1, "suspended": 1}) or {}
+    if host.get("ghost") or host.get("suspended"):
+        raise HTTPException(404, "Scheduled live not found")
+    t0 = _aware(x["starts_at"])
+    f = lambda d: d.strftime("%Y%m%dT%H%M%SZ")
+    esc = lambda v: re.sub(r"([,;\\])", r"\\\1", v).replace("\n", " ")
+    who = host.get("username") or host.get("name") or "a streamer"
+    ics = "\r\n".join(["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//VlBΞ//Lives//EN", "BEGIN:VEVENT", f"UID:{sch}@vlbe",
+                        f"DTSTAMP:{f(now())}", f"DTSTART:{f(t0)}", f"DTEND:{f(t0 + timedelta(hours=1))}",
+                        f"SUMMARY:{esc('@' + who + ' live: ' + x['title'])}", "DESCRIPTION:Watch on VlBΞ",
+                        "BEGIN:VALARM", "TRIGGER:-PT10M", "ACTION:DISPLAY", "DESCRIPTION:Live starts soon", "END:VALARM", "END:VEVENT", "END:VCALENDAR", ""])
+    return Response(content=ics, media_type="text/calendar", headers={"Content-Disposition": f'attachment; filename="vlbe-live-{sch}.ics"'})
 
 
 @api.get("/explore/schedule")
@@ -3668,14 +3710,57 @@ async def schedule_streak(uid: str) -> int:
     rows = await db.scheduled_lives.find({"user_id": uid, "status": "started", "started_at": {"$gte": now() - timedelta(weeks=60)}},
                                          {"_id": 0, "started_at": 1}).to_list(500)
     weeks = {_aware(r["started_at"]).isocalendar()[:2] for r in rows}
+    shields = {tuple(x["week"]) async for x in db.streak_shields.find({"user_id": uid}, {"_id": 0, "week": 1})}
     cur = now()
     if cur.isocalendar()[:2] not in weeks:
         cur -= timedelta(weeks=1)  # this week isn't over yet: the streak can still continue
     n = 0
-    while cur.isocalendar()[:2] in weeks:
-        n += 1
+    while cur.isocalendar()[:2] in weeks or (n == 0 and cur.isocalendar()[:2] in shields and (cur - timedelta(weeks=1)).isocalendar()[:2] in weeks) \
+            or (n > 0 and cur.isocalendar()[:2] in shields):
+        if cur.isocalendar()[:2] in weeks:
+            n += 1  # a shielded week keeps the streak alive but doesn't add to it
         cur -= timedelta(weeks=1)
     return n
+
+
+SHIELD_COST = 200  # coins
+
+
+async def shield_state(uid: str) -> dict:
+    """A streak is at risk when last week had no on-schedule live but the week before did (and it isn't shielded yet)."""
+    rows = await db.scheduled_lives.find({"user_id": uid, "status": "started", "started_at": {"$gte": now() - timedelta(weeks=60)}}, {"_id": 0, "started_at": 1}).to_list(500)
+    weeks = {_aware(r["started_at"]).isocalendar()[:2] for r in rows}
+    last, before = (now() - timedelta(weeks=1)).isocalendar()[:2], (now() - timedelta(weeks=2)).isocalendar()[:2]
+    shielded = bool(await db.streak_shields.find_one({"user_id": uid, "week": list(last)}, {"_id": 1}))
+    recent = await db.streak_shields.find_one({"user_id": uid, "created_at": {"$gte": now() - timedelta(weeks=8)}}, {"_id": 1})
+    at_risk = last not in weeks and before in weeks and not shielded
+    saved = 0
+    cur = now() - timedelta(weeks=2)
+    while cur.isocalendar()[:2] in weeks:
+        saved += 1
+        cur -= timedelta(weeks=1)
+    return {"at_risk": at_risk, "saved_streak": saved if at_risk else 0, "shielded_last_week": shielded, "can_shield": at_risk and not recent, "cost": SHIELD_COST,
+            "cooldown": bool(recent) and at_risk, "week": list(last)}
+
+
+@api.post("/me/streak-shield")
+async def buy_streak_shield(user=Depends(current_user)):
+    """Spend coins to protect the streak for one missed week (one shield every 8 weeks)."""
+    st = await shield_state(user["user_id"])
+    if not st["at_risk"]:
+        raise HTTPException(400, "Your streak isn't at risk right now")
+    if not st["can_shield"]:
+        raise HTTPException(400, "You can only use one streak shield every 8 weeks")
+    r = await db.users.update_one({"user_id": user["user_id"], "coins": {"$gte": SHIELD_COST}}, {"$inc": {"coins": -SHIELD_COST}})
+    if not r.modified_count:
+        raise HTTPException(400, f"You need {SHIELD_COST} coins for a streak shield")
+    try:
+        await db.streak_shields.insert_one({"user_id": user["user_id"], "week": st["week"], "created_at": now()})
+    except DuplicateKeyError:
+        await db.users.update_one({"user_id": user["user_id"]}, {"$inc": {"coins": SHIELD_COST}})
+        raise HTTPException(409, "Already shielded")
+    await ledger(user["user_id"], "streak_shield", -SHIELD_COST, f"shield_{st['week'][0]}_{st['week'][1]}")
+    return {"ok": True, "streak": await schedule_streak(user["user_id"])}
 
 
 class FilterIn(BaseModel):
@@ -4531,6 +4616,7 @@ async def startup():
     with suppress(Exception):
         await db.payout_locks.create_index("user_id", unique=True)
         await db.streak_rewards.create_index([("user_id", 1), ("weeks", 1)], unique=True)
+        await db.streak_shields.create_index([("user_id", 1), ("week", 1)], unique=True)
     try:
         await run_in_threadpool(init_storage)
     except Exception as e:
@@ -4689,6 +4775,7 @@ CHANGELOG = [
     ("2026-06-live-recap", "update", "Live recap & scheduled lives", "See peak viewers, diamonds and new followers after every live, and schedule lives so followers get a join alert."),
     ("2026-06-remind-streaks", "update", "Remind me, recap pictures & streaks", "Tap Remind me on an upcoming live, share your recap as a picture, and earn the On Schedule badge for 3 weeks in a row."),
     ("2026-06-streak-coins", "update", "Streak coins & live calendar", "Earn bonus coins at 3, 6, 12, 26 and 52-week streaks, and see this week's lives from people you follow on Explore."),
+    ("2026-06-shield-calendar", "update", "Streak shield, calendar & weekly highlights", "Protect a streak once with coins, add lives to your calendar, and see last week's highlights every Monday."),
 ]
 
 

@@ -121,7 +121,7 @@ export function ProfileView({ uid, bottomPad = 0 }: { uid: string; bottomPad?: n
         )}
       </View>
       <MySpaceSections p={p as any} badges={me?.is_minor ? undefined : badgesNode} />
-      <UpcomingLives uid={uid} />
+      <UpcomingLives uid={uid} hostName={p.username} />
       {p.is_me && <StreakRewards />}
       <TopSupporters uid={uid} name={p.name} />
       {!me?.is_minor && p.is_me && <CashOutCard />}

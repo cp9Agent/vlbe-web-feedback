@@ -91,3 +91,4 @@ Feed with photos + 1:1 chat + profiles/follow, AIM-style chat-first, photo-first
 - Renamed app to VlBΞ (BrandName component draws lowercase l in regular font since graffiti font is caps-only). Store listing name: 'VIBΞ: multimedia'. Remind me, recap PNG, streak badge built (iter 43).
 - Iter 44: streak leaderboard (/explore/streaks), remind-me users get join alert at scheduled start, AI graffiti icon/splash, iso() now always UTC offset.
 - Iter 45: streak milestone coins (3:100,6:250,12:600,26:1500,52:4000; streak_rewards unique idx), /explore/schedule calendar tab, /brand-preview admin screen.
+- Iter 46: streak shield (200 coins, 1 per 8 wks, /me/streak-shield), calendar sync (expo-calendar native, .ics web), weekly highlights card (/me/weekly-highlights).
