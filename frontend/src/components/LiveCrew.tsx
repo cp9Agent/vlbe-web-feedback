@@ -120,9 +120,14 @@ export function GuestPanel({ sid, lv, isMinor }: { sid: string; lv?: LiveState; 
   }
   if (full) return null;
   return (
-    <Pressable testID="guest-request-button" disabled={lv.requested} style={[s.joinBtn, lv.requested && { opacity: 0.6 }]}
-      onPress={async () => { await act(`/streams/${sid}/guests/request`, {}, "Request sent to the streamer"); refresh(); }}>
-      <Icon name="people" size={16} color={WHITE} /><Text style={s.joinText}>{lv.requested ? "Waiting for the streamer…" : "Ask to join as a guest"}</Text>
+    <Pressable testID={lv.requested ? "guest-cancel-request-button" : "guest-request-button"} style={[s.joinBtn, lv.requested && { opacity: 0.85 }]}
+      onPress={async () => {
+        if (lv.requested) await act(`/streams/${sid}/guests/cancel`, {}, "Request canceled");
+        else await act(`/streams/${sid}/guests/request`, {}, "Request sent to the streamer");
+        refresh();
+      }}>
+      <Icon name={lv.requested ? "close-circle" : "people"} size={16} color={WHITE} />
+      <Text style={s.joinText}>{lv.requested ? "Waiting for the streamer… tap to cancel" : "Ask to join as a guest"}</Text>
     </Pressable>
   );
 }
@@ -191,7 +196,7 @@ const useStyles = makeStyles((c) => ({
   small: { minHeight: 36, paddingHorizontal: spacing.md, borderRadius: 18, borderWidth: 2, borderColor: WHITE, justifyContent: "center" },
   smallText: { fontFamily: font, fontWeight: "900", fontSize: 12, color: WHITE },
   yes: { backgroundColor: "#E2B957", borderColor: "#E2B957" },
-  joinBtn: { alignSelf: "flex-start", marginHorizontal: spacing.lg, flexDirection: "row", alignItems: "center", gap: 6, minHeight: 36, paddingHorizontal: spacing.md, borderRadius: 18, borderWidth: 2, borderColor: WHITE, backgroundColor: DIM },
+  joinBtn: { alignSelf: "flex-start", marginHorizontal: spacing.lg, flexDirection: "row", alignItems: "center", gap: 6, minHeight: 44, paddingHorizontal: spacing.md, borderRadius: 22, borderWidth: 2, borderColor: WHITE, backgroundColor: DIM },
   joinText: { fontFamily: font, fontWeight: "800", fontSize: 12, color: WHITE },
   sheet: { backgroundColor: "#15151C", borderTopLeftRadius: 20, borderTopRightRadius: 20, borderTopWidth: 2, borderColor: WHITE, padding: spacing.lg, gap: spacing.md },
   sheetTitle: { fontFamily: font, fontWeight: "900", fontSize: 18, color: WHITE },

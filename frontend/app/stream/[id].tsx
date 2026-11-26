@@ -5,7 +5,7 @@ import { manipulateAsync, SaveFormat } from "expo-image-manipulator";
 import { LinearGradient } from "expo-linear-gradient";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
-import { Alert, AppState, FlatList, Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { Alert, FlatList, Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -20,6 +20,11 @@ import { Avatar, Icon, IconButton, Loading, pickImage, toast } from "@/src/compo
 import { nameTextStyle } from "@/src/components/NameText";
 import { ChatUserSheet, GuestBoxes, GuestPanel } from "@/src/components/LiveCrew";
 import { enqueueSpeak, stopSpeaking } from "@/src/speech";
+import { SoundBoard, useSoundSetup } from "@/src/components/SoundBoard";
+import { PAD_MAX_MS, playSound, setGiftSoundOverrides, SoundRef, stopSound } from "@/src/giftSound";
+import { GoldRibbon } from "@/src/components/GoldRibbon";
+import { ViewersSheet } from "@/src/components/ViewersSheet";
+import { getLive, setLive } from "@/src/liveSession";
 import { font, makeStyles, radius, spacing } from "@/src/theme";
 import { uploadForm } from "@/src/utils/upload";
 import { LiveBadge } from "../(tabs)/live";
@@ -52,7 +57,7 @@ export default function StreamScreen() {
 
   const stream = useQuery({
     queryKey: ["stream", id],
-    queryFn: () => { const j = !joined.current; joined.current = true; return api<Stream>(`/streams/${id}${j ? "?join=true" : ""}`); },
+    queryFn: () => { const j = !joined.current && getLive().watching?.id !== id; joined.current = true; return api<Stream>(`/streams/${id}${j ? "?join=true" : ""}`); },
     refetchInterval: 10000,
   });
   const live = useQuery({ queryKey: ["live", id], queryFn: () => api<LiveState>(`/streams/${id}/live`), refetchInterval: 1200, retry: false });
@@ -62,6 +67,7 @@ export default function StreamScreen() {
     const m = (live.error as any)?.message ?? (stream.error as any)?.message;
     if (m && m.includes("removed from this live")) {
       toast(m);
+      if (getLive().watching?.id === id) setLive({ watching: null });
       if (router.canGoBack()) router.back(); else router.replace("/");
     }
   }, [live.error, stream.error, router]);
@@ -69,31 +75,21 @@ export default function StreamScreen() {
   const wallet = useQuery({ queryKey: ["wallet"], queryFn: () => api<{ coins: number }>("/wallet") });
   const me = useQuery({ queryKey: ["streamer-me"], queryFn: () => api<StreamerInfo>("/streamer/me") });
 
-  useEffect(() => () => { api(`/streams/${id}/leave`, { method: "POST" }).catch(() => {}); }, [id]);
-
   const hosting = !!user && stream.data?.host.user_id === user.user_id && !!stream.data?.is_live;
-  // Host: pause when the app goes to the background, resume on return. Closing the app stops
-  // the heartbeat, and the server ends the stream after 30s (or 5 min if it was paused).
+  // The live keeps running while you browse the app (LiveDock keeps the heartbeat + shows a "back to live" pill).
   useEffect(() => {
-    if (!hosting) return;
-    const beat = () => api(`/streams/${id}/heartbeat`, { method: "POST" }).catch(() => {});
-    beat();
-    const t = setInterval(() => { if (AppState.currentState === "active") beat(); }, 5000);
-    const sub = AppState.addEventListener("change", (st) => {
-      if (st === "active") beat();
-      else if (st === "background") api(`/streams/${id}/pause`, { method: "POST" }).catch(() => {});
-    });
-    let onUnload: (() => void) | undefined;
-    if (Platform.OS === "web") {
-      onUnload = () => fetch(`${BASE}/api/streams/${id}/end`, { method: "POST", headers: authHeader(), keepalive: true });
-      window.addEventListener("pagehide", onUnload);
-    }
-    return () => {
-      clearInterval(t);
-      sub.remove();
-      if (onUnload) window.removeEventListener("pagehide", onUnload);
-    };
-  }, [hosting, id]);
+    setLive({ onScreen: id });
+    return () => { if (getLive().onScreen === id) setLive({ onScreen: null }); };
+  }, [id]);
+  useEffect(() => { if (hosting) setLive({ hosting: id }); }, [hosting, id]);
+  useEffect(() => {
+    const d = stream.data;
+    if (!d || !user || d.host.user_id === user.user_id || !d.is_live) return;
+    const prev = getLive().watching;
+    if (prev?.id === id) return;
+    if (prev) api(`/streams/${prev.id}/leave`, { method: "POST" }).catch(() => {});
+    setLive({ watching: { id, host: d.host.name } });
+  }, [stream.data, user, id]);
 
   const st = stream.data;
   const lv = live.data;
@@ -120,31 +116,62 @@ export default function StreamScreen() {
   }, [lv?.chat, readAloud, user?.username]);
   useEffect(() => () => stopSpeaking(), []);
 
-  // Host: send a small camera snapshot about once a second so viewers see what's happening.
+  // Sound board taps from the streamer + the streamer's custom gift sounds
+  const [boardOpen, setBoardOpen] = useState(false);
+  useSoundSetup(); // load the sound board pads with the live, so they're ready when the board opens
+  const heardSfx = useRef<Set<string> | null>(null);
+  const padSounds = useRef<Record<number, SoundRef>>({});
+  const [viewersOpen, setViewersOpen] = useState(false);
+  useEffect(() => {
+    const evs = lv?.sounds;
+    if (!evs) return;
+    if (!heardSfx.current) { heardSfx.current = new Set(evs.map((e) => e.id)); return; } // don't replay old taps on join
+    for (const e of evs) {
+      if (heardSfx.current.has(e.id)) continue;
+      heardSfx.current.add(e.id);
+      if (e.stop) { const cur = padSounds.current[e.pad]; if (cur) stopSound(cur); continue; }
+      if (e.sound) { padSounds.current[e.pad] = e.sound; playSound(e.sound, PAD_MAX_MS); }
+    }
+  }, [lv?.sounds]);
+  const giftSoundsKey = JSON.stringify(lv?.gift_sounds ?? {});
+  useEffect(() => { setGiftSoundOverrides(lv?.gift_sounds); }, [giftSoundsKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => setGiftSoundOverrides({}), []);
+
+  // Host (no real-time video server): send small camera snapshots back-to-back (2-3 a second)
+  // instead of on a fixed 1s timer, so viewers see the streamer with much less delay.
   useEffect(() => {
     if (!broadcasting || !camReady || lkHost) return;
-    let busy = false;
-    const t = setInterval(async () => {
-      if (busy || !camRef.current) return;
-      busy = true;
-      try {
-        const pic = await camRef.current.takePictureAsync({ quality: 0.4, shutterSound: false, skipProcessing: true });
-        let uri = pic.uri;
+    let alive = true;
+    (async () => {
+      while (alive) {
+        const t0 = Date.now();
         try {
-          uri = (await manipulateAsync(pic.uri, [{ resize: { width: 480 } }], { compress: 0.5, format: SaveFormat.JPEG })).uri;
+          if (camRef.current) {
+            const pic = await camRef.current.takePictureAsync({ quality: 0.3, shutterSound: false, skipProcessing: true });
+            let uri = pic.uri;
+            try {
+              uri = (await manipulateAsync(pic.uri, [{ resize: { width: 432 } }], { compress: 0.45, format: SaveFormat.JPEG })).uri;
+            } catch {}
+            if (!alive) break;
+            await uploadForm(`${BASE}/api/streams/${id}/frame`, { headers: authHeader(), files: { file: { uri, name: "frame.jpg", mimeType: "image/jpeg" } } });
+          }
         } catch {}
-        await uploadForm(`${BASE}/api/streams/${id}/frame`, { headers: authHeader(), files: { file: { uri, name: "frame.jpg", mimeType: "image/jpeg" } } });
-      } catch {}
-      busy = false;
-    }, 1000);
-    return () => clearInterval(t);
+        await new Promise((r) => setTimeout(r, Math.max(150, 350 - (Date.now() - t0))));
+      }
+    })();
+    return () => { alive = false; };
   }, [broadcasting, camReady, id, lkHost]);
 
-  const frameSeq = lv?.frame_seq ?? 0;
+  // Viewers: a tiny fast poll picks up each new frame as soon as it lands (the main live poll is slower).
+  const fastSeq = useQuery({
+    queryKey: ["frame-seq", id], queryFn: () => api<{ seq: number }>(`/streams/${id}/frame-seq`),
+    enabled: !isHost && !!stream.data?.is_live && !(stream.data as any)?.media_ready, refetchInterval: 400, retry: false,
+  });
+  const frameSeq = Math.max(lv?.frame_seq ?? 0, fastSeq.data?.seq ?? 0);
   const currentFrame = frameSeq > 0 ? frameUrl(id, frameSeq) : null;
   useEffect(() => {
     if (!currentFrame) return;
-    const t = setTimeout(() => setPrevFrame(currentFrame), 900);
+    const t = setTimeout(() => setPrevFrame(currentFrame), 450);
     return () => clearTimeout(t);
   }, [currentFrame]);
 
@@ -180,12 +207,23 @@ export default function StreamScreen() {
 
   const [wpBusy, setWpBusy] = useState(false);
   const [clipping, setClipping] = useState(false);
+  const clipTimer = useRef<any>(null);
+  useEffect(() => () => clearTimeout(clipTimer.current), []);
   const clip = async () => {
+    if (clipping) { // tap again while recording = stop the clip now
+      clearTimeout(clipTimer.current);
+      setClipping(false);
+      try {
+        await api(`/streams/${id}/clip/stop`, { method: "POST" });
+        toast("Clip stopped — posting it to the streamer's Saved Lives");
+      } catch (e: any) { toast(e.message); }
+      return;
+    }
     try {
       await api(`/streams/${id}/clip`, { method: "POST" });
       setClipping(true);
-      toast("Clipping the next 15 seconds… it'll post to the streamer's Saved Lives with your name");
-      setTimeout(() => { setClipping(false); toast("Clip saved to the streamer's page"); }, 16000);
+      toast("Recording a clip (up to 15s). Tap the clip button again to stop.");
+      clipTimer.current = setTimeout(() => { setClipping(false); toast("Clip saved to the streamer's page"); }, 16000);
     } catch (e: any) { toast(e.message); }
   };
   const setWallpaper = async (path: string | null) => {
@@ -236,6 +274,7 @@ export default function StreamScreen() {
 
   const end = async () => {
     await api(`/streams/${id}/end`, { method: "POST" }).catch(() => {});
+    setLive({ hosting: null });
     qc.invalidateQueries({ queryKey: ["streams"] });
     const leave = () => (router.canGoBack() ? router.back() : router.replace("/"));
     const save = async () => {
@@ -264,7 +303,8 @@ export default function StreamScreen() {
   return (
     <KeyboardAvoidingView behavior="padding" style={s.root}>
       {!!lv?.wallpaper && <Image testID="stream-wallpaper" source={imgSrc(lv.wallpaper)} style={StyleSheet.absoluteFill} contentFit="cover" />}
-      <View style={lv?.wallpaper ? s.inset : StyleSheet.absoluteFill}>
+      {/* Green screen: with a wallpaper on, the server cuts the streamer out of each frame and places them over it */}
+      <View style={StyleSheet.absoluteFill}>
       {broadcasting && lkHost ? (
         <LiveRoom roomType="stream" id={id} video cameraOff={!!lv?.paused} front={facing === "front"} style={s.video} onStatus={setHostMedia} />
       ) : broadcasting ? (
@@ -276,6 +316,14 @@ export default function StreamScreen() {
           placeholderContentFit="cover" style={s.video} contentFit="cover" transition={0} cachePolicy="none" />
       ) : st?.cover ? <Image source={imgSrc(st.cover)} style={s.video} contentFit="cover" /> : <View style={s.video} />}
       {isLive && !isHost && (st as any)?.media_ready && !lv?.paused && <LiveRoom roomType="stream" id={id} video style={s.video} />}
+      {broadcasting && !lkHost && !!lv?.wallpaper && currentFrame && (
+        // Small "what viewers see" box: the streamer keeps a live, delay-free camera view full-screen.
+        <View testID="host-green-screen-preview" style={s.gsPreview} pointerEvents="none">
+          <Image source={{ uri: currentFrame }} placeholder={prevFrame ? { uri: prevFrame } : undefined}
+            placeholderContentFit="cover" style={{ flex: 1 }} contentFit="cover" transition={0} cachePolicy="none" />
+          <Text style={s.gsLabel}>Viewers see</Text>
+        </View>
+      )}
       </View>
       {isLive && <FilterOverlay id={activeFilter} />}
       <LinearGradient pointerEvents="none" colors={["rgba(0,0,0,0.55)", "transparent", "transparent", "rgba(0,0,0,0.85)"]} locations={[0, 0.25, 0.45, 1]} style={s.video} />
@@ -288,10 +336,14 @@ export default function StreamScreen() {
             <Text numberOfLines={1} style={s.title}>{st?.title}</Text>
           </View>
         </Pressable>
-        <IconButton testID="stream-close-button" name="close" color={WHITE} onPress={() => router.back()} />
+        <IconButton testID="stream-close-button" name="close" color={WHITE} onPress={() => (router.canGoBack() ? router.back() : router.replace("/"))} />
       </View>
       <View style={s.badges}>
-        {isLive ? <LiveBadge viewers={lv?.viewers ?? st?.viewers} /> : <Text testID="stream-ended" style={s.ended}>Stream ended</Text>}
+        {isLive ? (
+          <Pressable testID="open-viewers-list" disabled={!(lv?.my_role === "host" || lv?.my_role === "security")} onPress={() => setViewersOpen(true)} hitSlop={8} style={{ minHeight: 44, justifyContent: "center" }}>
+            <LiveBadge viewers={lv?.viewers ?? st?.viewers} />
+          </Pressable>
+        ) : <Text testID="stream-ended" style={s.ended}>Stream ended</Text>}
         {!isLive && isHost && (
           <Pressable testID="stream-save-to-page" style={[s.ended, { backgroundColor: COIN }]} onPress={async () => {
             try {
@@ -331,6 +383,9 @@ export default function StreamScreen() {
           <Pressable testID="host-read-chat-toggle" style={[s.ctrl, readAloud && s.ctrlOn]} onPress={() => { if (readAloud) stopSpeaking(); setReadAloud(!readAloud); toast(readAloud ? "Stopped reading chat aloud" : "Reading new chat messages aloud"); }}>
             <Icon name={readAloud ? "chatbubble-ellipses" : "chatbubble-ellipses-outline"} size={20} color={readAloud ? COIN : WHITE} />
           </Pressable>
+          <Pressable testID="host-soundboard-button" style={[s.ctrl, boardOpen && s.ctrlOn]} onPress={() => setBoardOpen(!boardOpen)}>
+            <Icon name="musical-notes" size={20} color={boardOpen ? COIN : WHITE} />
+          </Pressable>
           <Pressable testID="host-filters-button" style={[s.ctrl, filtersOpen && s.ctrlOn]} onPress={() => setFiltersOpen(!filtersOpen)}>
             <Icon name="color-wand-outline" size={20} color={WHITE} />
           </Pressable>
@@ -346,6 +401,7 @@ export default function StreamScreen() {
       {isLive && <LiveLikes sid={id} likes={lv?.likes ?? 0} canLike={!isHost} />}
       <GuestPanel sid={id} lv={lv} isMinor={user?.is_minor} />
       <ChatUserSheet sid={id} target={chatUser} lv={lv} hostId={st?.host.user_id} onClose={() => setChatUser(null)} />
+      <ViewersSheet sid={id} visible={viewersOpen} onClose={() => setViewersOpen(false)} onPick={(u) => { setViewersOpen(false); setChatUser({ user_id: u.user_id, name: u.username || u.name }); }} />
 
       <FlatList
         ref={list}
@@ -361,18 +417,22 @@ export default function StreamScreen() {
           return (
             <Pressable testID={`stream-chat-msg-${item.id}`} disabled={!item.user_id || item.user_id === user?.user_id}
               onPress={() => setChatUser({ user_id: item.user_id!, name: item.name })} style={[s.chatBubble, { backgroundColor: c }]}>
-              <Text style={s.chatBubbleText}>{item.sub && <Text testID="chat-sub-badge">★ </Text>}<Text style={[{ fontWeight: "900" }, nameTextStyle(item.ns)]}>{item.name}</Text>{!!item.fam && <Text testID={`chat-family-${item.id}`} style={s.famTag}> 👪{item.fam}</Text>}<Text style={{ fontWeight: "900" }}>: </Text>{item.text}</Text>
+              <View style={s.chatLine}>
+                {item.sec && <GoldRibbon testID={`chat-security-ribbon-${item.id}`} size={15} />}
+                <Text style={[s.chatBubbleText, { flexShrink: 1 }]}>{item.sub && <Text testID="chat-sub-badge">★ </Text>}<Text style={[{ fontWeight: "900" }, nameTextStyle(item.ns)]}>{item.name}</Text>{!!item.fam && <Text testID={`chat-family-${item.id}`} style={s.famTag}> 👪{item.fam}</Text>}{item.kind === "join" ? <Text testID={`chat-join-${item.id}`} style={{ fontStyle: "italic" }}> {item.sec ? "(security) " : ""}{item.text}</Text> : <><Text style={{ fontWeight: "900" }}>: </Text>{item.text}</>}</Text>
+              </View>
             </Pressable>
           );
         }}
       />
+      {isHost && isLive && boardOpen && <SoundBoard sid={id} onPlayed={(eid) => heardSfx.current?.add(eid)} />}
       {isHost && filtersOpen && (
         <View testID="filter-picker" style={s.filters}>
           <Text style={s.filterHint}>Streamer level {me.data?.streamer_level ?? 1} · {(me.data?.streamer_level ?? 1) >= 12 ? "all filters unlocked" : "level up to unlock rare filters"}</Text>
           <FilterPicker value={activeFilter} level={me.data?.streamer_level ?? 1} onChange={pickFilter} />
           <View style={{ flexDirection: "row", gap: spacing.sm }}>
             <Pressable testID="host-wallpaper-pick" style={s.wpBtn} onPress={pickWallpaper}>
-              <Icon name="image" size={16} color={WHITE} /><Text style={s.wpText}>{wpBusy ? "Checking photo…" : lv?.wallpaper ? "Change wallpaper" : "Wallpaper from gallery"}</Text>
+              <Icon name="image" size={16} color={WHITE} /><Text style={s.wpText}>{wpBusy ? "Checking photo…" : lv?.wallpaper ? "Change green screen" : "Green screen from gallery"}</Text>
             </Pressable>
             {!!lv?.wallpaper && (
               <Pressable testID="host-wallpaper-remove" style={s.wpBtn} onPress={() => setWallpaper(null)}><Text style={s.wpText}>Remove</Text></Pressable>
@@ -395,7 +455,7 @@ export default function StreamScreen() {
           </Pressable>
         )}
         {!isHost && isLive && (
-          <Pressable testID="clip-live-button" disabled={clipping} onPress={clip} style={[s.send, { backgroundColor: clipping ? "#EF4444" : "rgba(0,0,0,0.5)", borderColor: WHITE }]}>
+          <Pressable testID={clipping ? "clip-stop-button" : "clip-live-button"} onPress={clip} style={[s.send, { backgroundColor: clipping ? "#EF4444" : "rgba(0,0,0,0.5)", borderColor: WHITE }]}>
             <Icon name={clipping ? "radio-button-on" : "film-outline"} size={20} color={WHITE} />
           </Pressable>
         )}
@@ -408,9 +468,9 @@ export default function StreamScreen() {
       </View>
       {isLive && lv?.paused && !isHost && (
         <View testID="stream-paused-overlay" style={[s.video, s.paused]}>
-          <Icon name={lv.paused_reason === "background" ? "pause-circle" : "shield-checkmark"} size={56} color={WHITE} />
-          <Text style={s.pausedTitle}>{lv.paused_reason === "background" ? "Stream paused" : "Paused for safety"}</Text>
-          <Text style={s.pausedSub}>{lv.paused_reason === "background" ? `${st?.host.name} stepped away. Hang tight, they will be right back.` : "This live is paused for a moment."}</Text>
+          <Icon name={lv.paused_reason === "background" || lv.paused_reason === "away" ? "pause-circle" : "shield-checkmark"} size={56} color={WHITE} />
+          <Text style={s.pausedTitle}>{lv.paused_reason === "background" || lv.paused_reason === "away" ? "Stream paused" : "Paused for safety"}</Text>
+          <Text style={s.pausedSub}>{lv.paused_reason === "background" || lv.paused_reason === "away" ? `${st?.host.name} stepped away. Hang tight, they will be right back.` : "This live is paused for a moment."}</Text>
         </View>
       )}
       {isLive && isHost && lv?.paused_reason === "minor_detected" && (
@@ -462,9 +522,11 @@ const useStyles = makeStyles((c) => ({
   chat: { maxHeight: 200, flexGrow: 0 },
   chatBubble: { alignSelf: "flex-start", maxWidth: "92%", borderRadius: 14, borderWidth: 2, borderColor: "#000000", paddingHorizontal: 10, paddingVertical: 4, marginBottom: 4 },
   chatBubbleText: { color: "#000000", fontFamily: font, fontSize: 14, lineHeight: 19, fontWeight: "600" },
-  inset: { position: "absolute", top: "18%", left: "14%", right: "14%", height: "46%", borderRadius: 20, overflow: "hidden", borderWidth: 3, borderColor: WHITE },
   wpBtn: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 44, paddingHorizontal: spacing.md, borderRadius: 22, borderWidth: 2, borderColor: WHITE, backgroundColor: "rgba(0,0,0,0.5)" },
   wpText: { fontFamily: font, fontWeight: "800", fontSize: 12, color: WHITE },
+  gsPreview: { position: "absolute", top: 220, right: 16, width: 96, height: 150, borderRadius: 14, overflow: "hidden", borderWidth: 2, borderColor: WHITE },
+  gsLabel: { position: "absolute", bottom: 0, left: 0, right: 0, textAlign: "center", color: WHITE, fontSize: 10, fontWeight: "800", backgroundColor: "rgba(0,0,0,0.5)", paddingVertical: 2 },
+  chatLine: { flexDirection: "row", alignItems: "center", gap: 4 },
   famTag: { fontWeight: "900", fontSize: 11, color: "#FFFFFF", backgroundColor: "#3B2A4A", borderRadius: 6, overflow: "hidden" },
   chatText: { color: WHITE, fontFamily: font, fontSize: 14, lineHeight: 20, textShadowColor: "rgba(0,0,0,0.6)", textShadowRadius: 4 },
   chatName: { color: WHITE, fontWeight: "800" },

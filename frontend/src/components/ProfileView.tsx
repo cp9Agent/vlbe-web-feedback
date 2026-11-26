@@ -7,7 +7,7 @@ import { Alert, Dimensions, FlatList, Platform, Pressable, RefreshControl, Scrol
 import { api, imgSrc, PageStyle, Post, StreamerInfo, User } from "@/src/api";
 import { useAuth } from "@/src/auth";
 import { CashOutCard } from "@/src/components/CashOutCard";
-import { BlockSheet } from "@/src/components/Contacts";
+import { AdminBanSheet, BlockSheet } from "@/src/components/Contacts";
 import { MySpaceSections, pageInk, ThemeBackdrop } from "@/src/components/MySpace";
 import { StyledHandle, StyledName } from "@/src/components/NameText";
 import { SubscribeButton, SubscriptionSetup } from "@/src/components/Subscriptions";
@@ -22,6 +22,7 @@ export function ProfileView({ uid, bottomPad = 0 }: { uid: string; bottomPad?: n
   const s = useStyles();
   const { colors } = useTheme();
   const [blockOpen, setBlockOpen] = useState(false);
+  const [banOpen, setBanOpen] = useState(false);
   const router = useRouter();
   const qc = useQueryClient();
   const { user: me } = useAuth();
@@ -112,7 +113,7 @@ export function ProfileView({ uid, bottomPad = 0 }: { uid: string; bottomPad?: n
           <>
             <Button testID="follow-button" title={p.is_following ? "Following" : "Follow"} variant={p.is_following ? "secondary" : "primary"} loading={busy} style={[{ flex: 1 }, btn]} onPress={follow} />
             <Button testID="message-button" title="Message" variant="secondary" icon="chatbubble-ellipses-outline" style={[{ flex: 1 }, btn]} onPress={() => router.push(`/chat/${uid}` as any)} />
-            <Button testID="block-button" title="" variant="secondary" icon="ban-outline" onPress={() => setBlockOpen(true)} />
+            <Button testID="block-button" title="" variant="secondary" icon="ban-outline" onPress={() => (me?.role === "admin" ? setBanOpen(true) : setBlockOpen(true))} />
           </>
         )}
       </View>
@@ -120,7 +121,8 @@ export function ProfileView({ uid, bottomPad = 0 }: { uid: string; bottomPad?: n
       <TopSupporters uid={uid} name={p.name} />
       {!me?.is_minor && p.is_me && <CashOutCard />}
       {me?.is_minor ? null : p.is_me ? <SubscriptionSetup info={p as any} uid={uid} /> : <SubscribeButton info={p as any} uid={uid} name={p.name} />}
-      {!p.is_me && <BlockSheet user={p} visible={blockOpen} onClose={() => setBlockOpen(false)} />}
+      {!p.is_me && me?.role !== "admin" && <BlockSheet user={p} visible={blockOpen} onClose={() => setBlockOpen(false)} />}
+      {!p.is_me && me?.role === "admin" && <AdminBanSheet user={p} banned={!!(p as any).banned} visible={banOpen} onClose={() => setBanOpen(false)} onDone={() => qc.invalidateQueries({ queryKey: ["user", uid] })} />}
       {!p.is_me && (
         <Pressable testID="report-age-button" style={s.reportAge} onPress={() => reportAge(uid)}>
           <Icon name="flag-outline" size={14} color={colors.muted} />

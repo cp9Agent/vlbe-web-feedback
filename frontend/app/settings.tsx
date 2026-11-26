@@ -12,6 +12,7 @@ import { PalettePicker, WallpaperPicker } from "@/src/components/Appearance";
 import { Avatar, Button, Header, Icon, IconButton, toast } from "@/src/components/ui";
 import { font, makeStyles, radius, setColorScheme, spacing, useTheme } from "@/src/theme";
 import { storage } from "@/src/utils/storage";
+import { PrivacyChoices } from "@/src/components/PrivacyChoices";
 
 const MODES = [
   { id: "system", label: "System", icon: "phone-portrait-outline" },
@@ -27,6 +28,9 @@ const PROTECTIONS = [
   ["shield-checkmark-outline", "Sign-in locks for 15 minutes after 5 wrong passwords to stop break-ins."],
   ["eye-outline", "AI safety checks protect kids and block hate, threats, nudity and solicitation."],
   ["download-outline", "You can download or permanently erase your data at any time."],
+  ["ban-outline", "VYBE never sells your data or shares it for ads. Outside services only get what a feature needs."],
+  ["images-outline", "Photos, videos, sounds and lives only open for signed-in VYBE users, with links that expire."],
+  ["eye-off-outline", "Your email, phone number and birthday are never shown to other users."],
 ] as const;
 
 export default function Settings() {
@@ -86,6 +90,12 @@ export default function Settings() {
     } catch (e: any) {
       toast(e.message);
     }
+  };
+
+  const [sureOut, setSureOut] = useState(false);
+  const signOutAll = async () => {
+    if (!sureOut) { setSureOut(true); toast("Tap again to sign out on every device"); setTimeout(() => setSureOut(false), 4000); return; }
+    try { await api("/me/signout-all", { method: "POST" }); toast("Signed out everywhere"); await logout(); } catch (e: any) { toast(e.message); }
   };
 
   const del = async () => {
@@ -152,6 +162,17 @@ export default function Settings() {
           <Icon name="chevron-forward" size={18} color={colors.muted} />
         </Pressable>
 
+        {!user?.is_minor && (
+          <Pressable testID="open-sounds-button" style={[s.card, s.linkRow]} onPress={() => router.push("/sounds" as any)}>
+            <Icon name="musical-notes-outline" size={20} color={colors.onSurface} />
+            <Text style={[s.rowText, { color: colors.onSurface, fontWeight: "700", flex: 1 }]}>Gift & sound board sounds</Text>
+            <Icon name="chevron-forward" size={18} color={colors.muted} />
+          </Pressable>
+        )}
+
+        <Text style={s.section}>Data sharing</Text>
+        <View style={s.card}><PrivacyChoices /></View>
+
         <Text style={s.section}>Email & text alerts</Text>
         <View style={s.card}><NotifySettings /></View>
 
@@ -186,6 +207,8 @@ export default function Settings() {
             <View key={text} style={s.row}><Icon name={icon} size={18} color={colors.success} /><Text style={s.rowText}>{text}</Text></View>
           ))}
           <Button testID="export-data-button" title="Download my data" variant="secondary" icon="download-outline" onPress={exportData} />
+          <Button testID="signout-all-button" title={sureOut ? "Tap again to confirm" : "Sign out on all devices"} variant="secondary" icon="phone-portrait-outline" onPress={signOutAll} />
+          <Button testID="open-privacy-policy" title="Privacy policy" variant="secondary" icon="document-text-outline" onPress={() => router.push("/privacy" as any)} />
         </View>
 
         <Text style={s.section}>Account</Text>

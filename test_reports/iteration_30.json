@@ -1,0 +1,45 @@
+{
+  "summary": "Iteration 30: tested gift sounds, clip stop, media tokens, privacy switches, sign-out-all, data export, account delete, hidden personal data (PII), login lockout and the iteration 29 regressions. New backend suite: 19/19 pass. Iteration 29 suite re-run: 21/21 pass. A PII scan of 14 read endpoints (as sam) found no email, phone or birthdate of other users. UI checks (390x844) passed: clip-live-button turns into clip-stop-button while recording, and the 'Recording…' and 'Clip stopped…' toasts appear. A new clip can be started right after stopping. Media URLs carry only media-type tokens and no frame or image URL failed. Settings > Data sharing: the 4 switches work and save (4 PUT /me/privacy 200), and the master switch disables the others. 'Download my data' downloads vybe-my-data.json. 'Sign out on all devices' goes to /login. Privacy policy screen opens and its back button returns to /settings. Close X with no history falls back to home. Guest join button is 44px. SoundBoard shows the 8 built-in pads with no Empty pads. SoundPicker tabs are 44px and 'Checking the sound…' shows while picking. One real UI bug: the SoundPicker tab bar shrinks to 22px when the result list is long. All 14 g_*.wav files are valid (44.1kHz mono, 1.5-3.5s, no clipping), are served by Metro with the new sizes, and the giftSound.ts mapping is intact (uses expo-audio). No deprecated Expo packages found.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/files, /frame, /tts ?token=<media token>", "issue": "Media tokens survive 'sign out everywhere'. A media token issued before POST /me/signout-all still opens files (200) for up to 2h, because issue_media_token has no 'tv' claim and resolve_media_token does not compare it with token_version."},
+      {"endpoint": "POST /api/auth/login", "issue": "Lockout is per email only. Anyone who knows an email can lock that account for 15 min with 5 bad tries, and there is no per-IP throttle. Failed tries on unknown emails also create login_attempts documents (check that a TTL index cleans them up)."},
+      {"endpoint": "GET /api/files/{path}", "issue": "Any signed-in user can open any stored file if they know its path (no owner or recipient check). This matches the request ('signed-in only'), but DM photos and voice notes are not limited to the people in that chat."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "SoundPicker tab bar", "issue": "When the Songs list (or any long list) loads, the horizontal tab ScrollView shrinks from 56px to 22px because RN-web gives it flexShrink:1. Tab labels are cut in half and the real tap target is about 22px. Fix: style={{ flexGrow: 0, flexShrink: 0 }} at src/components/SoundPicker.tsx:98.", "testID": "sound-tab-songs", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Settings > Data sharing", "issues": ["The privacy-* Switch tap area is 40x20, below the 44pt minimum. Add hitSlop or wrap each row in a Pressable that toggles the switch.", "'Sign out on all devices' runs on a single tap with no confirm step."]},
+      {"screen": "Live (viewer)", "issues": ["The clip toasts cover the stream header (host name and close X) for a few seconds.", "The 'Clip saved to the streamer's page' toast fires after 16s even if the clip captured 0 frames (in that case no post is created)."]},
+      {"screen": "Gift sounds", "issues": ["Loudness is uneven: RMS ranges from 0.057 (balloons) and 0.074 (rose) up to 0.39 (supercar), about 17 dB apart, so cheap gifts are much quieter.", "g_yacht.wav ends at a -0.111 DC offset, which gives an audible click at the end. g_music.wav and g_rose.wav start at 0.3-0.6 amplitude in the first samples, which gives an onset click. A 5-10ms fade in/out would fix both."]}
+    ],
+    "react_native_issues": [
+      {"component": "Settings export (native)", "issue": "On native, exportData passes the whole export JSON to Share.share({message}). For active users this can be several MB, and share sheets truncate or fail on large text. Write it to a file with expo-file-system and share it with expo-sharing instead. Reference: /app/frontend/app/settings.tsx:89"}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iter30_privacy_clipstop.py", "/app/backend/tests/probe_iter30_pii.py", "/app/test_reports/pytest/pytest_iter30.xml"],
+  "action_items": [
+    "SoundPicker: add flexShrink: 0 to the tab ScrollView style (src/components/SoundPicker.tsx:98) so the 44px tabs don't collapse to 22px when the list is long.",
+    "Add a 'tv' claim (token_version) to media tokens and check it in resolve_media_token, so 'sign out everywhere' also kills open media links.",
+    "Optional: add a per-IP throttle on login next to the per-email lockout, and a TTL index on login_attempts.",
+    "Native data export: write the JSON to a file and share it with expo-sharing instead of putting it in the Share.share message.",
+    "Optional polish: normalise gift sound loudness, add short fades to g_yacht, g_music and g_rose, give the privacy switches a 44pt tap area, and add a confirm step before sign-out-all."
+  ],
+  "critical_code_review_comments": [
+    "The iter27 test test_clip_creates_host_post now fails its exact check (POST /clip returns a new job_id field). The test is out of date; the code is fine.",
+    "stop_clip sets the stop flag and record_clip checks it about once a second, so a restart within about 1s of stopping can still return 429 'already clipping' until done=True is set. In the UI a restart 2.5s after stopping worked.",
+    "server.py is 3880 lines, well over the 700-line guideline. Consider splitting it into routers (auth/privacy, streams/clips, sounds, wallet).",
+    "imgSrc builds URLs from the media token, which refreshes every hour, so every image URL changes hourly and the image cache misses. This is acceptable, but a stable token per session would cache better."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter30_privacy_clipstop.py", "/app/backend/tests/probe_iter30_pii.py"],
+  "success_rate": {"backend": "100% (19/19 new + 21/21 iter29 regression)", "frontend": "95% (all requested flows work; 1 SoundPicker layout bug)"},
+  "seed_data_creation": "Created only TEST_ users (test_i30_*, test_sndui_*) and their streams, and removed them by id (streams ended, DELETE /me). Lockout throwaway: its login_attempts row was deleted by its exact email. Shared demo accounts were not changed; sam was used only for read-only GETs.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: cd /app/backend && set -a && . ./.env && . ../frontend/.env && set +a && python -m pytest tests/test_iter30_privacy_clipstop.py -n 0 -v (module-scoped ctx, run serially). For UI clip tests, run ui_setup_iter29.py, then keep the stream alive with a curl loop that POSTs heartbeat and a frame every 1.5s. Open the stream via /live and stream-card-<sid>. To reproduce the SoundPicker bug: /sounds > edit-pad-1 > sound-tab-songs > search 'happy'. The tab ScrollView height then drops from 56px to 22px."
+}

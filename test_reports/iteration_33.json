@@ -1,0 +1,46 @@
+{
+  "summary": "Iteration 33 tested the camera-snapshot latency, camera feedback, viewer counts, the pad throttle, the ban appeal chat, the sound board 429 handling and the iter32 regression fixes. Backend: the new iter33 suite passed 10/10. The iter31 and iter32 suites passed 27/28; the one failure was an outdated expectation (a 404 on the admin profile, now an admin_contact card), and the testing agent updated that test. Results: GET /frame-seq returns 401 without auth and 404 for an unknown stream, and it matches each upload immediately (seq 1..5). /live, /viewers, /streams/{sid} and the /streams feed all report 2 viewers, and the ghost admin is never counted or listed. A second stop within 0.3s gets 429 'Slow down a little'; a stop after 0.35s returns 200. Back-to-back pad plays return 429. An appealed banned user sees {name:'VYBE Admin', admin_contact:true} with no real email or username; a banned user who has not appealed gets 404. UI (375x667): the viewer's stream-video-frame updates at about 2.4 distinct frames/s without a wallpaper (frame-seq is polled every ~0.51s). The host keeps the live camera full-screen, and host-green-screen-preview is a 96x150 box labelled 'Viewers see'. Sound board: pad 0 then a fast pad 1 gives 429 and a toast, and no pad stays highlighted; normal play and stop work. Appeal chat: the header shows 'VYBE Admin', is aria-disabled and does not navigate, the call buttons are hidden, and the appeal and reply are both visible. The Contact admin pill is hidden on /stream. Main problem: with a green-screen wallpaper, POST /frame blocks on rembg for about 0.6s with no other load and about 1.1s when two streams upload. The host UI then uploads only every ~1.3s, not ~350ms, so green-screen lives are still delayed, and the segmentation is CPU-heavy (load average 7.6 on 8 cores with 2 pushers). Audio was checked by code review only (the LiveKit config looks correct). No deprecated Expo packages were found.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/streams/{sid}/frame (with wallpaper)", "issue": "green_screen (rembg) runs before the response, taking ~0.6s per frame with no other load and ~1.1s under concurrency. The host capture loop awaits each upload, so green-screen lives run at about 0.75 fps (host UI measured 1.3s between uploads) instead of the intended ~350ms cadence. Each green-screen live also keeps about one CPU core busy. server.py:2777-2793", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "GET /api/streams/{sid}/frame-seq", "issue": "There is no frame_access/can_see/kicked check (GET /frame has one), so any signed-in user can read seq and is_live for any stream id. server.py:2796-2802"},
+      {"endpoint": "GET /api/streams", "issue": "The list is still sorted by the old $inc 'viewers' counter (server.py:2315), but the count shown is the active-presence count, so the Top 10 Live order can disagree with the displayed counts."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {"flow": "Green-screen live latency", "issue": "With a wallpaper, the host loop (stream/[id].tsx:146-160) is limited by the ~1s server composite, so viewers and the 'Viewers see' box update only about every 1.3s.", "affected_testIDs": ["stream-video-frame", "host-green-screen-preview"]}
+    ],
+    "design_issues": [
+      {"screen": "stream/[id] host with wallpaper", "issues": ["host-green-screen-preview (x263, y140, 96x150) sits under the red End button (end-stream-button) and touches the soundboard icon row. The End button is drawn on top of the preview and hides part of it. Move the box below the controls (top ~220) or to the left side."]},
+      {"screen": "chat/[id] appeal thread", "issues": ["The floating 'Contact admin' pill still shows while the user is already in the admin chat, covering the message list. Hide it when the chat partner has admin_contact (or on /chat/{appeal admin})."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter33_latency_viewers_appeal.py", "/app/backend/tests/ui_setup_iter33.py", "/app/backend/tests/test_iter32_ban_fixes.py", "/app/test_reports/pytest/pytest_iter33.xml"],
+  "action_items": [
+    "HIGH: Make green-screen uploads non-blocking. Store and return the raw frame seq at once (or keep the last composite), run green_screen in a background task with latest-frame-wins (skip frames while a composite is running), and throttle compositing to ~1-2 fps per stream. Alternatively, have the host loop skip waiting for the composite. This removes the ~1s delay and limits CPU use.",
+    "Move host-green-screen-preview so it does not overlap end-stream-button and the control icons (stream/[id].tsx gsPreview style).",
+    "Hide the Contact admin pill (BannedGate.tsx:25) on the appeal admin chat screen.",
+    "Add await frame_access(sid, user) (or can_see plus check_not_kicked) to GET /streams/{sid}/frame-seq.",
+    "Optional: sort GET /streams by the active-presence count so the order matches the displayed viewers.",
+    "Optional (native): LiveRoom.native.tsx cleanup calls stopAudioSession() and setLiveAudio(false) for each instance. If two LiveRooms overlap, unmounting one stops the audio session for the other; use a reference count."
+  ],
+  "critical_code_review_comments": [
+    "LiveRoom.native.tsx: AudioSession.configureAudio uses the android communication preset and the iOS playAndRecord/videoChat configuration. The capture defaults turn on echoCancellation, noiseSuppression and autoGainControl, and dtx, red and a 48kbps audio preset are set. This looks correct but cannot be checked on web or in Expo Go; it needs a native build.",
+    "giftSound.ts: setAudioModeAsync is skipped while liveAudio is on, and effects play at 0.45 volume during lives (0.9 otherwise). Correct.",
+    "In the current deployment (LiveKit not configured) lives use camera snapshots only and send no audio, so the audio-distortion fix has no effect until LiveKit keys and a native build are in place.",
+    "The host capture loop does not back off after errors: if uploads keep failing (for example 404 after the stream ends) it retries every 350ms until unmounted. A small backoff would help.",
+    "Iteration 32 fixes are still in place: stream_out uses s['stream_id']; the block_user lookup projects user_id and role; api.ts signs out only when the 403 detail starts with 'Your account'."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter32_ban_fixes.py (test_banned_profile_of_admin_hidden now expects the admin_contact card)", "/app/backend/tests/test_iter33_latency_viewers_appeal.py (new)", "/app/backend/tests/ui_setup_iter33.py (new)"],
+  "success_rate": {"backend": "100% (iter33 10/10; iter31+32 28/28 after the outdated expectation was updated)", "frontend": "90% (all functional flows pass; green-screen latency and preview overlap issues)"},
+  "seed_data_creation": "Only TEST_ accounts and streams created by the iter33 suite and the ui_setup scripts; all were ended and deleted afterwards.",
+  "retest_needed": true,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Run 'ui_setup_iter33.py <secs> [--wp]' for a host plus viewer live; it pushes frames every ~350ms and writes /tmp/i33.json; 'end' tears it down. --wp adds a blue wallpaper (green screen). The host UI camera works in headless Chromium after page.context.grant_permissions(['camera','microphone']) (fake feed). Measure upload cadence through POST /frame request timestamps. Run the iter30/32 suites with -n 0.",
+  "rca_of_issue": "Green-screen delay: upload_frame awaits run_in_threadpool(green_screen) (rembg segmentation of a 320px thumbnail plus composite) before returning the seq. The client loop awaits the upload before taking the next picture, so cadence = capture time + ~0.6-1.1s composite time. Reproduction: POST /frame on a stream with a wallpaper takes ~0.6s with no other load (0.15s without a wallpaper). Mitigation: decouple compositing from the request and drop stale frames."
+}

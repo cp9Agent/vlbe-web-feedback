@@ -1,0 +1,52 @@
+{
+  "summary": "Iteration 29: custom gift sounds + 8-pad sound board, Deezer/Freesound search, upload moderation, guest-request cancel, away heartbeat/sweep, green-screen wallpaper. Backend 21/21 pytest pass (Deezer search works, Freesound returns a clean 503, Deezer pick passes AI check and saves in about 12s, a slur title is blocked with 422, soft delete clears pads and gift sounds, pad 0-7 validation, host-only pad play with 429 rate limit, sounds and gift_sounds show up in /live, teens get 403, away/background streams survive the 5-min sweep and end after 2h, a non-paused stream ends after 30s with no heartbeat, the green screen swaps the background for the wallpaper (corner pixel = green wallpaper, green_screen flag true, about 0.9s per frame), and frames are unchanged without a wallpaper). Frontend (375x667) passed end to end: Settings > open-sounds-button > /sounds shows 8 pads and 14 gift rows. SoundPicker tabs work, Sound effects shows the 'isn't set up yet' message, a Songs search returns 25 results, Use saves the song to pad 1, rose gets the built-in Ding, and sound-reset empties pad 8. On the host live screen, host-soundboard-button shows the sound board, a pad tap creates a /live sounds event, and rapid taps show a 'Slow down' toast. Closing the host screen does not end the live: the pill reads 'You're live · tap to go back', the API shows paused_reason=away, tapping the pill goes back and clears the pause. Viewer: guest request shows 'Waiting for the streamer… tap to cancel' and canceling restores the request button. Host away shows the 'Stream paused / stepped away' overlay to viewers. Closing as a viewer shows the 'Watching TEST_SndUIHost' pill, and live-dock-leave removes it and drops the viewer count from 1 to 0. Viewers hear pad taps: HTMLMediaElement.play was called with the Deezer preview URL and sb_bell.wav. No deprecated Expo packages (expo-audio is used, no expo-av).",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/streams/{sid}/frame (green screen)", "issue": "rembg u2net_human_seg costs about 0.9s CPU per frame, and hosts push 1 frame per second. A few streamers with wallpapers at once will saturate the CPU and threadpool, which also slows put_object and other threadpool work. The model (about 170MB) downloads at runtime to /root/.rembg on first use and is not bundled, so the first frames in a fresh prod container are slow or fail (it falls back to the raw frame)."},
+      {"endpoint": "sweep_streams", "issue": "If a native app is killed while in the background, the stream stays paused_reason='background' for up to 2h. Viewers see 'stepped away' and the zombie live stays in the Live grid for 2h."},
+      {"endpoint": "POST /api/streams/{sid}/guests/cancel", "issue": "Returns 200 for a stream that doesn't exist or has ended. There is no live_stream_or_404 check."},
+      {"endpoint": "POST /api/streams/{sid}/pad/{i}", "issue": "The 0.7s rate-limit timestamp is set before the pad is resolved, so tapping an empty pad (404) still uses up the rate limit."},
+      {"endpoint": "POST /api/sounds/upload", "issue": "Only an 8MB size cap. Duration isn't checked, so multi-minute songs can be uploaded even though the UI says up to 30 seconds."},
+      {"endpoint": "GET /api/streams/{sid}/live", "issue": "gift_sounds is re-resolved with a user_sounds DB lookup for every gift on every 1.2s poll from every viewer. Should be cached."},
+      {"endpoint": "sound_is_clean", "issue": "out.startswith('OK') is case-sensitive, so an LLM reply of 'Ok' would wrongly block a sound. Use out.strip().upper()."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "SoundBoard", "issue": "The /streamer/sounds query only starts when the board opens, so all 8 pads show 'Empty' while it loads. Tapping a pad in that window navigates to /sounds instead of playing. Reference: src/components/SoundBoard.tsx:21-23", "testID": "sound-pad-0..7", "priority": "MEDIUM"},
+      {"component": "Stream close button", "issue": "router.back() is called unconditionally. When the stream is opened by deep link or refresh, a 'The action GO_BACK was not handled' error toast appears and the user is stuck on the screen. Use router.canGoBack() ? router.back() : router.replace('/'). Reference: app/stream/[id].tsx:308", "testID": "stream-close-button", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [
+      {"flow": "Green screen with LiveKit video", "issue": "When LiveKit is set up (media_ready, native), host frames aren't pushed (lkHost). The wallpaper is drawn behind the opaque LiveRoom video, and viewers' LiveRoom sits over the composited frame, so there is no green-screen effect in LiveKit mode. LiveKit isn't configured now, so snapshot mode (which works) is used. Reference: app/stream/[id].tsx:136,278-295", "affected_testIDs": ["stream-wallpaper", "host-green-screen-preview", "stream-video-frame"]},
+      {"flow": "Web hosting refresh", "issue": "A page refresh while hosting fires pagehide, which calls /end, so a refresh ends the live (same as closing the tab)."}
+    ],
+    "design_issues": [
+      {"screen": "SoundPicker modal", "issues": ["Tab chips are 36px tall (<44)", "The 4 tabs wrap onto 2 rows at 375px, with 'Songs' alone on the second row. Use a horizontal ScrollView or shorter labels.", "Deezer 'Use' takes about 12s (AI listen) with only a tiny spinner. Show 'Checking sound…' text."]},
+      {"screen": "Viewer live", "issues": ["guest-cancel-request-button / guest-request-button are 36px tall (<44)"]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter29_sounds_greenscreen.py", "/app/backend/tests/ui_setup_iter29.py", "/app/backend/tests/assets/person.jpg", "/app/test_reports/pytest/pytest_iter29.xml"],
+  "action_items": [
+    "SoundBoard: prefetch useSoundSetup on stream screen mount and show a loading or disabled state, not 'Empty' and a tap-to-/sounds, while it loads",
+    "stream-close-button: fall back to router.replace('/') when router.canGoBack() is false",
+    "Green screen: downscale frames before segmentation or use a lighter model (u2netp / mediapipe selfie), pre-download the model at startup or bundle it, and cap concurrent green-screen jobs",
+    "Green screen in LiveKit mode is not supported. Either note this limitation or apply a client-side segmentation / LiveKit background processor",
+    "Consider a shorter end window (e.g. 15-30 min) for background-paused streams so killed apps don't leave 2h zombie lives",
+    "Minor: guests/cancel should 404 on a missing or ended stream. Set the pad rate-limit timestamp only after the pad resolves. Enforce about 30s duration on uploads. Cache gift_sounds resolution in /live. Make the moderation OK check case-insensitive.",
+    "Design: SoundPicker tabs and guest request button should be at least 44px tall, and tabs should not wrap"
+  ],
+  "critical_code_review_comments": [
+    "giftSound.ts: the players map caches one AudioPlayer per unique URL and never releases them, so memory grows over a long live with many Deezer or upload sounds",
+    "Host navigating from live to /sounds ('Change sounds') keeps the stream screen mounted, so the heartbeat isn't 'away' and the camera keeps pushing frames while the host is on /sounds",
+    "server.py is 3750 lines and should be split into modules (sounds, streams, moderation)"
+  ],
+  "updated_files": ["/app/backend/tests/test_iter29_sounds_greenscreen.py", "/app/backend/tests/ui_setup_iter29.py", "/app/backend/tests/assets/person.jpg"],
+  "success_rate": {"backend": "100% (21/21)", "frontend": "95% (all requested flows work; 2 minor UI bugs)"},
+  "seed_data_creation": "Only TEST_ users and streams, created and cleaned up by id (streams ended, sounds soft-deleted via API, users deleted via DELETE /me). No seed or admin data touched.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run the iter29 suite serially: cd /app/backend && set -a && . ./.env && . ../frontend/.env && set +a && python -m pytest tests/test_iter29_sounds_greenscreen.py -n 0 (it shares module state across classes, so the xdist loadscope default would split it). A UI host stream dies 30s after its last heartbeat. Keep it alive with a curl heartbeat loop, or create the stream inside the Playwright script right before opening it. Open streams through the /live grid card (stream-card-<sid>) so router.back works. The SoundPicker modal slides in, so wait about 1.5s before clicking tabs. Each browser_automation call is a fresh session (log in again). To verify viewer audio, hook HTMLMediaElement.prototype.play via add_init_script.",
+  "rca_of_issue": "SoundBoard 'Empty' pads: useSoundSetup() only runs when the SoundBoard mounts (board opened), and pads fall back to Array(8).fill(null), which renders as Empty with a tap-to-/sounds action until the query resolves."
+}

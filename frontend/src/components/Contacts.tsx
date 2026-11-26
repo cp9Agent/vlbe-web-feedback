@@ -56,8 +56,42 @@ export function BlockSheet({ user, visible, onClose }: { user: User; visible: bo
   );
 }
 
+// Admin's block button: permanently ban (or unban) the account.
+export function AdminBanSheet({ user, banned, visible, onClose, onDone }: { user: User; banned: boolean; visible: boolean; onClose: () => void; onDone: () => void }) {
+  const s = useStyles();
+  const insets = useSafeAreaInsets();
+  const [busy, setBusy] = useState(false);
+  const act = async () => {
+    setBusy(true);
+    try {
+      await api(`/admin/users/${user.user_id}/${banned ? "unban" : "ban"}`, { method: "POST", body: { reason: "Banned by admin from profile" } });
+      toast(banned ? `${user.name} is unbanned` : `${user.name} is permanently banned`);
+      onDone();
+      onClose();
+    } catch (e: any) { toast(e.message); }
+    setBusy(false);
+  };
+  return (
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+      <Pressable style={s.backdrop} onPress={onClose} />
+      <View testID="admin-ban-sheet" style={[s.sheet, { paddingBottom: insets.bottom + spacing.lg }]}>
+        <Text style={s.title}>{banned ? `Unban ${user.name}?` : `Permanently ban ${user.name}?`}</Text>
+        <Text style={s.sub}>{banned ? "They'll be able to use every VYBE feature again." : "They can still sign in and look around, but can't post, chat, go live, gift or comment. They can only message you to appeal."}</Text>
+        {banned ? <Button testID="admin-unban-confirm" title="Unban account" loading={busy} onPress={act} /> : (
+          <Pressable testID="admin-ban-confirm" disabled={busy} onPress={act} style={[s.ban, busy && { opacity: 0.6 }]}>
+            <Text style={s.banText}>{busy ? "Banning…" : "Ban permanently"}</Text>
+          </Pressable>
+        )}
+        <Button testID="admin-ban-cancel" title="Cancel" variant="secondary" onPress={onClose} />
+      </View>
+    </Modal>
+  );
+}
+
 const useStyles = makeStyles((c) => ({
   backdrop: { flex: 1, backgroundColor: c.scrim },
+  ban: { minHeight: 48, borderRadius: radius.md, backgroundColor: c.error, alignItems: "center", justifyContent: "center" },
+  banText: { fontFamily: font, fontWeight: "800", fontSize: 16, color: c.onError },
   sheet: { position: "absolute", left: 0, right: 0, bottom: 0, backgroundColor: c.surface, borderTopLeftRadius: radius.lg, borderTopRightRadius: radius.lg, padding: spacing.xl, gap: spacing.md },
   title: { fontFamily: font, fontWeight: "800", fontSize: 20, color: c.onSurface },
   sub: { fontFamily: font, fontSize: 13, color: c.muted, lineHeight: 18 },

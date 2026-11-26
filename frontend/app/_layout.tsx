@@ -13,6 +13,8 @@ import { loadPalette } from "@/src/components/Appearance";
 import { BirthdayGate } from "@/src/components/Birthday";
 import { PhoneGate } from "@/src/components/Notify";
 import { CallWatcher } from "@/src/components/CallWatcher";
+import { LiveDock } from "@/src/components/LiveDock";
+import { BannedGate } from "@/src/components/BannedGate";
 import { ErrorBoundary } from "@/src/components/error-boundary";
 import { Button, Loading, ToastHost } from "@/src/components/ui";
 import { queryClient } from "@/src/query-client";
@@ -54,6 +56,8 @@ function Gate() {
           <Stack.Screen name="import" />
           <Stack.Screen name="admin" />
           <Stack.Screen name="ai-buddy" />
+          <Stack.Screen name="sounds" />
+          <Stack.Screen name="privacy" />
         </Stack.Protected>
         <Stack.Protected guard={!user}>
           <Stack.Screen name="login" />
@@ -61,6 +65,8 @@ function Gate() {
         </Stack.Protected>
       </Stack>
       {!!user && <CallWatcher />}
+      {!!user && <LiveDock />}
+      {!!user && <BannedGate />}
       <ToastHost />
       <Modal visible={user?.notice === "nudity_final_warning"} transparent animationType="fade">
         <View style={{ flex: 1, backgroundColor: colors.scrim, justifyContent: "center", padding: 24 }}>

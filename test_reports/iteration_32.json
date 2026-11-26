@@ -1,0 +1,49 @@
+{
+  "summary": "Retest of the iteration 31 fixes. At first every live-stream endpoint was broken: stream_out() used an undefined name `sid` (server.py:2305), so GET /api/streams (home Top 10 Live) and POST /api/streams (Go Live) returned 500 NameError. The testing agent fixed this (sid -> s['stream_id']). After that fix: iter31 suite 17/17 passed, including test_banned_user_sees_admin_reply. New iter32 suite: 9/12 passed. iter29 and iter30 suites pass (iter30 is flaky only under xdist; 19/19 with -n 0). VERIFIED: Bug1 (UI): a banned user taps Follow, sends live chat and closes a live; they stay logged in and see the 'Contact admin' toast. Bug2: /conversations shows {name:'VYBE Admin', username:'vybe_admin'} with the admin's reply, and /messages/{admin_id} returns the appeal and the reply (UI thread too). Bug3: the ghost admin join shows as 'VYBE Team' with user_id null and is not tappable (aria-disabled); join notices are deduped (2 admin joins -> 1 item, 3 security joins -> 1 item). Pad stop returns 400 for pads 8, 9 and -1. Switching pads sends /pad/{prev}/stop (network confirmed). The Contact admin pill is bottom-left at y=668, above the tab bar. 'Ban permanently' is red (rgb 185,28,28). open-viewers-list is 118x44. Regression passed: gold ribbon, viewers sheet ('Watching now · 2', 2 rows), sound board play/stop, ban -> unban -> ban sheet. NOT FIXED: (1) the stop rate limit is ai_limit 60 per HOUR, not 0.3s, and the error says 'You've used the AI helper'; (2) viewer counts still differ: the badge uses /live, which returns the old $inc counter; /streams and the feed count ghost presence; the list excludes ghosts. NEW bugs found: POST /blocks/{uid} returned 404 for every user without a 'role' field (35/37 users), so blocking was broken (testing agent fixed). api.ts signed out normal users on any 403 containing 'blocked', for example 'You blocked calls with this user' (reproduced in the UI; testing agent fixed). No deprecated Expo packages found.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "GET/POST /api/streams, GET /api/streams/{sid}", "issue": "FIXED BY TESTING AGENT: stream_out() referenced undefined `sid` (NameError -> 500). The home lives list and Go Live were completely broken.", "priority": "CRITICAL"},
+      {"endpoint": "POST /api/blocks/{uid}", "issue": "FIXED BY TESTING AGENT: find_one projection {'_id':0,'role':1} returns {} for users without a role field, so `if not target` gave 404 'User not found'. Blocking was broken for almost all users. Projection now includes user_id.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "POST /api/streams/{sid}/pad/{pad}/stop", "issue": "The rate limit uses ai_limit(f'padstop:{sid}', 60), which allows 60 stops per HOUR, not 0.3s. Back-to-back stops both return 200. After 60 stops the host gets 429 'You've used the AI helper a lot this hour' and can't stop pads for the rest of the hour. Reference: server.py:3951. Use a _pad_last-style 0.3s timestamp check, like play_pad."},
+      {"endpoint": "GET /api/streams/{sid}/live (viewers)", "issue": "It still returns s.get('viewers'), the old $inc counter, which goes up on every ?join=true re-join. The live badge (stream/[id].tsx:330 uses lv?.viewers) can show 6 while the list shows 2. Reproduced: {'list': 2, 'stream': 4, 'live': 6, 'feed': 4}. Reference: server.py:3249."},
+      {"endpoint": "stream_out viewers count (GET /streams, /streams/{sid})", "issue": "count_documents on stream_viewers includes ghost admin presence, but /viewers excludes ghosts. The count is off by one and reveals that the hidden admin is watching. Reproduced: list 1 vs stream 2. Exclude ghost ids (ghost_ids()) from the count. Reference: server.py:2305."},
+      {"endpoint": "GET /api/users/{admin_id} for the appellant", "issue": "Returns 404 (correctly hidden), but the chat screen uses it for the header."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "src/api.ts 403 handler", "issue": "FIXED BY TESTING AGENT: a normal user got signed out on any 403 whose detail contained 'blocked', for example 'You blocked calls with this user...' (reproduced: chat-audio-call -> /login) or 'VYBE security can't be blocked'. Now it only signs out when the detail starts with 'Your account' (account_block messages).", "testID": "chat-audio-call", "priority": "HIGH"},
+      {"component": "SoundBoard fast switch", "issue": "Tapping pad B within 0.7s of pad A sends /pad/A/stop and stops A locally, then /pad/B returns 429 'Slow down a little'. `playing` stays on A, so pad A still shows the stop icon and 3px border even though nothing is playing. Reference: SoundBoard.tsx:36-47. Call setPlaying(null) when the play fails after a switch.", "testID": "sound-pad-2", "priority": "LOW"}
+    ],
+    "integration_issues": [
+      {"flow": "Banned user -> VYBE Admin chat thread", "issue": "The thread loads (appeal and reply visible), but the header shows '?' with no name, because chat/[id].tsx:27 calls /users/{admin_id}, which returns 404. Tapping chat-header-profile opens /user/{admin_id} (a not-found profile). Call and video buttons are also shown. Fall back to the conversation's VYBE Admin contact and disable the header tap and call buttons for the admin thread.", "affected_testIDs": ["chat-header-profile", "chat-audio-call", "chat-video-call"]}
+    ],
+    "design_issues": [
+      {"screen": "Live screen and chat thread (banned user)", "issues": ["The contact-admin-button pill sits at a fixed bottom: insets+132. On the live screen, which has no tab bar, it covers the live chat bubbles (it overlapped 'TEST security here'). In the chat thread it floats over the message list. Consider hiding it or shifting it on screens without a tab bar."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter32_ban_fixes.py", "/app/backend/tests/test_iter31_ban_viewers_security_pads.py", "/app/backend/tests/ui_setup_iter32.py", "/app/test_reports/pytest/pytest_iter32.xml", "/app/test_reports/pytest/pytest_iter32_regress31.xml"],
+  "action_items": [
+    "Replace ai_limit in stop_pad (server.py:3951) with a 0.3s per-stream throttle (separate dict from _pad_last), and give it a proper message.",
+    "Make /live 'viewers' (server.py:3249) use the same presence count as stream_out, and exclude ghost users from that count (server.py:2305), so the badge, feed, /streams/{sid} and the /viewers list all match.",
+    "Chat screen for the appeal admin thread: show the 'VYBE Admin' name (from /conversations or a dedicated field) instead of '?', and disable the header profile tap and call buttons.",
+    "SoundBoard: if the play request fails after a switch, reset `playing` to null.",
+    "Contact admin pill: avoid covering the live chat on the stream screen (no tab bar there).",
+    "Review the testing agent's fixes (server.py stream_out sid, block_user projection, api.ts 403 matcher)."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 3975 lines; it should be split into modules (streams, messages, admin, sounds).",
+    "The /live chat output masks user_id only when name == 'VYBE Team'. A regular user whose display name is literally 'VYBE Team' would also be masked, and ghost chat rows still store the admin user_id in the DB (server.py:2418). Mask by a ghost flag instead.",
+    "The api.ts sign-out heuristic depends on substring matching of error text. A machine-readable code (for example detail code 'account_blocked') would be safer."
+  ],
+  "updated_files": ["/app/backend/server.py (stream_out sid NameError; block_user projection)", "/app/frontend/src/api.ts (403 sign-out only for 'Your account...' messages)", "/app/backend/tests/test_iter32_ban_fixes.py (new)", "/app/backend/tests/ui_setup_iter32.py (new)"],
+  "success_rate": {"backend": "iter32 9/12 (3 failing = unfixed minor items); iter31 17/17; iter29+30 pass", "frontend": "~90% (all requested fixes verified in UI except viewer-count parity under re-joins; 1 low SoundBoard state bug; admin-thread header issue)"},
+  "seed_data_creation": "Only throwaway test_i32*/test_i31* users, streams and messages; all deleted by id via fixtures and teardown. Admin and demo accounts were not modified.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run pytest with -n 0 for the iter30 and iter32 suites (they are flaky under xdist). ui_setup_iter32.py <secs> creates host, sec, viewer and a banned victim with an appeal and an owner reply, writes /tmp/i32.json, and keeps a heartbeat loop running; 'end' tears it down. The owner admin token is minted via owner_token() in the iter31 tests (read-only). The live screen must be opened via page.goto after login; the banned popup reappears on every full reload.",
+  "rca_of_issue": "500s on lives: a refactor of stream_out to count presence used `sid`, a variable that only exists in route handlers. Block 404: a Mongo projection with only an optional field returns {}, which is falsy. Sign-out on 'You blocked…': the generic substring match in api.ts on 'blocked'/'banned'."
+}

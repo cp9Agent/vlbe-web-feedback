@@ -1,0 +1,50 @@
+{
+  "summary": "Iteration 31 covered the security gold ribbon, sound board play/stop, the 5s cap on custom gift sounds, read-only banned accounts with appeal and unban, the admin ban sheet on profiles, the active viewers list, and the iteration 30 fixes. New backend suite: 16/17 pass. Iteration 29 and 30 suites re-run: 40/40 pass. UI checks (390x844) passed for: chat-security-ribbon and chat-join (host and viewer); open-viewers-list opening viewers-sheet with viewer-row and viewer-security; tapping a viewer row opening live-user-sheet, then View profile going to /user/<id>; a viewer tapping a chat name opening View profile; open-viewers-list doing nothing for viewers. Sound pads switch to the stop icon with a 3px border, go back to idle on a second tap, and go idle by themselves after 10s. For admins, block-button opens admin-ban-sheet, ban changes the sheet to admin-unban-confirm, and unban changes it back. For non-admins, block-button opens the normal block-sheet. The banned popup, appeal-send (disabled when empty) and the contact-admin pill all work, and a banned user can browse the feed, profiles and lives. The SoundPicker tab stays 44px after a long search. Sign-out-all needs a second tap. Media tokens stop working after sign-out-all. The 14 gift wavs are normalised (RMS -12 to -15.5 dB) and fade out at the end. Two critical bugs: (1) any write action by a banned user (follow, like, chat, leave...) signs them out to /login; (2) a banned user can never read the admin's reply to their appeal. No deprecated Expo packages found.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "GET /api/messages/{admin_id} and GET /api/conversations (as a banned user)", "issue": "The appeal goes to the owner admin @user_34ee88, who is a ghost account. can_see() hides ghosts, so a banned user gets 404 'User not found' on GET /messages/{owner_id}, and /conversations filters out ghost users. The admin can see the appeal and reply (200), but the banned user can never see the reply, even though the app says 'You'll get a reply in your messages'. The appeal works in one direction only.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "GET /api/streams/{sid}?join=true", "issue": "The ghost admin counts as security (is_stream_security returns True for role admin). So whenever the owner opens any live, a 'VYBE Team (security) joined the live' chat item is posted for everyone to see. This reveals the hidden admin. It actually happened during testing: user_e1fb436ac3f2 joined our TEST live. The chat item also carries the ghost's user_id, so viewers can tap 'VYBE Team', then 'View profile', and get a 404. Suggestion: skip the join item for ghost users, and blank user_id on ghost chat items."},
+      {"endpoint": "GET /api/streams/{sid}?join=true", "issue": "Every re-entry by a security member adds another 'joined the live' item. There is no de-duplication or cooldown, so a security member who goes in and out repeatedly spams the chat."},
+      {"endpoint": "POST /api/streams/{sid}/pad/{pad}/stop", "issue": "Unlike play_pad, there is no 0<=pad<PAD_COUNT check and no rate limit, so pad=-1 or pad=99 inserts stop events. Reference: server.py:3928-3936."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "src/api.ts 403 handler", "issue": "api.ts:52-58 clears the token and calls onUnauthorized() on any 403 whose detail contains 'banned' or 'blocked'. Banned accounts now get '...permanently banned... Tap Contact admin to appeal.' on every POST, PUT or PATCH. So tapping Follow, Like, sending chat, closing a live (POST /leave) or anything similar logs the banned user out to /login. The read-only 'look around' mode only lasts until the first tap. Reproduced: banned user > /user/<id> > follow-button > redirected to the login screen with the ban toast. Fix: don't log out when the user is already in banned read-only mode (for example, when detail includes 'Contact admin' or user.banned is set). Just show the toast and/or open the BannedGate popup.", "testID": "follow-button", "priority": "CRITICAL"}
+    ],
+    "integration_issues": [
+      {"flow": "Ban appeal reply", "issue": "BannedGate toast says 'You'll get a reply in your messages', but the ghost owner admin is hidden from the banned user's chats and messages (backend 404). There is no way to view the admin's reply.", "affected_testIDs": ["appeal-send", "contact-admin-button"]}
+    ],
+    "design_issues": [
+      {"screen": "BannedGate pill (all screens)", "issues": ["The contact-admin-button pill sits at absolute top-center (262x44 at y=8). It covers the VYBE logo on home and the streamer name and title in the live header. It will also cover centered header titles and buttons on other screens. Consider moving it below the header or making it a bottom banner."]},
+      {"screen": "AdminBanSheet (Contacts.tsx)", "issues": ["'Ban permanently' uses the green primary button style. A destructive, permanent action should use the error/red variant."]},
+      {"screen": "Live screen", "issues": ["The open-viewers-list tap area is only 115x17 (33px with hitSlop 8), below the 44pt minimum.", "The '1 watching' badge counter (incremented by join) can differ from the presence-based viewers list ('Watching now · 2'). Consider showing the list count."]},
+      {"screen": "SoundBoard", "issues": ["Switching from a playing pad A to pad B stops A only for the host (stopSound locally). No /pad/A/stop is sent, so viewers keep hearing A for up to 10s, overlapping B."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter31_ban_viewers_security_pads.py", "/app/backend/tests/ui_setup_iter31.py", "/app/test_reports/pytest/pytest_iter31.xml"],
+  "action_items": [
+    "CRITICAL: src/api.ts:52-58: don't clear the token or call onUnauthorized for banned read-only 403s (detail contains 'Contact admin'). Show the toast and open the BannedGate popup instead.",
+    "HIGH: Let banned users read the admin's appeal replies. For example, allow can_see and /conversations to include the appeal admin when an appeal thread exists, or add GET /api/appeal/messages and show the thread in BannedGate.",
+    "Don't post the 'joined the live' item for ghost admins, and don't expose the ghost user_id in live chat items.",
+    "Add a pad range check and rate limit to POST /streams/{sid}/pad/{pad}/stop. When switching pads in SoundBoard, send a stop for the previous pad.",
+    "Optional: de-duplicate security join items (for example, one per user per stream every few minutes). Use the red variant for the 'Ban permanently' button. Move the banned pill so it doesn't cover headers. Give open-viewers-list a 44pt tap area.",
+    "Update /app/memory/test_credentials.md: the owner admin @user_34ee88 is arelmasin@gmail.com (Google-only, no password). Appeals go to that account, not to the password admin aremasin@gmail.com (@arelmasin)."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 3957 lines (>700). Split it into routers (auth, streams, admin, sounds, messages).",
+    "current_user path allow-list BANNED_OK matches exact paths only. That is fine now, but it is easy to break if prefixes change.",
+    "ViewersSheet and GoldRibbon use StyleSheet and have testIDs. GoldRibbon is three stacked Ionicons for the 3D effect, which renders fine at 15px.",
+    "giftSound.ts: playGiftSound caps overrides at GIFT_SOUND_MAX_MS=5000 and pads at PAD_MAX_MS=10000 (verified in code and in the UI auto-stop)."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter31_ban_viewers_security_pads.py", "/app/backend/tests/ui_setup_iter31.py"],
+  "success_rate": {"backend": "94% (16/17 new; 40/40 iter29+30 regression)", "frontend": "~85% (all new UI flows render and work; banned users are logged out on any write action)"},
+  "seed_data_creation": "Only throwaway test_i31_*/test_i31ui_* users and TEST lives were created. All were unbanned, their lives ended and the accounts deleted. The appeal and reply messages were removed. No demo or admin data was changed. A read-only JWT was minted for owner @user_34ee88 to check its inbox. The test reply sent from it was deleted.",
+  "retest_needed": true,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Run: cd /app/backend && set -a && . ./.env && . ../frontend/.env && set +a && python -m pytest tests/test_iter31_ban_viewers_security_pads.py -n 0 -v. test_banned_user_sees_admin_reply is expected to fail until the ghost-admin reply visibility is fixed. For UI: start `python tests/ui_setup_iter31.py 1500 &` (writes /tmp/i31.json, keeps the live and viewers fresh). Tear down with `pkill -f ui_setup_iter31.py; python tests/ui_setup_iter31.py end`. To ban from the UI, log in as aremasin@gmail.com, go to /user/<victim> > block-button > admin-ban-confirm. To reproduce the critical bug: log in as the banned victim > banned-popup-close > /user/<host> > follow-button, and you are logged out.",
+  "rca_of_issue": "Logout on any banned action: in iteration 30 a 403 with 'banned' meant the account could not be used at all, so api.ts logged the user out. Iteration 31 changed the backend to read-only bans: current_user returns 403 '<ban msg> ... Tap Contact admin to appeal.' for every non-GET request. The old frontend rule still matches 'banned' and wipes the token. Reply not visible: the appeal admin is a ghost user (role admin, ghost true). hidden_for() puts all ghosts in every non-admin's hidden list, so can_see(banned, owner) is False and GET /messages/{owner} returns 404. /conversations also filters ghost:{$ne:true}."
+}

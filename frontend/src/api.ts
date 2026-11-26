@@ -5,20 +5,37 @@ import { fetch as expoFetch } from "expo/fetch";
 export const BASE = process.env.EXPO_PUBLIC_BACKEND_URL;
 const TOKEN_KEY = "auth_token";
 let token: string | null = null;
+// Media links (photos, videos, sounds, live frames) use a short-lived media-only token,
+// so the login session never appears in a URL that could be copied or logged.
+let mediaToken = "";
+let mediaTimer: any = null;
+export async function refreshMediaToken() {
+  if (!token) { mediaToken = ""; return; }
+  try {
+    const r = await fetch(`${BASE}/api/auth/media-token`, { headers: { Authorization: `Bearer ${token}` } });
+    if (r.ok) mediaToken = (await r.json()).token;
+  } catch {}
+  clearTimeout(mediaTimer);
+  mediaTimer = setTimeout(refreshMediaToken, 60 * 60 * 1000);
+}
 let onUnauthorized: () => void = () => {};
 
 export const setUnauthorizedHandler = (fn: () => void) => (onUnauthorized = fn);
 
 export async function loadToken() {
   token = (await storage.secureGet(TOKEN_KEY, null)) as string | null;
+  if (token) await refreshMediaToken();
   return token;
 }
 export async function saveToken(t: string) {
   token = t;
   await storage.secureSet(TOKEN_KEY, t);
+  await refreshMediaToken();
 }
 export async function clearToken() {
   token = null;
+  mediaToken = "";
+  clearTimeout(mediaTimer);
   await storage.secureRemove(TOKEN_KEY);
 }
 
@@ -34,7 +51,8 @@ export async function api<T = any>(path: string, opts: { method?: string; body?:
   }
   if (res.status === 403 && token) {
     const j = await res.clone().json().catch(() => ({}));
-    if (typeof j.detail === "string" && (j.detail.includes("blocked") || j.detail.includes("banned"))) {
+    // Banned accounts stay signed in (view-only); only sign out for the old hard blocks.
+    if (typeof j.detail === "string" && !j.detail.includes("Contact admin") && j.detail.startsWith("Your account") && (j.detail.includes("blocked") || j.detail.includes("banned"))) {
       await clearToken();
       onUnauthorized();
     }
@@ -62,7 +80,7 @@ export async function uploadImage(asset: { uri: string; fileName?: string | null
 export function imgSrc(img?: string | null) {
   if (!img) return undefined;
   if (img.startsWith("http")) return { uri: img };
-  return { uri: `${BASE}/api/files/${img}?token=${token}` };
+  return { uri: `${BASE}/api/files/${img}?token=${mediaToken}` };
 }
 
 export type NameStyle = { name_color?: string; handle_color?: string; name_font?: string; name_glow?: boolean; glow_color?: string };
@@ -107,12 +125,14 @@ export async function transcribe(rec: { uri: string; fileName: string; mimeType:
   return ((await res.json()) as { text: string }).text;
 }
 
-export const ttsUrl = (text: string, voice?: string) => `${BASE}/api/tts?text=${encodeURIComponent(text.slice(0, 400))}&token=${token}${voice ? `&voice=${voice}` : ""}`;
+export const ttsUrl = (text: string, voice?: string) => `${BASE}/api/tts?text=${encodeURIComponent(text.slice(0, 400))}&token=${mediaToken}${voice ? `&voice=${voice}` : ""}`;
 
 export type User = {
   user_id: string; name: string; username: string; avatar?: string | null; bio: string; style?: NameStyle | null;
   away_message: string; online: boolean; last_seen?: string; is_following?: boolean; email?: string; notice?: string | null; role?: string;
   needs_birthday?: boolean; is_minor?: boolean; needs_phone?: boolean;
+  privacy?: { share_off: boolean; ai: boolean; voice: boolean; alerts: boolean };
+  banned?: string | null;
   comments_enabled?: boolean; photo_comments?: boolean; gif_comments?: boolean; voice_comments?: boolean;
   hide_gif_comments?: boolean; hide_photo_comments?: boolean; hide_voice_comments?: boolean;
 };
@@ -142,7 +162,9 @@ export type Goal = { title: string; target: number; progress: number };
 export type TopGifter = { user_id: string; name: string; avatar?: string | null; coins: number };
 export type LiveState = {
   is_live: boolean; gift_sound?: boolean; gift_anim?: boolean; subs_only_chat?: boolean; likes?: number; paused: boolean; paused_reason?: string | null; viewers: number; frame_seq: number; gift_total: number; filter: string; goal: Goal | null;
-  chat: { id: string; user_id?: string; name: string; text: string; sub?: boolean; ns?: NameStyle | null; fam?: string | null }[];
+  chat: { id: string; user_id?: string; name: string; text: string; sub?: boolean; ns?: NameStyle | null; fam?: string | null; sec?: boolean; kind?: string | null }[];
+  sounds?: { id: string; pad: number; stop?: boolean; sound: import("@/src/giftSound").SoundRef | null; created_at: string }[];
+  gift_sounds?: Record<string, import("@/src/giftSound").SoundRef>;
   guests?: { user_id: string; name: string; username: string; avatar?: string | null; muted: boolean; frame_seq: number }[];
   guest_requests?: { user_id: string; name: string; username: string; avatar?: string | null }[];
   my_role?: "host" | "security" | "guest" | "viewer"; invited?: boolean; requested?: boolean; wallpaper?: string | null; gifts: GiftEvent[]; top_gifters: TopGifter[];
@@ -151,5 +173,5 @@ export type Badge = { id: string; name: string; icon: string; level: number; col
 export type StreamerInfo = { streamer_level: number; diamonds_earned: number; next_level_at: number; badges: Badge[] };
 
 export const authHeader = () => ({ Authorization: `Bearer ${token}` });
-export const frameUrl = (sid: string, seq: number) => `${BASE}/api/streams/${sid}/frame?token=${token}&seq=${seq}`;
-export const guestFrameUrl = (sid: string, uid: string, seq: number) => `${BASE}/api/streams/${sid}/guest-frame/${uid}?token=${token}&seq=${seq}`;
+export const frameUrl = (sid: string, seq: number) => `${BASE}/api/streams/${sid}/frame?token=${mediaToken}&seq=${seq}`;
+export const guestFrameUrl = (sid: string, uid: string, seq: number) => `${BASE}/api/streams/${sid}/guest-frame/${uid}?token=${mediaToken}&seq=${seq}`;
