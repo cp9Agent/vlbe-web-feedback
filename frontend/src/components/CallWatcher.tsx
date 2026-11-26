@@ -7,6 +7,7 @@ import { api } from "@/src/api";
 export type Call = {
   call_id: string; kind: "audio" | "video"; status: "ringing" | "accepted" | "declined" | "ended" | "missed";
   first_time: boolean; incoming: boolean; other: any; created_at: string; answered_at?: string | null; media_ready: boolean;
+  stream_id?: string | null; mode?: "on" | "off" | null; live_title?: string | null;
 };
 
 // Polls for incoming calls while signed in and opens the call screen when one rings.

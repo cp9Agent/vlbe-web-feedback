@@ -810,6 +810,7 @@ async def phone_check(body: PhoneIn, user=Depends(current_user)):
 
 class NotifyPrefsIn(BaseModel):
     email_digest: Optional[bool] = None
+    email_live_alerts: Optional[bool] = None
     sms_alerts: Optional[bool] = None
 
 
@@ -824,7 +825,7 @@ async def notify_prefs(body: NotifyPrefsIn, user=Depends(current_user)):
 
 @api.get("/me/notify")
 async def notify_status(user=Depends(current_user)):
-    return {"email_digest": bool(user.get("email_digest")), "sms_alerts": bool(user.get("sms_alerts")), "phone": user.get("phone"),
+    return {"email_digest": bool(user.get("email_digest")), "email_live_alerts": bool(user.get("email_live_alerts")), "sms_alerts": bool(user.get("sms_alerts")), "phone": user.get("phone"),
             "phone_verified": bool(user.get("phone_verified")), "email_ready": ig.email_ready(), "sms_ready": ig.sms_ready(), "verify_ready": ig.twilio_ready()}
 
 
@@ -2082,6 +2083,15 @@ def _aware(dt):
 
 
 async def call_out(c: dict, me: str) -> dict:
+    if c.get("stream_id") and c["status"] in ("ringing", "accepted"):  # a live call ends with the live, the guest box or the off-stream slot
+        st = await db.streams.find_one({"stream_id": c["stream_id"]}, {"_id": 0, "is_live": 1, "guests": 1, "call_offstream": 1}) or {}
+        gone = not st.get("is_live") or (c["status"] == "accepted" and (
+            (c.get("mode") == "on" and not any(g.get("call_id") == c["call_id"] for g in st.get("guests") or [])) or
+            (c.get("mode") == "off" and (st.get("call_offstream") or {}).get("call_id") != c["call_id"])))
+        if gone:
+            await db.calls.update_one({"call_id": c["call_id"]}, {"$set": {"status": "ended", "ended_at": now()}})
+            await end_live_call(c)
+            c["status"] = "ended"
     if c["status"] == "ringing" and now() - _aware(c["created_at"]) > timedelta(seconds=RING_SECONDS):
         await db.calls.update_one({"call_id": c["call_id"], "status": "ringing"}, {"$set": {"status": "missed"}})
         c["status"] = "missed"
@@ -2089,7 +2099,8 @@ async def call_out(c: dict, me: str) -> dict:
     other = await db.users.find_one({"user_id": other_id}, {"_id": 0})
     return {"call_id": c["call_id"], "kind": c["kind"], "status": c["status"], "first_time": c.get("first_time", False),
             "incoming": c["callee_id"] == me, "other": public_user(other) if other else None, "created_at": iso(c["created_at"]),
-            "answered_at": iso(c.get("answered_at")), "media_ready": bool(livekit_cfg())}
+            "answered_at": iso(c.get("answered_at")), "media_ready": bool(livekit_cfg()),
+            "stream_id": c.get("stream_id"), "mode": c.get("mode"), "live_title": c.get("live_title")}
 
 
 @api.post("/calls")
@@ -2136,9 +2147,13 @@ async def get_call(cid: str, user=Depends(current_user)):
 
 
 @api.post("/calls/{cid}/{action}")
-async def call_action(cid: str, action: str, user=Depends(current_user)):
+async def call_action(cid: str, action: str, mode: Optional[str] = None, user=Depends(current_user)):
     c = await my_call(cid, user["user_id"])
     me = user["user_id"]
+    if c.get("stream_id") and action == "accept":
+        return await accept_live_call(c, user, mode)
+    if c.get("stream_id") and action == "end":
+        await end_live_call(c)
     if action in ("accept", "decline"):
         if c["callee_id"] != me or c["status"] != "ringing":
             raise HTTPException(409, "This call is no longer ringing")
@@ -2155,6 +2170,200 @@ async def call_action(cid: str, action: str, user=Depends(current_user)):
     else:
         raise HTTPException(400, "Unknown action")
     return await call_out(await my_call(cid, me), me)
+
+
+# ---------------- Calls from a live + join alerts ----------------
+async def live_now_ids(ids: list) -> set:
+    return set(await db.streams.distinct("user_id", {"user_id": {"$in": ids}, "is_live": True}))
+
+
+async def require_follower(host_id: str, uid: str):
+    if not await db.follows.find_one({"follower_id": uid, "following_id": host_id}, {"_id": 1}):
+        raise HTTPException(403, "You can only reach people who follow you")
+
+
+class LiveCallIn(BaseModel):
+    user_id: str
+
+
+@api.post("/streams/{sid}/call")
+async def live_call(sid: str, body: LiveCallIn, user=Depends(current_user)):
+    """Streamer rings a follower while live. The live keeps going while ringing and during the call."""
+    st = await live_stream_or_404(sid)
+    if st["user_id"] != user["user_id"]:
+        raise HTTPException(403, "Only the streamer can call from this live")
+    them = body.user_id
+    other = await db.users.find_one({"user_id": them}, {"_id": 0})
+    if not other or them == user["user_id"] or not await can_see(user, them):
+        raise HTTPException(404, "User not found")
+    await require_follower(user["user_id"], them)
+    if await is_blocked(them, user["user_id"], "call"):
+        raise HTTPException(403, "This user isn't taking calls from you.")
+    if await live_now_ids([them]):
+        raise HTTPException(409, "They're live right now, so VYBΞ won't interrupt them")
+    await db.calls.update_many({"caller_id": user["user_id"], "callee_id": them, "status": "ringing"}, {"$set": {"status": "ended"}})
+    c = {"call_id": new_id("call"), "caller_id": user["user_id"], "callee_id": them, "kind": "audio", "status": "ringing",
+         "first_time": False, "stream_id": sid, "live_title": st.get("title", ""), "created_at": now()}
+    await db.calls.insert_one(dict(c))
+    return await call_out(c, user["user_id"])
+
+
+async def accept_live_call(c: dict, user: dict, mode: Optional[str]):
+    """The follower picks: on-stream (lands in a guest box) or off-stream (viewers only hear the streamer)."""
+    me = user["user_id"]
+    if c["callee_id"] != me or c["status"] != "ringing":
+        raise HTTPException(409, "This call is no longer ringing")
+    st = await live_stream_or_404(c["stream_id"])
+    mode = "on" if mode == "on" else "off"
+    if mode == "on":
+        if is_minor(user):
+            raise HTTPException(403, "Users under 18 can't join guest boxes. Answer off-stream instead.")
+        r = await db.streams.update_one({"stream_id": st["stream_id"], f"guests.{MAX_GUESTS - 1}": {"$exists": False}, "guests.user_id": {"$ne": me}},
+                                        {"$push": {"guests": {"user_id": me, "muted": False, "joined_at": now(), "call_id": c["call_id"]}},
+                                         "$pull": {"guest_requests": me, "guest_invites": me}})
+        if not r.modified_count and not any(g["user_id"] == me for g in st.get("guests") or []):
+            raise HTTPException(409, "All 5 guest boxes are full. Answer off-stream instead.")
+    else:
+        r = await db.streams.update_one({"stream_id": st["stream_id"], "call_offstream": {"$exists": False}},
+                                        {"$set": {"call_offstream": {"user_id": me, "call_id": c["call_id"]}}})
+        if not r.modified_count:
+            raise HTTPException(409, "The streamer is already on an off-stream call. Join on stream instead.")
+    await db.calls.update_one({"call_id": c["call_id"]}, {"$set": {"status": "accepted", "answered_at": now(), "mode": mode}})
+    return await call_out(await my_call(c["call_id"], me), me)
+
+
+async def end_live_call(c: dict):
+    if c.get("mode") == "on":
+        await db.streams.update_one({"stream_id": c["stream_id"]}, {"$pull": {"guests": {"call_id": c["call_id"]}}})
+    await db.streams.update_one({"stream_id": c["stream_id"], "call_offstream.call_id": c["call_id"]}, {"$unset": {"call_offstream": ""}})
+
+
+ALERT_GAP = timedelta(minutes=15)
+
+
+class JoinAlertIn(BaseModel):
+    user_id: Optional[str] = None  # empty = all followers
+
+
+@api.post("/streams/{sid}/join-alert")
+async def join_alert(sid: str, body: JoinAlertIn, user=Depends(current_user)):
+    """Ask followers to join the live: in-app alert with a Join button, plus a text/email for followers who turned those on.
+    All followers: once every 15 minutes. One follower: once every 15 minutes each. Anyone live right now is skipped."""
+    st = await live_stream_or_404(sid)
+    if st["user_id"] != user["user_id"]:
+        raise HTTPException(403, "Only the streamer can send join alerts")
+    if body.user_id:
+        await require_follower(user["user_id"], body.user_id)
+        if await db.live_alerts.find_one({"stream_id": sid, "user_id": body.user_id, "created_at": {"$gte": now() - ALERT_GAP}}, {"_id": 1}):
+            raise HTTPException(429, "You already alerted them. Try again in a few minutes.")
+        targets = [body.user_id]
+    else:
+        r = await db.streams.update_one({"stream_id": sid, "$or": [{"alert_all_at": {"$exists": False}}, {"alert_all_at": {"$lt": now() - ALERT_GAP}}]},
+                                        {"$set": {"alert_all_at": now()}})
+        if not r.modified_count:
+            last = _aware(st["alert_all_at"])
+            mins = max(1, int((last + ALERT_GAP - now()).total_seconds() // 60) + 1)
+            raise HTTPException(429, f"You can alert all followers again in {mins} min")
+        targets = [f["follower_id"] async for f in db.follows.find({"following_id": user["user_id"]}, {"follower_id": 1}).limit(5000)]
+    hid = set(await hidden_for(user))
+    live = await live_now_ids(targets)
+    ok = [u async for u in db.users.find({"user_id": {"$in": [t for t in targets if t not in hid and t not in live]}, "suspended": {"$ne": True}}, {"_id": 0})]
+    if body.user_id and not ok:
+        raise HTTPException(409, "They're live right now, so VYBΞ won't interrupt them" if live else "You can't alert this person")
+    docs = [{"alert_id": new_id("la"), "user_id": u["user_id"], "host_id": user["user_id"], "stream_id": sid, "title": st.get("title", ""),
+             "created_at": now()} for u in ok]
+    if docs:
+        await db.live_alerts.insert_many([dict(d) for d in docs])
+        bg(deliver_join_alerts(user, st, ok))
+    return {"sent": len(docs), "skipped_live": len(live), "next_all_at": iso(now() + ALERT_GAP) if not body.user_id else None}
+
+
+async def deliver_join_alerts(host: dict, st: dict, users: list):
+    name = host.get("username") or host["name"]
+    link = f"{os.environ.get('PUBLIC_APP_URL', '').rstrip('/')}/stream/{st['stream_id']}" if os.environ.get("PUBLIC_APP_URL", "").startswith("https://") else None
+    since = now() - timedelta(hours=1)
+    for u in users:
+        if not shares(u, "alerts") or await db.alert_log.find_one({"user_id": u["user_id"], "host_id": host["user_id"], "created_at": {"$gte": since}}, {"_id": 1}):
+            continue  # max one text/email per streamer per hour
+        sent = False
+        if ig.sms_ready() and u.get("sms_alerts") and u.get("phone_verified"):
+            sent = await ig.send_sms(u["phone"], f"VYBΞ: @{name} wants you to join their live: {st.get('title', '')[:50]}. Reply STOP to opt out.")
+        if ig.email_ready() and u.get("email_live_alerts") and u.get("email"):
+            body = f"<p><b>@{h(name)}</b> is live and wants you to join: {h(st.get('title', ''))}</p>"
+            body += f"<p><a href='{link}'>Join the live</a></p>" if link else "<p>Open the VYBΞ app and tap the alert to join.</p>"
+            body += "<p style='font-size:12px;color:#777'>Turn these emails off in VYBΞ Settings › Notifications.</p>"
+            sent = await ig.send_email(u["email"], f"@{name} is live on VYBΞ", ig.email_shell("Come join the live!", body)) or sent
+        if sent:
+            await db.alert_log.insert_one({"user_id": u["user_id"], "host_id": host["user_id"], "created_at": now()})
+
+
+@api.get("/me/join-alerts")
+async def my_join_alerts(user=Depends(current_user)):
+    rows = await db.live_alerts.find({"user_id": user["user_id"], "seen": {"$ne": True}, "created_at": {"$gte": now() - timedelta(minutes=30)}},
+                                     {"_id": 0}).sort("created_at", -1).limit(5).to_list(5)
+    live = set(await db.streams.distinct("stream_id", {"stream_id": {"$in": [r["stream_id"] for r in rows]}, "is_live": True}))
+    hosts = {u["user_id"]: public_user(u) async for u in db.users.find({"user_id": {"$in": [r["host_id"] for r in rows]}}, {"_id": 0})}
+    return [{"alert_id": r["alert_id"], "stream_id": r["stream_id"], "title": r["title"], "host": hosts.get(r["host_id"]), "created_at": iso(r["created_at"])}
+            for r in rows if r["stream_id"] in live and r["host_id"] in hosts]
+
+
+@api.post("/me/join-alerts/{aid}/seen")
+async def seen_join_alert(aid: str, user=Depends(current_user)):
+    await db.live_alerts.update_one({"alert_id": aid, "user_id": user["user_id"]}, {"$set": {"seen": True}})
+    return {"ok": True}
+
+
+@api.get("/streams/{sid}/followers")
+async def stream_followers(sid: str, user=Depends(current_user)):
+    """Streamer's followers for the Call / Alert sheet, with who is live (can't be reached) and who is already watching."""
+    st = await live_stream_or_404(sid)
+    if st["user_id"] != user["user_id"]:
+        raise HTTPException(403, "Only the streamer can see this")
+    ids = [f["follower_id"] async for f in db.follows.find({"following_id": user["user_id"]}, {"follower_id": 1}).sort("created_at", -1).limit(500)]
+    hid = await hidden_for(user)
+    us = {u["user_id"]: u async for u in db.users.find({"user_id": {"$in": ids, "$nin": hid}, "ghost": {"$ne": True}, "suspended": {"$ne": True}}, {"_id": 0})}
+    live = await live_now_ids(ids)
+    watching = set(await db.stream_viewers.distinct("user_id", {"stream_id": sid, "last_seen": {"$gte": now() - timedelta(seconds=25)}}))
+    alerted = set(await db.live_alerts.distinct("user_id", {"stream_id": sid, "created_at": {"$gte": now() - ALERT_GAP}}))
+    last = st.get("alert_all_at")
+    return {"followers": [{**public_user(us[i]), "live": i in live, "watching": i in watching, "alerted": i in alerted} for i in ids if i in us],
+            "alert_all_at": iso(_aware(last) + ALERT_GAP) if last and _aware(last) + ALERT_GAP > now() else None}
+
+
+# ---------------- Contact sync ----------------
+class ContactsIn(BaseModel):
+    phones: list[str] = []
+    emails: list[str] = []
+
+
+def norm_phone(p: str) -> str:
+    d = re.sub(r"[^\d]", "", p or "")
+    if (p or "").strip().startswith("+"):
+        return "+" + d
+    if len(d) == 10:
+        return "+1" + d
+    return "+" + d
+
+
+@api.post("/contacts/match")
+async def contacts_match(body: ContactsIn, user=Depends(current_user)):
+    """Find people from your phone contacts who are on VYBΞ. Contacts are only compared, never saved."""
+    if await db.contact_syncs.count_documents({"user_id": user["user_id"], "created_at": {"$gte": now() - timedelta(hours=1)}}) >= 5:
+        raise HTTPException(429, "You've synced a lot. Try again in an hour.")
+    await db.contact_syncs.insert_one({"user_id": user["user_id"], "created_at": now()})
+    phones = list({norm_phone(p) for p in body.phones[:3000] if p and len(re.sub(r"[^\d]", "", p)) >= 7})
+    emails = list({e.strip().lower() for e in body.emails[:3000] if e and "@" in e})
+    if not phones and not emails:
+        return []
+    hid = await hidden_for(user)
+    q = {"$or": [{"phone": {"$in": phones}, "phone_verified": True}, {"email": {"$in": emails}}],
+         "user_id": {"$nin": hid + [user["user_id"]]}, "ghost": {"$ne": True}, "suspended": {"$ne": True}}
+    mine = set(await following_ids(user["user_id"]))
+    out = []
+    async for u in db.users.find(q, {"_id": 0}).limit(500):
+        via = u.get("phone") if u.get("phone") in phones and u.get("phone_verified") else (u.get("email") or "").lower()
+        out.append({**public_user(u), "is_following": u["user_id"] in mine, "via": via})
+    return out
 
 
 class LKTokenIn(BaseModel):
@@ -3572,6 +3781,8 @@ async def stream_live(sid: str, request: Request, since: Optional[str] = None, u
         "gifts": [{**{k: v for k, v in gk.items() if k != "created_at"}, "created_at": iso(gk["created_at"])} for gk in reversed(gifts)],
         "sounds": [{"id": e["id"], "pad": e["pad"], "sound": e["sound"], "stop": e.get("stop", False), "created_at": iso(e["created_at"])} for e in reversed(sfx)],
         "gift_sounds": gift_sounds,
+        "offstream_call": bool(s.get("call_offstream")),
+        **({"host_call_id": (s.get("call_offstream") or {}).get("call_id")} if role == "host" else {}),
         "top_gifters": [{"user_id": t["_id"], "name": t["name"], "avatar": t["avatar"], "coins": t["coins"]} for t in top],
         "server_time": iso(now().replace(tzinfo=None)),
     }
@@ -4102,6 +4313,8 @@ CHANGELOG = [
     ("2026-06-explore", "update", "New Explore tab", "See what's trending on VYBΞ and YouTube, and jump to TikTok, Instagram and Facebook explore."),
     ("2026-06-top-gifters", "update", "Top gifter trophies", "The top 3 gifters in every live get a gold, silver or bronze trophy next to their name."),
     ("2026-06-fair-play", "update", "No fake viewers", "VYBΞ now detects fake viewers and bots. First time is a warning, the second time is a ban."),
+    ("2026-06-contacts", "update", "Find friends from contacts", "Tap Contacts on the Interactions tab to find friends on VYBΞ and invite the rest."),
+    ("2026-06-live-calls", "update", "Call followers from your live", "Tap the + person button while live to call a follower or send them a join alert. They pick on or off stream."),
 ]
 
 

@@ -170,7 +170,7 @@ export type LiveState = {
   gift_sounds?: Record<string, import("@/src/giftSound").SoundRef>;
   guests?: { user_id: string; name: string; username: string; avatar?: string | null; muted: boolean; muted_by?: string | null; frame_seq: number }[];
   guest_requests?: { user_id: string; name: string; username: string; avatar?: string | null }[];
-  my_role?: "host" | "security" | "guest" | "viewer"; invited?: boolean; requested?: boolean; wallpaper?: string | null; gifts: GiftEvent[]; top_gifters: TopGifter[];
+  my_role?: "host" | "security" | "guest" | "viewer"; invited?: boolean; requested?: boolean; wallpaper?: string | null; gifts: GiftEvent[]; top_gifters: TopGifter[]; offstream_call?: boolean; host_call_id?: string | null;
 };
 export type Badge = { id: string; name: string; icon: string; level: number; color: string; earned: boolean };
 export type StreamerInfo = { streamer_level: number; diamonds_earned: number; next_level_at: number; badges: Badge[] };

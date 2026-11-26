@@ -1,4 +1,4 @@
-"""Thin clients for SendGrid, PayPal, Razorpay/RazorpayX and Twilio. Each is a no-op/'not ready' until its keys are set."""
+"""Thin clients for email (Emergent managed), PayPal, Razorpay/RazorpayX and Twilio. Each is a no-op/'not ready' until its keys are set."""
 import base64
 import hashlib
 import hmac
@@ -16,32 +16,118 @@ def env(name: str) -> str:
     return os.environ.get(name, "").strip()
 
 
-# ---------------- SendGrid email ----------------
+# ---------------- Emergent managed email (Resend) ----------------
+import ipaddress
+import re
+from html.parser import HTMLParser
+from urllib.parse import urlparse
+
+EMAIL_BASE_URL = "https://integrations.emergentagent.com"
+
+
 def email_ready() -> bool:
-    return bool(env("SENDGRID_API_KEY") and env("SENDER_EMAIL"))
+    return bool(env("EMERGENT_EMAIL_KEY") and env("EMAIL_FROM_NAME"))
+
+
+_SHORTENERS = ("bit.ly", "tinyurl.com", "t.co", "is.gd", "cutt.ly", "goo.gl", "rebrand.ly")
+_CRED_ASK = ("reply with your password", "reply with the code", "send your password", "cvv",
+             "send us your password", "enter your password below", "confirm your card number",
+             "your full card number", "seed phrase", "recovery phrase", "verify your card",
+             "social security number", "confirm your bank details")
+_HOSTISH = re.compile(r"\b(?:https?://)?((?:[a-z0-9-]+\.)+[a-z]{2,})", re.I)
+
+
+def _host_ok(host: str) -> bool:
+    if not host or "xn--" in host:
+        return False
+    try:
+        ipaddress.ip_address(host)
+        return False
+    except ValueError:
+        pass
+    return not any(host == s or host.endswith("." + s) for s in _SHORTENERS)
+
+
+def _same_site(shown: str, real: str) -> bool:
+    return shown == real or real.endswith("." + shown) or shown.endswith("." + real)
+
+
+class _EmailScan(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.tags, self.urls, self.anchors = set(), [], []
+        self._href, self._text = None, []
+
+    def handle_starttag(self, tag, attrs):
+        self.tags.add(tag.lower())
+        self.urls += [v for k, v in attrs if k.lower() in ("href", "src") and v]
+        if tag.lower() == "a":
+            self._href = dict((k.lower(), v) for k, v in attrs).get("href")
+            self._text = []
+
+    def handle_data(self, data):
+        if self._href is not None:
+            self._text.append(data)
+
+    def handle_endtag(self, tag):
+        if tag.lower() == "a" and self._href is not None:
+            self.anchors.append((self._href, "".join(self._text)))
+            self._href, self._text = None, []
+
+
+def _assert_safe_email(subject: str, html: str) -> None:
+    scan = _EmailScan()
+    scan.feed(html)
+    if scan.tags & {"form", "input", "textarea", "select"}:
+        raise ValueError("No forms or input fields in email (G2)")
+    body = f"{subject}\n{html}".lower()
+    for p in _CRED_ASK:
+        if p in body:
+            raise ValueError(f"Email asks the recipient for credentials: {p!r} (G2)")
+    for url in scan.urls:
+        low = url.strip().lower()
+        if low.startswith(("mailto:", "tel:", "cid:", "#")):
+            continue
+        if not low.startswith("https://"):
+            raise ValueError(f"Email links/assets must be absolute https: {url!r} (G3)")
+        host = urlparse(low).hostname or ""
+        if not _host_ok(host) or urlparse(low).username is not None:
+            raise ValueError(f"Shortened, numeric-host or credential-bearing URL: {url!r} (G3)")
+    for href, text in scan.anchors:
+        real = urlparse(href.strip().lower()).hostname or ""
+        if not real:
+            continue
+        for m in _HOSTISH.finditer(text):
+            if not _same_site(m.group(1).lower(), real):
+                raise ValueError(f"Anchor text {m.group(1)!r} != real link host {real!r} (G3)")
 
 
 async def send_email(to: str, subject: str, html: str) -> bool:
+    """Recipients always come from server-side records and bodies from server-side templates."""
     if not email_ready() or not to:
         return False
-    from sendgrid import SendGridAPIClient
-    from sendgrid.helpers.mail import Mail
-
-    def _send():
-        msg = Mail(from_email=(env("SENDER_EMAIL"), "VYBE"), to_emails=to, subject=subject, html_content=html)
-        return SendGridAPIClient(env("SENDGRID_API_KEY")).send(msg).status_code
-
     try:
-        return await run_in_threadpool(_send) in (200, 202)
+        _assert_safe_email(subject, html)
+        async with httpx.AsyncClient(timeout=30) as client:
+            resp = await client.post(f"{EMAIL_BASE_URL}/api/v1/email/send", headers={"X-Email-Key": env("EMERGENT_EMAIL_KEY")},
+                                     json={"to": [to], "subject": subject, "html": html, "from_name": env("EMAIL_FROM_NAME")})
+        if resp.status_code >= 400:
+            try:
+                code = resp.json().get("code", "")
+            except ValueError:
+                code = ""
+            logger.warning("email send refused %s %s", resp.status_code, code)
+            return False
+        return True
     except Exception as e:
-        logger.warning("sendgrid send failed: %s", e)
+        logger.warning("email send failed: %s", type(e).__name__)
         return False
 
 
 def email_shell(title: str, body_html: str) -> str:
     return (f"<div style='font-family:Arial,sans-serif;max-width:520px;margin:auto;padding:24px;border:3px solid #000'>"
-            f"<h1 style='font-family:Impact,sans-serif;margin:0 0 8px'>VYBE</h1><h2 style='margin:0 0 16px'>{title}</h2>{body_html}"
-            f"<p style='color:#777;font-size:12px;margin-top:24px'>You're getting this because you have a VYBE account.</p></div>")
+            f"<h1 style='font-family:Impact,sans-serif;margin:0 0 8px'>VYBΞ</h1><h2 style='margin:0 0 16px'>{title}</h2>{body_html}"
+            f"<p style='color:#777;font-size:12px;margin-top:24px'>You're getting this because you have a VYBΞ account.</p></div>")
 
 
 # ---------------- PayPal (Orders v2 + Payouts) ----------------
@@ -66,7 +152,7 @@ async def paypal_create_order(order_id: str, usd: float, desc: str, return_url: 
                           json={"intent": "CAPTURE",
                                 "purchase_units": [{"reference_id": order_id, "custom_id": order_id, "description": desc,
                                                     "amount": {"currency_code": "USD", "value": f"{usd:.2f}"}}],
-                                "application_context": {"brand_name": "VYBE", "user_action": "PAY_NOW", "shipping_preference": "NO_SHIPPING",
+                                "application_context": {"brand_name": "VYBΞ", "user_action": "PAY_NOW", "shipping_preference": "NO_SHIPPING",
                                                         "return_url": return_url, "cancel_url": cancel_url}})
         r.raise_for_status()
         d = r.json()
@@ -96,9 +182,9 @@ async def paypal_payout(pay_id: str, email: str, usd: float) -> str:
     async with httpx.AsyncClient(timeout=20) as cl:
         tok = await _pp_token(cl)
         r = await cl.post(f"{_pp_base()}/v1/payments/payouts", headers={"Authorization": f"Bearer {tok}"},
-                          json={"sender_batch_header": {"sender_batch_id": pay_id, "email_subject": "Your VYBE cash-out"},
+                          json={"sender_batch_header": {"sender_batch_id": pay_id, "email_subject": "Your VYBΞ cash-out"},
                                 "items": [{"recipient_type": "EMAIL", "receiver": email, "sender_item_id": pay_id,
-                                           "amount": {"value": f"{usd:.2f}", "currency": "USD"}, "note": "VYBE streamer cash-out"}]})
+                                           "amount": {"value": f"{usd:.2f}", "currency": "USD"}, "note": "VYBΞ streamer cash-out"}]})
         r.raise_for_status()
         return r.json()["batch_header"]["payout_batch_id"]
 
@@ -145,13 +231,13 @@ def razorpay_webhook_ok(raw: bytes, signature: str) -> bool:
 async def razorpayx_upi_payout(pay_id: str, name: str, vpa: str, paise: int) -> str:
     auth = (env("RAZORPAYX_KEY_ID"), env("RAZORPAYX_KEY_SECRET"))
     async with httpx.AsyncClient(timeout=20, auth=auth) as cl:
-        c = await cl.post("https://api.razorpay.com/v1/contacts", json={"name": name[:50] or "VYBE streamer", "type": "vendor", "reference_id": pay_id})
+        c = await cl.post("https://api.razorpay.com/v1/contacts", json={"name": name[:50] or "VYBΞ streamer", "type": "vendor", "reference_id": pay_id})
         c.raise_for_status()
         fa = await cl.post("https://api.razorpay.com/v1/fund_accounts", json={"contact_id": c.json()["id"], "account_type": "vpa", "vpa": {"address": vpa}})
         fa.raise_for_status()
         p = await cl.post("https://api.razorpay.com/v1/payouts", headers={"X-Payout-Idempotency": pay_id},
                           json={"account_number": env("RAZORPAYX_ACCOUNT_NUMBER"), "fund_account_id": fa.json()["id"], "amount": paise, "currency": "INR",
-                                "mode": "UPI", "purpose": "payout", "queue_if_low_balance": True, "reference_id": pay_id, "narration": "VYBE cash-out"})
+                                "mode": "UPI", "purpose": "payout", "queue_if_low_balance": True, "reference_id": pay_id, "narration": "VYBΞ cash-out"})
         p.raise_for_status()
         return p.json()["id"]
 

@@ -7,7 +7,7 @@ import { useAuth } from "@/src/auth";
 import { Button, toast } from "@/src/components/ui";
 import { font, graffiti, makeStyles, spacing, useTheme } from "@/src/theme";
 
-type Notify = { email_digest: boolean; sms_alerts: boolean; phone?: string | null; phone_verified: boolean; email_ready: boolean; sms_ready: boolean; verify_ready: boolean };
+type Notify = { email_digest: boolean; email_live_alerts: boolean; sms_alerts: boolean; phone?: string | null; phone_verified: boolean; email_ready: boolean; sms_ready: boolean; verify_ready: boolean };
 
 // Text a code to a phone number and confirm it (Twilio Verify).
 export function PhoneVerify({ onDone }: { onDone: () => void }) {
@@ -71,6 +71,13 @@ export function NotifySettings() {
           <Text style={s.small}>{n.email_ready ? "New followers, comments and lives from your week" : "Email isn't set up yet"}</Text>
         </View>
         <Switch testID="email-digest-switch" value={n.email_digest} disabled={!n.email_ready} onValueChange={(v) => set({ email_digest: v })} />
+      </View>
+      <View style={s.row}>
+        <View style={{ flex: 1 }}>
+          <Text style={s.rowTitle}>Email me when a streamer invites me to their live</Text>
+          <Text style={s.small}>{n.email_ready ? "At most one email per streamer per hour" : "Email isn't set up yet"}</Text>
+        </View>
+        <Switch testID="email-live-alerts-switch" value={n.email_live_alerts} disabled={!n.email_ready} onValueChange={(v) => set({ email_live_alerts: v })} />
       </View>
       <View style={s.row}>
         <View style={{ flex: 1 }}>

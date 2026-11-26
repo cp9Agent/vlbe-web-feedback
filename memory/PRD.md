@@ -82,3 +82,8 @@ Feed with photos + 1:1 chat + profiles/follow, AIM-style chat-first, photo-first
 - Iteration 35: replay frames skip paused lives + drop recent frames on moderation pause; appeals list for all admins; auto-clip needs 2+ distinct users; feedback button (/feedback, admin review list), alerts bell (/alerts, auto changelog CHANGELOG synced on startup + admin events), Discord go-live webhook (Settings), OBS/any camera/Meta glasses guidance in game sheet.
 - Iteration 36: edit-profile name/@username colour (PUT /me/name-colors), viewer clips untimed (5-min cap) + ClipEditor (pick range or VYBE highlights; GET /streams/{sid}/clip/{job}, POST .../post), feedback idea voting (GET /feedback/ideas, POST /feedback/{id}/vote; admin list sorted by votes), 3 new changelog alerts.
 - Iteration 37: hidden 10% cash-out fee in diamonds credited to owner (@user_34ee88) diamonds_balance/platform_diamonds (owner exempt); clip capture uploads in background (steady 1fps), stop after live end returns job_id, editor opens when live ends mid-clip, name-colors null style fix + uppercase, kicked check on clip post.
+
+## Iteration 39 (contacts, live calls, join alerts)
+- /contacts/match (5/hr), /streams/{sid}/followers, /streams/{sid}/call (accept ?mode=on|off), /streams/{sid}/join-alert (15 min caps; live users skipped), /me/join-alerts. Email via Emergent managed Resend (EMERGENT_EMAIL_KEY, EMAIL_FROM_NAME). Live calls auto-end with live/guest box/offstream slot.
+- Explore tab, diamonds visible, top-3 trophies, bot detection (warn then ban), owner weekly earnings chart, rename to VYBΞ.
+- Pending: valid LIVEKIT_URL/KEY/SECRET, FREESOUND_API_KEY (401), YOUTUBE_API_KEY, Twilio for SMS.

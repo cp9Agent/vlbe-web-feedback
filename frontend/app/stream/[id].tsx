@@ -24,6 +24,7 @@ import { SoundBoard, useSoundSetup } from "@/src/components/SoundBoard";
 import { PAD_MAX_MS, playSound, setGiftSoundOverrides, SoundRef, stopSound } from "@/src/giftSound";
 import { GoldRibbon } from "@/src/components/GoldRibbon";
 import { ViewersSheet } from "@/src/components/ViewersSheet";
+import { FollowersSheet } from "@/src/components/FollowersSheet";
 import { LiveTutorial } from "@/src/components/LiveTutorial";
 import { GameStreamSheet } from "@/src/components/GameStreamSheet";
 import { ClipEditor } from "@/src/components/ClipEditor";
@@ -147,6 +148,7 @@ export default function StreamScreen() {
     return () => clearTimeout(t);
   }, [lv?.chat]);
   const [viewersOpen, setViewersOpen] = useState(false);
+  const [followersOpen, setFollowersOpen] = useState(false);
   useEffect(() => {
     const evs = lv?.sounds;
     if (!evs) return;
@@ -403,6 +405,9 @@ export default function StreamScreen() {
               <Icon name="videocam" size={18} color={WHITE} /><Text style={s.ctrlText}>Turn on camera</Text>
             </Pressable>
           )}
+          <Pressable testID="host-followers-button" style={s.ctrl} onPress={() => setFollowersOpen(true)}>
+            <Icon name="person-add" size={20} color={WHITE} />
+          </Pressable>
           <Pressable testID="host-mute-toggle" style={[s.ctrl, lv?.host_muted && s.ctrlOn]} onPress={toggleMute}>
             <Icon name={lv?.host_muted ? "mic-off" : "mic"} size={20} color={lv?.host_muted ? COIN : WHITE} />
           </Pressable>
@@ -448,6 +453,18 @@ export default function StreamScreen() {
       {!!shoutout && (
         <View testID="security-shoutout" pointerEvents="none" style={[s.shout, { top: insets.top + 110 }]}>
           <GoldRibbon size={20} /><Text style={s.shoutText}>Security has entered · {shoutout}</Text>
+        </View>
+      )}
+      {isHost && <FollowersSheet sid={id} visible={followersOpen} onClose={() => setFollowersOpen(false)} />}
+      {!!lv?.offstream_call && (
+        <View testID="offstream-call-banner" style={[s.shout, { top: insets.top + 160 }]}>
+          <Icon name="call" size={18} color={WHITE} />
+          <Text style={s.shoutText}>{isHost ? "On an off-stream call · viewers only hear you" : "Streamer is on a private call · you only hear the streamer"}</Text>
+          {isHost && !!lv.host_call_id && (
+            <Pressable testID="host-end-call" hitSlop={12} style={{ minHeight: 44, minWidth: 44, justifyContent: "center", alignItems: "center" }} onPress={() => api(`/calls/${lv.host_call_id}/end`, { method: "POST" }).then(() => lv && toast("Call ended")).catch((e) => toast(e.message))}>
+              <Text style={[s.shoutText, { textDecorationLine: "underline" }]}>End</Text>
+            </Pressable>
+          )}
         </View>
       )}
       <ViewersSheet sid={id} visible={viewersOpen} onClose={() => setViewersOpen(false)} onPick={(u) => { setViewersOpen(false); setChatUser({ user_id: u.user_id, name: u.username || u.name }); }} />

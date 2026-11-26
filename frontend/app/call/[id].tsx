@@ -9,7 +9,7 @@ import { api } from "@/src/api";
 import { Call } from "@/src/components/CallWatcher";
 import { PermissionCard } from "@/src/components/PermissionCard";
 import { LiveRoom } from "@/src/components/LiveRoom";
-import { Avatar, Icon } from "@/src/components/ui";
+import { Avatar, Icon, toast } from "@/src/components/ui";
 import { font, makeStyles, spacing, useTheme } from "@/src/theme";
 
 const fmt = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
@@ -42,7 +42,7 @@ export default function CallScreen() {
   statusRef.current = c;
   useEffect(() => () => {
     const cur = statusRef.current;
-    if (cur && (cur.status === "accepted" || (cur.status === "ringing" && !cur.incoming))) api(`/calls/${id}/end`, { method: "POST" }).catch(() => {});
+    if (cur && cur.mode !== "on" && (cur.status === "accepted" || (cur.status === "ringing" && !cur.incoming))) api(`/calls/${id}/end`, { method: "POST" }).catch(() => {});
   }, [id]);
   useEffect(() => {
     if (c && DONE[c.status]) {
@@ -51,12 +51,14 @@ export default function CallScreen() {
     }
   }, [c?.status]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const act = async (a: "accept" | "decline" | "end") => {
+  const act = async (a: "accept" | "decline" | "end", mode?: "on" | "off") => {
     try {
-      const r = await api<Call>(`/calls/${id}/${a}`, { method: "POST" });
+      const r = await api<Call>(`/calls/${id}/${a}${mode ? `?mode=${mode}` : ""}`, { method: "POST" });
       qc.setQueryData(["call", id], r);
       qc.invalidateQueries({ queryKey: ["incoming-call"] });
-    } catch {
+      if (r.mode === "on" && r.stream_id) router.replace(`/stream/${r.stream_id}` as any);  // lands in a guest box
+    } catch (e: any) {
+      toast(e.message);
       call.refetch();
     }
   };
@@ -67,7 +69,7 @@ export default function CallScreen() {
   const secs = c?.answered_at ? (Date.now() - new Date(c.answered_at).getTime()) / 1000 : 0;
   void tick;
 
-  const status = !c ? "Connecting…" : DONE[c.status] ?? (c.status === "ringing" ? (c.incoming ? `Incoming ${c.kind} call` : "Ringing…") : fmt(secs));
+  const status = !c ? "Connecting…" : DONE[c.status] ?? (c.status === "ringing" ? (c.incoming ? (c.stream_id ? "Calling you from their live" : `Incoming ${c.kind} call`) : "Ringing…") : fmt(secs));
 
   return (
     <View testID="call-screen" style={[s.root, { paddingTop: insets.top + spacing.xl, paddingBottom: insets.bottom + spacing.xl }]}>
@@ -79,6 +81,13 @@ export default function CallScreen() {
         <Avatar uri={c?.other?.avatar} name={c?.other?.name} size={110} />
         <Text testID="call-name" style={s.name}>{c?.other?.name ?? ""}</Text>
         <Text testID="call-status" style={s.status}>{status}</Text>
+        {c?.stream_id && c.status === "ringing" && c.incoming && (
+          <View testID="call-live-note" style={s.note}>
+            <Icon name="radio" size={18} color={colors.onSurface} />
+            <Text style={s.noteText}>{c.live_title ? `"${c.live_title}" · ` : ""}Join on stream to appear in a guest box, or off stream for a private call (viewers only hear the streamer).</Text>
+          </View>
+        )}
+        {c?.status === "accepted" && c.mode === "off" && <Text testID="call-offstream-note" style={s.pending}>Off-stream call · viewers can only hear the streamer</Text>}
         {c?.status === "ringing" && c.incoming && c.first_time && (
           <View testID="call-first-time-note" style={s.note}>
             <Icon name="shield-checkmark-outline" size={18} color={colors.onSurface} />
@@ -95,7 +104,13 @@ export default function CallScreen() {
         {needCam && <PermissionCard testID="call-camera-permission" icon="videocam-outline" title="Use your camera" perm={cam} reason="So the person you're calling can see you." request={reqCam} />}
       </View>
 
-      {c?.status === "ringing" && c.incoming ? (
+      {c?.status === "ringing" && c.incoming && c.stream_id ? (
+        <View style={s.row}>
+          <CallBtn testID="call-decline" icon="close" label="Decline" bg={colors.error} fg={colors.onError} onPress={() => act("decline")} />
+          <CallBtn testID="call-accept-offstream" icon="call" label="Off stream" bg={colors.success} fg={colors.onBrandPrimary} onPress={() => act("accept", "off")} />
+          <CallBtn testID="call-accept-onstream" icon="videocam" label="On stream" bg={colors.live} fg={colors.onBrandPrimary} onPress={() => act("accept", "on")} />
+        </View>
+      ) : c?.status === "ringing" && c.incoming ? (
         <View style={s.row}>
           <CallBtn testID="call-decline" icon="close" label="Decline" bg={colors.error} fg={colors.onError} onPress={() => act("decline")} />
           <CallBtn testID="call-accept" icon={video ? "videocam" : "call"} label={c.first_time ? "Allow & answer" : "Answer"} bg={colors.success} fg={colors.onBrandPrimary} onPress={() => act("accept")} />

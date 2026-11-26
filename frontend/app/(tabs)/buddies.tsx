@@ -55,7 +55,7 @@ export default function Buddies() {
   return (
     <View style={s.root}>
       <AppWallpaper />
-      <Header large title="Interactions" />
+      <Header large title="Interactions" right={<Button testID="find-contacts-button" title="Contacts" icon="people" variant="secondary" onPress={() => router.push("/contacts" as any)} style={{ height: 44, paddingHorizontal: spacing.md, marginRight: spacing.sm }} />} />
       <View style={s.top}>
         <Pressable testID="away-message-button" style={s.awayChip} onPress={() => { setAway(user?.away_message ?? ""); setAwayOpen(true); }}>
           <View style={s.onDot} />

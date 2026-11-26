@@ -1,0 +1,48 @@
+{
+  "summary": "Iteration 39 tested contact sync, streamer calling followers from a live (on/off stream), join alerts (single/all, 15-min limits, live followers skipped) and the email_live_alerts setting. Backend: 12/12 pytest pass in 4 of 5 runs. In one run 4 tests failed because a request took about 60s, likely ingress lag, and the sweep ended the test live. Frontend at 390x844 passed every requested flow: followers sheet with alert/call buttons, join alert banner Join/Later, incoming live-call screen with On stream/Off stream/Decline, on-stream accept going to /stream/{sid} with a guest box, off-stream banners for host and viewer, Contacts web message and the Settings email-live-alerts switch. Found 3 issues: (1) Join-alert emails were never delivered. The Emergent email API returned 429 rate_limited on every send. (2) Leaving or being kicked from a guest box, or the stream ending, does not end the live call, so calls stay 'accepted'. (3) Ringing a second follower silently cancels the first follower's ringing call. No deprecated Expo packages found (no expo-av, expo-barcode-scanner or expo-background-fetch).",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/streams/{sid}/join-alert (email delivery via deliver_join_alerts)", "issue": "Every join-alert email was refused by the Emergent email API with 429 rate_limited (backend.err.log 'email send refused 429 rate_limited'), and still failed after waiting 90s. So no alert_log row is written and followers get no email. Likely cause: each /auth/register sends a welcome email (server.py:510/550), so test registrations to @example.com use up the quota. The in-app alert still works.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "POST /api/streams/{sid}/guests/leave, /guests/{uid}/kick, /streams/{sid}/end", "issue": "None of these ends the linked live call. Reproduced: on-stream accept, then guests/leave, and GET /calls/{cid} still shows 'accepted'. Off-stream accept, then host ends the stream: call stays 'accepted', and the follower's call screen keeps counting until they tap End (server.py:2745-2759, 2583-2588)."},
+      {"endpoint": "POST /api/streams/{sid}/call", "issue": "update_many on the caller's ringing calls (server.py:2195) means ringing follower B silently ends follower A's ringing call. The host only gets a toast and no call status. A second off-stream accept also overwrites the single call_offstream slot while the first call is still accepted."},
+      {"endpoint": "POST /api/contacts/match", "issue": "No rate limit, and each request accepts up to 3000 phones and 3000 emails, so anyone can look up which phones/emails have accounts and get the username. Add a per-user rate limit."},
+      {"endpoint": "GET /api/me/join-alerts", "issue": "Alerts are not hidden if the follower went live after being alerted. Minor, since the 'live users are never alerted' rule only applies when sending."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {"flow": "Off-stream live call after the stream ends", "issue": "The follower's /call screen stays on 'accepted' with the timer running after the host ends the live, because the backend never ends the call.", "affected_testIDs": ["call-offstream-note", "call-status"]}
+    ],
+    "design_issues": [
+      {"screen": "Live (host) offstream-call-banner", "issues": ["host-end-call 'End' is 25x18px. hitSlop does nothing on web and gives only about 41x34 on native, so it is under 44x44."]},
+      {"screen": "JoinAlertWatcher banner", "issues": ["Title is one line ('@username wants you to join their live'). At 390px a normal username already cuts off the key text ('@test_i39ui_46230 w...'). Put the username on its own line or allow 2 lines."]},
+      {"screen": "Interactions / Contacts", "issues": ["find-contacts-button is 40px tall and contact-follow/invite buttons are height 40, all under 44."]},
+      {"screen": "Live (host) controls", "issues": ["host-followers-button uses a person-add style icon that looks like 'add guest'. Consider a phone/megaphone icon or a label."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter39_contacts_livecalls_joinalerts.py", "/app/backend/tests/ui_setup_iter39.py", "/app/test_reports/pytest/pytest_iter39.xml"],
+  "action_items": [
+    "Fix email delivery for join alerts: Emergent email API returns 429 rate_limited. Stop sending welcome/other emails to reserved test domains (example.com), or reduce send volume, then check that the 'Come join the live!' email arrives and alert_log is written.",
+    "End linked live calls when the guest leaves/is kicked (guest has call_id) and when the stream ends or is swept (end every accepted call with stream_id=sid, and unset call_offstream).",
+    "Decide what to do when the host rings a second follower: block with 409 'already ringing someone' or show call status in FollowersSheet. Also don't let a second off-stream accept silently replace the call_offstream slot.",
+    "Add a per-user rate limit to POST /api/contacts/match.",
+    "Enlarge host-end-call to at least 44x44. Fix the join-alert banner title cutoff. Make find-contacts-button and contacts follow/invite buttons 44px tall."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 4772 lines, well over the 700-line guideline. Split it into routers (calls/live alerts/contacts already form natural modules).",
+    "contacts.tsx: the invite SMS uses APP_LINK = EXPO_PUBLIC_BACKEND_URL (the preview/backend URL). Use a store or app share link.",
+    "contacts.tsx follow(): toggles is_following locally, assuming POST /users/{id}/follow toggles. Better to set it from the API response.",
+    "The 'via' field returns the matched user's stored phone/email. It is the value the requester already sent, so no new data leaks, but it confirms who owns it (see the rate-limit item)."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter39_contacts_livecalls_joinalerts.py (new)", "/app/backend/tests/ui_setup_iter39.py (new)"],
+  "success_rate": {"backend": "100% (12/12) for API logic. Email delivery for join alerts failed (provider 429). 1 of 5 runs failed from env latency.", "frontend": "100% of requested flows (9/9)"},
+  "seed_data_creation": "Only TEST users (test_i39_*/test_i39ui_* @example.com), their streams, follows, calls and live_alerts. All deleted by id afterwards (0 left). Demo users were not touched.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: cd /app/backend && set -a && . ./.env && . /app/frontend/.env && set +a && pytest tests/test_iter39_contacts_livecalls_joinalerts.py -n 0. For UI: python tests/ui_setup_iter39.py (setup), then '... hb 1500 &' for heartbeats, '... call f1', '... end' for cleanup. Web auth: localStorage.setItem('auth_token', JSON.stringify(token)). LiveKit media_ready=false in preview, so calls have no audio. Every registration sends a welcome email, which uses up the email quota.",
+  "rca_of_issue": "Email: integrations.send_email gets HTTP 429 {code: rate_limited} from integrations.emergentagent.com, which deliver_join_alerts treats as not sent. About 71 sends were refused after 3 accepted ones, all welcome emails from test registrations. Stale calls: end_live_call only runs from POST /calls/{cid}/end. The guest leave/kick and stream end/sweep paths never touch db.calls."
+}

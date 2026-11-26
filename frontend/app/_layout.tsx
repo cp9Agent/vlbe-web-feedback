@@ -13,6 +13,7 @@ import { loadPalette } from "@/src/components/Appearance";
 import { BirthdayGate } from "@/src/components/Birthday";
 import { PhoneGate } from "@/src/components/Notify";
 import { CallWatcher } from "@/src/components/CallWatcher";
+import { JoinAlertWatcher } from "@/src/components/JoinAlertWatcher";
 import { LiveDock } from "@/src/components/LiveDock";
 import { BannedGate } from "@/src/components/BannedGate";
 import { ErrorBoundary } from "@/src/components/error-boundary";
@@ -60,6 +61,7 @@ function Gate() {
           <Stack.Screen name="privacy" />
           <Stack.Screen name="feedback" />
           <Stack.Screen name="alerts" />
+          <Stack.Screen name="contacts" />
           <Stack.Screen name="replay/[id]" options={{ animation: "fade" }} />
         </Stack.Protected>
         <Stack.Protected guard={!user}>
@@ -68,6 +70,7 @@ function Gate() {
         </Stack.Protected>
       </Stack>
       {!!user && <CallWatcher />}
+      {!!user && <JoinAlertWatcher />}
       {!!user && <LiveDock />}
       {!!user && <BannedGate />}
       <ToastHost />

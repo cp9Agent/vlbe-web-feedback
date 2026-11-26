@@ -1,0 +1,55 @@
+import { useQuery } from "@tanstack/react-query";
+import { usePathname, useRouter } from "expo-router";
+import { useState } from "react";
+import { Pressable, StyleSheet, Text, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+
+import { api, User } from "@/src/api";
+import { Avatar } from "@/src/components/ui";
+import { font, radius, spacing } from "@/src/theme";
+
+type JoinAlert = { alert_id: string; stream_id: string; title: string; host: User; created_at: string };
+
+// Fixed colours: this banner floats over any screen.
+const WHITE = "#FFFFFF";
+const BG = "#17151C";
+const RED = "#EF4444";
+
+// In-app join alert: a streamer you follow asked you to join their live.
+export function JoinAlertWatcher() {
+  const router = useRouter();
+  const path = usePathname();
+  const insets = useSafeAreaInsets();
+  const [gone, setGone] = useState<Set<string>>(new Set());
+  const q = useQuery({ queryKey: ["join-alerts"], queryFn: () => api<JoinAlert[]>("/me/join-alerts"), refetchInterval: 15000 });
+  const a = (q.data ?? []).find((x) => !gone.has(x.alert_id) && !path.startsWith(`/stream/${x.stream_id}`));
+  if (!a) return null;
+  const close = () => {
+    setGone((g) => new Set(g).add(a.alert_id));
+    api(`/me/join-alerts/${a.alert_id}/seen`, { method: "POST" }).catch(() => {});
+  };
+  return (
+    <View testID="join-alert-banner" style={[s.box, { top: insets.top + spacing.sm }]}>
+      <Avatar uri={a.host.avatar} name={a.host.name} size={40} />
+      <View style={{ flex: 1 }}>
+        <Text numberOfLines={2} style={s.title}>@{a.host.username} wants you to join their live</Text>
+        {!!a.title && <Text numberOfLines={1} style={s.sub}>{a.title}</Text>}
+      </View>
+      <Pressable testID="join-alert-dismiss" hitSlop={8} style={s.later} onPress={close}><Text style={s.laterText}>Later</Text></Pressable>
+      <Pressable testID="join-alert-join" style={s.join} onPress={() => { close(); router.push(`/stream/${a.stream_id}` as any); }}>
+        <Text style={s.joinText}>Join</Text>
+      </Pressable>
+    </View>
+  );
+}
+
+const s = StyleSheet.create({
+  box: { position: "absolute", left: spacing.md, right: spacing.md, zIndex: 100, flexDirection: "row", alignItems: "center", gap: spacing.sm,
+    backgroundColor: BG, borderRadius: radius.lg, padding: spacing.md, borderWidth: 2, borderColor: RED, elevation: 8 },
+  title: { color: WHITE, fontFamily: font, fontWeight: "800", fontSize: 14 },
+  sub: { color: "rgba(255,255,255,0.7)", fontFamily: font, fontSize: 12 },
+  later: { minHeight: 44, justifyContent: "center", paddingHorizontal: spacing.xs },
+  laterText: { color: "rgba(255,255,255,0.7)", fontFamily: font, fontWeight: "700" },
+  join: { backgroundColor: RED, borderRadius: radius.pill, minHeight: 44, paddingHorizontal: spacing.lg, justifyContent: "center" },
+  joinText: { color: WHITE, fontFamily: font, fontWeight: "900" },
+});
