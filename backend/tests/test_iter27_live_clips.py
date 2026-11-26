@@ -77,30 +77,40 @@ class TestClipErrors:
 
 class TestClipFlow:
     def test_clip_creates_host_post(self, ctx):
+        # iter36: viewer clips have no timer -> start, stop, then post the chosen part from the draft
         h, sid, maya = ctx["host"], ctx["sid"], ctx["maya"]
         before = len([p for p in requests.get(f"{BASE}/users/{h['id']}/posts", headers=H(maya["token"])).json()])
         assert push(h, sid, "red").status_code == 200
         r = requests.post(f"{BASE}/streams/{sid}/clip", headers=H(maya["token"]))
-        assert r.status_code == 200 and r.json() == {"clipping": True, "seconds": 15}
-        # repeat within 30s -> 429
+        assert r.status_code == 200 and r.json()["clipping"] is True and r.json()["job_id"].startswith("clip_"), r.text
+        job = r.json()["job_id"]
         r2 = requests.post(f"{BASE}/streams/{sid}/clip", headers=H(maya["token"]))
         assert r2.status_code == 429, r2.text
-        # no-frames stream clipped in parallel
-        assert requests.post(f"{BASE}/streams/{ctx['sid2']}/clip", headers=H(maya["token"])).status_code == 200
-        t0 = time.time()
+        r3 = requests.post(f"{BASE}/streams/{ctx['sid2']}/clip", headers=H(maya["token"]))
+        assert r3.status_code == 200
+        ctx["job2"] = r3.json()["job_id"]
         for col in ("green", "blue", "yellow", "purple"):
             time.sleep(1.5)
             assert push(h, sid, col).status_code == 200
-        time.sleep(max(0, 18 - (time.time() - t0)))
+        assert requests.post(f"{BASE}/streams/{sid}/clip/stop", headers=H(maya["token"])).status_code == 200
+        assert requests.post(f"{BASE}/streams/{ctx['sid2']}/clip/stop", headers=H(maya["token"])).status_code == 200
+        for _ in range(12):
+            d = requests.get(f"{BASE}/streams/{sid}/clip/{job}", headers=H(maya["token"])).json()
+            if d["status"] == "ready":
+                break
+            time.sleep(1)
+        assert d["status"] == "ready" and d["frames"], d
+        assert len(requests.get(f"{BASE}/users/{h['id']}/posts", headers=H(maya["token"])).json()) == before  # no auto-post
+        r = requests.post(f"{BASE}/streams/{sid}/clip/{job}/post", headers=H(maya["token"]), json={"start": 0, "end": len(d["frames"]) - 1})
+        assert r.status_code == 200, r.text
         posts = requests.get(f"{BASE}/users/{h['id']}/posts", headers=H(maya["token"])).json()
         clips = [p for p in posts if (p.get("live") or {}).get("clip")]
         assert len(posts) == before + 1 and len(clips) == 1, posts
         p = clips[0]
         ctx["clip_post"] = p
         assert p["kind"] == "live" and (p.get("user_id") or p["author"]["user_id"]) == h["id"]
-        assert p["live"]["clipped_by"] == {"user_id": maya["id"], "username": maya["username"]}
-        assert 1 <= len(p["live"]["frames"]) <= 15 and p["image"] == p["live"]["frames"][0]
-        print("frames:", len(p["live"]["frames"]), p["live"]["frames"])
+        assert p["live"]["clipped_by"]["user_id"] == maya["id"] and p["live"]["clipped_by"]["username"] == maya["username"]
+        assert p["live"]["frames"] == d["frames"] and p["image"] == p["live"]["frames"][0]
         assert len(p["live"]["frames"]) == len(set(p["live"]["frames"]))
         assert p["caption"].startswith("Clip from")
 
@@ -116,14 +126,19 @@ class TestClipFlow:
         assert r.status_code == 200 and r.json()["live"]["clip"] is True
 
     def test_no_frames_no_post(self, ctx):
+        job = ctx.get("job2") or pytest.skip("no job")
+        for _ in range(8):
+            d = requests.get(f"{BASE}/streams/{ctx['sid2']}/clip/{job}", headers=H(ctx["maya"]["token"])).json()
+            if d["status"] == "ready":
+                break
+            time.sleep(1)
+        assert d["status"] == "ready" and d["frames"] == []
+        assert requests.post(f"{BASE}/streams/{ctx['sid2']}/clip/{job}/post", headers=H(ctx["maya"]["token"]), json={"start": 0, "end": 0}).status_code == 400
         posts = requests.get(f"{BASE}/users/{ctx['host2']['id']}/posts", headers=H(ctx["maya"]["token"])).json()
         assert posts == []
 
-    def test_clip_allowed_again_after_30s(self, ctx):
-        db.clip_jobs.update_many({"stream_id": ctx["sid"], "user_id": ctx["maya"]["id"]}, {"$set": {"created_at": db.clip_jobs.find_one({"stream_id": ctx["sid"]})["created_at"].replace(year=2000)}})
+    def test_clip_allowed_again_after_done(self, ctx):
+        time.sleep(1.5)
         r = requests.post(f"{BASE}/streams/{ctx['sid']}/clip", headers=H(ctx["maya"]["token"]))
-        assert r.status_code == 200
-        # informational: no new frames pushed during this window - does the stale last frame still produce a clip?
-        time.sleep(18)
-        clips = [p for p in requests.get(f"{BASE}/users/{ctx['host']['id']}/posts", headers=H(ctx["maya"]["token"])).json() if (p.get("live") or {}).get("clip")]
-        print("STALE-FRAME clip posts:", len(clips), [len(p["live"]["frames"]) for p in clips])
+        assert r.status_code == 200, r.text
+        assert requests.post(f"{BASE}/streams/{ctx['sid']}/clip/stop", headers=H(ctx["maya"]["token"])).status_code == 200

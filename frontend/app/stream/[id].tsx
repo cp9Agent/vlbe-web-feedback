@@ -26,6 +26,7 @@ import { GoldRibbon } from "@/src/components/GoldRibbon";
 import { ViewersSheet } from "@/src/components/ViewersSheet";
 import { LiveTutorial } from "@/src/components/LiveTutorial";
 import { GameStreamSheet } from "@/src/components/GameStreamSheet";
+import { ClipEditor } from "@/src/components/ClipEditor";
 import { getLive, setLive } from "@/src/liveSession";
 import { font, makeStyles, radius, spacing } from "@/src/theme";
 import { uploadForm } from "@/src/utils/upload";
@@ -229,24 +230,28 @@ export default function StreamScreen() {
   };
 
   const [wpBusy, setWpBusy] = useState(false);
+  // Viewer clips have no timer: tap to start, tap again to stop, then pick what to post.
   const [clipping, setClipping] = useState(false);
-  const clipTimer = useRef<any>(null);
-  useEffect(() => () => clearTimeout(clipTimer.current), []);
+  const [clipJob, setClipJob] = useState<string | null>(null);
+  const [editJob, setEditJob] = useState<string | null>(null);
+  // Live ended while clipping: open the editor so the clip isn't lost.
+  useEffect(() => {
+    if (clipping && isLive === false) { setClipping(false); setEditJob(clipJob); }
+  }, [isLive]); // eslint-disable-line react-hooks/exhaustive-deps
   const clip = async () => {
-    if (clipping) { // tap again while recording = stop the clip now
-      clearTimeout(clipTimer.current);
+    if (clipping) {
       setClipping(false);
       try {
-        await api(`/streams/${id}/clip/stop`, { method: "POST" });
-        toast("Clip stopped — posting it to the streamer's Saved Lives");
+        const r = await api<{ job_id?: string }>(`/streams/${id}/clip/stop`, { method: "POST" });
+        setEditJob(r.job_id ?? clipJob);
       } catch (e: any) { toast(e.message); }
       return;
     }
     try {
-      await api(`/streams/${id}/clip`, { method: "POST" });
+      const r = await api<{ job_id: string }>(`/streams/${id}/clip`, { method: "POST" });
+      setClipJob(r.job_id);
       setClipping(true);
-      toast("Recording a clip (up to 15s). Tap the clip button again to stop.");
-      clipTimer.current = setTimeout(() => { setClipping(false); toast("Clip saved to the streamer's page"); }, 16000);
+      toast("Recording your clip. Tap the clip button again to stop.");
     } catch (e: any) { toast(e.message); }
   };
   const setWallpaper = async (path: string | null) => {
@@ -433,6 +438,7 @@ export default function StreamScreen() {
       {isLive && <LiveLikes sid={id} likes={lv?.likes ?? 0} canLike={!isHost} />}
       <GuestPanel sid={id} lv={lv} isMinor={user?.is_minor} />
       <ChatUserSheet sid={id} target={chatUser} lv={lv} hostId={st?.host.user_id} onClose={() => setChatUser(null)} />
+      <ClipEditor sid={id} job={editJob} onClose={() => setEditJob(null)} />
       <GameStreamSheet sid={id} visible={gameOpen} onClose={() => setGameOpen(false)} sharing={sharing} mediaReady={lkHost}
         onToggleShare={() => { setSharing(!sharing); toast(sharing ? "Stopped sharing your screen" : "Sharing your screen"); }} />
       {isHost && isLive && cam?.granted && !ready && (

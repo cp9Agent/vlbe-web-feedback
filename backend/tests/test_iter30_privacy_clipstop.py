@@ -90,13 +90,18 @@ class TestClipStop:
         r = requests.post(f"{BASE}/streams/{sid}/clip/stop", headers=H(v["token"]))
         assert r.status_code == 200 and r.json() == {"stopped": True}, r.text
         assert requests.post(f"{BASE}/streams/{sid}/clip/stop", headers=H(v["token"])).status_code == 404
-        clips = []
-        for _ in range(8):
+        jobs = list(db.clip_jobs.find({"stream_id": sid, "user_id": v["id"]}, {"_id": 0, "job_id": 1}))
+        job = jobs[-1]["job_id"]
+        for _ in range(10):  # iter36: viewer clips become a draft; viewer posts the chosen part
             time.sleep(1)
-            posts = requests.get(f"{BASE}/users/{h['id']}/posts", headers=H(v["token"])).json()
-            clips = [p for p in posts if (p.get("live") or {}).get("clip")]
-            if clips:
+            d = requests.get(f"{BASE}/streams/{sid}/clip/{job}", headers=H(v["token"])).json()
+            if d["status"] == "ready":
                 break
+        assert d["status"] == "ready" and d["frames"], d
+        r = requests.post(f"{BASE}/streams/{sid}/clip/{job}/post", headers=H(v["token"]), json={"start": 0, "end": len(d["frames"]) - 1})
+        assert r.status_code == 200, r.text
+        posts = requests.get(f"{BASE}/users/{h['id']}/posts", headers=H(v["token"])).json()
+        clips = [p for p in posts if (p.get("live") or {}).get("clip")]
         assert len(clips) == 1, posts
         n = len(clips[0]["live"]["frames"])
         print("stopped clip frames:", n)

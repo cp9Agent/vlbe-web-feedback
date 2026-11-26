@@ -2693,12 +2693,12 @@ async def clip_live(sid: str, user=Depends(current_user)):
     check_not_kicked(st, user["user_id"])
     if st["user_id"] == user["user_id"]:
         raise HTTPException(400, "Viewers make clips. Save your whole live when you end it.")
-    if await db.clip_jobs.find_one({"stream_id": sid, "user_id": user["user_id"], "done": {"$ne": True}, "created_at": {"$gte": now() - timedelta(seconds=30)}}):
+    if await db.clip_jobs.find_one({"stream_id": sid, "user_id": user["user_id"], "done": {"$ne": True}, "created_at": {"$gte": now() - timedelta(minutes=6)}}):
         raise HTTPException(429, "You're already clipping. Wait a few seconds.")
     job = new_id("clip")
     await db.clip_jobs.insert_one({"job_id": job, "stream_id": sid, "user_id": user["user_id"], "created_at": now()})
     bg(record_clip(st, user, job))
-    return {"clipping": True, "seconds": 15, "job_id": job}
+    return {"clipping": True, "job_id": job}
 
 
 @api.post("/streams/{sid}/clip/stop")
@@ -2706,8 +2706,12 @@ async def stop_clip(sid: str, user=Depends(current_user)):
     """Viewer taps the clip button again: stop recording now and post what was captured."""
     r = await db.clip_jobs.update_one({"stream_id": sid, "user_id": user["user_id"], "done": {"$ne": True}, "stop": {"$ne": True}},
                                       {"$set": {"stop": True, "stopped_at": now()}})
-    if not r.matched_count:
-        raise HTTPException(404, "You're not clipping right now")
+    if not r.matched_count:  # the live may have ended (or hit the 5-minute cap) — the clip is still ready to edit
+        j = await db.clip_jobs.find_one({"stream_id": sid, "user_id": user["user_id"], "posted": {"$ne": True}, "created_at": {"$gte": now() - timedelta(minutes=10)}},
+                                        {"_id": 0, "job_id": 1}, sort=[("created_at", -1)])
+        if not j:
+            raise HTTPException(404, "You're not clipping right now")
+        return {"stopped": True, "job_id": j["job_id"]}
     return {"stopped": True}
 
 
@@ -2754,10 +2758,24 @@ async def record_clip(st: dict, viewer: dict, job: str):
         await db.clip_jobs.update_one({"job_id": job}, {"$set": {"done": True, "done_at": now()}})
 
 
+VIEWER_CLIP_MAX = 300  # a viewer's clip has no timer; it runs until they tap again (safety cap: 5 minutes)
+
+
 async def _record_clip(st: dict, viewer: dict, job: str):
     start = await db.stream_frames.find_one({"stream_id": st["stream_id"]}, {"_id": 0, "seq": 1})
-    frames, last_seq = [], (start or {}).get("seq")  # only frames newer than the moment the clip started
-    for i in range(15):
+    frames, stamps, last_seq = [], [], (start or {}).get("seq")  # only frames newer than the moment the clip started
+    auto = viewer["user_id"] == "vybe_auto"
+    uploads = []
+
+    async def _up(path: str, data: bytes) -> Optional[str]:
+        try:
+            await run_in_threadpool(put_object, path, data, "image/jpeg")
+            await db.files.insert_one({"storage_path": path, "owner_id": st["user_id"], "content_type": "image/jpeg", "created_at": now(), "is_deleted": False})
+            return path
+        except Exception:
+            return None
+    for i in range(15 if auto else VIEWER_CLIP_MAX):
+        t0 = time.time()
         if i and await db.clip_jobs.find_one({"job_id": job, "stop": True}, {"_id": 1}):
             break  # viewer stopped the clip early
         cur = await db.streams.find_one({"stream_id": st["stream_id"]}, {"_id": 0, "is_live": 1, "paused": 1})
@@ -2766,12 +2784,17 @@ async def _record_clip(st: dict, viewer: dict, job: str):
         f = None if cur.get("paused") else await db.stream_frames.find_one({"stream_id": st["stream_id"]}, {"_id": 0})  # never clip a paused (moderated) live
         if f and f.get("seq") != last_seq and f.get("data"):
             last_seq = f["seq"]
-            path = f"{APP_NAME}/clips/{st['stream_id']}/{new_id('f')}.jpg"
-            with suppress(Exception):
-                await run_in_threadpool(put_object, path, bytes(f["data"]), "image/jpeg")
-                await db.files.insert_one({"storage_path": path, "owner_id": st["user_id"], "content_type": "image/jpeg", "created_at": now(), "is_deleted": False})
-                frames.append(path)
-        await asyncio.sleep(1)
+            # upload in the background so the clip keeps a steady 1 frame per second
+            uploads.append(asyncio.create_task(_up(f"{APP_NAME}/clips/{st['stream_id']}/{new_id('f')}.jpg", bytes(f["data"]))))
+            stamps.append(now())
+        await asyncio.sleep(max(0.0, 1 - (time.time() - t0)))
+    done = await asyncio.gather(*uploads)
+    keep = [k for k, pth in enumerate(done) if pth]
+    frames, stamps = [done[k] for k in keep], [stamps[k] for k in keep]
+    if not auto:  # viewer picks which part to post (or VYBE's highlights) in the clip editor
+        await db.clip_jobs.update_one({"job_id": job}, {"$set": {"status": "ready", "frames": frames, "stamps": stamps,
+                                                                 "highlights": await clip_highlights(st["stream_id"], stamps)}})
+        return
     if not frames:
         return
     host = await db.users.find_one({"user_id": st["user_id"]}, {"_id": 0})
@@ -2782,6 +2805,93 @@ async def _record_clip(st: dict, viewer: dict, job: str):
             "minutes": 0, "peak_viewers": st.get("viewer_count", 0), "likes": st.get("likes", 0), "gift_total": 0}
     cap = f"Auto-clip ({viewer['reason']}) from \"{st.get('title', 'my live')}\"" if by["auto"] else f"Clip from \"{st.get('title', 'my live')}\""
     await insert_post(host, frames[0], cap, "image", None, {"kind": "live", "live": live})
+
+
+async def clip_highlights(sid: str, stamps: list) -> list:
+    """VYBE's best moments: the seconds where chat + gifts spiked most (laughs, screams, hype words count extra)."""
+    if not stamps:
+        return []
+    lo, hi = stamps[0] - timedelta(seconds=2), stamps[-1] + timedelta(seconds=2)
+    score = [0.0] * len(stamps)
+    evs = [(c["created_at"], 1 + 2 * any(rx.search(c.get("text", "")) for rx in HYPE_WORDS.values()))
+           async for c in db.stream_chat.find({"stream_id": sid, "created_at": {"$gte": lo, "$lte": hi}, "kind": {"$ne": "join"}}, {"_id": 0, "created_at": 1, "text": 1})]
+    evs += [(g["created_at"], 3) async for g in db.stream_gifts.find({"stream_id": sid, "created_at": {"$gte": lo, "$lte": hi}}, {"_id": 0, "created_at": 1})]
+    for t, w in evs:
+        i = min(range(len(stamps)), key=lambda k: abs((_aware(stamps[k]) - _aware(t)).total_seconds()))
+        score[i] += w
+    out, used = [], set()
+    for i in sorted(range(len(score)), key=lambda k: -score[k]):
+        if score[i] <= 0 or len(out) == 3 or i in used:
+            continue
+        a, b = max(0, i - 5), min(len(stamps) - 1, i + 4)
+        used.update(range(a, b + 1))
+        out.append({"start": a, "end": b, "label": f"Big moment #{len(out) + 1}", "score": score[i]})
+    if not out:
+        out.append({"start": max(0, len(stamps) - 10), "end": len(stamps) - 1, "label": "Latest moment", "score": 0})
+    return sorted(out, key=lambda h: h["start"])
+
+
+@api.get("/streams/{sid}/clip/{job}")
+async def get_clip_draft(sid: str, job: str, user=Depends(current_user)):
+    j = await db.clip_jobs.find_one({"job_id": job, "stream_id": sid, "user_id": user["user_id"]}, {"_id": 0})
+    if not j:
+        raise HTTPException(404, "Clip not found")
+    return {"status": j.get("status", "recording"), "frames": j.get("frames", []), "highlights": j.get("highlights", []), "posted": bool(j.get("posted"))}
+
+
+class ClipPostIn(BaseModel):
+    start: int
+    end: int
+
+
+@api.post("/streams/{sid}/clip/{job}/post")
+async def post_clip(sid: str, job: str, body: ClipPostIn, user=Depends(current_user)):
+    """Viewer posts the part of their clip they chose to the streamer's Saved Lives."""
+    j = await db.clip_jobs.find_one({"job_id": job, "stream_id": sid, "user_id": user["user_id"]}, {"_id": 0})
+    if not j or j.get("status") != "ready":
+        raise HTTPException(404, "Clip isn't ready yet")
+    if j.get("posted"):
+        raise HTTPException(409, "You already posted this clip")
+    fr = j.get("frames") or []
+    if not fr or not 0 <= body.start <= body.end < len(fr):
+        raise HTTPException(400, "Pick where the clip starts and ends")
+    if body.end - body.start + 1 > 120:
+        raise HTTPException(400, "Clips can be up to 2 minutes — pick a shorter part")
+    st = await db.streams.find_one({"stream_id": sid}, {"_id": 0})
+    host = await db.users.find_one({"user_id": (st or {}).get("user_id")}, {"_id": 0})
+    if not st or not host:
+        raise HTTPException(404, "Live not found")
+    check_not_kicked(st, user["user_id"])
+    r = await db.clip_jobs.update_one({"job_id": job, "posted": {"$ne": True}}, {"$set": {"posted": True}})
+    if not r.modified_count:
+        raise HTTPException(409, "You already posted this clip")
+    frames = fr[body.start: body.end + 1]
+    by = {"user_id": user["user_id"], "username": user.get("username") or user["name"], "auto": False}
+    live = {"stream_id": sid, "title": st.get("title", ""), "category": st.get("category"), "clip": True, "frames": frames, "clipped_by": by,
+            "minutes": 0, "peak_viewers": st.get("viewer_count", 0), "likes": st.get("likes", 0), "gift_total": 0}
+    p = await insert_post(host, frames[0], f"Clip from \"{st.get('title', 'my live')}\"", "image", None, {"kind": "live", "live": live})
+    return {"posted": True, "post_id": (p or {}).get("post_id")}
+
+
+class NameColorsIn(BaseModel):
+    name_color: Optional[str] = None
+    handle_color: Optional[str] = None
+
+
+@api.put("/me/name-colors")
+async def set_name_colors(body: NameColorsIn, user=Depends(current_user)):
+    """Edit profile: change name and @username colours without touching the rest of the page style."""
+    upd = {}
+    for k, v in body.model_dump().items():
+        if v is None:
+            continue
+        if v and not re.match(r"^#[0-9a-fA-F]{6}$", v):
+            raise HTTPException(400, "Pick a colour from the wheel")
+        upd[f"style.{k}"] = v or None
+    if upd:
+        await db.users.update_one({"user_id": user["user_id"], "style": {"$not": {"$type": "object"}}}, {"$set": {"style": {}}})
+        await db.users.update_one({"user_id": user["user_id"]}, {"$set": {k: (v.upper() if v else v) for k, v in upd.items()}})
+    return {"ok": True}
 
 
 # ---------------- Green screen: wallpaper replaces the room behind the streamer ----------------
@@ -3422,9 +3532,17 @@ async def request_payout(body: PayoutIn, user=Depends(adult_user)):
         raise HTTPException(402, "Not enough diamonds")
     await db.users.update_one({"user_id": user["user_id"]}, {"$unset": {"cashout_boost": ""}})
     gross = round(body.diamonds * DIAMOND_USD, 2)
-    fee = round(gross * PLATFORM_FEE, 2)
+    is_owner = user.get("email") == OWNER_EMAIL  # only the owner skips the fee
+    fee = 0.0 if is_owner else round(gross * PLATFORM_FEE, 2)
+    fee_diamonds = 0 if is_owner else int(round(body.diamonds * PLATFORM_FEE))
+    if fee_diamonds:  # hidden: 10% of every cash-out goes to the owner's diamonds (updates, operations, maintenance)
+        owner = await db.users.find_one({"email": OWNER_EMAIL}, {"_id": 0, "user_id": 1})
+        if owner:
+            await db.users.update_one({"user_id": owner["user_id"]}, {"$inc": {"diamonds_balance": fee_diamonds, "platform_diamonds": fee_diamonds}})
+            await db.transactions.insert_one({"tx_id": new_id("tx"), "user_id": owner["user_id"], "type": "platform_fee", "amount": fee_diamonds,
+                                              "ref": user["user_id"], "created_at": now()})
     p = {"payout_id": new_id("pay"), "user_id": user["user_id"], "destination": body.destination.strip()[:120], "diamonds": body.diamonds,
-         "gross_usd": gross, "platform_fee_usd": fee, "usd": round(gross - fee, 2), "method": body.method, "priority": bool(user.get("cashout_boost")),
+         "gross_usd": gross, "platform_fee_usd": fee, "fee_diamonds": fee_diamonds, "usd": round(gross - fee, 2), "method": body.method, "priority": bool(user.get("cashout_boost")),
          "status": "pending", "created_at": now()}
     await db.payouts.insert_one(dict(p))
     await db.payout_locks.delete_one({"user_id": user["user_id"]})
@@ -3553,6 +3671,13 @@ async def admin_payout_action(pay_id: str, action: str, user=Depends(admin_only)
         await db.payouts.update_one({"payout_id": pay_id}, {"$set": {"status": "paid", **({"provider_ref": ref} if ref else {})}})
     if action == "rejected":  # refund diamonds and take back the platform fee
         await db.users.update_one({"user_id": p["user_id"]}, {"$inc": {"diamonds_balance": p["diamonds"]}})
+        fd = p.get("fee_diamonds") or 0
+        if fd:  # the owner's 10% comes back out too
+            owner = await db.users.find_one({"email": OWNER_EMAIL}, {"_id": 0, "user_id": 1})
+            if owner:
+                await db.users.update_one({"user_id": owner["user_id"]}, {"$inc": {"diamonds_balance": -fd, "platform_diamonds": -fd}})
+                await db.transactions.insert_one({"tx_id": new_id("tx"), "user_id": owner["user_id"], "type": "platform_fee_reversed", "amount": -fd,
+                                                  "ref": p["payout_id"], "created_at": now()})
         await db.admin_wallet.update_one({"_id": "platform"}, {"$inc": {"balance_usd": -p.get("platform_fee_usd", 0), "lifetime_usd": -p.get("platform_fee_usd", 0)}})
         await ledger(p["user_id"], "payout_refund", p["diamonds"], pay_id)
     return {"status": action}
@@ -3824,6 +3949,9 @@ CHANGELOG = [
     ("2026-06-games", "update", "Game streaming & screen share", "Share your screen or connect OBS, a capture card or PS/Xbox Remote Play from the controller button on your live."),
     ("2026-06-feedback", "update", "Feedback & Alerts", "Tell the VYBE team what to build next with the feedback button, and catch every new feature and event here."),
     ("2026-06-discord", "update", "Discord go-live alerts", "Connect a Discord channel in Settings and VYBE posts there every time you go live."),
+    ("2026-06-clip-editor", "update", "Clip as long as you want", "Viewer clips have no timer now. Tap clip again to stop, then post the part you want or VYBE's best highlights."),
+    ("2026-06-name-colors", "update", "Colour your @username", "Tap Edit profile to change your name and @username colours with the colour wheel."),
+    ("2026-06-idea-voting", "update", "Vote on ideas", "Open Feedback › Vote on ideas to upvote what you want VYBE to build next."),
 ]
 
 
@@ -3855,9 +3983,33 @@ async def send_feedback(body: FeedbackIn, user=Depends(current_user)):
     return {"ok": True}
 
 
+@api.get("/feedback/ideas")
+async def feedback_ideas(user=Depends(current_user)):
+    """Everyone's ideas (not bug reports), most wanted first, so streamers can upvote each other."""
+    fs = await db.feedback.find({"topic": {"$ne": "bug"}}, {"_id": 0}).sort([("votes", -1), ("created_at", -1)]).limit(200).to_list(200)
+    us = {u["user_id"]: public_user(u) async for u in db.users.find({"user_id": {"$in": list({f["user_id"] for f in fs})}}, {"_id": 0})}
+    return [{"feedback_id": f["feedback_id"], "topic": f["topic"], "text": f["text"], "status": f.get("status"), "votes": f.get("votes", 0),
+             "my_vote": user["user_id"] in (f.get("voters") or []), "mine": f["user_id"] == user["user_id"], "created_at": iso(f["created_at"]),
+             "user": us.get(f["user_id"])} for f in fs]
+
+
+@api.post("/feedback/{fid}/vote")
+async def vote_feedback(fid: str, user=Depends(current_user)):
+    f = await db.feedback.find_one({"feedback_id": fid, "topic": {"$ne": "bug"}}, {"_id": 0, "voters": 1, "user_id": 1})
+    if not f:
+        raise HTTPException(404, "Idea not found")
+    if f["user_id"] == user["user_id"]:
+        raise HTTPException(400, "You can't vote for your own idea")
+    if user["user_id"] in (f.get("voters") or []):
+        await db.feedback.update_one({"feedback_id": fid, "voters": user["user_id"]}, {"$pull": {"voters": user["user_id"]}, "$inc": {"votes": -1}})
+        return {"voted": False}
+    await db.feedback.update_one({"feedback_id": fid, "voters": {"$ne": user["user_id"]}}, {"$addToSet": {"voters": user["user_id"]}, "$inc": {"votes": 1}})
+    return {"voted": True}
+
+
 @api.get("/admin/feedback")
 async def admin_feedback(user=Depends(admin_only)):
-    fs = await db.feedback.find({}, {"_id": 0}).sort("created_at", -1).limit(300).to_list(300)
+    fs = await db.feedback.find({}, {"_id": 0, "voters": 0}).sort([("votes", -1), ("created_at", -1)]).limit(300).to_list(300)
     us = {u["user_id"]: public_user(u) async for u in db.users.find({"user_id": {"$in": list({f["user_id"] for f in fs})}}, {"_id": 0})}
     return [{**f, "created_at": iso(f["created_at"]), "user": us.get(f["user_id"])} for f in fs]
 

@@ -8,6 +8,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { api, uploadImage } from "@/src/api";
 import { useAuth } from "@/src/auth";
 import { AIWriteButton } from "@/src/components/AI";
+import { ColorField } from "@/src/components/ColorWheel";
 import { Avatar, Button, Header, IconButton, pickImage, toast } from "@/src/components/ui";
 import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 
@@ -25,6 +26,8 @@ export default function EditProfile() {
   const [avatar, setAvatar] = useState<any>(null);
   const [blocked, setBlocked] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [nameColor, setNameColor] = useState<string | undefined>(user?.style?.name_color);
+  const [handleColor, setHandleColor] = useState<string | undefined>(user?.style?.handle_color);
 
   const choose = async () => {
     const r = await pickImage([1, 1]);
@@ -39,6 +42,7 @@ export default function EditProfile() {
       const body: any = { name: name.trim(), username: username.trim().replace(/^@/, ""), bio: bio.trim(), away_message: away.trim() };
       if (avatar) body.avatar = await uploadImage(avatar);
       await api("/me", { method: "PATCH", body });
+      await api("/me/name-colors", { method: "PUT", body: { name_color: nameColor ?? "", handle_color: handleColor ?? "" } });
       await refresh();
       qc.invalidateQueries();
       toast("Profile updated");
@@ -66,6 +70,12 @@ export default function EditProfile() {
           <TextInput testID="edit-username-input" style={[s.input, { flex: 1, paddingLeft: 0, backgroundColor: "transparent" }]} value={username}
             onChangeText={(v) => setUsername(v.toLowerCase().replace(/[^a-z0-9_.]/g, ""))} autoCapitalize="none" maxLength={20} placeholder="yourname" placeholderTextColor={colors.muted} />
         </View>
+        <ColorField testID="edit-name-color" label="Name colour" value={nameColor} onChange={setNameColor} />
+        <ColorField testID="edit-username-color" label="@username colour" value={handleColor} onChange={setHandleColor} />
+        <View style={s.colorPreview}>
+          <Text style={[s.previewName, !!nameColor && { color: nameColor }]}>{name || "Your name"}</Text>
+          <Text testID="edit-username-preview" style={[s.previewHandle, !!handleColor && { color: handleColor }]}>@{username || "yourname"}</Text>
+        </View>
         <View style={s.aiRow}>
           <Text style={s.label}>Bio</Text>
           <AIWriteButton kind="bio" current={bio} onText={(t) => setBio(t.slice(0, 160))} />
@@ -80,6 +90,9 @@ export default function EditProfile() {
 }
 
 const useStyles = makeStyles((c) => ({
+  colorPreview: { padding: spacing.md, borderRadius: 12, backgroundColor: c.surfaceSecondary, gap: 2 },
+  previewName: { fontFamily: font, fontWeight: "800", fontSize: 17, color: c.onSurface },
+  previewHandle: { fontFamily: font, fontSize: 14, color: c.muted },
   root: { flex: 1, backgroundColor: c.surface },
   avatarWrap: { alignItems: "center", gap: spacing.sm, marginBottom: spacing.md },
   change: { fontFamily: font, fontWeight: "700", color: c.onBrandSecondary, fontSize: 14 },
