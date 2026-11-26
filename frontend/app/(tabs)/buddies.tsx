@@ -8,6 +8,8 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppWallpaper } from "@/src/components/Appearance";
 import { api, Message, User } from "@/src/api";
 import { useAuth } from "@/src/auth";
+import { MissedRecap } from "@/src/components/MissedRecap";
+import { Suggestions } from "@/src/components/Suggestions";
 import { Avatar, Button, Empty, Header, Icon, Loading, timeAgo, toast } from "@/src/components/ui";
 import { StyledName } from "@/src/components/NameText";
 import { usesNativeTabs } from "@/src/navigation";
@@ -81,6 +83,7 @@ export default function Buddies() {
           sections={sections}
           keyExtractor={(r, i) => r.user.user_id + i}
           stickySectionHeadersEnabled={false}
+          ListHeaderComponent={<View style={{ paddingHorizontal: spacing.lg, paddingTop: spacing.sm, gap: spacing.md }}><MissedRecap /><Suggestions /></View>}
           contentContainerStyle={{ paddingBottom: bottomChrome + spacing.lg }}
           refreshControl={<RefreshControl refreshing={users.isRefetching} onRefresh={() => { users.refetch(); convs.refetch(); }} />}
           ListEmptyComponent={<Empty icon="people-outline" title={users.isError ? "Failed to load buddies" : "No buddies found"} />}

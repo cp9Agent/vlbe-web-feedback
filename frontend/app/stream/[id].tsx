@@ -25,6 +25,7 @@ import { PAD_MAX_MS, playSound, setGiftSoundOverrides, SoundRef, stopSound } fro
 import { GoldRibbon } from "@/src/components/GoldRibbon";
 import { ViewersSheet } from "@/src/components/ViewersSheet";
 import { FollowersSheet } from "@/src/components/FollowersSheet";
+import { MissedRecap } from "@/src/components/MissedRecap";
 import { LiveTutorial } from "@/src/components/LiveTutorial";
 import { GameStreamSheet } from "@/src/components/GameStreamSheet";
 import { ClipEditor } from "@/src/components/ClipEditor";
@@ -553,6 +554,11 @@ export default function StreamScreen() {
           <Icon name="warning" size={56} color={COIN} />
           <Text style={s.pausedTitle}>Warning: nudity detected</Text>
           <Text style={s.pausedSub}>Nudity is not allowed on VYBΞ. Your live is paused and your account will be banned for 24 hours. A second strike means a permanent ban.</Text>
+        </View>
+      )}
+      {isHost && isLive === false && (
+        <View style={{ position: "absolute", left: spacing.lg, right: spacing.lg, bottom: insets.bottom + spacing.xl, zIndex: 50, elevation: 50 }}>
+          <MissedRecap sid={id} testID="stream-missed-recap" />
         </View>
       )}
       <GiftSheet visible={giftOpen} onClose={() => setGiftOpen(false)} gifts={catalog.data?.gifts ?? []} balance={user?.role === "admin" ? Infinity : wallet.data?.coins ?? 0}

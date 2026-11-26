@@ -2089,9 +2089,9 @@ async def call_out(c: dict, me: str) -> dict:
             (c.get("mode") == "on" and not any(g.get("call_id") == c["call_id"] for g in st.get("guests") or [])) or
             (c.get("mode") == "off" and (st.get("call_offstream") or {}).get("call_id") != c["call_id"])))
         if gone:
-            await db.calls.update_one({"call_id": c["call_id"]}, {"$set": {"status": "ended", "ended_at": now()}})
+            c["status"] = "missed" if c["status"] == "ringing" else "ended"  # an unanswered ring stays "missed" for the recap
+            await db.calls.update_one({"call_id": c["call_id"]}, {"$set": {"status": c["status"], "ended_at": now()}})
             await end_live_call(c)
-            c["status"] = "ended"
     if c["status"] == "ringing" and now() - _aware(c["created_at"]) > timedelta(seconds=RING_SECONDS):
         await db.calls.update_one({"call_id": c["call_id"], "status": "ringing"}, {"$set": {"status": "missed"}})
         c["status"] = "missed"
@@ -2111,13 +2111,17 @@ async def start_call(body: CallIn, user=Depends(current_user)):
     other = await db.users.find_one({"user_id": them}, {"_id": 0})
     if not other or not await can_see(user, them):
         raise HTTPException(404, "User not found")
-    if not await db.follows.find_one({"follower_id": me, "following_id": them}):
-        raise HTTPException(403, f"Follow {other.get('name', 'them')} to call them.")
+    day = now() - timedelta(hours=24)
+    if not await db.follows.find_one({"follower_id": me, "following_id": them}) and not await db.calls.find_one(
+            {"caller_id": me, "callee_id": them, "stream_id": {"$exists": True}, "created_at": {"$gte": day}}, {"_id": 1}) and not await db.live_alerts.find_one(
+            {"host_id": me, "user_id": them, "created_at": {"$gte": day}}, {"_id": 1}):
+        raise HTTPException(403, f"Follow {other.get('name', 'them')} to call them.")  # streamers can call back anyone they rang from a live today
     if await is_blocked(me, them, "call"):
         raise HTTPException(403, "You blocked calls with this user. Unblock them in Settings to call.")
     if await is_blocked(them, me, "call"):
         raise HTTPException(403, "This user isn't taking calls from you.")
     st = await perm(them, me, "call")
+    await db.calls.update_many({"caller_id": me, "status": "ringing", "created_at": {"$lt": now() - timedelta(seconds=RING_SECONDS)}}, {"$set": {"status": "missed"}})
     await db.calls.update_many({"caller_id": me, "status": "ringing"}, {"$set": {"status": "ended"}})
     c = {"call_id": new_id("call"), "caller_id": me, "callee_id": them, "kind": "video" if body.kind == "video" else "audio",
          "status": "ringing", "first_time": st != "accepted", "created_at": now()}
@@ -2328,6 +2332,54 @@ async def stream_followers(sid: str, user=Depends(current_user)):
     last = st.get("alert_all_at")
     return {"followers": [{**public_user(us[i]), "live": i in live, "watching": i in watching, "alerted": i in alerted} for i in ids if i in us],
             "alert_all_at": iso(_aware(last) + ALERT_GAP) if last and _aware(last) + ALERT_GAP > now() else None}
+
+
+@api.get("/me/missed-recap")
+async def missed_recap(sid: Optional[str] = None, user=Depends(current_user)):
+    """After a live: followers who missed or declined the streamer's call, or got a join alert but never came (last 24h)."""
+    me, since = user["user_id"], now() - timedelta(hours=24)
+    sq = {"user_id": me, "created_at": {"$gte": since - timedelta(hours=12)}}
+    if sid:
+        sq["stream_id"] = sid
+    streams = {x["stream_id"]: x async for x in db.streams.find(sq, {"_id": 0, "stream_id": 1, "title": 1})}
+    out: dict = {}
+    async for c in db.calls.find({"caller_id": me, "stream_id": {"$in": list(streams)}, "created_at": {"$gte": since}}, {"_id": 0}).sort("created_at", 1):
+        expired = c["status"] == "ringing" and now() - _aware(c["created_at"]) > timedelta(seconds=RING_SECONDS)
+        if c["status"] in ("missed", "declined") or expired:
+            out[c["callee_id"]] = {"reason": "declined" if c["status"] == "declined" else "missed_call", "stream_id": c["stream_id"], "at": c["created_at"]}
+        elif c["status"] in ("accepted", "ended"):
+            out.pop(c["callee_id"], None)
+    came = {(v["stream_id"], v["user_id"]) async for v in db.stream_viewers.find({"stream_id": {"$in": list(streams)}}, {"_id": 0, "stream_id": 1, "user_id": 1})}
+    async for a in db.live_alerts.find({"host_id": me, "stream_id": {"$in": list(streams)}, "created_at": {"$gte": since}}, {"_id": 0}):
+        if a["user_id"] in out or (a["stream_id"], a["user_id"]) in came:
+            continue
+        out[a["user_id"]] = {"reason": "alert", "stream_id": a["stream_id"], "at": a["created_at"]}
+    us = {u["user_id"]: u async for u in db.users.find({"user_id": {"$in": list(out)}, "suspended": {"$ne": True}}, {"_id": 0})}
+    rows = sorted(((k, v) for k, v in out.items() if k in us), key=lambda kv: kv[1]["at"], reverse=True)[:50]
+    return [{"user": public_user(us[k]), "reason": v["reason"], "stream_title": streams.get(v["stream_id"], {}).get("title", ""), "at": iso(v["at"])} for k, v in rows]
+
+
+@api.get("/me/suggestions")
+async def friend_suggestions(user=Depends(current_user)):
+    """Friends of friends: people followed by the people you follow (including friends found from contacts)."""
+    me = user["user_id"]
+    following = await following_ids(me)
+    if not following:
+        return []
+    hid = await hidden_for(user)
+    rows = await db.follows.aggregate([
+        {"$match": {"follower_id": {"$in": following}, "following_id": {"$nin": following + hid + [me]}}},
+        {"$group": {"_id": "$following_id", "n": {"$sum": 1}, "via": {"$addToSet": "$follower_id"}}},
+        {"$sort": {"n": -1}}, {"$limit": 40}]).to_list(40)
+    us = {u["user_id"]: u async for u in db.users.find({"user_id": {"$in": [r["_id"] for r in rows] + [v for r in rows for v in r["via"][:2]]},
+                                                        "ghost": {"$ne": True}, "suspended": {"$ne": True}}, {"_id": 0})}
+    out = []
+    for r in rows:
+        if r["_id"] not in us:
+            continue
+        names = [us[v].get("username") or us[v]["name"] for v in r["via"][:2] if v in us]
+        out.append({**public_user(us[r["_id"]]), "mutual_count": r["n"], "via": names})
+    return out[:15]
 
 
 # ---------------- Contact sync ----------------
@@ -2600,6 +2652,8 @@ async def end_stream(sid: str, user=Depends(current_user)):
     r = await db.streams.update_one({"stream_id": sid, "user_id": user["user_id"]}, {"$set": {"is_live": False, "ended_at": now()}})
     if not r.matched_count:
         raise HTTPException(404, "Stream not found")
+    await db.calls.update_many({"stream_id": sid, "status": "ringing"}, {"$set": {"status": "missed", "ended_at": now()}})
+    await db.calls.update_many({"stream_id": sid, "status": "accepted"}, {"$set": {"status": "ended", "ended_at": now()}})
     return {"ok": True}
 
 

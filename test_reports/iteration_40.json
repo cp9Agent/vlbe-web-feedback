@@ -1,0 +1,44 @@
+{
+  "summary": "Iteration 40: tested Missed Call Recap (GET /api/me/missed-recap), call back (POST /api/calls) and friend-of-friend suggestions (GET /api/me/suggestions) with pytest (13 tests, 11 passed), and checked the UI at 390x844 using TEST accounts. These work: missed/declined/alert reasons, accepted or ended calls dropping a row, viewers who joined being excluded, suspended users being excluded, the 40s ringing expiry, sid scoping, the 24h call-back window, 403 for strangers, and the suggestions ranking and exclusions (self, already-followed, ghost, suspended, other age group). Two backend bugs make missed calls disappear from the recap. On the ended-live screen, the chat bar covers the recap so its lower 'Call back' buttons can't be tapped. On the Interactions tab, missed-recap, missed-callback-{uid} (opens /call/{id}) and suggestion-follow-{uid} all work. No deprecated Expo packages were found in the files reviewed.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "GET /api/me/missed-recap (stream end)", "issue": "A follower whose call is still ringing when the host ends the live never shows in the recap. call_out() (server.py ~L2086) sets any ringing live call to status 'ended' once the stream is not live. The callee's /calls/incoming poll triggers this. missed_recap then treats 'ended' like 'accepted' and pops the row. Reproduced: test_missed_call_survives_stream_end (status after end+poll = 'ended').", "priority": "HIGH"},
+      {"endpoint": "POST /api/calls (call back) -> GET /api/me/missed-recap", "issue": "Calling back ONE person removes OTHER people's missed_call rows. start_call runs db.calls.update_many({caller_id: me, status:'ringing'} -> 'ended') (server.py L2122). Expired live calls are only 'missed' lazily and still have status 'ringing' in the DB, so they all become 'ended' and drop out. Seen in the API (test_call_back_non_followed: f5 removed after calling back f0) and in the UI (recap went from 3 rows to 2). Fix: limit the update to non-live calls and created_at >= now-40s, or set expired ones to 'missed' first, and have the recap ignore status 'ended' when answered_at is missing.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "GET /api/me/missed-recap", "issue": "Rows with reason 'alert' (join alert only, never rung) show a 'Call back' button. POST /api/calls returns 403 'Follow X to call them.' for these, as the spec says. The user taps Call back and gets a confusing toast. Either allow call back for alert recipients from the last 24h or hide/replace the button (e.g. 'Message') for alert rows."},
+      {"endpoint": "GET /api/me/missed-recap", "issue": "N+1 query: one db.stream_viewers.find_one per alert. Use a single distinct() per stream instead. A call ringing <40s when the host ends the live is also not counted at mount, and the recap query has no refetch, so it never appears on the ended screen."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Ended live screen MissedRecap (app/stream/[id].tsx ~L459)", "issue": "The absolute recap box (bottom: insets.bottom+32) renders BEFORE stream-chat-list and the chat input bar (s.bar), which paint on top of it. 'Welcome to the chat' text and the 'Send a message' input overlap row 2. Playwright: the bar div 'intercepts pointer events' on missed-callback-{uid}, so lower Call back buttons can't be tapped. Fix: render the recap after the bar with zIndex, put it above the bar, or hide the chat bar/list when the live has ended for the host.", "testID": "stream-missed-recap", "priority": "HIGH"}
+    ],
+    "integration_issues": [
+      {"flow": "Interactions recap -> Call back on 'Didn't come after your alert' row", "issue": "Shows toast 'Follow <name> to call them.' (403) instead of calling.", "affected_testIDs": ["missed-callback-{uid}"]}
+    ],
+    "design_issues": [
+      {"screen": "Interactions tab (app/(tabs)/buddies.tsx L71-72)", "issues": ["MissedRecap (up to 240px) and Suggestions (~200px) sit in the fixed s.top View outside the SectionList. At 390x844 with 3 recap rows plus 1 suggestion, the people/chat list starts at y≈705 above the tab bar at y≈776, so only about one row shows. At 375x667 the list would be hidden. Move both into the SectionList ListHeaderComponent so they scroll with it."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter40_missed_recap_suggestions.py", "/app/backend/tests/ui_setup_iter40.py", "/app/test_reports/pytest/pytest_iter40.xml"],
+  "action_items": [
+    "Fix call_out(): when a live ends, set ringing live calls to 'missed', not 'ended', or have missed_recap treat 'ended' without answered_at as missed.",
+    "Fix start_call update_many so calling back one person doesn't end other expired live calls (exclude stream_id calls / older than RING_SECONDS).",
+    "Ended live screen: make stream-missed-recap tappable (z-order/position above the chat bar, or hide the chat bar/list when the live is over).",
+    "Alert-only recap rows: allow call back (backend) or hide/replace the Call back button.",
+    "Interactions: move MissedRecap + Suggestions into the SectionList header so the people list isn't squeezed."
+  ],
+  "critical_code_review_comments": [
+    "missed_recap: per-alert stream_viewers find_one (N+1).",
+    "MissedRecap useQuery has no refetchInterval; on the ended screen, calls that expire after mount never appear."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter40_missed_recap_suggestions.py", "/app/backend/tests/ui_setup_iter40.py"],
+  "success_rate": {"backend": "85% (11/13; 2 failures are real bugs)", "frontend": "75% (Interactions recap/callback/suggestion follow work; ended-live recap Call back blocked by overlay)"},
+  "seed_data_creation": "Only TEST_ users (@example.com) and their streams, calls and alerts; all cleaned up (0 leftovers checked). Demo users not touched.",
+  "retest_needed": true,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Run: set -a; . frontend/.env; . backend/.env; set +a; pytest backend/tests/test_iter40_missed_recap_suggestions.py -n 0. test_missed_call_survives_stream_end and the f5 assertion in test_call_back_non_followed catch the two backend bugs. Alert-only call back is asserted as 403 (current spec). UI data: python backend/tests/ui_setup_iter40.py (writes /tmp/i40.json; host password test1234), then python ui_setup_iter40.py cleanup.",
+  "rca_of_issue": "Bug 1: call_out 'gone' branch (server.py ~L2086-2093) marks ringing live calls 'ended' once the stream isn't live, and missed_recap pops 'ended'. Bug 2: start_call L2122 ends every ringing call by the caller, and expired live calls still have status 'ringing' because expiry is applied lazily. Overlay: in app/stream/[id].tsx the MissedRecap absolute View is declared before the chat list and bottom bar, so later siblings sit on top and capture touches."
+}
