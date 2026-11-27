@@ -8,7 +8,7 @@ import { api, User } from "@/src/api";
 import { Avatar } from "@/src/components/ui";
 import { font, radius, spacing } from "@/src/theme";
 
-type JoinAlert = { alert_id: string; kind: "join" | "reminder" | "shoutout" | "nudge" | "gamer_match" | "squad"; post_id?: string | null; stream_id: string | null; title: string; host: User; starts_at?: string | null; created_at: string };
+type JoinAlert = { alert_id: string; kind: "join" | "reminder" | "shoutout" | "nudge" | "gamer_match" | "squad" | "game_night"; post_id?: string | null; tag?: string | null; stream_id: string | null; title: string; host: User; starts_at?: string | null; created_at: string };
 
 // Fixed colours: this banner floats over any screen.
 const WHITE = "#FFFFFF";
@@ -37,14 +37,15 @@ export function JoinAlertWatcher() {
           : a.kind === "shoutout" ? `@${a.host.username} gave you a shoutout! 🏆`
           : a.kind === "nudge" ? `🔥 Keep your ${a.title}-week streak alive`
           : a.kind === "gamer_match" ? `🎮 You matched with @${a.host.username}!`
+          : a.kind === "game_night" ? `🎮 #${a.tag} game night starts in ${Math.max(1, Math.round((new Date(a.starts_at ?? a.created_at).getTime() - Date.now()) / 60000))} min`
           : a.kind === "squad" ? `🎮 @${a.host.username} wants you to squad up in their live!`
           : `@${a.host.username} wants you to join their live`}</Text>
         {!!a.title && a.kind !== "nudge" && <Text numberOfLines={1} style={s.sub}>{a.title}</Text>}
         {a.kind === "nudge" && <Text numberOfLines={2} style={s.sub}>Go live on schedule before the week ends</Text>}
       </View>
       <Pressable testID="join-alert-dismiss" hitSlop={8} style={s.later} onPress={close}><Text style={s.laterText}>Later</Text></Pressable>
-      <Pressable testID="join-alert-join" style={s.join} onPress={() => { close(); router.push((a.stream_id ? `/stream/${a.stream_id}` : a.kind === "nudge" ? "/stream/new" : a.kind === "gamer_match" ? `/chat/${a.host.user_id}` : a.post_id ? `/post/${a.post_id}` : `/user/${a.host.user_id}`) as any); }}>
-        <Text style={s.joinText}>{a.stream_id ? "Join" : a.kind === "nudge" ? "Go live" : a.kind === "gamer_match" ? "Chat" : "View"}</Text>
+      <Pressable testID="join-alert-join" style={s.join} onPress={() => { close(); router.push((a.stream_id ? `/stream/${a.stream_id}` : a.kind === "nudge" ? "/stream/new" : a.kind === "gamer_match" ? `/chat/${a.host.user_id}` : a.kind === "game_night" ? `/tribe/${a.tag}` : a.post_id ? `/post/${a.post_id}` : `/user/${a.host.user_id}`) as any); }}>
+        <Text style={s.joinText}>{a.stream_id ? "Join" : a.kind === "nudge" ? "Go live" : a.kind === "gamer_match" ? "Chat" : a.kind === "game_night" ? "Open" : "View"}</Text>
       </Pressable>
     </View>
   );

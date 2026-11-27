@@ -5,12 +5,13 @@ import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { api, uploadImage } from "@/src/api";
-import { EmblemArt, type Emblem } from "@/src/components/FamilyEmblem";
+import { EmblemArt, TIER_COLORS, type Emblem } from "@/src/components/FamilyEmblem";
 import { Coin } from "@/src/components/gifts";
 import { Button, Icon, pickImage, toast } from "@/src/components/ui";
 import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 
-export type SubInfo = { sub_enabled: boolean; sub_price: number; sub_perks: string; subscribers: number; is_subscribed: boolean; sub_expires?: string | null };
+export type SubInfo = { sub_enabled: boolean; sub_price: number; sub_perks: string; subscribers: number; is_subscribed: boolean; sub_expires?: string | null;
+  sub_tier?: { tier: "bronze" | "silver" | "gold"; sub_days: number; next_tier_days: number | null } | null };
 
 // Own profile: streamers set their monthly subscription price (in coins).
 export function SubscriptionSetup({ info, uid }: { info: SubInfo; uid: string }) {
@@ -195,6 +196,13 @@ export function SubscribeButton({ info, uid, name }: { info: SubInfo; uid: strin
           <View testID="subscribe-sheet" style={[s.sheet, { paddingBottom: insets.bottom + spacing.lg }]}>
             <Text style={s.sheetTitle}>{info.is_subscribed ? "Add another month" : `Subscribe to ${name}`}</Text>
             {!!info.sub_perks && <Text style={s.label}>Perks: {info.sub_perks}</Text>}
+            {info.sub_tier && (
+              <View testID="subscribe-tier" style={s.row}>
+                <View style={{ width: 18, height: 18, borderRadius: 9, borderWidth: 3, borderColor: TIER_COLORS[info.sub_tier.tier] }} />
+                <Text style={s.title}>{info.sub_tier.tier[0].toUpperCase() + info.sub_tier.tier.slice(1)} member · {info.sub_tier.sub_days} days</Text>
+              </View>
+            )}
+            {info.sub_tier?.next_tier_days != null && <Text testID="subscribe-next-tier" style={s.muted}>Stay subscribed {info.sub_tier.next_tier_days} more days for a {info.sub_tier.tier === "bronze" ? "silver" : "gold"} frame. Letting it lapse starts over at bronze.</Text>}
             <View style={s.row}><Coin size={16} /><Text style={s.title}>{info.sub_price.toLocaleString()} coins for 30 days</Text></View>
             <Text style={s.muted}>Paid from your coins. All sales are final. You'll get a subscriber badge in their live chat.</Text>
             <Button testID="subscribe-confirm" title={info.is_subscribed ? "Renew" : "Subscribe"} loading={busy} onPress={go} />

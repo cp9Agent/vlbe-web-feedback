@@ -1,0 +1,34 @@
+{
+  "summary": "Iteration 53 tested Game Night Reminders, Family Badge Tiers and Gamer Card Clips. Backend: 10 of 10 new pytest tests passed, and the iter50-52 regression suite passed 50 of 50. The 30s reminder_loop creates exactly one 'game_night' live_alert (with tag and event_id) for each 'going' member, including the creator. Non-going members, cancelled events and events far in the future get no alert, and a later loop tick does not create duplicates. Subscription 'since' is kept when an active sub is renewed and reset when a lapsed sub is renewed. Tiers bronze (<90 days), silver (100 days) and gold (200 days) are correct in GET /users/{uid} sub_tier, live chat fb and top-supporters fb. Clips: /gamer/my-clips lists only own video posts and live.clip posts. PUT /gamer/me/clip returns 400 for other users' posts, non-clip posts, unknown ids and users with no gamer card, and post_id:null unpins. Deck and matches cards include 'clip', and a removed post's clip is hidden. Frontend (390x844, all UI flows passed): the game night banner shows '🎮 #tag game night starts in 15 min' and Open goes to /tribe/{tag}. The chat framed avatar has the family-tier-silver ring, the Family Leaderboard shows family-badge-tier-silver, and the subscribe sheet shows 'Silver member · 100 days' plus the next-tier hint. The clip picker pins a clip (pin ring and toast appear). Another gamer's deck shows gamer-card-clip-{uid}, which opens /post/{id}. Only minor UX gaps were found. No deprecated Expo packages were detected.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {"flow": "Gamer Matches list", "issue": "GET /gamer/matches returns 'clip', but the Matches list (GamerMatch.tsx ~line 305) does not render it. The clip only shows on the swipe card before you swipe, so once two gamers match they can't see each other's pinned clip.", "affected_testIDs": ["gamer-match-{uid}"]}
+    ],
+    "design_issues": [
+      {"screen": "JoinAlertWatcher game_night banner", "issues": ["The copy is always 'starts in 15 min', even when the event was created 6 minutes ahead or the loop picks it up later (the window allows up to 5 min after start). /me/join-alerts returns starts_at only for 'reminder' alerts. It should also return it for game_night so the banner can show the real minutes left."]},
+      {"screen": "Gamer clip picker and swipe card", "issues": ["Video posts have thumb=null, so each tile is a plain dark box with a play icon. With several videos in the picker they all look the same. Use a poster or first frame, or show the caption under each picker tile."]},
+      {"screen": "Subscribe sheet (subscribe-tier)", "issues": ["The silver tier indicator (#C0C7D1 ring on white) looks like an unchecked radio button and has low contrast. Use a filled metal swatch or medal icon instead."]},
+      {"screen": "FamilyBadge", "issues": ["The tier ring only renders when the host has an emblem. Families with only an emoji show no bronze/silver/gold tier in the leaderboard or chat badge."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter53_gamenight_tiers_clips.py", "/app/backend/tests/ui_setup_iter53.py", "/app/test_reports/pytest/pytest_iter53.xml"],
+  "action_items": [
+    "Optional: show the pinned clip on Matches list rows or on a match detail view (the backend already returns it).",
+    "Optional: return starts_at for game_night join-alerts and show the real minutes left in the banner.",
+    "Optional: add thumbnails or captions for video clip tiles; make the silver tier indicator easier to see on light backgrounds; show the tier for emoji-only families."
+  ],
+  "critical_code_review_comments": [
+    "send_game_night_reminders claims each event atomically with find_one_and_update (reminded flag), so there are no duplicates. Members who left the tribe or are suspended are filtered out. Good.",
+    "family_badge 'fb' is stored on each chat message when it is sent, so tiers in older chat lines don't update if a tier changes during a long live. This is acceptable.",
+    "server.py is still well over 700 lines (about 5,800); splitting it into modules is still recommended."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter53_gamenight_tiers_clips.py", "/app/backend/tests/ui_setup_iter53.py"],
+  "success_rate": {"backend": "100% (10/10 new, 50/50 regression)", "frontend": "100% of requested flows"},
+  "seed_data_creation": "Only TEST_ users, tribes, events, posts, streams and subscriptions were created. They were all deleted by id (ui_setup_iter53.py cleanup and pytest fixture teardown). Real accounts (maya, leo) were not modified.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run the tests with: set -a; . backend/.env; . frontend/.env; pytest tests/test_iter53_gamenight_tiers_clips.py -n 0 (takes about 70s because it waits for reminder_loop). For UI: run python tests/ui_setup_iter53.py (writes /tmp/ui53.json), log in as the printed TEST users with password test1234, and run 'cleanup' afterwards. Events can't be created less than 5 minutes ahead, so create one 6-7 minutes out and wait at most 30s for the loop. Maya's subscription to Leo has no 'since' field, so the tier falls back to created_at (bronze, 10 days)."
+}

@@ -7,13 +7,28 @@ import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import Animated, { interpolate, runOnJS, useAnimatedStyle, useSharedValue, withSpring, withTiming } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { api, User } from "@/src/api";
+import { Image } from "expo-image";
+import { StyleSheet } from "react-native";
+
+import { api, imgSrc, User } from "@/src/api";
 import { StyledName } from "@/src/components/NameText";
 import { Avatar, Button, Empty, Icon, Loading, toast } from "@/src/components/ui";
 import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 
-type GamerProfile = { games: string[]; platforms: string[]; styles: string[]; bio: string; looking_for: string };
-type Card = GamerProfile & { user: User; tribes: string[]; shared_games: string[]; shared_tribes: string[]; live_stream_id?: string | null };
+type Clip = { post_id: string; media_type: string; image: string; thumb?: string | null; caption: string; title?: string | null };
+type GamerProfile = { games: string[]; platforms: string[]; styles: string[]; bio: string; looking_for: string; clip?: Clip | null };
+
+function ClipTile({ clip, size = 96, testID, onPress, on }: { clip: Clip; size?: number; testID: string; onPress: () => void; on?: boolean }) {
+  const s = useStyles();
+  return (
+    <Pressable testID={testID} onPress={onPress} style={[s.clipTile, { width: size * 0.75, height: size }, on && s.clipOn]}>
+      {clip.thumb ? <Image source={imgSrc(clip.thumb)} style={StyleSheet.absoluteFill} contentFit="cover" /> : null}
+      <View style={s.clipPlay}><Icon name="play" size={20} color="#FFFFFF" /></View>
+      {on && <View style={s.clipPin}><Icon name="pin" size={12} color="#FFFFFF" /></View>}
+    </Pressable>
+  );
+}
+type Card = Omit<GamerProfile, "clip"> & { clip?: Clip | null; user: User; tribes: string[]; shared_games: string[]; shared_tribes: string[]; live_stream_id?: string | null };
 type Tribe = { tag: string; description: string; game: string; members: number; joined: boolean; is_owner?: boolean; member_list?: User[] };
 
 const PLATFORMS = ["PC", "PlayStation", "Xbox", "Switch", "Mobile", "VR", "Retro"];
@@ -48,6 +63,18 @@ function SetupSheet({ visible, onClose, initial }: { visible: boolean; onClose: 
   const [lf, setLf] = useState(initial?.looking_for ?? "");
   const [custom, setCustom] = useState("");
   const [busy, setBusy] = useState(false);
+  const [pinned, setPinned] = useState<string | null>(initial?.clip?.post_id ?? null);
+  const clips = useQuery({ queryKey: ["gamer", "my-clips"], queryFn: () => api<Clip[]>("/gamer/my-clips"), enabled: !!initial });
+  const pin = async (id: string | null) => {
+    try {
+      await api("/gamer/me/clip", { method: "PUT", body: { post_id: id } });
+      setPinned(id);
+      qc.invalidateQueries({ queryKey: ["gamer", "me"] });
+      toast(id ? "Clip pinned to your gamer card" : "Clip unpinned");
+    } catch (e: any) {
+      toast(e.message);
+    }
+  };
   const tog = (set: (f: (a: string[]) => string[]) => void) => (v: string) => set((a) => (a.includes(v) ? a.filter((x) => x !== v) : [...a, v]));
   const addGame = () => {
     const g = custom.trim();
@@ -90,6 +117,16 @@ function SetupSheet({ visible, onClose, initial }: { visible: boolean; onClose: 
             placeholder="Main, rank, favourite modes…" placeholderTextColor={colors.muted} />
           <TextInput testID="gamer-looking-input" style={s.input} value={lf} onChangeText={setLf} maxLength={100}
             placeholder="Looking for (e.g. duo for ranked tonight)" placeholderTextColor={colors.muted} />
+          {!!initial && (
+            <View testID="gamer-clip-picker" style={{ gap: spacing.sm }}>
+              <Text style={s.label}>Pinned clip</Text>
+              {clips.data?.length ? (
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: spacing.sm }}>
+                  {clips.data.map((c) => <ClipTile key={c.post_id} testID={`gamer-clip-option-${c.post_id}`} clip={c} on={pinned === c.post_id} onPress={() => pin(pinned === c.post_id ? null : c.post_id)} />)}
+                </ScrollView>
+              ) : <Text style={s.muted}>Clip a moment from your live or post a video, then pin it here so matches can see you play.</Text>}
+            </View>
+          )}
           <Button testID="gamer-setup-save" title="Save gamer card" loading={busy} disabled={!games.length} onPress={save} />
         </KeyboardAwareScrollView>
       </View>
@@ -99,6 +136,7 @@ function SetupSheet({ visible, onClose, initial }: { visible: boolean; onClose: 
 
 function SwipeCard({ card, onSwipe }: { card: Card; onSwipe: (like: boolean) => void }) {
   const s = useStyles();
+  const router = useRouter();
   const x = useSharedValue(0);
   const fling = (like: boolean) => {
     x.value = withTiming(like ? 600 : -600, { duration: 220 }, () => runOnJS(onSwipe)(like));
@@ -125,6 +163,12 @@ function SwipeCard({ card, onSwipe }: { card: Card; onSwipe: (like: boolean) => 
               <Text style={s.muted}>@{card.user.username}</Text>
               {!!card.looking_for && <Text style={s.looking}>🎯 {card.looking_for}</Text>}
             </View>
+            {!!card.clip && (
+              <View style={{ alignItems: "center", gap: 4 }}>
+                <ClipTile testID={`gamer-card-clip-${card.user.user_id}`} clip={card.clip} size={180} onPress={() => router.push(`/post/${card.clip!.post_id}` as any)} />
+                <Text numberOfLines={1} style={s.muted}>📌 {card.clip.title || card.clip.caption || "Pinned clip"}</Text>
+              </View>
+            )}
             {!!card.shared_games.length && <Text testID="gamer-shared" style={s.shared}>🔥 You both play {card.shared_games.join(", ")}</Text>}
             {!!card.bio && <Text style={s.body}>{card.bio}</Text>}
             <View style={s.wrap}>{card.games.map((g) => <View key={g} style={[s.tag, card.shared_games.includes(g) && s.tagShared]}><Text style={s.tagText}>🎮 {g}</Text></View>)}</View>
@@ -264,6 +308,7 @@ function Matches() {
             <StyledName st={item.user.style} style={s.rowName}>{item.user.name}</StyledName>
             <Text numberOfLines={1} style={s.muted}>🎮 {(item.shared_games.length ? item.shared_games : item.games).join(", ")}</Text>
           </View>
+          {!!item.clip && <ClipTile testID={`gamer-match-clip-${item.user.user_id}`} clip={item.clip} size={48} onPress={() => router.push(`/post/${item.clip!.post_id}` as any)} />}
           {!!item.live_stream_id && <View testID={`gamer-match-live-${item.user.user_id}`} style={s.liveTag}><Text style={s.liveText}>LIVE</Text></View>}
           <Button testID={`gamer-squad-${item.user.user_id}`} title={item.live_stream_id ? "Join live" : "Squad up"} icon="game-controller" loading={busy === item.user.user_id}
             style={{ height: 44, paddingHorizontal: spacing.md }} onPress={() => squad(item)} />
@@ -458,5 +503,9 @@ const useStyles = makeStyles((c) => ({
   filterLabel: { fontFamily: font, fontWeight: "800", fontSize: 11, color: c.muted, textTransform: "uppercase", width: 64 },
   fchip: { flexDirection: "row", gap: 4, minHeight: 44, paddingHorizontal: spacing.md, borderRadius: radius.pill, borderWidth: 1.5, borderColor: c.border, alignItems: "center", justifyContent: "center" },
   fchipText: { fontFamily: font, fontWeight: "700", fontSize: 12, color: c.onSurface },
+  clipTile: { borderRadius: radius.md, overflow: "hidden", backgroundColor: c.onSurface, alignItems: "center", justifyContent: "center", borderWidth: 2, borderColor: c.border },
+  clipOn: { borderWidth: 3, borderColor: c.accent1 },
+  clipPlay: { width: 40, height: 40, borderRadius: 20, backgroundColor: "#00000088", alignItems: "center", justifyContent: "center" },
+  clipPin: { position: "absolute", top: 4, right: 4, width: 22, height: 22, borderRadius: 11, backgroundColor: c.accent1, alignItems: "center", justifyContent: "center" },
   editBtn: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
 }));

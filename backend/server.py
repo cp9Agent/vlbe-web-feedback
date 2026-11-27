@@ -1105,10 +1105,20 @@ async def family_badge(uid: str, host_id: Optional[str]) -> Optional[dict]:
     host = await db.users.find_one({"user_id": host_id}, {"_id": 0, "family_name": 1, "family_emoji": 1, "family_emblem": 1, "family_chat_color": 1}) or {}
     if not (host.get("family_emoji") or host.get("family_emblem") or host.get("family_chat_color")):
         return None
-    if uid != host_id and not await db.subscriptions.find_one({"subscriber_id": uid, "streamer_id": host_id, "expires_at": {"$gt": now()}}, {"_id": 1}):
-        return None
+    sub = None
+    if uid != host_id:
+        sub = await db.subscriptions.find_one({"subscriber_id": uid, "streamer_id": host_id, "expires_at": {"$gt": now()}}, {"_id": 0, "since": 1, "created_at": 1})
+        if not sub:
+            return None
     return {"name": host.get("family_name") or "", "emoji": host.get("family_emoji") or "", "emblem": host.get("family_emblem"),
-            "chat_color": host.get("family_chat_color") or None, "sub": uid != host_id}
+            "chat_color": host.get("family_chat_color") or None, "sub": uid != host_id, **(sub_tier(sub) if sub else {})}
+
+
+def sub_tier(sub: dict) -> dict:
+    """Bronze from day one, silver after 3 unbroken months, gold after 6."""
+    days = max(0, (now() - _aware(sub.get("since") or sub.get("created_at") or now())).days)
+    tier = "gold" if days >= 180 else "silver" if days >= 90 else "bronze"
+    return {"tier": tier, "sub_days": days, "next_tier_days": None if tier == "gold" else (90 if tier == "bronze" else 180) - days}
 
 
 async def top_friends_out(u: dict) -> list:
@@ -2372,6 +2382,23 @@ async def reminder_loop():
             await send_due_reminders()
         with suppress(Exception):
             await send_streak_nudges()
+        with suppress(Exception):
+            await send_game_night_reminders()
+
+
+async def send_game_night_reminders():
+    """15 minutes before a tribe game night: ping everyone who RSVP'd 'going'."""
+    while True:
+        e = await db.tribe_events.find_one_and_update(
+            {"cancelled": {"$ne": True}, "reminded": {"$ne": True}, "starts_at": {"$lte": now() + timedelta(minutes=15), "$gte": now() - timedelta(minutes=5)}},
+            {"$set": {"reminded": True}})
+        if not e:
+            return
+        ids = await db.tribe_members.distinct("user_id", {"tag": e["tag"], "user_id": {"$in": e.get("going", [])}})
+        users = await db.users.find({"user_id": {"$in": ids}, "suspended": {"$ne": True}}, {"_id": 0, "user_id": 1}).to_list(1000)
+        if users:
+            await db.live_alerts.insert_many([{"alert_id": new_id("la"), "kind": "game_night", "user_id": u["user_id"], "host_id": e["created_by"],
+                                               "stream_id": None, "tag": e["tag"], "event_id": e["event_id"], "title": e["title"], "starts_at": e["starts_at"], "created_at": now()} for u in users])
 
 
 async def send_due_reminders():
@@ -2583,16 +2610,16 @@ async def deliver_join_alerts(host: dict, st: dict, users: list):
 async def my_join_alerts(user=Depends(current_user)):
     rows = await db.live_alerts.find({"user_id": user["user_id"], "seen": {"$ne": True}, "$or": [
         {"created_at": {"$gte": now() - timedelta(minutes=30)}},
-        {"kind": {"$in": ["shoutout", "nudge", "gamer_match"]}, "created_at": {"$gte": now() - timedelta(hours=12)}}]},
+        {"kind": {"$in": ["shoutout", "nudge", "gamer_match", "game_night"]}, "created_at": {"$gte": now() - timedelta(hours=12)}}]},
                                      {"_id": 0}).sort("created_at", -1).limit(5).to_list(5)
     live = set(await db.streams.distinct("stream_id", {"stream_id": {"$in": [r["stream_id"] for r in rows if r.get("stream_id")]}, "is_live": True}))
     upcoming = {x["schedule_id"]: x async for x in db.scheduled_lives.find(
         {"schedule_id": {"$in": [r.get("schedule_id") for r in rows if r.get("kind") == "reminder"]}, "status": "upcoming"}, {"_id": 0, "schedule_id": 1, "starts_at": 1})}
     hosts = {u["user_id"]: public_user(u) async for u in db.users.find({"user_id": {"$in": [r["host_id"] for r in rows]}}, {"_id": 0})}
     return [{"alert_id": r["alert_id"], "kind": r.get("kind", "join"), "stream_id": r.get("stream_id"), "title": r["title"], "host": hosts.get(r["host_id"]),
-             "starts_at": iso(upcoming[r["schedule_id"]]["starts_at"]) if r.get("kind") == "reminder" else None, "post_id": r.get("post_id"),
-             "created_at": iso(r["created_at"])}
-            for r in rows if r["host_id"] in hosts and (r.get("stream_id") in live or r.get("schedule_id") in upcoming or r.get("kind") in ("shoutout", "nudge", "gamer_match"))]
+             "starts_at": iso(upcoming[r["schedule_id"]]["starts_at"]) if r.get("kind") == "reminder" else iso(r["starts_at"]) if r.get("starts_at") else None, "post_id": r.get("post_id"),
+             "tag": r.get("tag"), "created_at": iso(r["created_at"])}
+            for r in rows if r["host_id"] in hosts and (r.get("stream_id") in live or r.get("schedule_id") in upcoming or r.get("kind") in ("shoutout", "nudge", "gamer_match", "game_night"))]
 
 
 @api.post("/me/join-alerts/{aid}/seen")
@@ -4697,7 +4724,7 @@ async def sub_info(u: dict, viewer: str) -> dict:
     mine = await db.subscriptions.find_one({"subscriber_id": viewer, "streamer_id": u["user_id"], "expires_at": {"$gt": now()}}, {"_id": 0})
     return {"sub_enabled": bool(u.get("sub_enabled")), "sub_price": u.get("sub_price", 100), "sub_perks": u.get("sub_perks", ""),
             "subscribers": await db.subscriptions.count_documents({"streamer_id": u["user_id"], "expires_at": {"$gt": now()}}),
-            "is_subscribed": bool(mine), "sub_expires": iso(mine["expires_at"]) if mine else None}
+            "is_subscribed": bool(mine), "sub_expires": iso(mine["expires_at"]) if mine else None, "sub_tier": sub_tier(mine) if mine else None}
 
 
 @api.post("/users/{uid}/subscribe")
@@ -4718,7 +4745,9 @@ async def subscribe(uid: str, user=Depends(adult_user)):
     await db.users.update_one({"user_id": uid}, {"$inc": {"diamonds_earned": price, "diamonds_balance": price}})
     cur = await db.subscriptions.find_one({"subscriber_id": me, "streamer_id": uid}, {"_id": 0})
     base = max(now(), _aware(cur["expires_at"])) if cur else now()
-    await db.subscriptions.update_one({"subscriber_id": me, "streamer_id": uid}, {"$set": {"subscriber_id": me, "streamer_id": uid,
+    active = bool(cur) and _aware(cur["expires_at"]) > now()
+    since = _aware(cur.get("since") or cur.get("created_at") or now()) if active else now()  # unbroken run: drives bronze/silver/gold tiers
+    await db.subscriptions.update_one({"subscriber_id": me, "streamer_id": uid}, {"$set": {"subscriber_id": me, "streamer_id": uid, "since": since,
                                       "price": price, "expires_at": base + timedelta(days=SUB_DAYS), "updated_at": now()},
                                       "$setOnInsert": {"created_at": now()}}, upsert=True)
     ref = new_id("sub")
@@ -5436,14 +5465,52 @@ class GamerProfileIn(BaseModel):
 
 
 def gamer_out(gp: dict) -> dict:
-    return {k: gp.get(k, [] if k in ("games", "platforms", "styles") else "") for k in ("games", "platforms", "styles", "bio", "looking_for")}
+    return {**{k: gp.get(k, [] if k in ("games", "platforms", "styles") else "") for k in ("games", "platforms", "styles", "bio", "looking_for")},
+            "clip_post_id": gp.get("clip_post_id")}
+
+
+def clip_query(uid: str) -> dict:
+    """Posts that can be pinned as a gamer clip: your own videos and live clips."""
+    return {"user_id": uid, "removed": {"$ne": True}, "$or": [{"media_type": "video"}, {"live.clip": True}]}
+
+
+async def clip_out(post_id: Optional[str], uid: str) -> Optional[dict]:
+    if not post_id:
+        return None
+    p = await db.posts.find_one({"post_id": post_id, **clip_query(uid)}, {"_id": 0})
+    if not p:
+        return None
+    frames = (p.get("live") or {}).get("frames") or []
+    return {"post_id": p["post_id"], "media_type": p.get("media_type", "image"), "image": p.get("image"), "thumb": frames[0] if frames else (p.get("image") if p.get("media_type") != "video" else None),
+            "caption": (p.get("caption") or "")[:120], "title": (p.get("live") or {}).get("title")}
+
+
+@api.get("/gamer/my-clips")
+async def gamer_my_clips(user=Depends(current_user)):
+    ps = await db.posts.find(clip_query(user["user_id"]), {"_id": 0, "post_id": 1}).sort("created_at", -1).limit(30).to_list(30)
+    return [await clip_out(p["post_id"], user["user_id"]) for p in ps]
+
+
+class GamerClipIn(BaseModel):
+    post_id: Optional[str] = None
+
+
+@api.put("/gamer/me/clip")
+async def gamer_pin_clip(body: GamerClipIn, user=Depends(current_user)):
+    """Pin your best clip to your gamer card (null to unpin)."""
+    if body.post_id and not await clip_out(body.post_id, user["user_id"]):
+        raise HTTPException(400, "Pick one of your own videos or live clips")
+    r = await db.gamer_profiles.update_one({"user_id": user["user_id"]}, {"$set": {"clip_post_id": body.post_id or None}})
+    if not r.matched_count:
+        raise HTTPException(400, "Set up your gamer card first")
+    return {"clip": await clip_out(body.post_id, user["user_id"])}
 
 
 @api.get("/gamer/me")
 async def gamer_me(user=Depends(current_user)):
     gp = await db.gamer_profiles.find_one({"user_id": user["user_id"]}, {"_id": 0})
     tags = [t["tag"] async for t in db.tribe_members.find({"user_id": user["user_id"]}, {"_id": 0, "tag": 1}).limit(50)]
-    return {"profile": gamer_out(gp) if gp else None, "tribes": tags}
+    return {"profile": {**gamer_out(gp), "clip": await clip_out(gp.get("clip_post_id"), user["user_id"])} if gp else None, "tribes": tags}
 
 
 @api.put("/gamer/me")
@@ -5469,7 +5536,7 @@ async def blocked_pairs(uid: str) -> list:
 async def gamer_card(gp: dict, u: dict, mine: dict, my_tags: set) -> dict:
     tags = [t["tag"] async for t in db.tribe_members.find({"user_id": u["user_id"]}, {"_id": 0, "tag": 1}).limit(20)]
     mk = set(mine.get("games_key") or [])
-    return {"user": public_user(u), **gamer_out(gp), "tribes": tags,
+    return {"user": public_user(u), **gamer_out(gp), "tribes": tags, "clip": await clip_out(gp.get("clip_post_id"), u["user_id"]),
             "shared_games": [g for g in gp.get("games", []) if g.lower() in mk], "shared_tribes": [t for t in tags if t in my_tags]}
 
 

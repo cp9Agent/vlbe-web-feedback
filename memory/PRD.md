@@ -113,3 +113,8 @@ Feed with photos + 1:1 chat + profiles/follow, AIM-style chat-first, photo-first
 - Family emoji: type/paste any emoji (whole-emoji capped, backend validates emoji-only, UTF-8 safe). Family perk: streamer picks a family chat colour; subscribers' live chat bubbles use it with an emblem-framed avatar (chat item `fav`).
 - Tribe events (game nights): create/RSVP/cancel/ICS + add to phone calendar (addEventToCalendar). Collection tribe_events.
 - Gamer deck filters: game, platform, play style.
+
+## Iteration 53 (Nov 2026)
+- Game night reminders: reminder_loop pings RSVP'd members 15 min before (live_alerts kind "game_night", banner opens /tribe/{tag}).
+- Family badge tiers: subscriptions track `since` (unbroken run); bronze <90d, silver 90d+, gold 180d+ (sub_tier). Tier ring on framed chat avatar and family badge; subscribe sheet shows tier + days to next.
+- Gamer card clips: pin own video/live-clip post (GET /api/gamer/my-clips, PUT /api/gamer/me/clip); swipe card shows clip tile → opens post.
