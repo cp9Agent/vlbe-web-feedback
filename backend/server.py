@@ -6106,6 +6106,16 @@ async def share_scheme(body: SchemeIn, user=Depends(current_user)):
     return {"shared_scheme": sc}
 
 
+@api.get("/schemes/gallery")
+async def scheme_gallery(user=Depends(current_user)):
+    """Explore: the most-used shared colour schemes."""
+    skip = await hidden_for(user) + await blocked_pairs(user["user_id"])
+    us = await db.users.find({"shared_scheme": {"$ne": None}, "user_id": {"$nin": skip}, "suspended": {"$ne": True}, "ghost": {"$ne": True},
+                              "$or": [{"banned_until": None}, {"banned_until": {"$lt": now()}}]}, {"_id": 0}) \
+        .sort([("shared_scheme_uses", -1), ("shared_scheme.updated_at", -1)]).limit(24).to_list(24)
+    return [{"user": public_user(u), "scheme": u["shared_scheme"], "uses": u.get("shared_scheme_uses", 0)} for u in us]
+
+
 @api.post("/users/{uid}/scheme/applied")
 async def scheme_applied(uid: str, user=Depends(current_user)):
     """Count fans who applied a streamer's scheme (shown to the streamer)."""

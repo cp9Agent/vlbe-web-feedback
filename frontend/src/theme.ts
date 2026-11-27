@@ -114,8 +114,37 @@ export const PALETTES: { id: string; label: string; colors: Accents }[] = [
   { id: "bourbon", label: "Leather & bourbon", colors: { accent1: "#C08A4E", accent2: "#A0634A", accent3: "#8E6B4F", accent4: "#D9B26F", accent5: "#7F8C6A", logo: "#FF5F1F", gradientA: "#CB9A61", gradientB: "#5A3A25" } },
   { id: "arctic", label: "Arctic steel", colors: { accent1: "#6FA8C9", accent2: "#9BB3C4", accent3: "#5E86A3", accent4: "#B8D3E3", accent5: "#4A7C9E", logo: "#FF5F1F", gradientA: "#8FBCD6", gradientB: "#2F4A5E" } },
 ];
+// Limited-time holiday schemes: each unlocks for a few weeks a year (month/day windows, may wrap the new year).
+export const SEASONAL: { id: string; label: string; from: [number, number]; to: [number, number]; colors: Accents }[] = [
+  { id: "lunar", label: "Lunar New Year", from: [1, 15], to: [2, 20], colors: { accent1: "#E5484D", accent2: "#F5B301", accent3: "#C9372C", accent4: "#FFD36B", accent5: "#B8860B", logo: "#FF5F1F", gradientA: "#E5484D", gradientB: "#F5B301" } },
+  { id: "valentine", label: "Valentine's", from: [2, 1], to: [2, 21], colors: { accent1: "#F27BA0", accent2: "#E0476E", accent3: "#C2185B", accent4: "#FFC2D4", accent5: "#B05C8A", logo: "#FF5F1F", gradientA: "#F7A1BB", gradientB: "#C2185B" } },
+  { id: "spring", label: "Spring bloom", from: [3, 20], to: [4, 25], colors: { accent1: "#9ED49A", accent2: "#F7B2C4", accent3: "#B59CE6", accent4: "#F6E27A", accent5: "#7FC8E0", logo: "#FF5F1F", gradientA: "#B9E3B5", gradientB: "#F7B2C4" } },
+  { id: "summer", label: "Summer fireworks", from: [6, 20], to: [7, 15], colors: { accent1: "#5B8DEF", accent2: "#E5484D", accent3: "#9AA7B4", accent4: "#F5D76E", accent5: "#3E6FB0", logo: "#FF5F1F", gradientA: "#5B8DEF", gradientB: "#E5484D" } },
+  { id: "halloween", label: "Halloween", from: [10, 10], to: [11, 7], colors: { accent1: "#F28C28", accent2: "#8E5FA8", accent3: "#6BBF59", accent4: "#F5C04A", accent5: "#5A4A78", logo: "#FF5F1F", gradientA: "#F28C28", gradientB: "#5A4A78" } },
+  { id: "harvest", label: "Autumn harvest", from: [11, 1], to: [11, 30], colors: { accent1: "#D98B3A", accent2: "#B5562F", accent3: "#9C6B3C", accent4: "#E3B566", accent5: "#7F8C4A", logo: "#FF5F1F", gradientA: "#E0A050", gradientB: "#8C4A2A" } },
+  { id: "winter", label: "Winter holidays", from: [12, 1], to: [1, 7], colors: { accent1: "#5FAF6F", accent2: "#D9463E", accent3: "#7FB7D9", accent4: "#F2D16B", accent5: "#2F7A55", logo: "#FF5F1F", gradientA: "#5FAF6F", gradientB: "#D9463E" } },
+];
+const md = (d: Date) => (d.getMonth() + 1) * 100 + d.getDate();
+export function seasonActive(x: { from: [number, number]; to: [number, number] }, d = new Date()) {
+  const a = x.from[0] * 100 + x.from[1], b = x.to[0] * 100 + x.to[1], t = md(d);
+  return a <= b ? t >= a && t <= b : t >= a || t <= b;
+}
+// Next date the window opens/closes (for "Unlocks Dec 1" / "Ends Nov 30" labels).
+export function seasonDate(x: { from: [number, number]; to: [number, number] }, which: "from" | "to", d = new Date()) {
+  const [m, day] = x[which];
+  let dt = new Date(d.getFullYear(), m - 1, day);
+  if (dt < new Date(d.getFullYear(), d.getMonth(), d.getDate())) dt = new Date(d.getFullYear() + 1, m - 1, day);
+  return dt;
+}
+
 let palette = "jewel";
 let custom: Accents | null = null;
+let temp: Accents | null = null; // e.g. a streamer's scheme while watching their live (never saved)
+export const getTempPalette = () => temp;
+export function setTempPalette(p: Accents | null) {
+  temp = p;
+  listeners.forEach((fn) => fn());
+}
 let customLabel = "My custom";
 export const getCustomLabel = () => customLabel;
 // Five picked colours -> a full accent set (gradient from the 1st and 3rd; the logo stays neon orange).
@@ -125,12 +154,15 @@ export const fiveOf = (a: Accents) => [a.accent1, a.accent2, a.accent3, a.accent
 export const getCustomPalette = () => custom;
 export function paletteColors(id: string): Accents | null {
   if (id === "custom") return custom;
+  const s = SEASONAL.find((x) => x.id === id);
+  if (s) return seasonActive(s) ? s.colors : null;
   return PALETTES.find((p) => p.id === id)?.colors ?? null;
 }
 export const getPalette = () => palette;
 export const subscribePalette = (fn: () => void) => subscribe(fn);
 export function setPalette(id: string) {
-  palette = id === "custom" ? (custom ? "custom" : "jewel") : PALETTES.some((p) => p.id === id) ? id : "jewel";
+  const season = SEASONAL.find((x) => x.id === id);
+  palette = id === "custom" ? (custom ? "custom" : "jewel") : season ? (seasonActive(season) ? id : "jewel") : PALETTES.some((p) => p.id === id) ? id : "jewel";
   listeners.forEach((fn) => fn());
 }
 export function setCustomPalette(five: string[] | null, label?: string) {
@@ -166,12 +198,14 @@ export function useTheme(): { scheme: ColorScheme; colors: ThemeColors } {
   const forced = useSyncExternalStore(subscribe, () => override, () => override);
   const pal = useSyncExternalStore(subscribe, getPalette, getPalette);
   const cust = useSyncExternalStore(subscribe, getCustomPalette, getCustomPalette);
+  const tmp = useSyncExternalStore(subscribe, getTempPalette, getTempPalette);
   const pick = forced ?? system;
   const scheme: ColorScheme = (pick === "light" || pick === "dark") && themes[pick] ? pick : defaultScheme;
   const colors = useMemo(() => {
     const base = themes[scheme] ?? themes.light;
+    if (tmp) return themedWith(base, tmp, scheme);
     return pal === "jewel" ? base : themedWith(base, paletteColors(pal), scheme);
-  }, [scheme, pal, cust]);
+  }, [scheme, pal, cust, tmp]);
   return { scheme, colors };
 }
 

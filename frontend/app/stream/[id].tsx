@@ -35,7 +35,7 @@ import { LiveTutorial } from "@/src/components/LiveTutorial";
 import { GameStreamSheet } from "@/src/components/GameStreamSheet";
 import { ClipEditor } from "@/src/components/ClipEditor";
 import { getLive, setLive } from "@/src/liveSession";
-import { font, makeStyles, radius, spacing } from "@/src/theme";
+import { accentsFrom, font, makeStyles, radius, setTempPalette, spacing, useTheme } from "@/src/theme";
 import { uploadForm } from "@/src/utils/upload";
 import { LiveBadge } from "../(tabs)/live";
 
@@ -170,7 +170,12 @@ export default function StreamScreen() {
     const t = setTimeout(() => setParty(null), 3500);
     return () => clearTimeout(t);
   }, [party]);
+  const { colors } = useTheme();
   const [viewersOpen, setViewersOpen] = useState(false);
+  // Live scheme match: borrow the streamer's shared colours while watching; always switch back on leaving
+  const hostScheme = useQuery({ queryKey: ["user", st?.host.user_id, "scheme"], queryFn: () => api<any>(`/users/${st!.host.user_id}`), enabled: !!st && !isHost, staleTime: 60000 });
+  const [matching, setMatching] = useState(false);
+  useEffect(() => () => setTempPalette(null), []);
   const [followersOpen, setFollowersOpen] = useState(false);
   useEffect(() => {
     const evs = lv?.sounds;
@@ -409,6 +414,10 @@ export default function StreamScreen() {
             <Text numberOfLines={1} style={s.title}>{st?.title}</Text>
           </View>
         </Pressable>
+        {!isHost && !!hostScheme.data?.shared_scheme && (
+          <IconButton testID="stream-scheme-match" name={matching ? "color-palette" : "color-palette-outline"} color={WHITE}
+            onPress={() => { const on = !matching; setMatching(on); setTempPalette(on ? accentsFrom(hostScheme.data.shared_scheme.colors) : null); }} />
+        )}
         <IconButton testID="stream-close-button" name="close" color={WHITE} onPress={() => (router.canGoBack() ? router.back() : router.replace("/"))} />
       </View>
       <View style={s.badges}>
@@ -521,7 +530,8 @@ export default function StreamScreen() {
         renderItem={({ item }) => {
           const fb = (item as any).fb as FamilyBadgeData & { chat_color?: string; sub?: boolean } | null;
           const perk = !!fb?.sub;
-          const c = (perk && fb?.chat_color) || CHAT_COLORS[[...item.name].reduce((h, ch) => h + ch.charCodeAt(0), 0) % CHAT_COLORS.length];
+          const pal = matching ? [colors.accent1, colors.accent2, colors.accent3, colors.accent4, colors.accent5] : CHAT_COLORS;
+          const c = (perk && fb?.chat_color) || pal[[...item.name].reduce((h, ch) => h + ch.charCodeAt(0), 0) % pal.length];
           return (
             <Pressable testID={`stream-chat-msg-${item.id}`} disabled={!item.user_id || item.user_id === user?.user_id}
               onPress={() => setChatUser({ user_id: item.user_id!, name: item.name })} onLongPress={() => translateChat(item.id, item.text)} style={[s.chatBubble, { backgroundColor: c }]}>

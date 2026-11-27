@@ -1,0 +1,50 @@
+{
+  "summary": "Iteration 58: tested the Scheme Gallery, Live Scheme Match and Seasonal Schemes, plus regression on palettes, the custom editor and scheme sharing. Backend: 27/27 pytest passed (new iter58 gallery suite + iter57 regression) and 2/2 Jev tests passed. Frontend (375x667 Expo web, TEST_ accounts plus a TEST_ live kept alive by heartbeat): all requested flows work. Gallery card -> preview -> apply sets custom_palette, its label and palette_pref=custom, and the Settings tile shows 'TEST Ruby ✓'. Uses go up once per fan (stayed at 1 after two applies on two devices). As a viewer, the 44x44 stream-scheme-match button shows; tapping it switches accents (gift-sheet CTA turns to the host's colour) with the toasts 'Using X's colours' and 'Back to your colours'. Leaving the stream restores your own scheme. Reloading keeps your own scheme. The host doesn't see the button. In the Seasonal section, Harvest is active ('Limited · ends Nov 30') and can be previewed, applied and kept after reload. The other 6 are locked ('🔒 … Unlocks <date>', aria-disabled, tap does nothing). Found 1 functional bug: sharing a seasonal scheme labels it 'My scheme'. Also found a few UX/design issues. No deprecated Expo packages found.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/schemes/gallery", "issue": "Excludes suspended, ghost, blocked and other-age-group users (verified). It does not exclude temporarily banned users (banned_until in the future), so a user under a nudity day-ban still shows in the gallery. server.py:6113"}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "PalettePicker share", "issue": "With a seasonal palette active (e.g. Autumn harvest), turning share-scheme-switch on saves the label 'My scheme' instead of 'Autumn harvest'. The label lookup only searches PALETTES, not SEASONAL. Reference: /app/frontend/src/components/Appearance.tsx:43. Verified in DB: shared_scheme.label='My scheme' with the harvest colours. Product note: sharing a seasonal scheme also lets fans use it all year as a custom scheme, after its window ends.", "testID": "share-scheme-switch", "priority": "MEDIUM"},
+      {"component": "SchemeGallery", "issue": "The uses count isn't refreshed after applying (the ['scheme-gallery'] query isn't invalidated), so the card still says '0 uses' after you applied it. Reference: SchemeGallery.tsx:23", "testID": "scheme-gallery-{uid}", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Explore - Colour scheme gallery", "issues": ["Username and uses share one numberOfLines=1 Text, so a long username ('@test_ui58_7a77c…') cuts off the '· N uses' count completely (SchemeGallery.tsx:38). Put uses on its own line or make the username flexShrink.", "Title and cards start at x=32 while the TikTok/Instagram row and segment start at x=16. The double horizontal padding (title paddingHorizontal lg + scroll contentContainer paddingHorizontal lg inside an already padded header) misaligns the section (SchemeGallery.tsx:29,50)."]},
+      {"screen": "Stream (viewer) - Live Scheme Match", "issues": ["stream/[id].tsx uses no accent colour tokens, so tapping stream-scheme-match changes nothing visible on the live screen itself (only the icon fill and the toast). The change shows only in sheets/screens opened afterwards (e.g. the gift sheet CTA). Consider tinting stream UI (chat name pills, heart, guest CTA) with accents so the match is noticeable.", "The 'Using X's colours' toast covers the top bar (host name, match and close buttons) for about 3s.", "The borrowed scheme stays applied on screens pushed over the stream (tap stream-host -> /user/{id} shows the host's scheme) until the stream screen unmounts. Probably fine, but confirm that's intended."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iter58_scheme_gallery.py",
+    "/app/backend/tests/test_iter58_jev.py",
+    "/app/backend/tests/ui_setup_iter58.py",
+    "/app/test_reports/pytest/pytest_iter58.xml"
+  ],
+  "action_items": [
+    "Appearance.tsx:43 share(): resolve the label from SEASONAL too (e.g. [...PALETTES, ...SEASONAL].find(p => p.id === cur)?.label). Decide whether seasonal schemes should be shareable at all outside their window.",
+    "SchemeGallery apply(): after POST /users/{uid}/scheme/applied succeeds, invalidate ['scheme-gallery'] so the uses count updates.",
+    "SchemeGallery card: show uses on a separate line or don't let a long username truncate it. Fix the double horizontal padding so the section lines up at 16px.",
+    "Live scheme match: tint some stream-screen elements with accent tokens so switching is visible. Optionally move or shorten the toast so it doesn't cover the top bar.",
+    "Optional: exclude users with banned_until > now from /schemes/gallery."
+  ],
+  "critical_code_review_comments": [
+    "setTempPalette is cleared only in the stream screen's unmount effect. That works for close/back, but the temp scheme stays active on screens pushed above the live (host profile etc.).",
+    "hostScheme fetches the full /users/{host} profile just to read shared_scheme. Fine, but the queryKey ['user', id, 'scheme'] stays cached for 60s, so a host who changes their scheme mid-live isn't picked up right away.",
+    "seasonActive/seasonDate logic is correct for the wrap-around window (winter Dec 1 - Jan 7). setPalette falls back to jewel when a saved seasonal pref has expired."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iter58_scheme_gallery.py",
+    "/app/backend/tests/test_iter58_jev.py",
+    "/app/backend/tests/ui_setup_iter58.py"
+  ],
+  "success_rate": {"backend": "100% (29/29 incl. Jev)", "frontend": "~90% (all requested flows pass; 1 medium bug in seasonal share label, 1 low stale-count bug)"},
+  "seed_data_creation": "Only TEST_ users (test_it58_*, test_ui58_*, test_it58j_*), one TEST live and their scheme_applies/blocks rows. All deleted by id afterwards (0 remaining). No seed or real user data was touched.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: cd /app/backend && set -a && . ./.env && . ../frontend/.env && set +a && python -m pytest tests/test_iter58_scheme_gallery.py -q (pytest.ini adds -n; use -n0 for -s). For UI: python tests/ui_setup_iter58.py setup, then 'heartbeat 420' in the background (starts a live and keeps it alive), then cleanup. The frontend env var is EXPO_PUBLIC_BACKEND_URL. To verify accent changes, count DOM elements whose computed bg/color equals the scheme's accent1 rgb (the stream screen itself has none; open the gift sheet). Today is Nov 27 2026, so harvest is the only active seasonal palette.",
+  "rca_of_issue": "Seasonal share label: PalettePicker.share builds the label with PALETTES.find(p => p.id === cur)?.label ?? 'My scheme'. Seasonal ids (harvest etc.) live in SEASONAL, so the lookup misses and falls back to 'My scheme'. Repro: Settings -> palette-harvest -> Apply -> turn on share-scheme-switch -> hint says Sharing “My scheme”."
+}

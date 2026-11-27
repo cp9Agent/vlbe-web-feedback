@@ -140,3 +140,8 @@ Feed with photos + 1:1 chat + profiles/follow, AIM-style chat-first, photo-first
 - Scheme preview: tapping any colour scheme opens SchemePreviewModal (sample screen) with Apply / Not now.
 - Custom scheme: CustomSchemeEditor (5 colour-wheel pickers + live sample); stored locally (custom_palette) as palette id "custom" (theme.ts accentsFrom/setCustomPalette).
 - Scheme sharing: Settings switch → PUT /api/me/scheme {label, colors[5]} / {clear}; profile shows "Use X's scheme" (SharedSchemeButton) → preview → applies as custom; POST /api/users/{uid}/scheme/applied counts uses (shown to owner).
+
+## Iteration 58 (Nov 2026)
+- Scheme gallery: GET /api/schemes/gallery (most-used shared schemes) → Explore SchemeGallery cards → preview → apply as custom.
+- Live scheme match: viewers tap 🎨 (stream-scheme-match) to borrow the host's shared scheme via theme.ts setTempPalette (never saved; cleared on leaving the live).
+- Seasonal schemes: theme.ts SEASONAL (Lunar New Year, Valentine's, Spring bloom, Summer fireworks, Halloween, Autumn harvest, Winter holidays) with month/day windows; locked tiles show "Unlocks …", active show "Limited · ends …"; expired selection falls back to Muted jewel.

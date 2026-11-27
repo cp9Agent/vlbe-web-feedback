@@ -6,7 +6,7 @@ import { api, imgSrc, uploadImage } from "@/src/api";
 import { useAuth } from "@/src/auth";
 import { Button, pickImage, toast } from "@/src/components/ui";
 import { CUSTOM_KEY, CUSTOM_LABEL_KEY, CustomSchemeEditor, loadCustomPalette, SchemePreviewModal } from "@/src/components/SchemePreview";
-import { fiveOf, font, getCustomLabel, getCustomPalette, getPalette, makeStyles, paletteColors, PALETTES, setCustomPalette, setPalette, spacing, subscribePalette, useTheme } from "@/src/theme";
+import { fiveOf, font, SEASONAL, seasonActive, seasonDate, getCustomLabel, getCustomPalette, getPalette, makeStyles, paletteColors, PALETTES, setCustomPalette, setPalette, spacing, subscribePalette, useTheme } from "@/src/theme";
 import { storage } from "@/src/utils/storage";
 
 export const PALETTE_KEY = "palette_pref";
@@ -40,7 +40,7 @@ export function PalettePicker() {
   const share = async (on: boolean) => {
     try {
       const pc = paletteColors(cur);
-      const label = cur === "custom" ? getCustomLabel() : PALETTES.find((p) => p.id === cur)?.label ?? "My scheme";
+      const label = cur === "custom" ? getCustomLabel() : [...PALETTES, ...SEASONAL].find((p) => p.id === cur)?.label ?? "My scheme";
       await api("/me/scheme", { method: "PUT", body: on ? { label, colors: fiveOf(pc ?? PALETTES[0].colors) } : { clear: true } });
       await refresh();
       toast(on ? "Your scheme is on your profile — fans can apply it in one tap" : "Scheme removed from your profile");
@@ -62,6 +62,23 @@ export function PalettePicker() {
         <Pressable testID="palette-create-custom" onPress={() => setEditing(true)} style={[s.pal, { borderStyle: "dashed", alignItems: "center", justifyContent: "center" }]}>
           <Text style={s.palText}>🎨 {custom ? "Edit my custom" : "Build my own"}</Text>
         </Pressable>
+      </View>
+      <Text style={s.palText}>🎉 Seasonal (limited time)</Text>
+      <View style={s.wrap}>
+        {SEASONAL.map((p) => {
+          const on = seasonActive(p);
+          const when = seasonDate(p, on ? "to" : "from").toLocaleDateString(undefined, { month: "short", day: "numeric" });
+          return (
+            <Pressable key={p.id} testID={`palette-${p.id}`} disabled={!on} onPress={() => setPreview({ id: p.id, label: p.label })}
+              style={[s.pal, !on && { opacity: 0.45 }, cur === p.id && { borderColor: colors.onSurface, borderWidth: 3 }]}>
+              <View style={s.dots}>
+                {[p.colors.accent1, p.colors.accent2, p.colors.accent3, p.colors.accent4, p.colors.accent5].map((c, i) => <View key={i} style={[s.dot, { backgroundColor: c }]} />)}
+              </View>
+              <Text style={s.palText}>{on ? "" : "🔒 "}{p.label}{cur === p.id ? " ✓" : ""}</Text>
+              <Text testID={`palette-${p.id}-window`} style={s.hint}>{on ? `Limited · ends ${when}` : `Unlocks ${when}`}</Text>
+            </Pressable>
+          );
+        })}
       </View>
       <View style={s.shareRow}>
         <View style={{ flex: 1 }}>

@@ -8,6 +8,7 @@ import { api, Post } from "@/src/api";
 import { AppWallpaper } from "@/src/components/Appearance";
 import { PostCard } from "@/src/components/PostCard";
 import { StreakLeaders } from "@/src/components/StreakLeaders";
+import { SchemeGallery } from "@/src/components/SchemeGallery";
 import { ScheduleCalendar } from "@/src/components/ScheduleCalendar";
 import { Button, Empty, Header, Icon, Loading } from "@/src/components/ui";
 import { usesNativeTabs } from "@/src/navigation";
@@ -41,6 +42,7 @@ export default function Explore() {
   const head = (
     <View style={{ gap: spacing.md }}>
       <StreakLeaders />
+      <SchemeGallery />
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.outRow}>
         {OUTSIDE.map((o) => (
           <Pressable key={o.id} testID={`explore-open-${o.id}`} style={[s.outBtn, { backgroundColor: o.color }]} onPress={() => Linking.openURL(o.url)}>
