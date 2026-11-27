@@ -7,11 +7,13 @@ import logging
 import uuid
 import re
 import base64
+import json
+import hashlib
 from collections import defaultdict, deque
 from contextlib import suppress
 from pathlib import Path
 from datetime import datetime, timezone, timedelta
-from typing import Optional, Annotated
+from typing import Optional, Annotated, List
 
 import httpx
 import jwt
@@ -104,6 +106,12 @@ INDEXES: dict[str, list[IndexModel]] = {
     "blocks": [IndexModel([("blocker_id", ASCENDING), ("blocked_id", ASCENDING)], name="pair", unique=True)],
     "calls": [IndexModel([("call_id", ASCENDING)], name="call_id", unique=True), IndexModel([("callee_id", ASCENDING), ("status", ASCENDING)], name="callee_status")],
     "oauth_states": [IndexModel([("expires_at", ASCENDING)], name="ttl", expireAfterSeconds=0)],
+    "ui_translations": [IndexModel([("lang", ASCENDING), ("src", ASCENDING)], name="lang_src", unique=True)],
+    "content_translations": [IndexModel([("key", ASCENDING)], name="key", unique=True), IndexModel([("created_at", ASCENDING)], name="ttl", expireAfterSeconds=30 * 86400)],
+    "gamer_profiles": [IndexModel([("user_id", ASCENDING)], name="user_id", unique=True), IndexModel([("games_key", ASCENDING)], name="games")],
+    "gamer_swipes": [IndexModel([("from_id", ASCENDING), ("to_id", ASCENDING)], name="pair", unique=True), IndexModel([("to_id", ASCENDING), ("like", ASCENDING)], name="to_like")],
+    "tribes": [IndexModel([("tag", ASCENDING)], name="tag", unique=True), IndexModel([("members", DESCENDING)], name="members")],
+    "tribe_members": [IndexModel([("tag", ASCENDING), ("user_id", ASCENDING)], name="pair", unique=True), IndexModel([("user_id", ASCENDING)], name="user")],
 }
 
 
@@ -315,7 +323,7 @@ def public_user(u: dict) -> dict:
     }
 
 
-NAME_KEYS = ("name_color", "handle_color", "name_font", "name_glow", "glow_color")
+NAME_KEYS = ("name_color", "handle_color", "name_font", "name_glow", "glow_color", "handle_glow")
 
 
 def name_style(u: dict) -> Optional[dict]:
@@ -478,6 +486,7 @@ class RegisterIn(BaseModel):
     password: str
     name: str
     birthdate: _date
+    language: Optional[str] = None
 
 
 def check_birthdate(bd: _date) -> str:
@@ -509,6 +518,7 @@ async def register(body: RegisterIn):
     if await db.users.find_one({"email": email}):
         raise HTTPException(409, "Email is already registered")
     user = {"user_id": new_id("user"), "email": email, "name": body.name.strip(), "birthdate": bd,
+            "language": re.sub(r"[^\w\s()\-'.,]", "", body.language or "").strip()[:40] or "English (US)", "language_set": bool(body.language),
             "username": await unique_username(email.split("@")[0]), "password_hash": pwd.hash(body.password),
             "avatar": None, "bio": "", "away_message": "", "last_seen": now(), "created_at": now(), "phone_required": True}
     await db.users.insert_one(user)
@@ -570,6 +580,7 @@ async def me(user=Depends(current_user)):
             "needs_phone": bool(user.get("phone_required")) and not user.get("phone_verified") and ig.twilio_ready(),
             "phone": user.get("phone"), "phone_verified": bool(user.get("phone_verified")), "wallpaper": user.get("wallpaper"),
             "email_digest": bool(user.get("email_digest")), "sms_alerts": bool(user.get("sms_alerts")),
+            "language": user.get("language") or "English (US)", "language_set": bool(user.get("language_set")),
             "privacy": {"share_off": bool((user.get("privacy") or {}).get("share_off")), **{k: shares({"privacy": {**(user.get("privacy") or {}), "share_off": False}}, k) for k in PRIVACY_KEYS}},
             **{k: user.get(k, d) for k, d in PREFS.items()}}
 
@@ -600,6 +611,7 @@ async def delete_account(user=Depends(current_user)):
                    ("stream_frames", {"stream_id": {"$in": sids}}), ("streams", {"user_id": uid}), ("transactions", {"user_id": uid}),
                    ("payouts", {"user_id": uid}), ("user_sessions", {"user_id": uid}), ("moderation_events", {"user_id": uid}),
                    ("meta_connections", {"user_id": uid}), ("blocks", {"$or": [{"blocker_id": uid}, {"blocked_id": uid}]}),
+                   ("gamer_profiles", {"user_id": uid}), ("gamer_swipes", {"$or": [{"from_id": uid}, {"to_id": uid}]}), ("tribe_members", {"user_id": uid}),
                    ("contact_perms", {"$or": [{"owner_id": uid}, {"other_id": uid}]}), ("calls", {"$or": [{"caller_id": uid}, {"callee_id": uid}]}),
                    ("subscriptions", {"$or": [{"subscriber_id": uid}, {"streamer_id": uid}]}), ("ai_buddy", {"user_id": uid}), ("age_reports", {"$or": [{"target_id": uid}, {"reporter_id": uid}]})):
         await db[col].delete_many(f)
@@ -633,6 +645,7 @@ class ProfileIn(BaseModel):
     song: Optional[dict] = None  # {path, title, artist} or {} to remove
     banner: Optional[str] = None  # uploaded image path, "" to remove
     tutorial: Optional[str] = None  # done | skipped
+    language: Optional[str] = None  # app language name, e.g. "Spanish"
     style: Optional[dict] = None  # name/@ colours, fonts, page background, card colours, section layout
     tts_voice: Optional[str] = None
     family_name: Optional[str] = None  # streamer's subscriber family, "" to remove
@@ -657,6 +670,8 @@ async def clean_style(s: dict, uid: str) -> dict:
         out["name_font"] = s["name_font"]
     if s.get("name_glow"):
         out["name_glow"] = True
+    if s.get("handle_glow"):
+        out["handle_glow"] = True
     bg = s.get("bg_type") or "theme"
     if bg not in ("theme", "solid", "gradient", "photo"):
         raise HTTPException(400, "Unknown background type")
@@ -686,6 +701,9 @@ async def update_me(body: ProfileIn, user=Depends(current_user)):
     for k, n in (("headline", 80), ("mood", 40), ("about_me", 1500), ("want_to_meet", 600)):
         if k in upd:
             upd[k] = upd[k].strip()[:n]
+    if "language" in upd:
+        upd["language"] = re.sub(r"[^\w\s()\-'.,]", "", upd["language"]).strip()[:40] or "English (US)"
+        upd["language_set"] = True
     if "tutorial" in upd and upd["tutorial"] not in ("done", "skipped", "reset"):
         raise HTTPException(400, "Bad tutorial state")
     if upd.get("tutorial") == "reset":
@@ -1058,7 +1076,9 @@ async def get_user(uid: str, family_of: Optional[str] = None, user=Depends(curre
             "headline": u.get("headline", ""), "mood": u.get("mood", ""), "about_me": u.get("about_me", ""), "want_to_meet": u.get("want_to_meet", ""),
             "profile_theme": u.get("profile_theme", "midnight"), "song": u.get("song"), "banner": u.get("banner") or None,
             "page_style": u.get("style") or {}, "family_name": u.get("family_name") or "",
+            "family_emoji": u.get("family_emoji") or "", "family_emblem": u.get("family_emblem") or None,
             "family": await family_tag(uid, family_of),
+            "family_badge": await family_badge(uid, family_of) if family_of else None,
             "top_friends": await top_friends_out(u),
             "profile_views": await count_view(uid, user)}
 
@@ -1072,6 +1092,18 @@ async def family_tag(uid: str, host_id: Optional[str]) -> Optional[str]:
         return None
     sub = await db.subscriptions.find_one({"subscriber_id": uid, "streamer_id": host_id, "expires_at": {"$gt": now()}}, {"_id": 1})
     return host["family_name"] if sub else None
+
+
+async def family_badge(uid: str, host_id: Optional[str]) -> Optional[dict]:
+    """The host's family emblem/emoji, shown next to the host's own name and their subscribers' names on their live."""
+    if not host_id:
+        return None
+    host = await db.users.find_one({"user_id": host_id}, {"_id": 0, "family_name": 1, "family_emoji": 1, "family_emblem": 1, "sub_enabled": 1}) or {}
+    if not (host.get("family_emoji") or host.get("family_emblem")):
+        return None
+    if uid != host_id and not await db.subscriptions.find_one({"subscriber_id": uid, "streamer_id": host_id, "expires_at": {"$gt": now()}}, {"_id": 1}):
+        return None
+    return {"name": host.get("family_name") or "", "emoji": host.get("family_emoji") or "", "emblem": host.get("family_emblem")}
 
 
 async def top_friends_out(u: dict) -> list:
@@ -2545,7 +2577,7 @@ async def deliver_join_alerts(host: dict, st: dict, users: list):
 async def my_join_alerts(user=Depends(current_user)):
     rows = await db.live_alerts.find({"user_id": user["user_id"], "seen": {"$ne": True}, "$or": [
         {"created_at": {"$gte": now() - timedelta(minutes=30)}},
-        {"kind": {"$in": ["shoutout", "nudge"]}, "created_at": {"$gte": now() - timedelta(hours=12)}}]},
+        {"kind": {"$in": ["shoutout", "nudge", "gamer_match"]}, "created_at": {"$gte": now() - timedelta(hours=12)}}]},
                                      {"_id": 0}).sort("created_at", -1).limit(5).to_list(5)
     live = set(await db.streams.distinct("stream_id", {"stream_id": {"$in": [r["stream_id"] for r in rows if r.get("stream_id")]}, "is_live": True}))
     upcoming = {x["schedule_id"]: x async for x in db.scheduled_lives.find(
@@ -2554,7 +2586,7 @@ async def my_join_alerts(user=Depends(current_user)):
     return [{"alert_id": r["alert_id"], "kind": r.get("kind", "join"), "stream_id": r.get("stream_id"), "title": r["title"], "host": hosts.get(r["host_id"]),
              "starts_at": iso(upcoming[r["schedule_id"]]["starts_at"]) if r.get("kind") == "reminder" else None, "post_id": r.get("post_id"),
              "created_at": iso(r["created_at"])}
-            for r in rows if r["host_id"] in hosts and (r.get("stream_id") in live or r.get("schedule_id") in upcoming or r.get("kind") in ("shoutout", "nudge"))]
+            for r in rows if r["host_id"] in hosts and (r.get("stream_id") in live or r.get("schedule_id") in upcoming or r.get("kind") in ("shoutout", "nudge", "gamer_match"))]
 
 
 @api.post("/me/join-alerts/{aid}/seen")
@@ -2615,19 +2647,24 @@ async def stream_recap(sid: str, user=Depends(current_user)):
     gifts = await db.stream_gifts.aggregate([{"$match": {"stream_id": sid, "test": {"$ne": True}}},
                                              {"$group": {"_id": "$sender_id", "coins": {"$sum": "$coins"}, "n": {"$sum": 1}}}, {"$sort": {"coins": -1}}]).to_list(500)
     top = await db.users.find_one({"user_id": gifts[0]["_id"]}, {"_id": 0}) if gifts else None
+    gu = {u["user_id"]: u async for u in db.users.find({"user_id": {"$in": [g["_id"] for g in gifts[:6]]}, "ghost": {"$ne": True}}, {"_id": 0})}
+    top3 = [{"user_id": g["_id"], "name": gu[g["_id"]].get("username") or gu[g["_id"]].get("name", ""), "avatar": gu[g["_id"]].get("avatar"),
+             "coins": g["coins"]} for g in gifts[:6] if g["_id"] in gu][:3]
     new_f = await db.follows.count_documents({"following_id": user["user_id"], "created_at": {"$gte": start.replace(tzinfo=None), "$lte": (end + timedelta(minutes=5)).replace(tzinfo=None)}})
     return {"stream_id": sid, "title": st.get("title", ""), "is_live": bool(st.get("is_live")),
             "minutes": max(0, int((end - start).total_seconds() // 60)),
             "peak_viewers": max(st.get("peak_active", 0), 0), "total_viewers": await db.stream_viewers.count_documents({"stream_id": sid}),
             "gifts": sum(g["n"] for g in gifts), "diamonds_earned": sum(g["coins"] for g in gifts), "gifters": len(gifts),
-            "top_gifter": public_user(top) if top else None, "new_followers": new_f,
+            "top_gifter": public_user(top) if top else None, "top3": top3, "new_followers": new_f,
             "chat_messages": await db.stream_chat.count_documents({"stream_id": sid, "user_id": {"$ne": None}}), "likes": st.get("likes", 0)}
 
 
 def _render_recap_png(name: str, title: str, stats: list, avatar: Optional[bytes], header: str = "LIVE RECAP",
-                      footer: str = "Follow me for the next live") -> bytes:
+                      footer: str = "Follow me for the next live", podium: Optional[list] = None) -> bytes:
     from PIL import Image, ImageDraw, ImageFont, ImageOps
     W, H = 1080, (1350 if stats else 1080)  # no stats (shoutouts): square, so the post view doesn't crop it
+    if podium:
+        H += 330
     img = Image.new("RGB", (W, H), (23, 21, 28))
     d = ImageDraw.Draw(img)
     for y in range(H):  # red-to-dark glow at the top
@@ -2656,6 +2693,31 @@ def _render_recap_png(name: str, title: str, stats: list, avatar: Optional[bytes
         d.rounded_rectangle((cx - 150, cy - 90, cx + 150, cy + 100), radius=28, fill=(40, 36, 48))
         d.text((cx, cy - 10), value, font=f(70), fill=(255, 255, 255), anchor="mm")
         d.text((cx, cy + 60), label, font=f(28), fill=(190, 190, 200), anchor="mm")
+    if podium:  # top 3 gifters: gold, silver, bronze
+        y0 = 1290
+        d.text((W // 2, y0), "TOP GIFTERS", font=f(36), fill=(245, 179, 1), anchor="mm")
+        ranks = [(245, 179, 1), (192, 199, 209), (205, 127, 50)]
+        slots = {1: [W // 2], 2: [W // 2 - 170, W // 2 + 170], 3: [W // 2, W // 2 - 340, W // 2 + 340]}[len(podium)]
+        for i, (pname, coins, pav) in enumerate(podium):
+            cx, cy, r = slots[i], y0 + 130 + (0 if i == 0 else 20), 70 if i == 0 else 60
+            ok = False
+            if pav:
+                try:
+                    av = ImageOps.fit(Image.open(io.BytesIO(pav)).convert("RGB"), (2 * r, 2 * r))
+                    mask = Image.new("L", (2 * r, 2 * r), 0)
+                    ImageDraw.Draw(mask).ellipse((0, 0, 2 * r, 2 * r), fill=255)
+                    img.paste(av, (cx - r, cy - r), mask)
+                    ok = True
+                except Exception:
+                    ok = False
+            if not ok:
+                d.ellipse((cx - r, cy - r, cx + r, cy + r), fill=(60, 54, 72))
+                d.text((cx, cy), (pname[:1] or "?").upper(), font=f(r), fill=(255, 255, 255), anchor="mm")
+            d.ellipse((cx - r - 5, cy - r - 5, cx + r + 5, cy + r + 5), outline=ranks[i], width=8)
+            d.ellipse((cx + r - 34, cy - r - 10, cx + r + 10, cy - r + 34), fill=ranks[i])
+            d.text((cx + r - 12, cy - r + 12), str(i + 1), font=f(30), fill=(0, 0, 0), anchor="mm")
+            d.text((cx, cy + r + 32), pname[:14], font=f(30), fill=(255, 255, 255), anchor="mm")
+            d.text((cx, cy + r + 70), f"{coins} coins", font=f(26), fill=ranks[i], anchor="mm")
     d.text((W // 2, H - 70), footer[:48], font=f(38), fill=(245, 179, 1), anchor="mm")
     out = io.BytesIO()
     img.save(out, "PNG", optimize=True)
@@ -2768,7 +2830,10 @@ async def recap_card(sid: str, user=Depends(current_user)):
     k = lambda v: f"{v / 1000:.1f}k" if v >= 10000 else f"{v:,}"
     stats = [("Peak viewers", k(r["peak_viewers"])), ("Total viewers", k(r["total_viewers"])), ("Diamonds", k(r["diamonds_earned"])),
              ("Gifts", k(r["gifts"])), ("New followers", k(r["new_followers"])), ("Minutes live", k(r["minutes"]))]
-    png = await run_in_threadpool(_render_recap_png, user.get("name") or "", r["title"] or "", stats, av)
+    podium = []
+    for g in r.get("top3", []):
+        podium.append((g["name"], k(g["coins"]), await avatar_bytes(g)))
+    png = await run_in_threadpool(_render_recap_png, user.get("name") or "", r["title"] or "", stats, av, podium=podium)
     return Response(content=png, media_type="image/png", headers={"Cache-Control": "no-store"})
 
 
@@ -3115,6 +3180,7 @@ async def post_stream_chat(sid: str, body: TextIn, user=Depends(current_user)):
     is_sub = bool(await db.subscriptions.find_one({"subscriber_id": user["user_id"], "streamer_id": host, "expires_at": {"$gt": now()}}, {"_id": 1}))
     c = {"id": new_id("sc"), "stream_id": sid, "user_id": user["user_id"], "sub": is_sub, "name": "VlBΞ Team" if user.get("ghost") else (user.get("username") or user["name"]),
          "ns": None if user.get("ghost") else name_style(user), "fam": await family_tag(user["user_id"], st["user_id"]),
+         "fb": None if user.get("ghost") else await family_badge(user["user_id"], st["user_id"]),
          "sec": await is_stream_security(st["user_id"], user), "text": body.text.strip()[:300], "created_at": now()}
     await db.stream_chat.insert_one(dict(c))
     asyncio.create_task(hype_check(st, c["text"], uid=user["user_id"]))
@@ -3566,6 +3632,7 @@ async def post_clip(sid: str, job: str, body: ClipPostIn, user=Depends(current_u
 class NameColorsIn(BaseModel):
     name_color: Optional[str] = None
     handle_color: Optional[str] = None
+    handle_glow: Optional[bool] = None  # neon glow in the @username colour
 
 
 @api.put("/me/name-colors")
@@ -3575,12 +3642,15 @@ async def set_name_colors(body: NameColorsIn, user=Depends(current_user)):
     for k, v in body.model_dump().items():
         if v is None:
             continue
+        if k == "handle_glow":
+            upd["style.handle_glow"] = True if v else None
+            continue
         if v and not re.match(r"^#[0-9a-fA-F]{6}$", v):
             raise HTTPException(400, "Pick a colour from the wheel")
         upd[f"style.{k}"] = v or None
     if upd:
         await db.users.update_one({"user_id": user["user_id"], "style": {"$not": {"$type": "object"}}}, {"$set": {"style": {}}})
-        await db.users.update_one({"user_id": user["user_id"]}, {"$set": {k: (v.upper() if v else v) for k, v in upd.items()}})
+        await db.users.update_one({"user_id": user["user_id"]}, {"$set": {k: (v.upper() if isinstance(v, str) and v else v) for k, v in upd.items()}})
     return {"ok": True}
 
 
@@ -4319,7 +4389,7 @@ async def stream_live(sid: str, request: Request, since: Optional[str] = None, u
         "frame_seq": s.get("frame_seq", 0), "gift_total": s.get("gift_total", 0), "host_muted": bool(s.get("host_muted")), "ingress": bool(s.get("ingress_id")),
         "gift_sound": s.get("gift_sound", True), "gift_anim": s.get("gift_anim", True), "subs_only_chat": s.get("subs_only_chat", False), "likes": s.get("likes", 0), "filter": s.get("filter", "none"), "wallpaper": s.get("wallpaper"), "paused": bool(s.get("paused")), "paused_reason": s.get("paused_reason"),
         "goal": {"title": s["goal_title"], "target": s["goal_target"], "progress": s.get("goal_progress", 0)} if s.get("goal_target") else None,
-        "chat": [{"id": c["id"], "user_id": None if c.get("name") == "VlBΞ Team" else c.get("user_id"), "name": c["name"], "text": c["text"], "sub": c.get("sub", False), "ns": c.get("ns"), "fam": c.get("fam"), "sec": c.get("sec", False), "kind": c.get("kind"), "created_at": iso(c["created_at"])} for c in reversed(cs)],
+        "chat": [{"id": c["id"], "user_id": None if c.get("name") == "VlBΞ Team" else c.get("user_id"), "name": c["name"], "text": c["text"], "sub": c.get("sub", False), "ns": c.get("ns"), "fam": c.get("fam"), "fb": c.get("fb"), "sec": c.get("sec", False), "kind": c.get("kind"), "created_at": iso(c["created_at"])} for c in reversed(cs)],
         **(await guest_state(s, user, role)),
         "gifts": [{**{k: v for k, v in gk.items() if k != "created_at"}, "created_at": iso(gk["created_at"])} for gk in reversed(gifts)],
         "sounds": [{"id": e["id"], "pad": e["pad"], "sound": e["sound"], "stop": e.get("stop", False), "created_at": iso(e["created_at"])} for e in reversed(sfx)],
@@ -5337,6 +5407,354 @@ async def guest_cancel(sid: str, user=Depends(current_user)):
     await live_stream_or_404(sid)
     await db.streams.update_one({"stream_id": sid}, {"$pull": {"guest_requests": user["user_id"]}})
     return {"requested": False}
+
+
+# ---------------- Gamer Match: swipe to meet gamers, hashtag tribes ----------------
+GAMER_PLATFORMS = ("PC", "PlayStation", "Xbox", "Switch", "Mobile", "VR", "Retro")
+GAMER_STYLES = ("Casual", "Competitive", "Chill", "Streamer", "Pro", "Co-op")
+TAG_RE = re.compile(r"^[a-z0-9_]{2,30}$")
+
+
+def clean_tag(t: str) -> str:
+    return re.sub(r"[^a-z0-9_]", "", (t or "").strip().lstrip("#").lower())[:30]
+
+
+class GamerProfileIn(BaseModel):
+    games: List[str] = []
+    platforms: List[str] = []
+    styles: List[str] = []
+    bio: str = ""
+    looking_for: str = ""
+
+
+def gamer_out(gp: dict) -> dict:
+    return {k: gp.get(k, [] if k in ("games", "platforms", "styles") else "") for k in ("games", "platforms", "styles", "bio", "looking_for")}
+
+
+@api.get("/gamer/me")
+async def gamer_me(user=Depends(current_user)):
+    gp = await db.gamer_profiles.find_one({"user_id": user["user_id"]}, {"_id": 0})
+    tags = [t["tag"] async for t in db.tribe_members.find({"user_id": user["user_id"]}, {"_id": 0, "tag": 1}).limit(50)]
+    return {"profile": gamer_out(gp) if gp else None, "tribes": tags}
+
+
+@api.put("/gamer/me")
+async def gamer_save(body: GamerProfileIn, user=Depends(current_user)):
+    games = list(dict.fromkeys(re.sub(r"\s+", " ", g).strip()[:40] for g in body.games if g.strip()))[:15]
+    if not games:
+        raise HTTPException(400, "Add at least one game you play")
+    plats = [p for p in dict.fromkeys(body.platforms) if p in GAMER_PLATFORMS]
+    styles = [p for p in dict.fromkeys(body.styles) if p in GAMER_STYLES]
+    bio, lf = body.bio.strip()[:200], body.looking_for.strip()[:100]
+    await check_text(user, bio, lf, *games, where="profile", gaming=True)
+    doc = {"user_id": user["user_id"], "games": games, "games_key": [g.lower() for g in games], "platforms": plats, "styles": styles,
+           "bio": bio, "looking_for": lf, "updated_at": now()}
+    await db.gamer_profiles.update_one({"user_id": user["user_id"]}, {"$set": doc, "$setOnInsert": {"created_at": now()}}, upsert=True)
+    return {"profile": gamer_out(doc)}
+
+
+async def blocked_pairs(uid: str) -> list:
+    return [b["blocked_id"] if b["blocker_id"] == uid else b["blocker_id"]
+            async for b in db.blocks.find({"$or": [{"blocker_id": uid}, {"blocked_id": uid}]}, {"_id": 0, "blocker_id": 1, "blocked_id": 1})]
+
+
+async def gamer_card(gp: dict, u: dict, mine: dict, my_tags: set) -> dict:
+    tags = [t["tag"] async for t in db.tribe_members.find({"user_id": u["user_id"]}, {"_id": 0, "tag": 1}).limit(20)]
+    mk = set(mine.get("games_key") or [])
+    return {"user": public_user(u), **gamer_out(gp), "tribes": tags,
+            "shared_games": [g for g in gp.get("games", []) if g.lower() in mk], "shared_tribes": [t for t in tags if t in my_tags]}
+
+
+@api.get("/gamer/deck")
+async def gamer_deck(game: Optional[str] = None, tribe: Optional[str] = None, user=Depends(current_user)):
+    """Gamers to swipe on, best matches first (shared games + shared tribes). Never shows people you blocked or already swiped."""
+    me = user["user_id"]
+    mine = await db.gamer_profiles.find_one({"user_id": me}, {"_id": 0})
+    if not mine:
+        raise HTTPException(400, "Set up your gamer card first")
+    seen = await db.gamer_swipes.distinct("to_id", {"from_id": me})
+    skip = list(set(seen + await hidden_for(user) + await blocked_pairs(me) + [me]))
+    q: dict = {"user_id": {"$nin": skip}}
+    if game:
+        q["games_key"] = game.strip().lower()
+    if tribe:
+        q["user_id"]["$in"] = await db.tribe_members.distinct("user_id", {"tag": clean_tag(tribe)})
+    gps = await db.gamer_profiles.find(q, {"_id": 0}).sort("updated_at", -1).limit(200).to_list(200)
+    us = {u["user_id"]: u async for u in db.users.find({"user_id": {"$in": [g["user_id"] for g in gps]}, "ghost": {"$ne": True}, "suspended": {"$ne": True}}, {"_id": 0})}
+    my_tags = set(await db.tribe_members.distinct("tag", {"user_id": me}))
+    cards = [await gamer_card(g, us[g["user_id"]], mine, my_tags) for g in gps if g["user_id"] in us]
+    cards.sort(key=lambda c: (len(c["shared_games"]) * 2 + len(c["shared_tribes"]), c["user"]["online"]), reverse=True)
+    return cards[:30]
+
+
+class SwipeIn(BaseModel):
+    user_id: str
+    like: bool
+
+
+@api.post("/gamer/swipe")
+async def gamer_swipe(body: SwipeIn, user=Depends(current_user)):
+    """Right = like, left = pass. Two likes make a match."""
+    me, other = user["user_id"], body.user_id
+    if other == me or not await can_see(user, other) or other in await blocked_pairs(me) or not await db.gamer_profiles.find_one({"user_id": other}, {"_id": 1}):
+        raise HTTPException(404, "Gamer not found")
+    await db.gamer_swipes.update_one({"from_id": me, "to_id": other}, {"$set": {"like": body.like, "created_at": now()}}, upsert=True)
+    match = body.like and bool(await db.gamer_swipes.find_one({"from_id": other, "to_id": me, "like": True}, {"_id": 1}))
+    u = await db.users.find_one({"user_id": other}, {"_id": 0})
+    if match:
+        for a, b in ((other, me),):  # the swiper already sees the match screen
+            await db.live_alerts.insert_one({"alert_id": new_id("la"), "kind": "gamer_match", "user_id": a, "host_id": b, "stream_id": None,
+                                             "title": "You matched with a gamer!", "created_at": now()})
+    return {"match": match, "user": public_user(u) if u else None}
+
+
+@api.get("/gamer/matches")
+async def gamer_matches(user=Depends(current_user)):
+    me = user["user_id"]
+    liked = await db.gamer_swipes.distinct("to_id", {"from_id": me, "like": True})
+    back = await db.gamer_swipes.find({"from_id": {"$in": liked}, "to_id": me, "like": True}, {"_id": 0}).sort("created_at", -1).to_list(500)
+    skip = set(await hidden_for(user) + await blocked_pairs(me))
+    ids = [b["from_id"] for b in back if b["from_id"] not in skip]
+    us = {u["user_id"]: u async for u in db.users.find({"user_id": {"$in": ids}, "ghost": {"$ne": True}, "suspended": {"$ne": True}}, {"_id": 0})}
+    gps = {g["user_id"]: g async for g in db.gamer_profiles.find({"user_id": {"$in": ids}}, {"_id": 0})}
+    mine = await db.gamer_profiles.find_one({"user_id": me}, {"_id": 0}) or {}
+    my_tags = set(await db.tribe_members.distinct("tag", {"user_id": me}))
+    return [await gamer_card(gps.get(i, {}), us[i], mine, my_tags) for i in ids if i in us]
+
+
+@api.post("/gamer/unmatch/{uid}")
+async def gamer_unmatch(uid: str, user=Depends(current_user)):
+    await db.gamer_swipes.update_one({"from_id": user["user_id"], "to_id": uid}, {"$set": {"like": False, "created_at": now()}}, upsert=True)
+    return {"ok": True}
+
+
+@api.post("/gamer/reset-passes")
+async def gamer_reset(user=Depends(current_user)):
+    """Bring back everyone you swiped left on."""
+    r = await db.gamer_swipes.delete_many({"from_id": user["user_id"], "like": False})
+    return {"restored": r.deleted_count}
+
+
+class TribeIn(BaseModel):
+    tag: str
+    description: str = ""
+    game: str = ""
+
+
+def tribe_out(t: dict, joined: bool = False) -> dict:
+    return {"tag": t["tag"], "description": t.get("description", ""), "game": t.get("game", ""), "members": t.get("members", 0),
+            "joined": joined, "is_owner": False}
+
+
+@api.get("/tribes")
+async def list_tribes(q: str = "", user=Depends(current_user)):
+    mine = set(await db.tribe_members.distinct("tag", {"user_id": user["user_id"]}))
+    cq = clean_tag(q)
+    f = {"tag": {"$regex": f"^{re.escape(cq)}"}} if cq else {}
+    ts = await db.tribes.find({**f, "removed": {"$ne": True}}, {"_id": 0}).sort("members", -1).limit(40).to_list(40)
+    out = [tribe_out(t, t["tag"] in mine) for t in ts]
+    out.sort(key=lambda t: not t["joined"])
+    return out
+
+
+@api.post("/tribes")
+async def create_tribe(body: TribeIn, user=Depends(current_user)):
+    tag = clean_tag(body.tag)
+    if not TAG_RE.match(tag):
+        raise HTTPException(400, "Use 2–30 letters, numbers or _ for your hashtag")
+    desc, game = body.description.strip()[:160], body.game.strip()[:40]
+    await check_text(user, tag, desc, game, where="profile", gaming=True)
+    try:
+        await db.tribes.insert_one({"tag": tag, "description": desc, "game": game, "owner_id": user["user_id"], "members": 0, "created_at": now()})
+    except DuplicateKeyError:
+        raise HTTPException(409, f"#{tag} already exists — join it instead")
+    return await join_tribe(tag, user)
+
+
+@api.post("/tribes/{tag}/join")
+async def join_tribe(tag: str, user=Depends(current_user)):
+    t = await db.tribes.find_one({"tag": clean_tag(tag), "removed": {"$ne": True}}, {"_id": 0})
+    if not t:
+        raise HTTPException(404, "Tribe not found")
+    if await db.tribe_members.count_documents({"user_id": user["user_id"]}) >= 50:
+        raise HTTPException(400, "You can be in up to 50 tribes")
+    try:
+        await db.tribe_members.insert_one({"tag": t["tag"], "user_id": user["user_id"], "created_at": now()})
+        await db.tribes.update_one({"tag": t["tag"]}, {"$inc": {"members": 1}})
+    except DuplicateKeyError:
+        pass
+    return await get_tribe(t["tag"], user)
+
+
+@api.post("/tribes/{tag}/leave")
+async def leave_tribe(tag: str, user=Depends(current_user)):
+    r = await db.tribe_members.delete_one({"tag": clean_tag(tag), "user_id": user["user_id"]})
+    if r.deleted_count:
+        await db.tribes.update_one({"tag": clean_tag(tag)}, {"$inc": {"members": -1}})
+    return {"ok": True}
+
+
+@api.get("/tribes/{tag}")
+async def get_tribe(tag: str, user=Depends(current_user)):
+    t = await db.tribes.find_one({"tag": clean_tag(tag), "removed": {"$ne": True}}, {"_id": 0})
+    if not t:
+        raise HTTPException(404, "Tribe not found")
+    skip = await hidden_for(user) + await blocked_pairs(user["user_id"])
+    ids = [m["user_id"] async for m in db.tribe_members.find({"tag": t["tag"], "user_id": {"$nin": skip}}, {"_id": 0}).sort("created_at", -1).limit(100)]
+    us = {u["user_id"]: u async for u in db.users.find({"user_id": {"$in": ids}, "ghost": {"$ne": True}, "suspended": {"$ne": True}}, {"_id": 0})}
+    joined = bool(await db.tribe_members.find_one({"tag": t["tag"], "user_id": user["user_id"]}, {"_id": 1}))
+    return {**tribe_out(t, joined), "is_owner": t.get("owner_id") == user["user_id"], "member_list": [public_user(us[i]) for i in ids if i in us]}
+
+
+# ---------------- Family emblem & emoji (set with subscriptions) ----------------
+EMBLEM_SHAPES = ("shield", "circle", "diamond", "hex")
+
+
+class EmblemIn(BaseModel):
+    type: str  # "image" | "custom"
+    path: Optional[str] = None
+    text: str = ""
+    bg: str = "#FF6A00"
+    fg: str = "#FFFFFF"
+    shape: str = "shield"
+
+
+class FamilyIn(BaseModel):
+    family_name: Optional[str] = None
+    family_emoji: Optional[str] = None
+    emblem: Optional[EmblemIn] = None
+    clear_emblem: bool = False
+
+
+@api.put("/me/family")
+async def set_family(body: FamilyIn, user=Depends(adult_user)):
+    """Streamer's subscriber family: name, emoji and an uploaded or custom-made emblem shown next to names on their lives."""
+    upd: dict = {}
+    if body.family_name is not None:
+        upd["family_name"] = re.sub(r"\s+", " ", body.family_name).strip()[:24]
+    if body.family_emoji is not None:
+        em = body.family_emoji.strip()
+        if len(em) > 8 or re.search(r"[A-Za-z0-9<>]", em):
+            raise HTTPException(400, "Pick one emoji for your family")
+        upd["family_emoji"] = em
+    if body.clear_emblem:
+        upd["family_emblem"] = None
+    elif body.emblem:
+        e = body.emblem
+        if e.type == "image":
+            rec = e.path and await db.files.find_one({"storage_path": e.path, "owner_id": user["user_id"]}, {"_id": 0, "content_type": 1})
+            if not rec or not (rec.get("content_type") or "image/").startswith("image/"):
+                raise HTTPException(400, "Upload an emblem picture first")
+            upd["family_emblem"] = {"type": "image", "path": e.path}
+        elif e.type == "custom":
+            txt = e.text.strip()[:3]
+            if not txt:
+                raise HTTPException(400, "Add 1–3 letters or an emoji for your emblem")
+            if not (HEX_RE.match(e.bg) and HEX_RE.match(e.fg)) or e.shape not in EMBLEM_SHAPES:
+                raise HTTPException(400, "Pick a shape and colours for your emblem")
+            upd["family_emblem"] = {"type": "custom", "text": txt, "bg": e.bg.upper(), "fg": e.fg.upper(), "shape": e.shape}
+        else:
+            raise HTTPException(400, "Unknown emblem type")
+    await check_text(user, upd.get("family_name"), (upd.get("family_emblem") or {}).get("text"), where="profile")
+    if upd:
+        await db.users.update_one({"user_id": user["user_id"]}, {"$set": upd})
+    u = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0, "family_name": 1, "family_emoji": 1, "family_emblem": 1})
+    return {"family_name": u.get("family_name") or "", "family_emoji": u.get("family_emoji") or "", "family_emblem": u.get("family_emblem")}
+
+
+
+# ---------------- App language: AI translates the app's own text once per language, shared by everyone ----------------
+TR_MODEL = ("openai", "gpt-5.4-mini")
+_tr_locks: dict = {}
+
+
+def is_english(lang: str) -> bool:
+    return not lang or lang.strip().lower().startswith("english")
+
+
+async def llm_translate(lang: str, items: list, ui: bool):
+    """Translate a list of strings; returns (same-length list, ok). On failure returns the originals and ok=False (never cached)."""
+    system = (f"You translate a mobile live-streaming social app called VlBΞ into {lang}. "
+              + ("These are short UI labels, buttons and messages. Keep them short and natural for app UI. " if ui else "This is a user's post or chat message. ")
+              + "Keep placeholders like {0} {1}, emoji, @handles, #hashtags, URLs and the brand name VlBΞ unchanged. "
+              "Reply with ONLY a JSON array of strings, same order and length as the input.")
+    try:
+        chat = LlmChat(api_key=os.environ["EMERGENT_LLM_KEY"], session_id=new_id("tr"), system_message=system).with_model(*TR_MODEL)
+        out = str(await asyncio.wait_for(chat.send_message(UserMessage(text=json.dumps(items, ensure_ascii=False))), timeout=45)).strip()
+        out = out[out.find("["): out.rfind("]") + 1]
+        arr = json.loads(out)
+        if isinstance(arr, list) and len(arr) == len(items):
+            return [str(x) if isinstance(x, (str, int, float)) and str(x).strip() else items[i] for i, x in enumerate(arr)], True
+    except Exception as e:
+        logger.error("translate failed: %s", e)
+    return items, False
+
+
+class UiTrIn(BaseModel):
+    lang: str
+    strings: List[str]
+
+
+_tr_hits: dict = defaultdict(deque)
+
+
+@api.post("/i18n/translate")
+async def translate_ui(body: UiTrIn, request: Request):
+    """App text (menus, buttons, labels). Open before login so the sign up screen can switch language; rate limited per device."""
+    ip = (request.headers.get("x-forwarded-for") or (request.client.host if request.client else "?")).split(",")[0].strip()
+    hits, t = _tr_hits[ip], time.time()
+    while hits and hits[0] < t - 60:
+        hits.popleft()
+    if len(hits) >= 40:
+        raise HTTPException(429, "Too many translation requests, try again in a minute")
+    hits.append(t)
+    lang = body.lang.strip()[:40]
+    if is_english(lang):
+        return {"map": {}}
+    lk = lang.lower()
+    src = list(dict.fromkeys(x for x in body.strings if isinstance(x, str) and 0 < len(x) <= 300))[:80]
+    have = {d["src"]: d["out"] async for d in db.ui_translations.find({"lang": lk, "src": {"$in": src}}, {"_id": 0})}
+    missing = [x for x in src if x not in have]
+    lock = _tr_locks.setdefault(lk, asyncio.Lock())
+    if missing:
+        async with lock:  # one language at a time per worker, so the same text isn't paid for twice
+            have.update({d["src"]: d["out"] async for d in db.ui_translations.find({"lang": lk, "src": {"$in": missing}}, {"_id": 0})})
+            missing = [x for x in missing if x not in have]
+            for i in range(0, len(missing), 40):
+                chunk = missing[i:i + 40]
+                res, ok = await llm_translate(lang, chunk, ui=True)
+                for a, b in zip(chunk, res):
+                    if not ok:
+                        continue  # retry next time instead of saving English as the "translation"
+                    have[a] = b
+                    with suppress(DuplicateKeyError):
+                        await db.ui_translations.insert_one({"lang": lk, "src": a, "out": b, "created_at": now()})
+    return {"map": have}
+
+
+class ContentTrIn(BaseModel):
+    text: str
+    lang: Optional[str] = None
+
+
+@api.post("/translate")
+async def translate_content(body: ContentTrIn, user=Depends(current_user)):
+    """'Translate' button on posts and chats: into the reader's app language."""
+    lang = (body.lang or user.get("language") or "English (US)").strip()[:40]
+    text = body.text.strip()[:2000]
+    if not text:
+        raise HTTPException(400, "Nothing to translate")
+    key = hashlib.sha256(f"{lang.lower()}|{text}".encode()).hexdigest()
+    hit = await db.content_translations.find_one({"key": key}, {"_id": 0, "out": 1})
+    if hit:
+        return {"text": hit["out"], "lang": lang}
+    res, ok = await llm_translate(lang, [text], ui=False)
+    out = res[0]
+    if not ok:
+        raise HTTPException(503, "Translation is busy, try again")
+    with suppress(DuplicateKeyError):
+        await db.content_translations.insert_one({"key": key, "out": out, "created_at": now()})
+    return {"text": out, "lang": lang}
 
 
 app.include_router(api)

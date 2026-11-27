@@ -14,6 +14,7 @@ import { Pop } from "@/src/components/Pop";
 import { Avatar, Icon, timeAgo, toast } from "@/src/components/ui";
 import { StyledHandle, StyledName } from "@/src/components/NameText";
 import { speak } from "@/src/speech";
+import { TranslatableText } from "@/src/components/Translatable";
 import { font, makeStyles, spacing, useTheme } from "@/src/theme";
 
 export function PostCard({ post, onDeleted }: { post: Post; onDeleted?: () => void }) {
@@ -137,7 +138,7 @@ export function PostCard({ post, onDeleted }: { post: Post; onDeleted?: () => vo
             <Text style={s.liveStripText}>▶ LIVE RECAP · {post.live.minutes} min · 👀 {post.live.peak_viewers} · ❤ {post.live.likes} · 🪙 {post.live.gift_total}</Text>
           </Pressable>
         )}
-        {!!post.caption && <Text style={s.caption}>{post.caption}</Text>}
+        {!!post.caption && <TranslatableText testID={`post-caption-${post.post_id}`} text={post.caption} style={s.caption} />}
         {!!post.topic && <View testID={`post-topic-${post.post_id}`} style={s.topic}><Text style={s.topicText}>#{post.topic}</Text></View>}
         <View style={s.panel}>
           <Block id={`post-like-${post.post_id}`} icon={liked ? "heart" : "heart-outline"} label={`${count}`} on={liked} bg={colors.accent3} onPress={() => toggle()} />

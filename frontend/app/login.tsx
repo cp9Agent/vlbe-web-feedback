@@ -1,4 +1,6 @@
 import { BrandName } from "@/src/components/BrandName";
+import { LanguagePicker } from "@/src/components/LanguagePicker";
+import { deviceLanguage, setLanguage, useLang } from "@/src/i18n";
 import { useState } from "react";
 import { Pressable, Text, TextInput, View } from "react-native";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
@@ -25,6 +27,9 @@ export default function Login() {
   const [bd, setBd] = useState("");
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
+  const lang = useLang();
+  const [langOpen, setLangOpen] = useState(false);
+  const detected = deviceLanguage();
 
   const submit = async () => {
     setErr("");
@@ -33,7 +38,7 @@ export default function Login() {
     setBusy(true);
     try {
       if (mode === "login") await login(email.trim(), password);
-      else await register(name.trim(), email.trim(), password, bd);
+      else await register(name.trim(), email.trim(), password, bd, lang);
     } catch (e: any) {
       setErr(e.message);
     }
@@ -41,6 +46,8 @@ export default function Login() {
   };
 
   return (
+    <>
+    <LanguagePicker visible={langOpen} value={lang} onClose={() => setLangOpen(false)} onPick={(l) => { setLanguage(l); setLangOpen(false); }} />
     <KeyboardAwareScrollView bottomOffset={24} style={s.root} contentContainerStyle={[s.content, { paddingTop: insets.top + spacing.xxl, paddingBottom: insets.bottom + spacing.xl }]} keyboardShouldPersistTaps="handled">
       <Animated.View entering={FadeInDown.duration(500)} style={s.brand}>
         <View style={s.logo}><Icon name="chatbubbles" size={30} color={colors.onBrandPrimary} /></View>
@@ -55,6 +62,16 @@ export default function Login() {
         <TextInput testID="auth-email-input" style={s.input} placeholder="Email" placeholderTextColor={colors.muted} autoCapitalize="none" keyboardType="email-address" value={email} onChangeText={setEmail} />
         <TextInput testID="auth-password-input" style={s.input} placeholder="Password" placeholderTextColor={colors.muted} secureTextEntry value={password} onChangeText={setPassword} onSubmitEditing={submit} />
         {mode === "signup" && <BirthdayField testID="signup-birthday-input" value={bd} onChange={setBd} />}
+        {mode === "signup" && (
+          <Pressable testID="signup-language-button" onPress={() => setLangOpen(true)} style={s.langRow}>
+            <Icon name="language" size={22} color={colors.onSurface} />
+            <View style={{ flex: 1 }}>
+              <Text style={s.langLabel}>What language would you like the app in?</Text>
+              <Text testID="signup-language-value" style={s.langValue}>{lang}{lang === detected ? " · from your phone" : ""}</Text>
+            </View>
+            <Text style={s.langChange}>Change</Text>
+          </Pressable>
+        )}
         {mode === "signup" && <Text testID="signup-age-rules" style={s.subtitle}>{AGE_RULES}</Text>}
         {!!err && <Text testID="auth-error" style={s.err}>{err}</Text>}
         <Button testID="auth-submit-button" title={mode === "login" ? "Log in" : "Create account"} loading={busy} onPress={submit} />
@@ -70,6 +87,7 @@ export default function Login() {
         </Text>
       </Pressable>
     </KeyboardAwareScrollView>
+    </>
   );
 }
 
@@ -90,4 +108,8 @@ const useStyles = makeStyles((c) => ({
   toggle: { alignItems: "center", paddingVertical: spacing.xl },
   toggleText: { fontFamily: font, color: c.muted, fontSize: 14 },
   toggleLink: { color: c.onSurface, fontWeight: "700" },
+  langRow: { flexDirection: "row", alignItems: "center", gap: spacing.md, minHeight: 60, paddingHorizontal: spacing.lg, borderRadius: radius.md, borderWidth: 2, borderColor: c.onSurface, backgroundColor: c.surfaceSecondary },
+  langLabel: { fontFamily: font, fontSize: 13, color: c.muted },
+  langValue: { fontFamily: font, fontWeight: "800", fontSize: 16, color: c.onSurface },
+  langChange: { fontFamily: font, fontWeight: "800", fontSize: 14, color: c.onSurface, textDecorationLine: "underline" },
 }));

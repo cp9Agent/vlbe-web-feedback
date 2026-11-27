@@ -12,6 +12,9 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { api, authHeader, BASE, frameUrl, Gift, GiftEvent, imgSrc, LiveState, Stream, StreamerInfo, uploadImage } from "@/src/api";
 import { useAuth } from "@/src/auth";
 import { FilterOverlay, FilterPicker } from "@/src/components/filters";
+import { FamilyBadge } from "@/src/components/FamilyEmblem";
+import { translateText } from "@/src/components/Translatable";
+import { UT } from "@/src/i18n/patch";
 import { COIN, GiftLayer, GiftSheet, GoalBar, RankTrophy, TopGifters } from "@/src/components/gifts";
 import { LiveLikes } from "@/src/components/LiveLikes";
 import { LiveRoom } from "@/src/components/LiveRoom";
@@ -213,6 +216,22 @@ export default function StreamScreen() {
       live.refetch();
     } catch (e: any) {
       setText(t);
+      toast(e.message);
+    }
+  };
+
+  const [chatTr, setChatTr] = useState<Record<string, string>>({});
+  const translateChat = async (cid: string, text: string) => {
+    if (!text) return;
+    if (chatTr[cid]) return setChatTr(({ [cid]: _x, ...rest }) => rest);
+    try { const t = await translateText(text); setChatTr((m) => ({ ...m, [cid]: t })); } catch (e: any) { toast(e.message); }
+  };
+  const thankGifter = async (name: string, giftName: string) => {
+    try {
+      await api(`/streams/${id}/chat`, { method: "POST", body: { text: `💖 Thank you @${name} for the ${giftName}!` } });
+      live.refetch();
+      toast(`Thanked ${name} in chat`);
+    } catch (e: any) {
       toast(e.message);
     }
   };
@@ -442,7 +461,7 @@ export default function StreamScreen() {
       <GuestBoxes sid={id} lv={lv} myId={user?.user_id} camGranted={!!cam?.granted} askCam={reqCam} />
 
       <View style={{ flex: 1 }} />
-      <GiftLayer events={events} gifts={catalog.data?.gifts ?? []} ready={!!lv && !!catalog.data} sound={lv?.gift_sound !== false} animate={lv?.gift_anim !== false} topRank={topRank} />
+      <GiftLayer events={events} gifts={catalog.data?.gifts ?? []} ready={!!lv && !!catalog.data} sound={lv?.gift_sound !== false} animate={lv?.gift_anim !== false} topRank={topRank} onThank={isHost && isLive ? thankGifter : undefined} />
       {isLive && <LiveLikes sid={id} likes={lv?.likes ?? 0} canLike={!isHost} />}
       <GuestPanel sid={id} lv={lv} isMinor={user?.is_minor} />
       <ChatUserSheet sid={id} target={chatUser} lv={lv} hostId={st?.host.user_id} onClose={() => setChatUser(null)} />
@@ -484,11 +503,12 @@ export default function StreamScreen() {
           const c = CHAT_COLORS[[...item.name].reduce((h, ch) => h + ch.charCodeAt(0), 0) % CHAT_COLORS.length];
           return (
             <Pressable testID={`stream-chat-msg-${item.id}`} disabled={!item.user_id || item.user_id === user?.user_id}
-              onPress={() => setChatUser({ user_id: item.user_id!, name: item.name })} style={[s.chatBubble, { backgroundColor: c }]}>
+              onPress={() => setChatUser({ user_id: item.user_id!, name: item.name })} onLongPress={() => translateChat(item.id, item.text)} style={[s.chatBubble, { backgroundColor: c }]}>
               <View style={s.chatLine}>
                 {item.sec && <GoldRibbon testID={`chat-security-ribbon-${item.id}`} size={15} />}
                 {!!item.user_id && topRank[item.user_id] && <RankTrophy rank={topRank[item.user_id]} testID={`chat-trophy-${item.id}`} />}
-                <Text style={[s.chatBubbleText, { flexShrink: 1 }]}>{item.sub && <Text testID="chat-sub-badge">★ </Text>}<Text style={[{ fontWeight: "900" }, nameTextStyle(item.ns)]}>{item.name}</Text>{!!item.fam && <Text testID={`chat-family-${item.id}`} style={s.famTag}> 👪{item.fam}</Text>}{item.kind === "join" ? <Text testID={`chat-join-${item.id}`} style={{ fontStyle: "italic" }}> {item.sec ? "(security) " : ""}{item.text}</Text> : <><Text style={{ fontWeight: "900" }}>: </Text>{item.text}</>}</Text>
+                {!!(item as any).fb && <FamilyBadge testID={`chat-family-badge-${item.id}`} fb={(item as any).fb} size={15} />}
+                <Text style={[s.chatBubbleText, { flexShrink: 1 }]}>{item.sub && <Text testID="chat-sub-badge">★ </Text>}<Text style={[{ fontWeight: "900" }, nameTextStyle(item.ns)]}>{item.name}</Text>{!!item.fam && <Text testID={`chat-family-${item.id}`} style={s.famTag}> 👪{item.fam}</Text>}{item.kind === "join" ? <Text testID={`chat-join-${item.id}`} style={{ fontStyle: "italic" }}> {item.sec ? "(security) " : ""}{item.text}</Text> : <><Text style={{ fontWeight: "900" }}>: </Text><UT>{chatTr[item.id] ?? item.text}</UT>{!!chatTr[item.id] && <Text testID={`chat-translated-${item.id}`}> 🌐</Text>}</>}</Text>
               </View>
             </Pressable>
           );

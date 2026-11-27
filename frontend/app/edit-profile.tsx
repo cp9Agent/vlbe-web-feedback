@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "expo-router";
 import { useState } from "react";
-import { Linking, Pressable, Text, TextInput, View } from "react-native";
+import { Linking, Pressable, Switch, Text, TextInput, View } from "react-native";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -9,6 +9,7 @@ import { api, uploadImage } from "@/src/api";
 import { useAuth } from "@/src/auth";
 import { AIWriteButton } from "@/src/components/AI";
 import { ColorField } from "@/src/components/ColorWheel";
+import { handleTextStyle } from "@/src/components/NameText";
 import { Avatar, Button, Header, IconButton, pickImage, toast } from "@/src/components/ui";
 import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 
@@ -28,6 +29,7 @@ export default function EditProfile() {
   const [busy, setBusy] = useState(false);
   const [nameColor, setNameColor] = useState<string | undefined>(user?.style?.name_color);
   const [handleColor, setHandleColor] = useState<string | undefined>(user?.style?.handle_color);
+  const [handleGlow, setHandleGlow] = useState(!!user?.style?.handle_glow);
 
   const choose = async () => {
     const r = await pickImage([1, 1]);
@@ -42,7 +44,7 @@ export default function EditProfile() {
       const body: any = { name: name.trim(), username: username.trim().replace(/^@/, ""), bio: bio.trim(), away_message: away.trim() };
       if (avatar) body.avatar = await uploadImage(avatar);
       await api("/me", { method: "PATCH", body });
-      await api("/me/name-colors", { method: "PUT", body: { name_color: nameColor ?? "", handle_color: handleColor ?? "" } });
+      await api("/me/name-colors", { method: "PUT", body: { name_color: nameColor ?? "", handle_color: handleColor ?? "", handle_glow: handleGlow } });
       await refresh();
       qc.invalidateQueries();
       toast("Profile updated");
@@ -72,9 +74,13 @@ export default function EditProfile() {
         </View>
         <ColorField testID="edit-name-color" label="Name colour" value={nameColor} onChange={setNameColor} />
         <ColorField testID="edit-username-color" label="@username colour" value={handleColor} onChange={setHandleColor} />
+        <View style={{ flexDirection: "row", alignItems: "center", gap: spacing.md, minHeight: 44 }}>
+          <Text style={[s.label, { flex: 1 }]}>Neon glow on my @username</Text>
+          <Switch testID="edit-username-glow-switch" value={handleGlow} onValueChange={setHandleGlow} />
+        </View>
         <View style={s.colorPreview}>
           <Text style={[s.previewName, !!nameColor && { color: nameColor }]}>{name || "Your name"}</Text>
-          <Text testID="edit-username-preview" style={[s.previewHandle, !!handleColor && { color: handleColor }]}>@{username || "yourname"}</Text>
+          <Text testID="edit-username-preview" style={[s.previewHandle, handleTextStyle({ handle_color: handleColor, handle_glow: handleGlow })]}>@{username || "yourname"}</Text>
         </View>
         <View style={s.aiRow}>
           <Text style={s.label}>Bio</Text>

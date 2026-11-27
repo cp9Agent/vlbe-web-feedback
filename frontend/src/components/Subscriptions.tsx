@@ -4,9 +4,10 @@ import { Modal, Pressable, Switch, Text, TextInput, View } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { api } from "@/src/api";
+import { api, uploadImage } from "@/src/api";
+import { EmblemArt, type Emblem } from "@/src/components/FamilyEmblem";
 import { Coin } from "@/src/components/gifts";
-import { Button, Icon, toast } from "@/src/components/ui";
+import { Button, Icon, pickImage, toast } from "@/src/components/ui";
 import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 
 export type SubInfo = { sub_enabled: boolean; sub_price: number; sub_perks: string; subscribers: number; is_subscribed: boolean; sub_expires?: string | null };
@@ -20,12 +21,14 @@ export function SubscriptionSetup({ info, uid }: { info: SubInfo; uid: string })
   const [price, setPrice] = useState(String(info.sub_price));
   const [perks, setPerks] = useState(info.sub_perks);
   const [family, setFamily] = useState((info as any).family_name ?? "");
+  const [emoji, setEmoji] = useState<string>((info as any).family_emoji ?? "");
+  const [emblem, setEmblem] = useState<Emblem | null>((info as any).family_emblem ?? null);
   const [busy, setBusy] = useState(false);
   const save = async (enabled = on) => {
     setBusy(true);
     try {
       await api("/me/subscription", { method: "PUT", body: { enabled, price_coins: parseInt(price, 10) || 0, perks } });
-      if (enabled) await api("/me", { method: "PATCH", body: { family_name: family } });
+      if (enabled) await api("/me/family", { method: "PUT", body: { family_name: family, family_emoji: emoji, ...(emblem ? { emblem } : { clear_emblem: true }) } });
       qc.invalidateQueries({ queryKey: ["user", uid] });
       toast(enabled ? "Subscription saved" : "Subscriptions turned off");
     } catch (e: any) {
@@ -52,10 +55,86 @@ export function SubscriptionSetup({ info, uid }: { info: SubInfo; uid: string })
           <TextInput testID="sub-perks-input" style={s.input} value={perks} onChangeText={setPerks} maxLength={200} placeholder="Perks (e.g. sub badge in chat, shout-outs)" placeholderTextColor={colors.muted} />
           <TextInput testID="family-name-input" style={s.input} value={family} onChangeText={setFamily} maxLength={24} placeholder="Family name for your subscribers (e.g. Night Owls)" placeholderTextColor={colors.muted} />
           <Text style={s.muted}>Your subscribers show this family name under their name when someone views them from your live.</Text>
+          <EmblemEditor emblem={emblem} setEmblem={setEmblem} emoji={emoji} setEmoji={setEmoji} family={family} />
           <Text style={s.muted}>You earn 1 diamond per coin. VlBΞ keeps 10% when you cash out.</Text>
           <Button testID="sub-save-button" title="Save subscription" loading={busy} onPress={() => save(true)} />
         </>
       )}
+    </View>
+  );
+}
+
+// Emblem colours/emoji are the streamer's own art: identical in light and dark themes.
+const EMBLEM_COLORS = ["#FF6A00", "#E11D48", "#7C3AED", "#2563EB", "#059669", "#F5B301", "#111111", "#FFFFFF"];
+const SHAPES = ["shield", "circle", "diamond", "hex"] as const;
+const FAMILY_EMOJIS = ["👪", "🦉", "🐺", "🦁", "🐉", "🔥", "👑", "💎", "⚡", "🎮", "🌙", "🦋"];
+
+function EmblemEditor({ emblem, setEmblem, emoji, setEmoji, family }: { emblem: Emblem | null; setEmblem: (e: Emblem | null) => void; emoji: string; setEmoji: (e: string) => void; family: string }) {
+  const s = useStyles();
+  const { colors } = useTheme();
+  const [uploading, setUploading] = useState(false);
+  const custom = emblem?.type === "custom" ? emblem : null;
+  const initials = (family.match(/\b\w/g) ?? ["F"]).join("").slice(0, 2).toUpperCase();
+  const upload = async () => {
+    const r = await pickImage([1, 1]);
+    if (r.blocked) return toast("Allow photo access in Settings to upload an emblem");
+    if (!r.asset) return;
+    setUploading(true);
+    try {
+      setEmblem({ type: "image", path: await uploadImage(r.asset) });
+    } catch (e: any) {
+      toast(e.message);
+    }
+    setUploading(false);
+  };
+  const edit = (patch: Partial<Extract<Emblem, { type: "custom" }>>) =>
+    setEmblem({ type: "custom", text: initials, bg: EMBLEM_COLORS[0], fg: "#FFFFFF", shape: "shield", ...(custom ?? {}), ...patch } as Emblem);
+  return (
+    <View testID="family-emblem-editor" style={{ gap: spacing.sm }}>
+      <View style={s.row}>
+        <Text style={s.label}>Family emblem</Text>
+        <View testID="family-emblem-preview" style={s.emblemPreview}>{emblem ? <EmblemArt emblem={emblem} size={40} /> : <Icon name="shield-outline" size={28} color={colors.muted} />}</View>
+      </View>
+      <View style={s.wrap}>
+        <Pressable testID="emblem-upload" onPress={upload} style={[s.chip, emblem?.type === "image" && s.chipOn]}>
+          <Text style={[s.chipText, emblem?.type === "image" && s.chipTextOn]}>{uploading ? "Uploading…" : "Upload picture"}</Text>
+        </Pressable>
+        <Pressable testID="emblem-create" onPress={() => edit({})} style={[s.chip, !!custom && s.chipOn]}>
+          <Text style={[s.chipText, !!custom && s.chipTextOn]}>Create my own</Text>
+        </Pressable>
+        <Pressable testID="emblem-none" onPress={() => setEmblem(null)} style={[s.chip, !emblem && s.chipOn]}>
+          <Text style={[s.chipText, !emblem && s.chipTextOn]}>None</Text>
+        </Pressable>
+      </View>
+      {custom && (
+        <View style={{ gap: spacing.sm }}>
+          <TextInput testID="emblem-text-input" style={s.input} value={custom.text} onChangeText={(t) => edit({ text: t })} maxLength={3} placeholder="1–3 letters or an emoji" placeholderTextColor={colors.muted} />
+          <View style={s.wrap}>
+            {SHAPES.map((sh) => (
+              <Pressable key={sh} testID={`emblem-shape-${sh}`} onPress={() => edit({ shape: sh })} style={[s.chip, custom.shape === sh && s.chipOn]}>
+                <Text style={[s.chipText, custom.shape === sh && s.chipTextOn]}>{sh === "hex" ? "Badge" : sh[0].toUpperCase() + sh.slice(1)}</Text>
+              </Pressable>
+            ))}
+          </View>
+          <Text style={s.muted}>Background</Text>
+          <View style={s.wrap}>
+            {EMBLEM_COLORS.map((c) => <Pressable key={c} testID={`emblem-bg-${c.slice(1)}`} onPress={() => edit({ bg: c })} style={[s.swatch, { backgroundColor: c }, custom.bg === c && s.swatchOn]} />)}
+          </View>
+          <Text style={s.muted}>Letters</Text>
+          <View style={s.wrap}>
+            {EMBLEM_COLORS.map((c) => <Pressable key={c} testID={`emblem-fg-${c.slice(1)}`} onPress={() => edit({ fg: c })} style={[s.swatch, { backgroundColor: c }, custom.fg === c && s.swatchOn]} />)}
+          </View>
+        </View>
+      )}
+      <Text style={s.label}>Family emoji</Text>
+      <View style={s.wrap}>
+        {FAMILY_EMOJIS.map((e) => (
+          <Pressable key={e} testID={`family-emoji-${e}`} onPress={() => setEmoji(emoji === e ? "" : e)} style={[s.emojiCell, emoji === e && s.chipOn]}>
+            <Text style={{ fontSize: 22 }}>{e}</Text>
+          </Pressable>
+        ))}
+      </View>
+      <Text style={s.muted}>Your emblem and emoji show next to your name and your subscribers' names on your lives.</Text>
     </View>
   );
 }
@@ -112,6 +191,15 @@ const useStyles = makeStyles((c) => ({
   priceInput: { flex: 1, minWidth: 0, fontFamily: font, fontWeight: "800", fontSize: 15, color: c.onSurface },
   input: { height: 44, borderRadius: radius.md, backgroundColor: c.surfaceTertiary, paddingHorizontal: spacing.md, fontFamily: font, fontSize: 14, color: c.onSurface },
   backdrop: { flex: 1, backgroundColor: c.scrim },
+  wrap: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
+  chip: { minHeight: 40, paddingHorizontal: spacing.md, borderRadius: radius.pill, borderWidth: 1.5, borderColor: c.border, alignItems: "center", justifyContent: "center" },
+  chipOn: { backgroundColor: c.accent1, borderColor: c.onSurface },
+  chipText: { fontFamily: font, fontWeight: "700", fontSize: 13, color: c.onSurface },
+  chipTextOn: { color: c.onAccent },
+  swatch: { width: 36, height: 36, borderRadius: 18, borderWidth: 2, borderColor: c.border },
+  swatchOn: { borderWidth: 4, borderColor: c.onSurface },
+  emojiCell: { width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center", borderWidth: 1.5, borderColor: c.border },
+  emblemPreview: { width: 56, height: 56, borderRadius: radius.md, backgroundColor: c.surfaceTertiary, alignItems: "center", justifyContent: "center" },
   sheetWrap: { position: "absolute", left: 0, right: 0, bottom: 0 },
   sheet: { backgroundColor: c.surface, borderTopLeftRadius: radius.lg, borderTopRightRadius: radius.lg, padding: spacing.xl, gap: spacing.md },
   sheetTitle: { fontFamily: font, fontWeight: "800", fontSize: 20, color: c.onSurface },

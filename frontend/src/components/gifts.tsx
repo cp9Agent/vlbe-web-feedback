@@ -276,7 +276,8 @@ function BigGift({ ev, gift, onDone, sound }: { ev: GiftEvent; gift: Gift; onDon
 type Banner = { key: string; ev: GiftEvent };
 
 // Shows incoming gifts: side banners with combo counters, full-screen bursts for big gifts, pinned notes.
-export function GiftLayer({ events, gifts, ready, sound = true, animate = true, topRank = {} }: { events: GiftEvent[]; gifts: Gift[]; ready: boolean; sound?: boolean; animate?: boolean; topRank?: Record<string, number> }) {
+export function GiftLayer({ events, gifts, ready, sound = true, animate = true, topRank = {}, onThank }: { events: GiftEvent[]; gifts: Gift[]; ready: boolean; sound?: boolean; animate?: boolean; topRank?: Record<string, number>; onThank?: (name: string, giftName: string) => void }) {
+  const [thanked, setThanked] = useState<Set<string>>(new Set());
   const s = useStyles();
   const seen = useRef<Set<string> | null>(null);
   const [banners, setBanners] = useState<Banner[]>([]);
@@ -325,20 +326,24 @@ export function GiftLayer({ events, gifts, ready, sound = true, animate = true, 
           <Text numberOfLines={2} style={s.noteText}>“{note.note}” <Text style={s.noteBy}>— {note.sender_name}</Text></Text>
         </Animated.View>
       )}
-      <View pointerEvents="none" style={s.banners}>
+      <View pointerEvents={onThank ? "box-none" : "none"} style={s.banners}>
         {banners.map(({ key, ev }) => {
           const g = map[ev.gift_id];
           if (!g) return null;
           return (
             <Animated.View key={key} entering={SlideInLeft.springify()} exiting={FadeOut} testID="gift-banner" style={s.banner}>
+              <Pressable testID="gift-banner-thank" disabled={!onThank || thanked.has(ev.id)} accessibilityLabel={`Thank ${ev.sender_name}`}
+                onPress={() => { setThanked((t) => new Set(t).add(ev.id)); onThank?.(ev.sender_name, g.name); }}
+                style={{ flexDirection: "row", alignItems: "center", gap: spacing.sm, flexShrink: 1, minHeight: 36 }}>
               <Avatar uri={ev.sender_avatar} name={ev.sender_name} size={30} />
               <View style={{ flexShrink: 1 }}>
                 <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
                   {!!topRank[ev.sender_id] && <RankTrophy rank={topRank[ev.sender_id]} testID={`gift-banner-trophy-${topRank[ev.sender_id]}`} />}
                   <Text numberOfLines={1} testID="gift-banner-name" style={[s.bName, { flexShrink: 1 }]}>{ev.sender_name}</Text>
                 </View>
-                <Text numberOfLines={1} style={s.bSub}>sent {g.name}</Text>
+                <Text numberOfLines={1} style={s.bSub}>{onThank ? (thanked.has(ev.id) ? "Thanked 💖" : `sent ${g.name} · tap to thank`) : `sent ${g.name}`}</Text>
               </View>
+              </Pressable>
               <GiftArt gift={g} size={40} live />
               {ev.combo > 1 && <Animated.Text key={ev.combo} entering={ZoomIn.springify()} testID="gift-combo" style={s.combo}>x{ev.combo}</Animated.Text>}
             </Animated.View>

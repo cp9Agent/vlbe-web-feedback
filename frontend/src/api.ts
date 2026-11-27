@@ -83,7 +83,7 @@ export function imgSrc(img?: string | null) {
   return { uri: `${BASE}/api/files/${img}?token=${mediaToken}` };
 }
 
-export type NameStyle = { name_color?: string; handle_color?: string; name_font?: string; name_glow?: boolean; glow_color?: string };
+export type NameStyle = { name_color?: string; handle_color?: string; name_font?: string; name_glow?: boolean; glow_color?: string; handle_glow?: boolean };
 export type PageStyle = NameStyle & {
   bg_type?: "theme" | "solid" | "gradient" | "photo"; bg_color?: string; bg_color2?: string; bg_image?: string;
   card_color?: string; border_color?: string; button_color?: string; text_color?: string;
@@ -128,6 +128,8 @@ export async function transcribe(rec: { uri: string; fileName: string; mimeType:
 export const ttsUrl = (text: string, voice?: string) => `${BASE}/api/tts?text=${encodeURIComponent(text.slice(0, 400))}&token=${mediaToken}${voice ? `&voice=${voice}` : ""}`;
 
 export type User = {
+  language?: string;
+  language_set?: boolean;
   user_id: string; name: string; username: string; avatar?: string | null; bio: string; style?: NameStyle | null;
   away_message: string; online: boolean; last_seen?: string; is_following?: boolean; email?: string; notice?: string | null; role?: string;
   needs_birthday?: boolean; is_minor?: boolean; needs_phone?: boolean;

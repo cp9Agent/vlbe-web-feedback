@@ -94,3 +94,11 @@ Feed with photos + 1:1 chat + profiles/follow, AIM-style chat-first, photo-first
 - Iter 46: streak shield (200 coins, 1 per 8 wks, /me/streak-shield), calendar sync (expo-calendar native, .ics web), weekly highlights card (/me/weekly-highlights).
 - Iter 47: weekly highlights PNG, fan shoutouts (/me/shoutout posts card, alerts fan), Sunday streak nudges (kind nudge in /me/join-alerts).
 - Iter 49: logo neon orange #FF5F1F, profile header @username uses handle_color, gift banners/fullscreen show sender avatar+name with top-3 trophy. Nudge used-once, shoutout lock released on failure.
+
+
+## Iteration 50 (Nov 2026)
+- Interactions › Gamer Match: gamer card (games/platforms/style), swipe deck (left pass / right match), matches → chat, hashtag tribes (create/join/leave/browse, swipe within tribe). Collections: gamer_profiles, gamer_swipes, tribes, tribe_members.
+- Family emblem (upload or custom shape/colours/letters) + family emoji in subscription setup (PUT /api/me/family); badge next to host & subscriber names in live chat, profile and live user sheet.
+- Host taps gift banner to thank gifter in chat; recap PNG shows Top 3 gifters podium; neon glow toggle for @username (style.handle_glow).
+- App language: default English (US); any language AI-translated (POST /api/i18n/translate, cached in ui_translations, rate limited); sign up asks language (device language preselected); LanguageGate once for users without language_set; Settings › Language. Translate button on posts/DMs, long-press stream chat to translate (POST /api/translate).
+- i18n works via src/i18n/patch.ts (routes RN Text/TextInput placeholder through tr()); only strings in src/i18n/strings.json are translated — run `node scripts/extract-strings.js` after changing UI text.

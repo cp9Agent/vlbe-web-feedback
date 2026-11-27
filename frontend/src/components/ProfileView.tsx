@@ -9,6 +9,7 @@ import { useAuth } from "@/src/auth";
 import { CashOutCard } from "@/src/components/CashOutCard";
 import { AdminBanSheet, BlockSheet } from "@/src/components/Contacts";
 import { MySpaceSections, pageInk, ThemeBackdrop } from "@/src/components/MySpace";
+import { FamilyBadge } from "@/src/components/FamilyEmblem";
 import { StyledHandle, StyledName } from "@/src/components/NameText";
 import { SubscribeButton, SubscriptionSetup } from "@/src/components/Subscriptions";
 import { UpcomingLives } from "@/src/components/ScheduleLive";
@@ -97,7 +98,12 @@ export function ProfileView({ uid, bottomPad = 0 }: { uid: string; bottomPad?: n
       </View>
       <StyledName testID="profile-name" st={ps} style={[s.name, { color: ink }]}>{p.name}</StyledName>
       <Text style={[s.username, { color: ink }]}><StyledHandle testID="profile-handle" st={ps} style={{ opacity: ps.handle_color ? 1 : 0.8 }}>@{p.username}</StyledHandle>{p.mood ? `  ·  mood: ${p.mood}` : ""}</Text>
-      {!!(p as any).family_name && <Text testID="profile-family-name" style={[s.family, { color: ink }]}>👪 {(p as any).family_name} family</Text>}
+      {!!((p as any).family_name || (p as any).family_emblem || (p as any).family_emoji) && (
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginTop: 2 }}>
+          {(p as any).family_emblem || (p as any).family_emoji ? <FamilyBadge testID="profile-family-badge" size={20} fb={{ emblem: (p as any).family_emblem, emoji: (p as any).family_emoji }} /> : <Text style={[s.family, { color: ink }]}>👪</Text>}
+          {!!(p as any).family_name && <Text testID="profile-family-name" style={[s.family, { color: ink, marginTop: 0 }]}>{(p as any).family_name} family</Text>}
+        </View>
+      )}
       {!!p.bio && <Text style={[s.bio, { color: ink }]}>{p.bio}</Text>}
       {!!p.away_message && (
         <View style={s.away}><Text testID="profile-away-message" style={s.awayText}>“{p.away_message}”</Text></View>

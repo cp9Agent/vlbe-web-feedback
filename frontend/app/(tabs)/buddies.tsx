@@ -8,6 +8,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppWallpaper } from "@/src/components/Appearance";
 import { api, Message, User } from "@/src/api";
 import { useAuth } from "@/src/auth";
+import { GamerMatch } from "@/src/components/GamerMatch";
 import { MissedRecap } from "@/src/components/MissedRecap";
 import { WeeklyHighlights } from "@/src/components/WeeklyHighlights";
 import { Suggestions } from "@/src/components/Suggestions";
@@ -28,6 +29,7 @@ export default function Buddies() {
   const bottomChrome = usesNativeTabs ? insets.bottom : 0;
   const [q, setQ] = useState("");
   const [awayOpen, setAwayOpen] = useState(false);
+  const [section, setSection] = useState<"people" | "gamers">("people");
   const [away, setAway] = useState(user?.away_message ?? "");
   const users = useQuery({ queryKey: ["users"], queryFn: () => api<User[]>("/users"), refetchInterval: 30000 });
   const convs = useQuery({ queryKey: ["convs"], queryFn: () => api<Conv[]>("/conversations"), refetchInterval: 5000 });
@@ -59,6 +61,15 @@ export default function Buddies() {
     <View style={s.root}>
       <AppWallpaper />
       <Header large title="Interactions" right={<Button testID="find-contacts-button" title="Contacts" icon="people" variant="secondary" onPress={() => router.push("/contacts" as any)} style={{ height: 44, paddingHorizontal: spacing.md, marginRight: spacing.sm }} />} />
+      <View style={s.seg}>
+        {(["people", "gamers"] as const).map((k) => (
+          <Pressable key={k} testID={`interactions-tab-${k}`} onPress={() => setSection(k)} style={[s.segBtn, section === k && s.segOn]}>
+            <Icon name={k === "people" ? "chatbubbles" : "game-controller"} size={16} color={section === k ? colors.onAccent : colors.onSurface} />
+            <Text numberOfLines={1} adjustsFontSizeToFit style={[s.segText, { flexShrink: 1 }, section === k && { color: colors.onAccent }]}>{k === "people" ? "People & chats" : "Gamer Match"}</Text>
+          </Pressable>
+        ))}
+      </View>
+      {section === "gamers" ? <View style={{ flex: 1, paddingBottom: bottomChrome }}><GamerMatch /></View> : <>
       <View style={s.top}>
         <Pressable testID="away-message-button" style={s.awayChip} onPress={() => { setAway(user?.away_message ?? ""); setAwayOpen(true); }}>
           <View style={s.onDot} />
@@ -102,6 +113,7 @@ export default function Buddies() {
           )}
         />
       )}
+      </>}
 
       <Modal visible={awayOpen} transparent animationType="slide" onRequestClose={() => setAwayOpen(false)}>
         <Pressable style={s.backdrop} onPress={() => setAwayOpen(false)} />
@@ -122,6 +134,10 @@ export default function Buddies() {
 const useStyles = makeStyles((c) => ({
   root: { flex: 1, backgroundColor: c.surface },
   top: { padding: spacing.lg, gap: spacing.md },
+  seg: { flexDirection: "row", gap: spacing.sm, paddingHorizontal: spacing.lg, paddingTop: spacing.sm, paddingBottom: spacing.sm },
+  segBtn: { flex: 1, flexDirection: "row", gap: 6, height: 44, borderRadius: radius.pill, alignItems: "center", justifyContent: "center", borderWidth: 2, borderColor: c.onSurface, backgroundColor: c.surface },
+  segOn: { backgroundColor: c.accent1 },
+  segText: { fontFamily: font, fontWeight: "800", fontSize: 13, color: c.onSurface },
   awayChip: { flexDirection: "row", alignItems: "center", gap: spacing.sm, backgroundColor: c.brandTertiary, borderRadius: radius.pill, paddingHorizontal: spacing.lg, height: 40 },
   onDot: { width: 10, height: 10, borderRadius: 5, backgroundColor: c.success },
   awayText: { flex: 1, fontFamily: font, fontSize: 13, color: c.onBrandTertiary, fontStyle: "italic" },

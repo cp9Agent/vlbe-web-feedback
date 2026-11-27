@@ -67,6 +67,10 @@ export function StyleEditor({ st, set, name, username }: { st: PageStyle; set: (
       </View>
       {!!st.name_glow && <ColorField testID="style-glow-color" label="Glow colour" value={st.glow_color} onChange={put("glow_color")} />}
       <View style={s.switchRow}>
+        <Text style={s.switchText}>Neon glow on my @username</Text>
+        <Switch testID="style-handle-glow-switch" value={!!st.handle_glow} onValueChange={put("handle_glow")} />
+      </View>
+      <View style={s.switchRow}>
         <View style={{ flex: 1 }}>
           <Text style={s.switchText}>Show my name style everywhere</Text>
           <Text style={s.hint}>{st.everywhere === false ? "Only on your page" : "Posts, comments, live chat and buddy lists"}</Text>

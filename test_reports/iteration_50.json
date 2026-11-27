@@ -1,0 +1,49 @@
+{
+  "summary": "Iteration 50: tested Gamer Match, tribes, family emblem/emoji, handle glow, gifter thank-you, the recap PNG podium and AI app language on the backend and the UI. Backend: 17/17 pytest pass (tests/test_iter50_gamer_family_i18n.py). Covered: gamer card create/validate, deck ranking (shared_games), mutual-like match, unmatch (removed for both users), reset-passes, tribes ('#TAG' normalized to lowercase, 409 on duplicate, 400 on a bad tag, idempotent join, leave, ?tribe= deck filter, member_list), /me/family (custom and own-upload image emblem, rejects someone else's upload, bad emoji/shape/text, clear_emblem), live chat 'fb' for the host and active subscribers (null for non-subscribers), handle_glow on/off, recap-card.png (1080 wide, taller with a TOP GIFTERS podium, 404 for non-host), /i18n/translate with no auth (real Spanish, cached in ui_translations, English returns {}), /translate with auth (uses the user's language, 401 without a token, 400 on empty text), register with language, /auth/me language/language_set, PATCH /me language. Frontend (390x844): Interactions has a 'Gamer Match' segment. Gamer card setup works (chips, custom game, bio, save). The deck shows a 'You both play Valorant' banner. Like gives the 'It's a match' modal. Matches list works. Tribes: join, create ('#TEST...' saved lowercase), detail with members and leave button, 'Swipe gamers in #tag' filter. Settings > App language picker: search 'span' shows es / es-MX. Picking Spanish translated the tab bar (Inicio/En vivo/Explorar/Interacciones/Perfil) and settings; switching back to English (US) worked. Signup shows the language button ('English (US) · from your phone'). LanguageGate shows for a user without language_set and does not come back after Continue and reload. Post 'Translate' link translates the caption and 'See original' switches back; DM translate works. Subscriptions toggle shows the family emblem editor; custom emblem with hex shape, bg/fg colours and the wolf emoji saved to the DB. The badge shows next to the host name in live chat. The edit-profile glow switch saves style.handle_glow; the StyleEditor glow switch is present. Host gift banner 'tap to thank' posted '💖 Thank you @user for the Rose!' to chat and changed to 'Thanked 💖'. Not tested: drag-swipe gesture (only the like/pass buttons), uploading an emblem picture in the UI (no file picker in web automation; backend path tested). No deprecated expo packages (expo-av, expo-barcode-scanner, expo-background-fetch) found. No SafeAreaView imported from react-native.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/i18n/translate, POST /api/translate", "issue": "llm_translate() returns the English originals when the LLM fails (exception, timeout, bad JSON or wrong length), and translate_ui then saves them for good in ui_translations (no TTL). /translate saves them in content_translations for 30 days. One short LLM outage leaves those strings stuck in English for that language for every user, with no retry."},
+      {"endpoint": "POST /api/i18n/translate", "issue": "No auth and no rate limit: anyone can send 80 strings x 300 chars in any 'lang' per call. That costs LLM credit and grows ui_translations without limit (abuse/cost risk). Add per-IP rate limiting, or only accept strings from the app's strings.json."},
+      {"endpoint": "POST /api/gamer/swipe (match)", "issue": "A live_alert 'gamer_match' is added for BOTH users. The user whose swipe made the match already sees the match modal, so the JoinAlertWatcher banner ('You matched with @x' with Later/Chat) is a duplicate. It also sits on top of the header of every screen (settings, post detail, the host's live screen controls) until 'Later' is tapped. Only alert the other user."},
+      {"endpoint": "GET /api/users/{id}?family_of=host", "issue": "Only returns the 'family' name string for a subscriber. The host's emblem/emoji (fb) is not returned, so a subscriber's profile opened from a live does not show the family emblem. The spec says the emblem shows next to subscriber names in live chat AND on the profile."},
+      {"endpoint": "live_alerts gamer_match title", "issue": "The server-generated 'You matched with a gamer!' subtitle stays in English when the app language is Spanish."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "FamilyEmblem EmblemArt", "issue": "The 'hex' shape is drawn as a rounded square (borderRadius size*0.3), not a hexagon. It looks almost the same as the shield/circle options.", "testID": "emblem-shape-hex", "priority": "LOW"},
+      {"component": "TranslatableText", "issue": "The link label mixes in the English language name: in a Spanish UI it reads 'Traducir a Spanish'. Use the native name (Español), or translate the language name.", "testID": "post-caption-{id}-translate", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Bottom tab bar", "issues": ["The 'Interactions' label is cut off ('Interacti…', and 'Interacc…' in Spanish) at a 390px width."]},
+      {"screen": "Settings > App language", "issues": ["The settings-language-value row shows the English name ('Spanish') instead of the native name ('Español')."]},
+      {"screen": "Chat request bar (Spanish)", "issues": ["'TEST_UI50 Bravo wants to message you' was not translated while the rest of the bar was. The '{0} wants to message you' template may be missing from strings.json."]},
+      {"screen": "Gamer match modal", "issues": ["The 'Say hi' and 'Keep swiping' buttons have different widths. Make them full-width or equal width for consistency."]},
+      {"screen": "Recap PNG podium", "issues": ["The 'Follow me for the next live' footer sits right under the podium coin labels (tight spacing). Above 'TOP GIFTERS' there is a large empty gap."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter50_gamer_family_i18n.py", "/app/backend/tests/ui_setup_iter50.py", "/app/test_reports/pytest/pytest_iter50.xml"],
+  "action_items": [
+    "Do not cache translations when llm_translate falls back to the originals (return a failed flag and skip the insert), so a later request retries.",
+    "Add rate limiting (or a strings.json allow-list) to the unauthenticated POST /api/i18n/translate.",
+    "Only create the gamer_match live_alert for the other user (the swiper already sees the match modal), or don't show JoinAlertWatcher for gamer_match while the modal is open.",
+    "Return the host's family badge (fb) from GET /users/{id}?family_of=host so subscriber profiles opened from a live show the emblem.",
+    "Draw a real hexagon for emblem shape 'hex' (e.g. react-native-svg Polygon).",
+    "Use native language names in the 'Translate to …' link and in the Settings language value.",
+    "Add the missing '{0} wants to message you' template to strings.json; translate or localize server-generated alert titles."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 5754 lines; the new Gamer/Tribes/Family/i18n sections should move to their own routers.",
+    "patch.ts monkey-patches React.createElement and jsx-runtime to translate every <Text>. This works on web, but is fragile on React/Expo upgrades and frozen ESM namespaces. Check on a native build that it works and that Hermes does not freeze the jsx-runtime exports.",
+    "Subscriptions.save(): PUT /me/subscription succeeds before PUT /me/family. If the family call fails validation (e.g. empty emblem text), subscriptions are already on and only an error toast shows."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter50_gamer_family_i18n.py", "/app/backend/tests/ui_setup_iter50.py"],
+  "success_rate": {"backend": "100% (17/17)", "frontend": "100% of tested flows working; 2 low UI bugs + design nits"},
+  "seed_data_creation": "Only TEST_ users (test_i50pt_*, test_ui50_*), the TEST tribe, a stream, a post and a DM were created, and they were cleaned up by id. valorantqueens member count is back to 2. Demo users were not changed (maya/leo language still English (US)). The ui_translations/content_translations cache for Spanish was added to (by design). The upload file records for the test emblem/post images are still in db.files (orphaned).",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run the backend tests with `-n 0` (pytest.ini enables xdist, which splits the module fixture across workers). Streams auto-end after 30s with no heartbeat: call POST /streams/{sid}/heartbeat before gifting. Python urllib requests to the public URL get a 403 from the ingress; use Playwright page.request or the requests library. ui_setup_iter50.py builds the gamer/match/gate users; run it with 'cleanup' afterwards. Spanish UI strings are cached, so switching is fast."
+}

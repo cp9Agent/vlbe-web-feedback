@@ -12,6 +12,7 @@ import { startCall } from "@/src/components/CallWatcher";
 import { useContact } from "@/src/components/Contacts";
 import { MicButton } from "@/src/components/MicButton";
 import { Avatar, Button, Empty, Icon, IconButton, Loading, toast } from "@/src/components/ui";
+import { TranslatableText } from "@/src/components/Translatable";
 import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 
 export default function Chat() {
@@ -103,7 +104,8 @@ export default function Chat() {
             const mine = item.sender_id === user?.user_id;
             return (
               <View style={[s.bubble, mine ? s.mine : s.theirs]}>
-                <Text style={[s.msg, mine && { color: colors.onBrandPrimary }]}>{item.text}</Text>
+                {mine ? <Text style={[s.msg, { color: colors.onBrandPrimary }]}>{item.text}</Text>
+                  : <TranslatableText testID={`dm-text-${item.message_id}`} text={item.text} style={s.msg} />}
               </View>
             );
           }}

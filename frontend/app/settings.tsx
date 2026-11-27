@@ -15,6 +15,8 @@ import { storage } from "@/src/utils/storage";
 import { PrivacyChoices } from "@/src/components/PrivacyChoices";
 import { VideoQualityPicker } from "@/src/components/VideoQualityPicker";
 import { DiscordConnect } from "@/src/components/DiscordConnect";
+import { LanguagePicker } from "@/src/components/LanguagePicker";
+import { nativeName, setLanguage, useLang } from "@/src/i18n";
 
 const MODES = [
   { id: "system", label: "System", icon: "phone-portrait-outline" },
@@ -65,6 +67,13 @@ export default function Settings() {
   const [confirm, setConfirm] = useState(false);
   const [typed, setTyped] = useState("");
   const [busy, setBusy] = useState(false);
+  const lang = useLang();
+  const [langOpen, setLangOpen] = useState(false);
+  const pickLang = async (l: string) => {
+    setLangOpen(false);
+    setLanguage(l);
+    try { await api("/me", { method: "PATCH", body: { language: l } }); await refresh(); toast(`App language: ${l}`); } catch (e: any) { toast(e.message); }
+  };
 
   useEffect(() => {
     storage.getItem("theme_pref", "system").then((v) => setMode(String(v ?? "system")));
@@ -117,6 +126,17 @@ export default function Settings() {
     <View style={s.root}>
       <Header title="Settings" left={<IconButton testID="back-button" name="chevron-back" onPress={() => router.back()} />} />
       <ScrollView contentContainerStyle={{ padding: spacing.lg, gap: spacing.lg, paddingBottom: insets.bottom + spacing.xl }}>
+        <Text style={s.section}>Language</Text>
+        <Pressable testID="settings-language-button" style={[s.card, s.linkRow]} onPress={() => setLangOpen(true)}>
+          <Icon name="language-outline" size={20} color={colors.onSurface} />
+          <View style={{ flex: 1 }}>
+            <Text style={[s.rowText, { color: colors.onSurface, fontWeight: "700" }]}>App language</Text>
+            <Text testID="settings-language-value" style={s.small}>{nativeName(lang)}</Text>
+          </View>
+          <Icon name="chevron-forward" size={18} color={colors.muted} />
+        </Pressable>
+        <LanguagePicker visible={langOpen} value={lang} onClose={() => setLangOpen(false)} onPick={pickLang} />
+
         <Text style={s.section}>Appearance</Text>
         <View style={s.segment}>
           {MODES.map((m) => (

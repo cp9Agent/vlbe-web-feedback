@@ -1,3 +1,4 @@
+import { FamilyBadge } from "@/src/components/FamilyEmblem";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CameraView } from "expo-camera";
 import { Image } from "expo-image";
@@ -154,7 +155,12 @@ export function ChatUserSheet({ sid, target, lv, hostId, onClose }: { sid: strin
           <Avatar uri={p.avatar} name={p.name} size={48} />
           <View style={{ flex: 1 }}>
             <Text style={{ fontFamily: font, fontWeight: "900", fontSize: 16, color: WHITE }}>{p.name}</Text>
-            {!!p.family && <Text testID="chat-user-family" style={{ fontFamily: font, fontWeight: "900", fontSize: 12, color: "#E2B957" }}>👪 {p.family} family</Text>}
+            {!!(p.family || p.family_badge) && (
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                {p.family_badge ? <FamilyBadge testID="chat-user-family-badge" fb={p.family_badge} size={16} /> : <Text>👪</Text>}
+                {!!p.family && <Text testID="chat-user-family" style={{ fontFamily: font, fontWeight: "900", fontSize: 12, color: "#E2B957" }}>{p.family} family</Text>}
+              </View>
+            )}
             <Text style={{ fontFamily: font, fontSize: 12, color: "rgba(255,255,255,0.7)" }}>{p.followers} followers{p.can_security ? " · 🛡 Security" : ""}</Text>
           </View>
         </View>

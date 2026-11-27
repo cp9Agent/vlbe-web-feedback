@@ -3,6 +3,7 @@ import { Tabs } from "expo-router";
 import { NativeTabs } from "expo-router/native-tabs";
 import { Platform } from "react-native";
 
+import { tr, useLang } from "@/src/i18n";
 import { usesNativeTabs } from "@/src/navigation";
 import { font, useTheme } from "@/src/theme";
 
@@ -16,13 +17,14 @@ const TABS = [
 
 export default function TabsLayout() {
   const { colors } = useTheme();
+  useLang(); // re-render tab labels when the app language changes
   if (usesNativeTabs) {
     return (
       <NativeTabs>
         {TABS.map((t) => (
           <NativeTabs.Trigger key={t.name} name={t.name}>
             <NativeTabs.Trigger.Icon sf={t.sf as any} />
-            <NativeTabs.Trigger.Label>{t.label}</NativeTabs.Trigger.Label>
+            <NativeTabs.Trigger.Label>{tr(t.label)}</NativeTabs.Trigger.Label>
           </NativeTabs.Trigger>
         ))}
       </NativeTabs>
@@ -37,11 +39,12 @@ export default function TabsLayout() {
         tabBarActiveBackgroundColor: colors.accent1,
         tabBarStyle: { backgroundColor: colors.surface, borderTopColor: colors.onSurface, borderTopWidth: 3, ...(Platform.OS === "web" ? { height: 68 } : {}) },
         tabBarItemStyle: { alignSelf: "center", borderRadius: 16, marginHorizontal: 6, marginVertical: 6 },
-        tabBarLabelStyle: { fontFamily: font, fontWeight: "800", fontSize: 11 },
+        tabBarLabelStyle: { fontFamily: font, fontWeight: "800", fontSize: 10 },
+        tabBarAllowFontScaling: false,
       }}>
       {TABS.map((t) => (
         <Tabs.Screen key={t.name} name={t.name} options={{
-          title: t.label,
+          title: tr(t.label),
           tabBarButtonTestID: `tab-${t.name}`,
           tabBarIcon: ({ color, focused, size }) => <Ionicons name={(focused ? t.icon : `${t.icon}-outline`) as any} size={size} color={color} />,
         }} />

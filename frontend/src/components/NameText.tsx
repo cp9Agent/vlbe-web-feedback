@@ -26,7 +26,10 @@ export function nameTextStyle(st?: NameStyle | null): TextStyle {
   };
 }
 
-export const handleTextStyle = (st?: NameStyle | null): TextStyle => (st?.handle_color ? { color: st.handle_color } : {});
+export const handleTextStyle = (st?: NameStyle | null): TextStyle => ({
+  ...(st?.handle_color ? { color: st.handle_color } : {}),
+  ...(st?.handle_glow ? { textShadowColor: st.handle_color || "#FF6A00", textShadowRadius: 10, textShadowOffset: { width: 0, height: 0 } } : {}),
+});
 
 export function StyledName({ st, style, children, ...rest }: TextProps & { st?: NameStyle | null }) {
   return <Text {...rest} style={[style, nameTextStyle(st)]}>{children}</Text>;

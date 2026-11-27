@@ -1,3 +1,4 @@
+import "@/src/i18n/patch";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { useFonts } from "expo-font";
 import { Stack } from "expo-router";
@@ -11,6 +12,8 @@ import { api } from "@/src/api";
 import { AuthProvider, useAuth } from "@/src/auth";
 import { loadPalette } from "@/src/components/Appearance";
 import { BirthdayGate } from "@/src/components/Birthday";
+import { LanguageGate } from "@/src/components/LanguageGate";
+import { getLang, loadLanguage, setLanguage } from "@/src/i18n";
 import { PhoneGate } from "@/src/components/Notify";
 import { CallWatcher } from "@/src/components/CallWatcher";
 import { JoinAlertWatcher } from "@/src/components/JoinAlertWatcher";
@@ -30,10 +33,15 @@ function Gate() {
   useEffect(() => {
     storage.getItem("theme_pref", "system" as string).then((v) => { if (v === "light" || v === "dark") setColorScheme(v); });
     loadPalette();
+    loadLanguage();
   }, []);
+  useEffect(() => {
+    if (user?.language_set && user.language && user.language !== getLang()) setLanguage(user.language);
+  }, [user?.language_set, user?.language]);
   if (user === undefined) return <View style={{ flex: 1, backgroundColor: colors.surface }}><Loading /></View>;
   if (user?.needs_birthday) return <BirthdayGate />;
   if (user?.needs_phone) return <PhoneGate />;
+  if (user && !user.language_set) return <LanguageGate />;
   const ack = async () => { await api("/me/ack-notice", { method: "POST" }).catch(() => {}); refresh(); };
   return (
     <>
