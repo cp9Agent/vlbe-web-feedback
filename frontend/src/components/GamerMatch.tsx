@@ -12,13 +12,14 @@ import { StyleSheet } from "react-native";
 
 import { api, imgSrc, User } from "@/src/api";
 import { StyledName } from "@/src/components/NameText";
+import { TrophyShelf, type Trophy } from "@/src/components/TrophyShelf";
 import { Avatar, Button, Empty, Icon, Loading, toast } from "@/src/components/ui";
 import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 
-type Clip = { post_id: string; media_type: string; image: string; thumb?: string | null; caption: string; title?: string | null };
+export type Clip = { post_id: string; media_type: string; image: string; thumb?: string | null; caption: string; title?: string | null };
 type GamerProfile = { games: string[]; platforms: string[]; styles: string[]; bio: string; looking_for: string; clip?: Clip | null };
 
-function ClipTile({ clip, size = 96, testID, onPress, on }: { clip: Clip; size?: number; testID: string; onPress: () => void; on?: boolean }) {
+export function ClipTile({ clip, size = 96, testID, onPress, on }: { clip: Clip; size?: number; testID: string; onPress: () => void; on?: boolean }) {
   const s = useStyles();
   return (
     <Pressable testID={testID} onPress={onPress} style={[s.clipTile, { width: size * 0.75, height: size }, on && s.clipOn]}>
@@ -30,7 +31,7 @@ function ClipTile({ clip, size = 96, testID, onPress, on }: { clip: Clip; size?:
 }
 type Card = Omit<GamerProfile, "clip"> & { clip?: Clip | null; tribe_badges?: { tag: string; rank: number }[]; user: User; tribes: string[]; shared_games: string[]; shared_tribes: string[]; live_stream_id?: string | null };
 type Tribe = { tag: string; description: string; game: string; members: number; joined: boolean; is_owner?: boolean; member_list?: User[];
-  rank?: number; active_members?: number; game_nights?: number };
+  rank?: number; active_members?: number; game_nights?: number; trophies?: Trophy[]; trophy_counts?: Record<string, number> };
 const MEDALS = ["🥇", "🥈", "🥉"];
 const REACTIONS = ["🔥", "😂", "😮", "👏", "❤️", "🎯"];
 
@@ -443,6 +444,7 @@ function Tribes({ onBrowse }: { onBrowse: (tag: string) => void }) {
               ListHeaderComponent={
                 <View style={{ gap: spacing.md, marginBottom: spacing.md }}>
                   {!!detail.data.description && <Text style={s.body}>{detail.data.description}</Text>}
+                  <TrophyShelf trophies={detail.data.trophies ?? []} counts={detail.data.trophy_counts} />
                   <Text style={s.muted}>{detail.data.members} member{detail.data.members === 1 ? "" : "s"}</Text>
                   <Button testID="tribe-detail-join" title={detail.data.joined ? "Leave tribe" : "Join tribe"} variant={detail.data.joined ? "secondary" : "primary"}
                     onPress={() => act(`/tribes/${open}/${detail.data!.joined ? "leave" : "join"}`)} />

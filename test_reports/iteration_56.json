@@ -1,0 +1,37 @@
+{
+  "summary": "Tested Tribe Trophies Shelf, Reaction Replies (clip-reply) and the Silver Thank-You gift on the backend (14/14 pytest pass) and the frontend (Playwright at 375x667 with TEST_ accounts); all requested flows work. Trophies: GET /tribes/{tag} returns trophies newest first, hides rank-0 marker docs, returns correct trophy_counts, and the unique (week, tag) index blocks duplicates. reminder_loop re-awarded the deleted current week (2026-11-16, valorantqueens rank 1) within ~30s and added nothing on the next pass; the original doc was restored afterwards. Clip reply: GET /messages returns kind+clip for clip_react; clip-reply gives 404 for a non-match, 400 with no pinned clip, creates a clip_reply DM with the caller's clip, and the rate limit returns [200,200,429] after the first reply. Silver gift: invalid or yacht ids get 400; silver >= gold gets 400 whether both sides change, only silver changes or only gold changes; Off works. A 95-day subscriber's join sends star (50) once, with ledger tier 'silver', the 'for going Silver' thank_gift chat line and the '3 months' DM; a repeat join sends nothing. Moving to 185 days sends the gold gift separately (2 thank_gift lines, 1 tier_up gold). When the host can't afford it, silver_gift_sent=False and a later join retries and pays. UI: the tribe detail modal shows trophy-shelf with trophy-{week} medals (🥈/🥇/🥉, counts 🥇×1 🥈×1 🥉×1), an empty tribe shows trophy-shelf-empty, and /tribe/{tag} shows the compact shelf. In the DM, the recipient sees dm-clip-{id} plus dm-clip-reply-{id} (44px tall); tapping it adds a new 'Replied with my clip' message with a clip preview, and the 4th tap shows the 'Slow down a little' toast. Subscription setup filters silver chips to gifts cheaper than gold (diamond→rose..star, star→rose..balloons, heart→rose, Off→all), saves, and the choice persists after reload (DB: gold star / silver balloons). No deprecated Expo packages detected (no expo-av / expo-barcode-scanner / expo-background-fetch).",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "award_weekly_trophies", "issue": "The award uses tribes_leaderboard(), a rolling now-7d window that also counts game nights up to 14 days ahead. It is not the calendar week it is labelled with (Monday of the previous week). Today (Friday) it awarded week 2026-11-16 using Nov 20-27 activity, and any late run (backend down on Monday) gives the medal to the wrong window."},
+      {"endpoint": "POST /api/gamer/clip-reply", "issue": "Product logic: when A reacts to B's pinned clip, B's one-tap reply sends B's own pinned clip, which is the same clip A just reacted to. The reply shows A nothing new. Consider confirming the intended behaviour."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "TrophyShelf medal", "issue": "Pluralization: shows '1 nights' (and '1 active' wording); should be '1 night'. Reference: /app/frontend/src/components/TrophyShelf.tsx:24", "testID": "trophy-{week}", "priority": "low"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "DM chat", "issues": ["dm-clip-reply button stays visible after replying, so users can tap it again until rate-limited (429 toast). Consider hiding it or disabling it once a clip_reply has been sent after that reaction.", "The testID prefix dm-clip-reply-{id} collides with the dm-clip-{id} prefix in '^=' selectors (minor, test-only)."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter56_trophies_clip_reply_silver_gift.py", "/app/backend/tests/ui_setup_iter56.py", "/app/test_reports/pytest/pytest_iter56.xml"],
+  "action_items": [
+    "Optional: compute weekly trophies over the actual previous Mon-Sun window (and only past game nights) so late runs and first deploys label medals correctly",
+    "Optional: fix '1 nights' pluralization in TrophyShelf",
+    "Optional: hide or disable 'Reply with my clip' after a reply is sent, and confirm what clip the reply should send"
+  ],
+  "critical_code_review_comments": [
+    "set_family: price[sg] would KeyError (500) if a stored family_*_gift id were ever outside GIFTS. It is safe today because ANNIVERSARY_GIFTS is a subset of GIFTS.",
+    "tier_celebrate: a subscriber first seen at 180+ days goes straight to gold and never gets the silver gift. This looks intended, but confirm."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter56_trophies_clip_reply_silver_gift.py", "/app/backend/tests/ui_setup_iter56.py"],
+  "success_rate": {"backend": "100% (14/14)", "frontend": "100% of requested flows"},
+  "seed_data_creation": "TEST_ users, tribes and trophy docs were created by the pytest fixture and ui_setup_iter56.py and are all cleaned up. The real valorantqueens 2026-11-16 trophy doc was temporarily deleted for the loop test and then restored (re-awarded identically).",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: cd /app/backend && set -a && . ./.env && export EXPO_PUBLIC_BACKEND_URL=<from frontend/.env> && pytest tests/test_iter56_*.py -n 0. TestAwardLoop backs up the current-week trophy docs, deletes them, waits for reminder_loop (~30s), then restores them. UI: python tests/ui_setup_iter56.py setup (writes /tmp/ui56.json; users m/x/g/h, password test1234), then 'cleanup'. Swipes need PUT /gamer/me first, otherwise they return 404.",
+  "rca_of_issue": ""
+}

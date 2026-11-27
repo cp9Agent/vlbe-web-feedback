@@ -26,12 +26,14 @@ export function SubscriptionSetup({ info, uid }: { info: SubInfo; uid: string })
   const [emblem, setEmblem] = useState<Emblem | null>((info as any).family_emblem ?? null);
   const [chatColor, setChatColor] = useState<string>((info as any).family_chat_color ?? "");
   const [goldGift, setGoldGift] = useState<string>((info as any).family_gold_gift ?? "");
+  const [silverGift, setSilverGift] = useState<string>((info as any).family_silver_gift ?? "");
+  const goldCoins = GOLD_GIFTS.find((g) => g.id === goldGift)?.coins ?? Infinity;
   const [busy, setBusy] = useState(false);
   const save = async (enabled = on) => {
     setBusy(true);
     try {
       await api("/me/subscription", { method: "PUT", body: { enabled, price_coins: parseInt(price, 10) || 0, perks } });
-      if (enabled) await api("/me/family", { method: "PUT", body: { family_name: family, family_emoji: emoji, chat_color: chatColor, gold_gift: goldGift, ...(emblem ? { emblem } : { clear_emblem: true }) } });
+      if (enabled) await api("/me/family", { method: "PUT", body: { family_name: family, family_emoji: emoji, chat_color: chatColor, gold_gift: goldGift, silver_gift: silverGift, ...(emblem ? { emblem } : { clear_emblem: true }) } });
       qc.invalidateQueries({ queryKey: ["user", uid] });
       toast(enabled ? "Subscription saved" : "Subscriptions turned off");
     } catch (e: any) {
@@ -65,11 +67,21 @@ export function SubscriptionSetup({ info, uid }: { info: SubInfo; uid: string })
             {CHAT_COLORS.map((c) => <Pressable key={c} testID={`family-chat-color-${c.slice(1)}`} onPress={() => setChatColor(c)} style={[s.swatch, { backgroundColor: c }, chatColor === c && s.swatchOn]} />)}
           </View>
           <Text style={s.muted}>Perk: your subscribers' chat messages use this colour on your lives, with an emblem-framed photo.</Text>
+          <Text style={s.label}>Silver thank-you gift (3 months)</Text>
+          <View style={s.wrap}>
+            <Pressable testID="silver-gift-none" onPress={() => setSilverGift("")} style={[s.chip, !silverGift && s.chipOn]}><Text style={[s.chipText, !silverGift && s.chipTextOn]}>Off</Text></Pressable>
+            {GOLD_GIFTS.filter((g) => g.coins < goldCoins).map((g) => (
+              <Pressable key={g.id} testID={`silver-gift-${g.id}`} onPress={() => setSilverGift(g.id)} style={[s.chip, silverGift === g.id && s.chipOn]}>
+                <Text style={[s.chipText, silverGift === g.id && s.chipTextOn]}>{g.name} · {g.coins}</Text>
+              </Pressable>
+            ))}
+          </View>
+          <Text style={s.muted}>A smaller gift than gold, sent once when a subscriber reaches silver.</Text>
           <Text style={s.label}>Gold anniversary gift</Text>
           <View style={s.wrap}>
             <Pressable testID="gold-gift-none" onPress={() => setGoldGift("")} style={[s.chip, !goldGift && s.chipOn]}><Text style={[s.chipText, !goldGift && s.chipTextOn]}>Off</Text></Pressable>
             {GOLD_GIFTS.map((g) => (
-              <Pressable key={g.id} testID={`gold-gift-${g.id}`} onPress={() => setGoldGift(g.id)} style={[s.chip, goldGift === g.id && s.chipOn]}>
+              <Pressable key={g.id} testID={`gold-gift-${g.id}`} onPress={() => { setGoldGift(g.id); if ((GOLD_GIFTS.find((x) => x.id === silverGift)?.coins ?? 0) >= g.coins) setSilverGift(""); }} style={[s.chip, goldGift === g.id && s.chipOn]}>
                 <Text style={[s.chipText, goldGift === g.id && s.chipTextOn]}>{g.name} · {g.coins}</Text>
               </Pressable>
             ))}

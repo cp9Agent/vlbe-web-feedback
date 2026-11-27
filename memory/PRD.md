@@ -128,3 +128,10 @@ Feed with photos + 1:1 chat + profiles/follow, AIM-style chat-first, photo-first
 - Tribe badges: tribe_champions() (rolling 7-day leaderboard top 3, refreshed hourly) → gamer cards include tribe_badges; shown on swipe cards and Matches rows.
 - Clip reactions: POST /api/gamer/clip-react {user_id, emoji} (matches only, emoji from fixed set) sends a DM referencing the clip and opens the chat; Matches clip tile opens react sheet.
 - Anniversary gifts: streamer picks family_gold_gift (PUT /api/me/family gold_gift); when a subscriber's gold celebration fires, send_gold_gift atomically moves coins host→subscriber once (subscriptions.gold_gift_sent), ledger entries, chat line kind "thank_gift" and a DM; skipped if host lacks coins.
+
+## Iteration 56 (Nov 2026)
+- Tribe trophy shelf: award_weekly_trophies (reminder_loop, once per week) stores top 3 in tribe_trophies (week = Monday of finished week); GET /api/tribes/{tag} returns trophies + trophy_counts; TrophyShelf in tribe detail + compact in tribe chat.
+- Reaction replies: clip reaction DMs carry kind/clip; recipient taps "Reply with my clip" → POST /api/gamer/clip-reply sends their pinned clip (rate limited).
+- Silver thank-you: family_silver_gift (must cost less than gold); send_tier_gift handles silver/gold once each with retry.
+- Settings colour schemes: added 6 bolder/masculine palettes (Gunmetal, Midnight navy, Tactical olive, Racing carbon, Leather & bourbon, Arctic steel) in src/theme.ts PALETTES.
+- Small fixes: trophy shelf "1 night" plural; "Reply with my clip" hides after you've replied.

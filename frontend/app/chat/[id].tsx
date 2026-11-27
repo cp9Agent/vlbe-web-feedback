@@ -13,6 +13,7 @@ import { useContact } from "@/src/components/Contacts";
 import { MicButton } from "@/src/components/MicButton";
 import { Avatar, Button, Empty, Icon, IconButton, Loading, toast } from "@/src/components/ui";
 import { TranslatableText } from "@/src/components/Translatable";
+import { ClipTile } from "@/src/components/GamerMatch";
 import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 
 export default function Chat() {
@@ -57,6 +58,15 @@ export default function Chat() {
     : st?.blocked_me.chat ? "You can't message this person."
     : st?.chat_out === "pending" ? `Message request sent. You can chat once ${other.data?.name?.split(" ")[0] ?? "they"} accepts.`
     : incomingRequest ? null : null;
+
+  const replyWithClip = async () => {
+    try {
+      const m = await api<Message>("/gamer/clip-reply", { method: "POST", body: { user_id: id } });
+      qc.setQueryData<Message[]>(["msgs", id], (old) => [...(old ?? []), m]);
+    } catch (e: any) {
+      toast(e.message);
+    }
+  };
 
   const send = async () => {
     const t = text.trim();
@@ -106,6 +116,16 @@ export default function Chat() {
               <View style={[s.bubble, mine ? s.mine : s.theirs]}>
                 {mine ? <Text style={[s.msg, { color: colors.onBrandPrimary }]}>{item.text}</Text>
                   : <TranslatableText testID={`dm-text-${item.message_id}`} text={item.text} style={s.msg} />}
+                {!!item.clip && (
+                  <View style={{ marginTop: spacing.xs, gap: spacing.xs }}>
+                    <ClipTile testID={`dm-clip-${item.message_id}`} clip={item.clip} size={140} onPress={() => router.push(`/post/${item.clip!.post_id}` as any)} />
+                    {!mine && item.kind === "clip_react" && !(msgs.data ?? []).some((x) => x.kind === "clip_reply" && x.sender_id === user?.user_id && x.created_at > item.created_at) && (
+                      <Pressable testID={`dm-clip-reply-${item.message_id}`} onPress={replyWithClip} style={s.clipReply}>
+                        <Text style={s.clipReplyText}>🎬 Reply with my clip</Text>
+                      </Pressable>
+                    )}
+                  </View>
+                )}
               </View>
             );
           }}
@@ -147,6 +167,8 @@ const useStyles = makeStyles((c) => ({
   mine: { alignSelf: "flex-end", backgroundColor: c.brandPrimary, borderBottomRightRadius: radius.sm },
   theirs: { alignSelf: "flex-start", backgroundColor: c.surfaceTertiary, borderBottomLeftRadius: radius.sm },
   msg: { fontFamily: font, fontSize: 15, color: c.onSurface, lineHeight: 20 },
+  clipReply: { minHeight: 44, borderRadius: radius.pill, paddingHorizontal: spacing.md, alignItems: "center", justifyContent: "center", backgroundColor: c.accent1 },
+  clipReplyText: { fontFamily: font, fontWeight: "800", fontSize: 13, color: c.onAccent },
   inputBar: { flexDirection: "row", alignItems: "flex-end", gap: spacing.sm, paddingHorizontal: spacing.md, paddingTop: spacing.sm, borderTopWidth: 0.5, borderTopColor: c.border, backgroundColor: c.surface },
   input: { flex: 1, minHeight: 44, maxHeight: 120, borderRadius: 22, backgroundColor: c.surfaceTertiary, paddingHorizontal: spacing.lg, paddingTop: 12, paddingBottom: 12, fontFamily: font, fontSize: 15, color: c.onSurface },
   send: { width: 44, height: 44, borderRadius: 22, backgroundColor: c.brandPrimary, alignItems: "center", justifyContent: "center" },

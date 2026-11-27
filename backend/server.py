@@ -112,6 +112,7 @@ INDEXES: dict[str, list[IndexModel]] = {
     "gamer_profiles": [IndexModel([("user_id", ASCENDING)], name="user_id", unique=True), IndexModel([("games_key", ASCENDING)], name="games")],
     "gamer_swipes": [IndexModel([("from_id", ASCENDING), ("to_id", ASCENDING)], name="pair", unique=True), IndexModel([("to_id", ASCENDING), ("like", ASCENDING)], name="to_like")],
     "tribes": [IndexModel([("tag", ASCENDING)], name="tag", unique=True), IndexModel([("members", DESCENDING)], name="members")],
+    "tribe_trophies": [IndexModel([("week", ASCENDING), ("tag", ASCENDING)], name="week_tag", unique=True), IndexModel([("tag", ASCENDING), ("week", DESCENDING)], name="tag_week")],
     "tribe_events": [IndexModel([("event_id", ASCENDING)], name="event_id", unique=True), IndexModel([("tag", ASCENDING), ("starts_at", ASCENDING)], name="tag_time")],
     "tribe_messages": [IndexModel([("tag", ASCENDING), ("created_at", DESCENDING)], name="tag_time")],
     "tribe_members": [IndexModel([("tag", ASCENDING), ("user_id", ASCENDING)], name="pair", unique=True), IndexModel([("user_id", ASCENDING)], name="user")],
@@ -1080,7 +1081,7 @@ async def get_user(uid: str, family_of: Optional[str] = None, user=Depends(curre
             "profile_theme": u.get("profile_theme", "midnight"), "song": u.get("song"), "banner": u.get("banner") or None,
             "page_style": u.get("style") or {}, "family_name": u.get("family_name") or "",
             "family_emoji": u.get("family_emoji") or "", "family_emblem": u.get("family_emblem") or None,
-            **({"family_chat_color": u.get("family_chat_color") or "", "family_gold_gift": u.get("family_gold_gift") or ""} if u["user_id"] == user["user_id"] else {}),
+            **({"family_chat_color": u.get("family_chat_color") or "", "family_gold_gift": u.get("family_gold_gift") or "", "family_silver_gift": u.get("family_silver_gift") or ""} if u["user_id"] == user["user_id"] else {}),
             "family": await family_tag(uid, family_of),
             "family_badge": await family_badge(uid, family_of) if family_of else None,
             "top_friends": await top_friends_out(u),
@@ -1128,43 +1129,46 @@ async def tier_celebrate(sid: str, host_id: str, user: dict):
     r = await db.subscriptions.update_one({"subscriber_id": user["user_id"], "streamer_id": host_id, "celebrated_tier": {"$nin": [t, *(["gold"] if t == "silver" else [])]}},
                                           {"$set": {"celebrated_tier": t}})
     if not r.modified_count:
-        if t == "gold" and not sub.get("gold_gift_sent"):
-            await send_gold_gift(sid, host_id, user)  # host couldn't afford it before, or turned the gift on later
+        if not sub.get(f"{t}_gift_sent"):
+            await send_tier_gift(sid, host_id, user, t)  # host couldn't afford it before, or turned the gift on later
         return
     await db.stream_chat.insert_one({"id": new_id("sc"), "stream_id": sid, "user_id": user["user_id"], "kind": "tier_up", "tier": t, "sub": True,
                                      "name": user.get("username") or user["name"], "ns": name_style(user), "fb": await family_badge(user["user_id"], host_id),
                                      "fav": user.get("avatar"), "text": f"is now a {t.title()} family member! 🎉", "created_at": now()})
-    if t == "gold":
-        await send_gold_gift(sid, host_id, user)
+    await send_tier_gift(sid, host_id, user, t)
 
 
 async def send_gold_gift(sid: Optional[str], host_id: str, user: dict):
-    """Anniversary gift: the streamer's chosen thank-you gift is sent automatically (once) when a subscriber reaches gold.
-    Paid from the streamer's coins and given to the subscriber as coins; skipped if the streamer can't afford it."""
-    host = await db.users.find_one({"user_id": host_id}, {"_id": 0, "family_gold_gift": 1, "username": 1, "name": 1})
-    g = next((x for x in GIFTS if x["id"] == (host or {}).get("family_gold_gift")), None)
+    await send_tier_gift(sid, host_id, user, "gold")
+
+
+async def send_tier_gift(sid: Optional[str], host_id: str, user: dict, tier: str):
+    """Anniversary gift: the streamer's chosen thank-you gift is sent automatically (once per tier) when a subscriber reaches silver or gold.
+    Paid from the streamer's coins and given to the subscriber as coins; skipped (and retried later) if the streamer can't afford it."""
+    host = await db.users.find_one({"user_id": host_id}, {"_id": 0, f"family_{tier}_gift": 1, "username": 1, "name": 1})
+    g = next((x for x in GIFTS if x["id"] == (host or {}).get(f"family_{tier}_gift")), None)
     if not g:
         return
-    me = user["user_id"]
-    claim = await db.subscriptions.update_one({"subscriber_id": me, "streamer_id": host_id, "gold_gift_sent": {"$ne": True}}, {"$set": {"gold_gift_sent": True}})
+    me, flag = user["user_id"], f"{tier}_gift_sent"
+    claim = await db.subscriptions.update_one({"subscriber_id": me, "streamer_id": host_id, flag: {"$ne": True}}, {"$set": {flag: True}})
     if not claim.modified_count:
         return
     await ensure_wallet(host_id)
     paid = await db.users.update_one({"user_id": host_id, "coins": {"$gte": g["coins"]}}, {"$inc": {"coins": -g["coins"]}})
     if not paid.modified_count:
-        await db.subscriptions.update_one({"subscriber_id": me, "streamer_id": host_id}, {"$set": {"gold_gift_sent": False, "gold_gift_skipped": now()}})
+        await db.subscriptions.update_one({"subscriber_id": me, "streamer_id": host_id}, {"$set": {flag: False, f"{tier}_gift_skipped": now()}})
         return
     await ensure_wallet(me)
     await db.users.update_one({"user_id": me}, {"$inc": {"coins": g["coins"]}})
     ref = new_id("ann")
-    await ledger(host_id, "anniversary_gift_sent", -g["coins"], ref, {"to": me, "gift": g["id"]})
-    await ledger(me, "anniversary_gift_received", g["coins"], ref, {"from": host_id, "gift": g["id"]})
+    await ledger(host_id, "anniversary_gift_sent", -g["coins"], ref, {"to": me, "gift": g["id"], "tier": tier})
+    await ledger(me, "anniversary_gift_received", g["coins"], ref, {"from": host_id, "gift": g["id"], "tier": tier})
     hname = host.get("username") or host.get("name") or "the streamer"
     if sid:
         await db.stream_chat.insert_one({"id": new_id("sc"), "stream_id": sid, "user_id": host_id, "kind": "thank_gift", "gift": g["id"], "name": hname,
-                                         "text": f"sent @{user.get('username') or user['name']} a {g['name']} 🎁 for going Gold — thank you!", "created_at": now()})
+                                         "text": f"sent @{user.get('username') or user['name']} a {g['name']} 🎁 for going {tier.title()} — thank you!", "created_at": now()})
     await db.messages.insert_one({"message_id": new_id("msg"), "conv_id": conv_id(host_id, me), "sender_id": host_id, "recipient_id": me,
-                                  "text": f"🎁 Thank you for 6 months in the family! Here's a {g['name']} ({g['coins']} coins) — they're in your wallet.", "created_at": now()})
+                                  "text": f"🎁 Thank you for {'6' if tier == 'gold' else '3'} months in the family! Here's a {g['name']} ({g['coins']} coins) — they're in your wallet.", "created_at": now()})
 
 
 def sub_tier(sub: dict) -> dict:
@@ -2015,7 +2019,8 @@ def conv_id(a, b):
 
 
 def msg_out(m):
-    return {"message_id": m["message_id"], "sender_id": m["sender_id"], "text": m["text"], "created_at": iso(m["created_at"])}
+    return {"message_id": m["message_id"], "sender_id": m["sender_id"], "text": m["text"], "created_at": iso(m["created_at"]),
+            **({"kind": m["kind"], "clip": m.get("clip")} if m.get("kind") in ("clip_react", "clip_reply") else {})}
 
 
 @api.get("/conversations")
@@ -2439,6 +2444,24 @@ async def reminder_loop():
             await send_streak_nudges()
         with suppress(Exception):
             await send_game_night_reminders()
+        with suppress(Exception):
+            await award_weekly_trophies()
+
+
+async def award_weekly_trophies():
+    """Every Monday (UTC) the past week's top 3 tribes earn a medal for their trophy shelf (once per week)."""
+    t = now()
+    week = (t - timedelta(days=t.weekday() + 7)).date().isoformat()  # Monday of the week just finished (awarded once, early in the new week)
+    if await db.tribe_trophies.find_one({"week": week}, {"_id": 1}):
+        return
+    rows = [r for r in (await tribes_leaderboard({"user_id": ""}))[:3] if r["active_members"] or r["game_nights"]]
+    for r in rows:
+        with suppress(DuplicateKeyError):
+            await db.tribe_trophies.insert_one({"week": week, "tag": r["tag"], "rank": r["rank"], "score": r["score"],
+                                                "active_members": r["active_members"], "game_nights": r["game_nights"], "created_at": now()})
+    if not rows:
+        with suppress(DuplicateKeyError):
+            await db.tribe_trophies.insert_one({"week": week, "tag": "", "rank": 0, "created_at": now()})  # marks the week as done
 
 
 async def send_game_night_reminders():
@@ -5798,8 +5821,30 @@ async def gamer_clip_react(body: ClipReactIn, user=Depends(current_user)):
         if await perm(a, b, "chat") is None:
             await set_perm(a, b, "chat", "accepted")
     label = (clip.get("title") or clip.get("caption") or "").strip()[:60]
-    m = {"message_id": new_id("msg"), "conv_id": conv_id(me, other), "sender_id": me, "recipient_id": other,
+    m = {"message_id": new_id("msg"), "conv_id": conv_id(me, other), "sender_id": me, "recipient_id": other, "kind": "clip_react", "clip": clip,
          "text": f"{body.emoji} reacted to your pinned clip{f' “{label}”' if label else ''}", "post_id": clip["post_id"], "created_at": now()}
+    await db.messages.insert_one(dict(m))
+    return msg_out(m)
+
+
+class ClipReplyIn(BaseModel):
+    user_id: str
+
+
+@api.post("/gamer/clip-reply")
+async def gamer_clip_reply(body: ClipReplyIn, user=Depends(current_user)):
+    """One tap: answer a clip reaction with your own pinned clip."""
+    me, other = user["user_id"], body.user_id
+    if not await is_gamer_match(me, other) or other in await blocked_pairs(me) or not await can_see(user, other):
+        raise HTTPException(404, "You can reply to your matches")
+    gp = await db.gamer_profiles.find_one({"user_id": me}, {"_id": 0, "clip_post_id": 1}) or {}
+    clip = await clip_out(gp.get("clip_post_id"), me)
+    if not clip:
+        raise HTTPException(400, "Pin a clip to your gamer card first")
+    if await db.messages.count_documents({"sender_id": me, "recipient_id": other, "kind": "clip_reply", "created_at": {"$gte": now() - timedelta(minutes=1)}}) >= 3:
+        raise HTTPException(429, "Slow down a little")
+    m = {"message_id": new_id("msg"), "conv_id": conv_id(me, other), "sender_id": me, "recipient_id": other, "kind": "clip_reply", "clip": clip,
+         "text": "🎬 Replied with my clip — your turn!", "post_id": clip["post_id"], "created_at": now()}
     await db.messages.insert_one(dict(m))
     return msg_out(m)
 
@@ -5911,7 +5956,9 @@ async def get_tribe(tag: str, user=Depends(current_user)):
     ids = [m["user_id"] async for m in db.tribe_members.find({"tag": t["tag"], "user_id": {"$nin": skip}}, {"_id": 0}).sort("created_at", -1).limit(100)]
     us = {u["user_id"]: u async for u in db.users.find({"user_id": {"$in": ids}, "ghost": {"$ne": True}, "suspended": {"$ne": True}}, {"_id": 0})}
     joined = bool(await db.tribe_members.find_one({"tag": t["tag"], "user_id": user["user_id"]}, {"_id": 1}))
-    return {**tribe_out(t, joined), "is_owner": t.get("owner_id") == user["user_id"], "member_list": [public_user(us[i]) for i in ids if i in us]}
+    trophies = await db.tribe_trophies.find({"tag": t["tag"], "rank": {"$gte": 1}}, {"_id": 0, "week": 1, "rank": 1, "active_members": 1, "game_nights": 1}).sort("week", -1).limit(52).to_list(52)
+    return {**tribe_out(t, joined), "is_owner": t.get("owner_id") == user["user_id"], "member_list": [public_user(us[i]) for i in ids if i in us],
+            "trophies": trophies, "trophy_counts": {r: sum(1 for x in trophies if x["rank"] == r) for r in (1, 2, 3)}}
 
 
 class TribeMsgIn(BaseModel):
@@ -6052,6 +6099,7 @@ class FamilyIn(BaseModel):
     family_emoji: Optional[str] = None
     chat_color: Optional[str] = None  # subscribers' exclusive chat bubble colour on your lives ("" = off)
     gold_gift: Optional[str] = None  # gift id sent automatically when a subscriber reaches gold ("" = off)
+    silver_gift: Optional[str] = None  # smaller gift for reaching silver ("" = off)
     emblem: Optional[EmblemIn] = None
     clear_emblem: bool = False
 
@@ -6072,10 +6120,17 @@ async def set_family(body: FamilyIn, user=Depends(adult_user)):
         if len(em) > 24 or any(ord(ch) < 128 or unicodedata.category(ch).startswith(("L", "N", "Z")) for ch in bare):
             raise HTTPException(400, "Use emoji only for your family emoji")
         upd["family_emoji"] = em
-    if body.gold_gift is not None:
-        if body.gold_gift and body.gold_gift not in ANNIVERSARY_GIFTS:
-            raise HTTPException(400, "Pick one of the thank-you gifts")
-        upd["family_gold_gift"] = body.gold_gift or None
+    for tier in ("gold", "silver"):
+        v = getattr(body, f"{tier}_gift")
+        if v is not None:
+            if v and v not in ANNIVERSARY_GIFTS:
+                raise HTTPException(400, "Pick one of the thank-you gifts")
+            upd[f"family_{tier}_gift"] = v or None
+    price = {g["id"]: g["coins"] for g in GIFTS}
+    cur = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0, "family_gold_gift": 1, "family_silver_gift": 1}) or {}
+    sg, gg = upd.get("family_silver_gift", cur.get("family_silver_gift")), upd.get("family_gold_gift", cur.get("family_gold_gift"))
+    if sg and gg and price[sg] >= price[gg]:
+        raise HTTPException(400, "Make the silver gift smaller than the gold gift")
     if body.chat_color is not None:
         if body.chat_color and not HEX_RE.match(body.chat_color):
             raise HTTPException(400, "Pick a chat colour")
@@ -6101,9 +6156,9 @@ async def set_family(body: FamilyIn, user=Depends(adult_user)):
     await check_text(user, upd.get("family_name"), (upd.get("family_emblem") or {}).get("text"), where="profile")
     if upd:
         await db.users.update_one({"user_id": user["user_id"]}, {"$set": upd})
-    u = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0, "family_name": 1, "family_emoji": 1, "family_emblem": 1, "family_chat_color": 1, "family_gold_gift": 1})
+    u = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0, "family_name": 1, "family_emoji": 1, "family_emblem": 1, "family_chat_color": 1, "family_gold_gift": 1, "family_silver_gift": 1})
     return {"family_name": u.get("family_name") or "", "family_emoji": u.get("family_emoji") or "", "family_emblem": u.get("family_emblem"),
-            "family_chat_color": u.get("family_chat_color") or "", "family_gold_gift": u.get("family_gold_gift") or ""}
+            "family_chat_color": u.get("family_chat_color") or "", "family_gold_gift": u.get("family_gold_gift") or "", "family_silver_gift": u.get("family_silver_gift") or ""}
 
 
 

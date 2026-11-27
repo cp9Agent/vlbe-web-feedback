@@ -10,6 +10,7 @@ import { useAuth } from "@/src/auth";
 import { StyledName } from "@/src/components/NameText";
 import { TranslatableText } from "@/src/components/Translatable";
 import { TribeEvents } from "@/src/components/TribeEvents";
+import { TrophyShelf, type Trophy } from "@/src/components/TrophyShelf";
 import { Avatar, Button, Empty, Icon, IconButton, Loading, toast } from "@/src/components/ui";
 import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 
@@ -26,7 +27,7 @@ export default function TribeChat() {
   const qc = useQueryClient();
   const list = useRef<FlatList>(null);
   const [text, setText] = useState("");
-  const tribe = useQuery({ queryKey: ["gamer", "tribe", tag], queryFn: () => api<{ members: number; joined: boolean }>(`/tribes/${tag}`) });
+  const tribe = useQuery({ queryKey: ["gamer", "tribe", tag], queryFn: () => api<{ members: number; joined: boolean; trophies?: Trophy[]; trophy_counts?: Record<string, number> }>(`/tribes/${tag}`) });
   const msgs = useQuery({ queryKey: ["tribe-msgs", tag], queryFn: () => api<TMsg[]>(`/tribes/${tag}/messages`), refetchInterval: 3000, retry: false, enabled: !!tribe.data?.joined });
 
   const send = async () => {
@@ -69,6 +70,7 @@ export default function TribeChat() {
           <Button testID="tribe-chat-join" title="Join tribe" onPress={join} />
         </View>
       ) : msgs.isLoading ? <Loading /> : (<>
+        {!!tribe.data?.trophies?.length && <View style={{ paddingHorizontal: spacing.md, paddingTop: spacing.sm }}><TrophyShelf compact trophies={tribe.data.trophies} counts={tribe.data.trophy_counts} /></View>}
         <TribeEvents tag={tag} />
         <FlatList
           ref={list}

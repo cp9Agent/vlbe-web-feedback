@@ -106,6 +106,13 @@ export const PALETTES: { id: string; label: string; colors: Accents }[] = [
   { id: "forest", label: "Forest", colors: { accent1: "#6E9A5C", accent2: "#B5835A", accent3: "#A86B6B", accent4: "#C9B66A", accent5: "#5E8C7D", logo: "#FF5F1F", gradientA: "#A9C18F", gradientB: "#C9B66A" } },
   { id: "berry", label: "Berry", colors: { accent1: "#B2668F", accent2: "#D07A7A", accent3: "#8E5FA8", accent4: "#D9A3B8", accent5: "#6A79B5", logo: "#FF5F1F", gradientA: "#D9A3B8", gradientB: "#8E5FA8" } },
   { id: "neon", label: "Classic neon", colors: { accent1: "#9FD600", accent2: "#E8650F", accent3: "#E0207F", accent4: "#E6C800", accent5: "#00BCD9", logo: "#FF5F1F", gradientA: "#C6FF00", gradientB: "#FF2E93" } },
+  // Bolder, darker-toned schemes (still light enough for black text on accent buttons)
+  { id: "gunmetal", label: "Gunmetal", colors: { accent1: "#8A99A8", accent2: "#B0703C", accent3: "#6F7F8F", accent4: "#C2A15A", accent5: "#5C88A8", logo: "#FF5F1F", gradientA: "#9AA7B4", gradientB: "#4E5A66" } },
+  { id: "navy", label: "Midnight navy", colors: { accent1: "#5D86C4", accent2: "#C9A04A", accent3: "#7A8FB8", accent4: "#9FB4D6", accent5: "#3E6FB0", logo: "#FF5F1F", gradientA: "#6E93CC", gradientB: "#22345A" } },
+  { id: "tactical", label: "Tactical olive", colors: { accent1: "#8C9A5B", accent2: "#B08B57", accent3: "#7D7A55", accent4: "#C4B27A", accent5: "#6F8A6A", logo: "#FF5F1F", gradientA: "#A3AE76", gradientB: "#4B5233" } },
+  { id: "carbon", label: "Racing carbon", colors: { accent1: "#E0473C", accent2: "#A9AEB5", accent3: "#C9372C", accent4: "#F2B134", accent5: "#7D8590", logo: "#FF5F1F", gradientA: "#E25A4F", gradientB: "#2A2D31" } },
+  { id: "bourbon", label: "Leather & bourbon", colors: { accent1: "#C08A4E", accent2: "#A0634A", accent3: "#8E6B4F", accent4: "#D9B26F", accent5: "#7F8C6A", logo: "#FF5F1F", gradientA: "#CB9A61", gradientB: "#5A3A25" } },
+  { id: "arctic", label: "Arctic steel", colors: { accent1: "#6FA8C9", accent2: "#9BB3C4", accent3: "#5E86A3", accent4: "#B8D3E3", accent5: "#4A7C9E", logo: "#FF5F1F", gradientA: "#8FBCD6", gradientB: "#2F4A5E" } },
 ];
 let palette = "jewel";
 export const getPalette = () => palette;
