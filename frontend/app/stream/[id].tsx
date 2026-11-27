@@ -13,6 +13,7 @@ import { api, authHeader, BASE, frameUrl, Gift, GiftEvent, imgSrc, LiveState, St
 import { useAuth } from "@/src/auth";
 import { FilterOverlay, FilterPicker } from "@/src/components/filters";
 import { FamilyBadge, FamilyFramedAvatar, type FamilyBadgeData } from "@/src/components/FamilyEmblem";
+import { TierConfetti } from "@/src/components/TierConfetti";
 import { translateText } from "@/src/components/Translatable";
 import { UT } from "@/src/i18n/patch";
 import { COIN, GiftLayer, GiftSheet, GoalBar, RankTrophy, TopGifters } from "@/src/components/gifts";
@@ -152,6 +153,23 @@ export default function StreamScreen() {
     const t = setTimeout(() => setShoutout(null), 4000);
     return () => clearTimeout(t);
   }, [lv?.chat]);
+  // Confetti when a subscriber reaches silver or gold (shown once per celebration, also right after joining)
+  const [party, setParty] = useState<{ id: string; name: string; avatar?: string | null; tier: "silver" | "gold" } | null>(null);
+  const seenTiers = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    const ups = (lv?.chat ?? []).filter((c) => c.kind === "tier_up");
+    if (!seenTiers.current) seenTiers.current = new Set(ups.filter((u) => Date.now() - new Date(u.created_at).getTime() > 20000).map((u) => u.id));
+    const fresh = ups.filter((u) => !seenTiers.current!.has(u.id));
+    if (!fresh.length) return;
+    fresh.forEach((u) => seenTiers.current!.add(u.id));
+    const u = fresh[fresh.length - 1] as any;
+    setParty({ id: u.id, name: u.name, avatar: u.fav, tier: u.tier === "gold" ? "gold" : "silver" });
+  }, [lv?.chat]);
+  useEffect(() => {
+    if (!party) return;
+    const t = setTimeout(() => setParty(null), 3500);
+    return () => clearTimeout(t);
+  }, [party]);
   const [viewersOpen, setViewersOpen] = useState(false);
   const [followersOpen, setFollowersOpen] = useState(false);
   useEffect(() => {
@@ -462,6 +480,7 @@ export default function StreamScreen() {
 
       <View style={{ flex: 1 }} />
       <GiftLayer events={events} gifts={catalog.data?.gifts ?? []} ready={!!lv && !!catalog.data} sound={lv?.gift_sound !== false} animate={lv?.gift_anim !== false} topRank={topRank} onThank={isHost && isLive ? thankGifter : undefined} />
+      {party && <TierConfetti key={party.id} name={party.name} avatar={party.avatar} tier={party.tier} />}
       {isLive && <LiveLikes sid={id} likes={lv?.likes ?? 0} canLike={!isHost} />}
       <GuestPanel sid={id} lv={lv} isMinor={user?.is_minor} />
       <ChatUserSheet sid={id} target={chatUser} lv={lv} hostId={st?.host.user_id} onClose={() => setChatUser(null)} />
@@ -511,7 +530,7 @@ export default function StreamScreen() {
                 {item.sec && <GoldRibbon testID={`chat-security-ribbon-${item.id}`} size={15} />}
                 {!!item.user_id && topRank[item.user_id] && <RankTrophy rank={topRank[item.user_id]} testID={`chat-trophy-${item.id}`} />}
                 {!!fb && !(perk && item.kind !== "join") && <FamilyBadge testID={`chat-family-badge-${item.id}`} fb={(item as any).fb} size={15} />}
-                <Text style={[s.chatBubbleText, { flexShrink: 1 }]}>{item.sub && <Text testID="chat-sub-badge">★ </Text>}<Text style={[{ fontWeight: "900" }, nameTextStyle(item.ns)]}>{item.name}</Text>{!!item.fam && <Text testID={`chat-family-${item.id}`} style={s.famTag}> 👪{item.fam}</Text>}{item.kind === "join" ? <Text testID={`chat-join-${item.id}`} style={{ fontStyle: "italic" }}> {item.sec ? "(security) " : ""}{item.text}</Text> : <><Text style={{ fontWeight: "900" }}>: </Text><UT>{chatTr[item.id] ?? item.text}</UT>{!!chatTr[item.id] && <Text testID={`chat-translated-${item.id}`}> 🌐</Text>}</>}</Text>
+                <Text style={[s.chatBubbleText, { flexShrink: 1 }]}>{item.sub && <Text testID="chat-sub-badge">★ </Text>}<Text style={[{ fontWeight: "900" }, nameTextStyle(item.ns)]}>{item.name}</Text>{!!item.fam && <Text testID={`chat-family-${item.id}`} style={s.famTag}> 👪{item.fam}</Text>}{item.kind === "tier_up" ? <Text testID={`chat-tier-up-${item.id}`} style={{ fontWeight: "900" }}> {item.text}</Text> : item.kind === "join" ? <Text testID={`chat-join-${item.id}`} style={{ fontStyle: "italic" }}> {item.sec ? "(security) " : ""}{item.text}</Text> : <><Text style={{ fontWeight: "900" }}>: </Text><UT>{chatTr[item.id] ?? item.text}</UT>{!!chatTr[item.id] && <Text testID={`chat-translated-${item.id}`}> 🌐</Text>}</>}</Text>
               </View>
             </Pressable>
           );

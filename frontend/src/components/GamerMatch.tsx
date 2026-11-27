@@ -29,7 +29,9 @@ function ClipTile({ clip, size = 96, testID, onPress, on }: { clip: Clip; size?:
   );
 }
 type Card = Omit<GamerProfile, "clip"> & { clip?: Clip | null; user: User; tribes: string[]; shared_games: string[]; shared_tribes: string[]; live_stream_id?: string | null };
-type Tribe = { tag: string; description: string; game: string; members: number; joined: boolean; is_owner?: boolean; member_list?: User[] };
+type Tribe = { tag: string; description: string; game: string; members: number; joined: boolean; is_owner?: boolean; member_list?: User[];
+  rank?: number; active_members?: number; game_nights?: number };
+const MEDALS = ["🥇", "🥈", "🥉"];
 
 const PLATFORMS = ["PC", "PlayStation", "Xbox", "Switch", "Mobile", "VR", "Retro"];
 const STYLES = ["Casual", "Competitive", "Chill", "Streamer", "Pro", "Co-op"];
@@ -308,7 +310,7 @@ function Matches() {
             <StyledName st={item.user.style} style={s.rowName}>{item.user.name}</StyledName>
             <Text numberOfLines={1} style={s.muted}>🎮 {(item.shared_games.length ? item.shared_games : item.games).join(", ")}</Text>
           </View>
-          {!!item.clip && <ClipTile testID={`gamer-match-clip-${item.user.user_id}`} clip={item.clip} size={48} onPress={() => router.push(`/post/${item.clip!.post_id}` as any)} />}
+          {!!item.clip && <ClipTile testID={`gamer-match-clip-${item.user.user_id}`} clip={item.clip} size={60} onPress={() => router.push(`/post/${item.clip!.post_id}` as any)} />}
           {!!item.live_stream_id && <View testID={`gamer-match-live-${item.user.user_id}`} style={s.liveTag}><Text style={s.liveText}>LIVE</Text></View>}
           <Button testID={`gamer-squad-${item.user.user_id}`} title={item.live_stream_id ? "Join live" : "Squad up"} icon="game-controller" loading={busy === item.user.user_id}
             style={{ height: 44, paddingHorizontal: spacing.md }} onPress={() => squad(item)} />
@@ -326,7 +328,8 @@ function Tribes({ onBrowse }: { onBrowse: (tag: string) => void }) {
   const [creating, setCreating] = useState(false);
   const [tag, setTag] = useState("");
   const [desc, setDesc] = useState("");
-  const list = useQuery({ queryKey: ["gamer", "tribes", q], queryFn: () => api<Tribe[]>(`/tribes?q=${encodeURIComponent(q)}`) });
+  const [lively, setLively] = useState(false);
+  const list = useQuery({ queryKey: ["gamer", "tribes", q, lively], queryFn: () => api<Tribe[]>(lively ? "/tribes-leaderboard" : `/tribes?q=${encodeURIComponent(q)}`) });
   const detail = useQuery({ queryKey: ["gamer", "tribe", open], queryFn: () => api<Tribe>(`/tribes/${open}`), enabled: !!open });
   const insets = useSafeAreaInsets();
   const act = async (path: string, body?: any) => {
@@ -347,11 +350,15 @@ function Tribes({ onBrowse }: { onBrowse: (tag: string) => void }) {
     <View style={{ flex: 1 }}>
       <View style={{ paddingHorizontal: spacing.lg, gap: spacing.sm }}>
         <View style={s.addRow}>
-          <View style={[s.search, { flex: 1 }]}>
+          <View style={[s.search, { flex: 1 }, lively && { opacity: 0.4 }]} pointerEvents={lively ? "none" : "auto"}>
             <Text style={s.hash}>#</Text>
             <TextInput testID="tribe-search-input" style={s.searchInput} value={q} onChangeText={setQ} autoCapitalize="none" placeholder="Find a tribe" placeholderTextColor={colors.muted} />
           </View>
           <Button testID="tribe-create-open" title="New" icon="add" onPress={() => setCreating(true)} style={{ height: 44 }} />
+        </View>
+        <View style={{ flexDirection: "row", gap: spacing.sm }}>
+          <Pressable testID="tribe-view-all" onPress={() => setLively(false)} style={[s.fchip, !lively && s.chipOn]}><Text style={[s.fchipText, !lively && s.chipTextOn]}>All tribes</Text></Pressable>
+          <Pressable testID="tribe-view-leaderboard" onPress={() => setLively(true)} style={[s.fchip, lively && s.chipOn]}><Text style={[s.fchipText, lively && s.chipTextOn]}>🔥 Liveliest</Text></Pressable>
         </View>
       </View>
       <FlatList testID="tribe-list" data={list.data ?? []} keyExtractor={(t) => t.tag} contentContainerStyle={{ padding: spacing.lg, gap: spacing.sm }}
@@ -359,10 +366,12 @@ function Tribes({ onBrowse }: { onBrowse: (tag: string) => void }) {
         ListEmptyComponent={list.isLoading ? <Loading /> : <Empty icon="people-outline" title="No tribes yet — create the first hashtag" />}
         renderItem={({ item }) => (
           <Pressable testID={`tribe-${item.tag}`} style={s.row} onPress={() => setOpen(item.tag)}>
-            <View style={s.tribeIcon}><Text style={s.tribeHash}>#</Text></View>
+            <View style={s.tribeIcon}><Text style={s.tribeHash}>{lively && item.rank ? (MEDALS[item.rank - 1] ?? item.rank) : "#"}</Text></View>
             <View style={{ flex: 1 }}>
               <Text style={s.rowName}>#{item.tag}</Text>
-              <Text numberOfLines={1} style={s.muted}>{item.members} member{item.members === 1 ? "" : "s"}{item.description ? ` · ${item.description}` : ""}</Text>
+              {lively ? (
+                <Text testID={`tribe-rank-stats-${item.tag}`} numberOfLines={2} style={s.muted}>{item.active_members} active this week · {item.game_nights} game night{item.game_nights === 1 ? "" : "s"} · {item.members} members</Text>
+              ) : <Text numberOfLines={1} style={s.muted}>{item.members} member{item.members === 1 ? "" : "s"}{item.description ? ` · ${item.description}` : ""}</Text>}
             </View>
             <Button testID={`tribe-join-${item.tag}`} title={item.joined ? "Joined" : "Join"} variant={item.joined ? "secondary" : "primary"} style={{ height: 40, paddingHorizontal: spacing.md }}
               onPress={() => act(`/tribes/${item.tag}/${item.joined ? "leave" : "join"}`)} />

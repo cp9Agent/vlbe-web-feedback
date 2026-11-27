@@ -1,0 +1,41 @@
+{
+  "summary": "Iteration 54 tested Clip Previews (video_thumb via imageio-ffmpeg), Tier Celebrations (tier_up chat + TierConfetti) and the Tribe Leaderboard. The backend part used real uploaded mp4s: a 3s video, a 0.3s video (falls back to the first frame) and a corrupt file. Found and fixed one CRITICAL bug. video_thumb wrote the db.files record without is_deleted:False, but GET /api/files only serves records where is_deleted is False, so every generated thumbnail returned 404. After the fix: 14/14 new tests pass and the iter53 regression suite passes 10/10. UI checks on a 390x844 viewport: the confetti overlay and the tier-celebration-silver card appear about 1s after a fresh tier_up and disappear after about 3.5s; the chat-tier-up line renders; the swipe card, matches row and clip picker tiles show the real JPEG still (naturalWidth 480); tapping a picker tile pins the clip; the leaderboard shows the 🥇/🥈 medals and the tribe-rank-stats text; tribe-view-all goes back. One minor backend bug: a celebration can fire on an ended stream. Deprecated packages detected: none checked in the scope of this change.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "video_thumb -> GET /api/files/{thumb}", "issue": "FIXED by testing agent: the thumb files record was inserted without is_deleted:False, so the files endpoint returned 404 for every clip preview. The UI would have shown blank tiles.", "priority": "CRITICAL"}
+    ],
+    "minor": [
+      {"endpoint": "GET /api/streams/{sid}?join=true and tier_celebrate", "issue": "The join's find_one_and_update doesn't filter is_live, so joining an ended stream increments viewers and fires a tier_up celebration. This uses up the subscriber's celebrated_tier in a live nobody is watching. Reproduced: tier_up created_at was 4s after the stream's ended_at."},
+      {"endpoint": "GET /api/gamer/my-clips, /gamer/deck, /gamer/matches (clip_out)", "issue": "Lazy thumbnail generation runs inline and one clip at a time: it downloads up to 60MB of video and runs ffmpeg before the response is sent. On a first load, a list of up to 30 videos without thumbs could take many seconds. The background job at post creation and the lazy path can also race and create two thumbs."},
+      {"endpoint": "GET /api/tribes-leaderboard", "issue": "active_members counts any chatter or RSVP, including users who have left the tribe, suspended users and the ghost admin. Only the top 20 tribes are returned."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Gamer Match > Matches", "issues": ["The gamer-match-clip-{uid} tile is 36x48, below the 44pt minimum touch width."]},
+      {"screen": "Gamer Match > Tribes (Liveliest)", "issues": ["The tribe-rank-stats line is cut off at 390px (numberOfLines=1), so the members count is hidden. Consider two lines or a shorter format.", "The tribe-search-input stays visible in leaderboard mode but has no effect: typing does not filter the list. Hide it or apply the search."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter54_clip_thumbs_tier_celebrate_leaderboard.py", "/app/backend/tests/ui_setup_iter54.py", "/app/test_reports/pytest/pytest_iter54.xml"],
+  "action_items": [
+    "Keep the is_deleted:False fix in video_thumb (server.py, near line 5537).",
+    "In get_stream join: add is_live:True to the find_one_and_update filter, or check it before calling tier_celebrate, so ended or replayed streams don't use up celebrations.",
+    "Consider making lazy thumbnails non-blocking in clip_out (start the job in the background and return thumb null for now), and guard against duplicates, for example with a thumb_pending flag.",
+    "Optional: limit leaderboard active_members to current members who are not suspended or ghost; fix the cut-off stats line; hide the search input in Liveliest mode; enlarge the matches clip tile to at least 44pt wide."
+  ],
+  "critical_code_review_comments": [
+    "In tier_celebrate the $nin trick works: silver is skipped once gold has been celebrated, and gold is still celebrated after silver. A lapse followed by a resubscribe resets celebrated_tier to null. Both verified.",
+    "The TierConfetti overlay uses pointerEvents none, and the stream screen ignores tier_up items older than 20s on first load. Verified that the overlay dismisses after 3.5s.",
+    "server.py is now over 6100 lines and GamerMatch.tsx is 520 lines; split server.py into routers."
+  ],
+  "updated_files": ["/app/backend/server.py (video_thumb: added is_deleted False to the files insert)", "/app/backend/tests/test_iter54_clip_thumbs_tier_celebrate_leaderboard.py", "/app/backend/tests/ui_setup_iter54.py"],
+  "success_rate": {"backend": "100% after fix (14/14; 11/14 before the fix)", "frontend": "100% (confetti, chat line, clip stills on 3 surfaces, pin tap, leaderboard, view-all)"},
+  "seed_data_creation": "Only TEST_ users, posts, files, streams, tribes and subscriptions were created. All were removed by id (pytest teardown and ui_setup_iter54.py cleanup). Maya and Leo were not touched.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: cd /app/backend && set -a && . ./.env && . ../frontend/.env && set +a && pytest tests/test_iter54_*.py -n 0. Test streams auto-end within about 30s because the host is not connected (LiveKit keys are invalid); keep tier tests fast or set since in the db before joining. ui_setup_iter54.py builds real mp4s with imageio-ffmpeg; run it with the argument cleanup afterwards.",
+  "rca_of_issue": "Clip preview 404: the files endpoint filters {storage_path, is_deleted: False}. Every other files insert sets is_deleted False, but video_thumb did not. Repro: create a video post, wait for post.thumb, then GET /api/files/{thumb} returns 404. Fix: add is_deleted False to the insert. Verified: 200 with image/jpeg and the JPEG magic bytes."
+}

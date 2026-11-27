@@ -157,3 +157,4 @@ websockets==17.4
 Werkzeug==3.1.9
 yarl==1.25.1
 zipp==4.1.2
+imageio-ffmpeg==0.8.2

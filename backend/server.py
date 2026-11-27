@@ -1114,6 +1114,26 @@ async def family_badge(uid: str, host_id: Optional[str]) -> Optional[dict]:
             "chat_color": host.get("family_chat_color") or None, "sub": uid != host_id, **(sub_tier(sub) if sub else {})}
 
 
+TIER_RANK = {"bronze": 0, "silver": 1, "gold": 2}
+
+
+async def tier_celebrate(sid: str, host_id: str, user: dict):
+    """First time a subscriber shows up in the host's live after reaching silver or gold: confetti moment for everyone watching."""
+    sub = await db.subscriptions.find_one({"subscriber_id": user["user_id"], "streamer_id": host_id, "expires_at": {"$gt": now()}}, {"_id": 0})
+    if not sub:
+        return
+    t = sub_tier(sub)["tier"]
+    if TIER_RANK[t] < 1:
+        return
+    r = await db.subscriptions.update_one({"subscriber_id": user["user_id"], "streamer_id": host_id, "celebrated_tier": {"$nin": [t, *(["gold"] if t == "silver" else [])]}},
+                                          {"$set": {"celebrated_tier": t}})
+    if not r.modified_count:
+        return
+    await db.stream_chat.insert_one({"id": new_id("sc"), "stream_id": sid, "user_id": user["user_id"], "kind": "tier_up", "tier": t, "sub": True,
+                                     "name": user.get("username") or user["name"], "ns": name_style(user), "fb": await family_badge(user["user_id"], host_id),
+                                     "fav": user.get("avatar"), "text": f"is now a {t.title()} family member! 🎉", "created_at": now()})
+
+
 def sub_tier(sub: dict) -> dict:
     """Bronze from day one, silver after 3 unbroken months, gold after 6."""
     days = max(0, (now() - _aware(sub.get("since") or sub.get("created_at") or now())).days)
@@ -1180,6 +1200,8 @@ async def insert_post(user: dict, image: str, caption: str, media_type: str = "i
          "media_type": "video" if media_type == "video" else "image", "source": source if source in SOURCES else None,
          "likes": [], "comment_count": 0, "created_at": now(), **(extra or {})}
     await db.posts.insert_one(dict(p))
+    if p["media_type"] == "video":
+        bg(video_thumb(p))  # preview still for clip pickers and gamer cards
     return p
 
 
@@ -3141,6 +3163,8 @@ async def get_stream(sid: str, join: bool = False, user=Depends(current_user)):
                                                  "joiner": user["user_id"], "kind": "join", "sec": True,
                                                  "name": "VlBΞ Team" if user.get("ghost") else (user.get("username") or user["name"]),
                                                  "ns": None if user.get("ghost") else name_style(user), "text": "joined the live", "created_at": now()})
+            if host_id and not user.get("ghost") and await db.streams.find_one({"stream_id": sid, "is_live": True}, {"_id": 1}):
+                await tier_celebrate(sid, host_id, user)
     s = await db.streams.find_one({"stream_id": sid}, {"_id": 0})
     if not s or not await can_see(user, s["user_id"]):
         raise HTTPException(404, "Stream not found")
@@ -3217,6 +3241,7 @@ async def post_stream_chat(sid: str, body: TextIn, user=Depends(current_user)):
          "sec": await is_stream_security(st["user_id"], user), "text": body.text.strip()[:300], "created_at": now()}
     if c["fb"] and c["fb"].get("sub"):
         c["fav"] = user.get("avatar")  # family perk: emblem-framed avatar next to the message
+        await tier_celebrate(sid, st["user_id"], user)
     await db.stream_chat.insert_one(dict(c))
     asyncio.create_task(hype_check(st, c["text"], uid=user["user_id"]))
     bg(check_chat_spam(c["id"], sid, user["user_id"], c["text"]))
@@ -4424,7 +4449,7 @@ async def stream_live(sid: str, request: Request, since: Optional[str] = None, u
         "frame_seq": s.get("frame_seq", 0), "gift_total": s.get("gift_total", 0), "host_muted": bool(s.get("host_muted")), "ingress": bool(s.get("ingress_id")),
         "gift_sound": s.get("gift_sound", True), "gift_anim": s.get("gift_anim", True), "subs_only_chat": s.get("subs_only_chat", False), "likes": s.get("likes", 0), "filter": s.get("filter", "none"), "wallpaper": s.get("wallpaper"), "paused": bool(s.get("paused")), "paused_reason": s.get("paused_reason"),
         "goal": {"title": s["goal_title"], "target": s["goal_target"], "progress": s.get("goal_progress", 0)} if s.get("goal_target") else None,
-        "chat": [{"id": c["id"], "user_id": None if c.get("name") == "VlBΞ Team" else c.get("user_id"), "name": c["name"], "text": c["text"], "sub": c.get("sub", False), "ns": c.get("ns"), "fam": c.get("fam"), "fb": c.get("fb"), "fav": c.get("fav"), "sec": c.get("sec", False), "kind": c.get("kind"), "created_at": iso(c["created_at"])} for c in reversed(cs)],
+        "chat": [{"id": c["id"], "user_id": None if c.get("name") == "VlBΞ Team" else c.get("user_id"), "name": c["name"], "text": c["text"], "sub": c.get("sub", False), "ns": c.get("ns"), "fam": c.get("fam"), "fb": c.get("fb"), "fav": c.get("fav"), "tier": c.get("tier"), "sec": c.get("sec", False), "kind": c.get("kind"), "created_at": iso(c["created_at"])} for c in reversed(cs)],
         **(await guest_state(s, user, role)),
         "gifts": [{**{k: v for k, v in gk.items() if k != "created_at"}, "created_at": iso(gk["created_at"])} for gk in reversed(gifts)],
         "sounds": [{"id": e["id"], "pad": e["pad"], "sound": e["sound"], "stop": e.get("stop", False), "created_at": iso(e["created_at"])} for e in reversed(sfx)],
@@ -4748,6 +4773,7 @@ async def subscribe(uid: str, user=Depends(adult_user)):
     active = bool(cur) and _aware(cur["expires_at"]) > now()
     since = _aware(cur.get("since") or cur.get("created_at") or now()) if active else now()  # unbroken run: drives bronze/silver/gold tiers
     await db.subscriptions.update_one({"subscriber_id": me, "streamer_id": uid}, {"$set": {"subscriber_id": me, "streamer_id": uid, "since": since,
+                                      **({} if active else {"celebrated_tier": None}),
                                       "price": price, "expires_at": base + timedelta(days=SUB_DAYS), "updated_at": now()},
                                       "$setOnInsert": {"created_at": now()}}, upsert=True)
     ref = new_id("sub")
@@ -5474,6 +5500,66 @@ def clip_query(uid: str) -> dict:
     return {"user_id": uid, "removed": {"$ne": True}, "$or": [{"media_type": "video"}, {"live.clip": True}]}
 
 
+def _video_still(path: str) -> Optional[bytes]:
+    """A still frame (~1s in) from an uploaded video, as a 480px-wide JPEG."""
+    import subprocess
+    import tempfile
+    import imageio_ffmpeg
+    data, _ = get_object(path)
+    with tempfile.TemporaryDirectory() as d:
+        src, out = os.path.join(d, "in"), os.path.join(d, "out.jpg")
+        with open(src, "wb") as f:
+            f.write(data)
+        exe = imageio_ffmpeg.get_ffmpeg_exe()
+        for ss in ("1", "0"):  # very short videos: fall back to the first frame
+            subprocess.run([exe, "-y", "-loglevel", "error", "-ss", ss, "-i", src, "-frames:v", "1", "-vf", "scale=480:-2", "-q:v", "4", out], timeout=60, check=False)
+            if os.path.exists(out) and os.path.getsize(out) > 0:
+                with open(out, "rb") as f:
+                    return f.read()
+    return None
+
+
+async def video_thumb(p: dict) -> Optional[str]:
+    """Clip previews: make (once) and cache a still picture for a video post."""
+    if p.get("thumb") or p.get("thumb_failed"):
+        return p.get("thumb")
+    src = p.get("image") or ""
+    if src.startswith("http"):
+        return None
+    try:
+        jpg = await run_in_threadpool(_video_still, src)
+        if not jpg:
+            raise ValueError("no frame")
+        path = f"{APP_NAME}/uploads/{p['user_id']}/{uuid.uuid4().hex}.jpg"
+        res = await run_in_threadpool(put_object, path, jpg, "image/jpeg")
+        with suppress(DuplicateKeyError):
+            await db.files.insert_one({"storage_path": res["path"], "owner_id": p["user_id"], "content_type": "image/jpeg", "size": len(jpg), "created_at": now(), "is_deleted": False})
+        await db.posts.update_one({"post_id": p["post_id"]}, {"$set": {"thumb": res["path"]}})
+        return res["path"]
+    except Exception as e:
+        logger.warning("video thumb failed for %s: %s", p.get("post_id"), e)
+        await db.posts.update_one({"post_id": p["post_id"]}, {"$set": {"thumb_failed": True}})
+        return None
+
+
+_thumbs_busy: set = set()
+
+
+def thumb_later(p: dict) -> Optional[str]:
+    """Return the cached still, or start making it in the background (never blocks a list load)."""
+    if p.get("thumb") or p.get("thumb_failed") or p["post_id"] in _thumbs_busy:
+        return p.get("thumb")
+    _thumbs_busy.add(p["post_id"])
+
+    async def run():
+        try:
+            await video_thumb(p)
+        finally:
+            _thumbs_busy.discard(p["post_id"])
+    bg(run())
+    return None
+
+
 async def clip_out(post_id: Optional[str], uid: str) -> Optional[dict]:
     if not post_id:
         return None
@@ -5481,7 +5567,8 @@ async def clip_out(post_id: Optional[str], uid: str) -> Optional[dict]:
     if not p:
         return None
     frames = (p.get("live") or {}).get("frames") or []
-    return {"post_id": p["post_id"], "media_type": p.get("media_type", "image"), "image": p.get("image"), "thumb": frames[0] if frames else (p.get("image") if p.get("media_type") != "video" else None),
+    thumb = frames[0] if frames else (thumb_later(p) if p.get("media_type") == "video" else p.get("image"))
+    return {"post_id": p["post_id"], "media_type": p.get("media_type", "image"), "image": p.get("image"), "thumb": thumb,
             "caption": (p.get("caption") or "")[:120], "title": (p.get("live") or {}).get("title")}
 
 
@@ -5711,6 +5798,32 @@ async def leave_tribe(tag: str, user=Depends(current_user)):
     if r.deleted_count:
         await db.tribes.update_one({"tag": clean_tag(tag)}, {"$inc": {"members": -1}})
     return {"ok": True}
+
+
+@api.get("/tribes-leaderboard")
+async def tribes_leaderboard(user=Depends(current_user)):
+    """Liveliest tribes: members active in the last 7 days (chatting or RSVPing) and game nights planned, plus size."""
+    since = now() - timedelta(days=7)
+    talk = {r["_id"]: set(r["u"]) for r in await db.tribe_messages.aggregate([{"$match": {"created_at": {"$gte": since}}},
+                                                                            {"$group": {"_id": "$tag", "u": {"$addToSet": "$user_id"}}}]).to_list(500)}
+    nights: dict = {}
+    for e in await db.tribe_events.find({"cancelled": {"$ne": True}, "starts_at": {"$gte": since, "$lte": now() + timedelta(days=14)}}, {"_id": 0, "tag": 1, "going": 1}).to_list(2000):
+        n = nights.setdefault(e["tag"], 0)
+        nights[e["tag"]] = n + 1
+        talk.setdefault(e["tag"], set()).update(e.get("going", []))
+    tags = set(talk) | set(nights)
+    ts = {t["tag"]: t async for t in db.tribes.find({"$or": [{"tag": {"$in": list(tags)}}, {"members": {"$gt": 0}}], "removed": {"$ne": True}}, {"_id": 0}).sort("members", -1).limit(200)}
+    mine = set(await db.tribe_members.distinct("tag", {"user_id": user["user_id"]}))
+    members = {}
+    async for m in db.tribe_members.find({"tag": {"$in": list(ts)}}, {"_id": 0, "tag": 1, "user_id": 1}):
+        members.setdefault(m["tag"], set()).add(m["user_id"])
+    hidden = set(await db.users.distinct("user_id", {"$or": [{"suspended": True}, {"ghost": True}]}))
+    rows = []
+    for tag, t in ts.items():
+        active, gn = len((talk.get(tag, set()) & members.get(tag, set())) - hidden), nights.get(tag, 0)
+        rows.append({**tribe_out(t, tag in mine), "active_members": active, "game_nights": gn, "score": active * 3 + gn * 5 + t.get("members", 0)})
+    rows.sort(key=lambda r: (r["score"], r["members"]), reverse=True)
+    return [{**r, "rank": i + 1} for i, r in enumerate(rows[:20])]
 
 
 @api.get("/tribes/{tag}")
