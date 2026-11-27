@@ -22,7 +22,7 @@ import { BannedGate } from "@/src/components/BannedGate";
 import { ErrorBoundary } from "@/src/components/error-boundary";
 import { Button, Loading, ToastHost } from "@/src/components/ui";
 import { queryClient } from "@/src/query-client";
-import { font, setColorScheme, useTheme } from "@/src/theme";
+import { font, setColorScheme, setGiftedSchemes, useTheme } from "@/src/theme";
 import { storage } from "@/src/utils/storage";
 
 LogBox.ignoreAllLogs(true);
@@ -35,6 +35,8 @@ function Gate() {
     loadPalette();
     loadLanguage();
   }, []);
+  const giftedKey = ((user as any)?.gifted_schemes ?? []).map((g: { id: string }) => g.id).join(",");
+  useEffect(() => { setGiftedSchemes(giftedKey ? giftedKey.split(",") : []); }, [giftedKey]);
   useEffect(() => {
     if (user?.language_set && user.language && user.language !== getLang()) setLanguage(user.language);
   }, [user?.language_set, user?.language]);

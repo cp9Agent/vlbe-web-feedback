@@ -1,0 +1,42 @@
+{
+  "summary": "Iteration 59 covered Scheme Gift, Season Countdown, the Scheme Contest, the security fixes and CORS. Backend: 28/28 pytest pass (19 new iter59 tests plus 9 iter58 regression). An in-process LiveKit test with fake keys showed the teen/adult split works: adult host 200 with publish=true, adult viewer 200 with publish=false, teen to adult live 404, adult to teen live 404, teen to teen live 200. Real LiveKit is not configured, so the public URL returns 503. Frontend at 375x667, using TEST_ accounts and a TEST_ live kept alive by heartbeat: all requested flows work. open-scheme-gift (44x44) opens scheme-gift-sheet with only scheme-gift-harvest. Sending shows the toast 'You gifted ... Autumn harvest', closes the sheet and adds the chat line chat-scheme-gift-*. A second send shows the 409 toast. Settings: season-countdown shows 'Winter holidays unlocks in 4 days', and locked cards show 'Unlocks Dec 1 · in 4 days' or 'Unlocks Jan 15' and are disabled. The gifted harvest card shows '🎁 Gifted by @x · yours all year'. After a winter gift was added in the DB, the winter card could be selected and applied, kept its ✓ after a reload, and the countdown went away. Explore: the scheme-contest box shows the October winner @maya, and maya's 👑 card is first. Voting changes the button to '✓ Your vote' and disables the other buttons. Profile: another user's profile has no profile-diamonds, your own profile shows it, and maya's profile shows profile-scheme-crown. No critical bugs. Only minor UX and hardening notes. No deprecated Expo packages found in the files reviewed.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/streams/{sid}/scheme-gift", "issue": "season_active() uses the UTC date. The client's seasonActive() (theme.ts:128) uses the device's local date. Near a window edge (Nov 30 to Dec 1, 6 to 8 hours either side of midnight UTC) the sheet can offer harvest and get a 400, or miss winter. Suggest getting the open seasons from the server."},
+      {"endpoint": "Production demo clean-up", "issue": "In prod only the login for @buddystream.app accounts is refused (server.py:551). Demo users already in a remote DB would still show in lists and search. Their existing JWTs and Google sessions are not rejected in current_user."},
+      {"endpoint": "GET /api/users/{uid}", "issue": "The diamond balance is hidden as requested. diamonds_earned (lifetime) is still public ('2,501 / 2,880 diamonds to next level'), which shows roughly what a streamer earns. This is a product decision."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "SchemeGiftSheet", "issue": "The sheet doesn't mark schemes the host already has. A repeat gift is only refused (409 toast) after you tap, and the sheet stays open.", "testID": "scheme-gift-harvest", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Live stream (viewer)", "issues": ["Two identical palette icons: the top-bar scheme-match button and the bottom open-scheme-gift button. Use a different icon or a 🎁 badge for the gift button.", "The success toast uses the display name (TEST_Streamer59). The chat line uses @username. Pick one."]},
+      {"screen": "Settings > Appearance (seasonal)", "issues": ["Locked cards use opacity 0.45 on top of muted text, so 'Unlocks Jan 15' has low contrast. Dim only the colour dots and keep the text readable.", "The countdown text wraps to 'in 4 / days' at 375px. Minor."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter59_gifts_contest_security.py", "/app/backend/tests/inproc_livekit_agesplit_iter59.py", "/app/backend/tests/ui_setup_iter59.py", "/app/test_reports/pytest/pytest_iter59.xml"],
+  "action_items": [
+    "Optional: return the open seasons from the server (or check season activity in UTC on the client) so the gift sheet and the server agree near window edges.",
+    "SchemeGiftSheet: grey out schemes the host already has. This needs the host's gifted ids in the stream payload. Also give the gift button a distinct icon.",
+    "Production hardening: hide or delete existing @buddystream.app users in prod, or reject them in current_user, not only at login.",
+    "Decide whether diamonds_earned should stay public on profiles.",
+    "Make the 'Unlocks …' text on locked seasonal cards easier to read."
+  ],
+  "critical_code_review_comments": [
+    "The unique indexes month_voter and scheme_winners.month exist, so the 409 on a second vote and crowning only once are safe under concurrent requests.",
+    "crown_last_month() runs on every gallery and contest GET. After the first call it is one find_one, which is fine.",
+    "/auth/reset bumps token_version and deletes user_sessions. /me/signout-all does the same. There is no logged-in 'change password' endpoint, so the 'log out other devices on password change' requirement is only covered by the email reset flow.",
+    "Registering in tests triggers welcome emails (the integrations log shows 429 rate_limited). This is harmless but noisy."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter58_scheme_gallery.py (the uses-order assertion now ignores the crowned card pinned first, which is intended iter59 behaviour)", "/app/backend/tests/test_iter59_gifts_contest_security.py (new)", "/app/backend/tests/inproc_livekit_agesplit_iter59.py (new)", "/app/backend/tests/ui_setup_iter59.py (new)"],
+  "success_rate": {"backend": "100% (28/28 pytest + 5/5 in-process LiveKit checks)", "frontend": "100% of the requested flows"},
+  "seed_data_creation": "Only TEST_ users, streams, chat lines, votes and password_resets, created per run and deleted by id. Nothing was left behind. Seed data was not changed (maya's crown and leo's vote are from the main agent).",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: cd /app/backend && set -a && . ./.env && . ../frontend/.env && set +a && python -m pytest tests/test_iter59_gifts_contest_security.py tests/test_iter58_scheme_gallery.py -q -n0. LiveKit age-split check: python tests/inproc_livekit_agesplit_iter59.py (needs only backend/.env). UI: python tests/ui_setup_iter59.py setup, then 'heartbeat 600' in the background, then cleanup. The bottom sheet slides in, so wait about 1s before tapping scheme-gift-harvest; it starts off-screen. Today is Nov 27 2026: harvest is active until Nov 30, winter opens Dec 1. After Nov 30 the harvest assertions will fail; use the active season instead. The October winner is maya (scheme_winners 2026-10)."
+}

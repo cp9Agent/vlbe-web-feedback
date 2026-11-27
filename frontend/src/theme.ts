@@ -137,6 +137,18 @@ export function seasonDate(x: { from: [number, number]; to: [number, number] }, 
   return dt;
 }
 
+// Days until a date (0 = today)
+export const daysUntil = (dt: Date, d = new Date()) => Math.round((dt.getTime() - new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()) / 86400000);
+// Seasonal schemes fans gifted you stay unlocked all year
+let gifted = new Set<string>();
+export const isGifted = (id: string) => gifted.has(id);
+export const seasonOpen = (x: { id: string; from: [number, number]; to: [number, number] }) => seasonActive(x) || gifted.has(x.id);
+let wanted = "jewel";
+export function setGiftedSchemes(ids: string[]) {
+  gifted = new Set(ids);
+  setPalette(wanted);
+}
+
 let palette = "jewel";
 let custom: Accents | null = null;
 let temp: Accents | null = null; // e.g. a streamer's scheme while watching their live (never saved)
@@ -155,14 +167,15 @@ export const getCustomPalette = () => custom;
 export function paletteColors(id: string): Accents | null {
   if (id === "custom") return custom;
   const s = SEASONAL.find((x) => x.id === id);
-  if (s) return seasonActive(s) ? s.colors : null;
+  if (s) return seasonOpen(s) ? s.colors : null;
   return PALETTES.find((p) => p.id === id)?.colors ?? null;
 }
 export const getPalette = () => palette;
 export const subscribePalette = (fn: () => void) => subscribe(fn);
 export function setPalette(id: string) {
+  wanted = id;
   const season = SEASONAL.find((x) => x.id === id);
-  palette = id === "custom" ? (custom ? "custom" : "jewel") : season ? (seasonActive(season) ? id : "jewel") : PALETTES.some((p) => p.id === id) ? id : "jewel";
+  palette = id === "custom" ? (custom ? "custom" : "jewel") : season ? (seasonOpen(season) ? id : "jewel") : PALETTES.some((p) => p.id === id) ? id : "jewel";
   listeners.forEach((fn) => fn());
 }
 export function setCustomPalette(five: string[] | null, label?: string) {

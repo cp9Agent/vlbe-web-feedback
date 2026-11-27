@@ -65,7 +65,7 @@ class TestGallery:
         requests.post(f"{BASE}/users/{us['b']['id']}/scheme/applied", headers=H(us["fan1"]["token"]))  # dup
         requests.post(f"{BASE}/users/{us['b']['id']}/scheme/applied", headers=H(us["b"]["token"]))  # self
         g = gallery(us["viewer"])
-        uses = [x["uses"] for x in g]
+        uses = [x["uses"] for x in g if not x.get("crowned")]  # iter59: crowned winner pinned first
         assert uses == sorted(uses, reverse=True)
         b = next(x for x in g if x["user"]["user_id"] == us["b"]["id"])
         assert b["uses"] == 2

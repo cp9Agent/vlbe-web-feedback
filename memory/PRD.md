@@ -145,3 +145,11 @@ Feed with photos + 1:1 chat + profiles/follow, AIM-style chat-first, photo-first
 - Scheme gallery: GET /api/schemes/gallery (most-used shared schemes) → Explore SchemeGallery cards → preview → apply as custom.
 - Live scheme match: viewers tap 🎨 (stream-scheme-match) to borrow the host's shared scheme via theme.ts setTempPalette (never saved; cleared on leaving the live).
 - Seasonal schemes: theme.ts SEASONAL (Lunar New Year, Valentine's, Spring bloom, Summer fireworks, Halloween, Autumn harvest, Winter holidays) with month/day windows; locked tiles show "Unlocks …", active show "Limited · ends …"; expired selection falls back to Muted jewel.
+
+## Iteration 59 (Nov 2026)
+- Scheme Gift: free seasonal-scheme gifts in lives (POST /api/streams/{sid}/scheme-gift); recipient keeps it unlocked all year (users.gifted_schemes).
+- Season Countdown: Settings teaser for next seasonal scheme within 30 days + "in N days" on locked cards.
+- Scheme of the month: GET /api/schemes/contest, POST /api/schemes/contest/vote (1 vote/month); last month's winner crowned lazily (👑, top spot in gallery, +500 coins).
+- Security: diamonds balance private (self/admin only), LiveKit stream token enforces age groups, password reset revokes all JWTs (token_version).
+- Production: IS_PROD = remote Mongo → no demo seeding, demo logins/sessions refused & hidden; CORS restricted to emergent domains + localhost.
+- Pending: real LiveKit Cloud keys; strong ADMIN_PASSWORD secret.

@@ -13,6 +13,7 @@ import { api, authHeader, BASE, frameUrl, Gift, GiftEvent, imgSrc, LiveState, St
 import { useAuth } from "@/src/auth";
 import { FilterOverlay, FilterPicker } from "@/src/components/filters";
 import { FamilyBadge, FamilyFramedAvatar, type FamilyBadgeData } from "@/src/components/FamilyEmblem";
+import { SchemeGiftSheet } from "@/src/components/SchemeGiftSheet";
 import { TierConfetti } from "@/src/components/TierConfetti";
 import { translateText } from "@/src/components/Translatable";
 import { UT } from "@/src/i18n/patch";
@@ -57,6 +58,7 @@ export default function StreamScreen() {
   const [facing, setFacing] = useState<"front" | "back">("front");
   const [camReady, setCamReady] = useState(false);
   const [giftOpen, setGiftOpen] = useState(false);
+  const [schemeGiftOpen, setSchemeGiftOpen] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [filter, setFilter] = useState<string | null>(null);
   const [extra, setExtra] = useState<GiftEvent[]>([]);
@@ -540,7 +542,7 @@ export default function StreamScreen() {
                 {item.sec && <GoldRibbon testID={`chat-security-ribbon-${item.id}`} size={15} />}
                 {!!item.user_id && topRank[item.user_id] && <RankTrophy rank={topRank[item.user_id]} testID={`chat-trophy-${item.id}`} />}
                 {!!fb && !(perk && item.kind !== "join") && <FamilyBadge testID={`chat-family-badge-${item.id}`} fb={(item as any).fb} size={15} />}
-                <Text style={[s.chatBubbleText, { flexShrink: 1 }]}>{item.sub && <Text testID="chat-sub-badge">★ </Text>}<Text style={[{ fontWeight: "900" }, nameTextStyle(item.ns)]}>{item.name}</Text>{!!item.fam && <Text testID={`chat-family-${item.id}`} style={s.famTag}> 👪{item.fam}</Text>}{item.kind === "thank_gift" ? <Text testID={`chat-thank-gift-${item.id}`} style={{ fontWeight: "900" }}> {item.text}</Text> : item.kind === "tier_up" ? <Text testID={`chat-tier-up-${item.id}`} style={{ fontWeight: "900" }}> {item.text}</Text> : item.kind === "join" ? <Text testID={`chat-join-${item.id}`} style={{ fontStyle: "italic" }}> {item.sec ? "(security) " : ""}{item.text}</Text> : <><Text style={{ fontWeight: "900" }}>: </Text><UT>{chatTr[item.id] ?? item.text}</UT>{!!chatTr[item.id] && <Text testID={`chat-translated-${item.id}`}> 🌐</Text>}</>}</Text>
+                <Text style={[s.chatBubbleText, { flexShrink: 1 }]}>{item.sub && <Text testID="chat-sub-badge">★ </Text>}<Text style={[{ fontWeight: "900" }, nameTextStyle(item.ns)]}>{item.name}</Text>{!!item.fam && <Text testID={`chat-family-${item.id}`} style={s.famTag}> 👪{item.fam}</Text>}{item.kind === "thank_gift" || item.kind === "scheme_gift" ? <Text testID={`chat-${item.kind === "thank_gift" ? "thank-gift" : "scheme-gift"}-${item.id}`} style={{ fontWeight: "900" }}> {item.text}</Text> : item.kind === "tier_up" ? <Text testID={`chat-tier-up-${item.id}`} style={{ fontWeight: "900" }}> {item.text}</Text> : item.kind === "join" ? <Text testID={`chat-join-${item.id}`} style={{ fontStyle: "italic" }}> {item.sec ? "(security) " : ""}{item.text}</Text> : <><Text style={{ fontWeight: "900" }}>: </Text><UT>{chatTr[item.id] ?? item.text}</UT>{!!chatTr[item.id] && <Text testID={`chat-translated-${item.id}`}> 🌐</Text>}</>}</Text>
               </View>
             </Pressable>
           );
@@ -580,6 +582,11 @@ export default function StreamScreen() {
             <Icon name={clipping ? "radio-button-on" : "film-outline"} size={20} color={WHITE} />
           </Pressable>
         )}
+        {!isHost && isLive && (
+          <Pressable testID="open-scheme-gift" onPress={() => setSchemeGiftOpen(true)} style={[s.send, { backgroundColor: "rgba(0,0,0,0.5)", borderColor: WHITE }]}>
+            <Icon name="brush" size={20} color={WHITE} />
+          </Pressable>
+        )}
         {!isHost && isLive && !user?.is_minor && (
           <Pressable testID="open-gift-sheet" onPress={() => setGiftOpen(true)} style={[s.send, { backgroundColor: COIN, borderWidth: 0 }]}>
             <Icon name="gift" size={20} color="#000000" />
@@ -616,6 +623,7 @@ export default function StreamScreen() {
           <MissedRecap sid={id} testID="stream-missed-recap" />
         </View>
       )}
+      {!!st && <SchemeGiftSheet visible={schemeGiftOpen} onClose={() => setSchemeGiftOpen(false)} streamId={st.stream_id} hostName={`@${st.host.username || st.host.name}`} />}
       <GiftSheet visible={giftOpen} onClose={() => setGiftOpen(false)} gifts={catalog.data?.gifts ?? []} balance={user?.role === "admin" ? Infinity : wallet.data?.coins ?? 0}
         onSend={sendGift} onGetCoins={() => { setGiftOpen(false); router.push("/wallet"); }} />
     </KeyboardAvoidingView>

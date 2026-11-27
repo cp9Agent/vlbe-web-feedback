@@ -39,6 +39,9 @@ db = client[os.environ['DB_NAME']]
 JWT_SECRET = os.environ['JWT_SECRET']
 JWT_ALG = "HS256"
 JWT_DAYS = 7
+# The live app runs on its own hosted database; the preview uses a local one.
+IS_PROD = not any(h in os.environ['MONGO_URL'] for h in ("localhost", "127.0.0.1"))
+DEMO_DOMAIN = "@buddystream.app"
 pwd = PasswordHash.recommended()
 logger = logging.getLogger("buddystream")
 logging.getLogger("httpx").setLevel(logging.WARNING)  # httpx logs full request URLs, which can contain API keys
@@ -113,6 +116,8 @@ INDEXES: dict[str, list[IndexModel]] = {
     "gamer_swipes": [IndexModel([("from_id", ASCENDING), ("to_id", ASCENDING)], name="pair", unique=True), IndexModel([("to_id", ASCENDING), ("like", ASCENDING)], name="to_like")],
     "tribes": [IndexModel([("tag", ASCENDING)], name="tag", unique=True), IndexModel([("members", DESCENDING)], name="members")],
     "scheme_applies": [IndexModel([("owner_id", ASCENDING), ("fan_id", ASCENDING)], name="pair", unique=True)],
+    "scheme_votes": [IndexModel([("month", ASCENDING), ("voter_id", ASCENDING)], name="month_voter", unique=True), IndexModel([("month", ASCENDING), ("owner_id", ASCENDING)], name="month_owner")],
+    "scheme_winners": [IndexModel([("month", ASCENDING)], name="month", unique=True)],
     "tribe_trophies": [IndexModel([("week", ASCENDING), ("tag", ASCENDING)], name="week_tag", unique=True), IndexModel([("tag", ASCENDING), ("week", DESCENDING)], name="tag_week")],
     "tribe_events": [IndexModel([("event_id", ASCENDING)], name="event_id", unique=True), IndexModel([("tag", ASCENDING), ("starts_at", ASCENDING)], name="tag_time")],
     "tribe_messages": [IndexModel([("tag", ASCENDING), ("created_at", DESCENDING)], name="tag_time")],
@@ -372,6 +377,8 @@ async def hidden_for(user: dict) -> list:
     bd = user.get("birthdate")
     cut = adult_cutoff()
     other = [{"birthdate": {"$in": [None, ""]}}, {"birthdate": {"$exists": False}}, {"ghost": True}]
+    if IS_PROD:
+        other.append({"email": {"$regex": "@buddystream\\.app$"}})  # demo accounts never show in the live app
     if bd:
         other.append({"birthdate": {"$gt": cut}} if bd <= cut else {"birthdate": {"$lte": cut}})
     else:
@@ -430,7 +437,7 @@ async def resolve_token(token: str) -> Optional[dict]:
     if not user_id:
         return None
     u = await db.users.find_one({"user_id": user_id}, {"_id": 0})
-    if not u or u.get("deleted_at"):
+    if not u or u.get("deleted_at") or (IS_PROD and (u.get("email") or "").endswith(DEMO_DOMAIN)):
         return None
     if tv is not None and tv != u.get("token_version", 0):  # signed out everywhere / account deleted
         return None
@@ -543,6 +550,8 @@ async def login(body: LoginIn):
             raise HTTPException(429, "Too many failed attempts. For your security, try again in 15 minutes.")
         await db.login_attempts.delete_one({"email": email})
     user = await db.users.find_one({"email": email}, {"_id": 0})
+    if IS_PROD and email.endswith(DEMO_DOMAIN):
+        user = None  # demo accounts only work in the preview
     if not user or not user.get("password_hash") or not pwd.verify(body.password, user["password_hash"]):
         await db.login_attempts.update_one({"email": email}, {"$inc": {"count": 1}, "$set": {"last": now()}}, upsert=True)
         raise HTTPException(401, "Incorrect email or password")
@@ -586,6 +595,8 @@ async def me(user=Depends(current_user)):
             "phone": user.get("phone"), "phone_verified": bool(user.get("phone_verified")), "wallpaper": user.get("wallpaper"),
             "email_digest": bool(user.get("email_digest")), "sms_alerts": bool(user.get("sms_alerts")),
             "shared_scheme": user.get("shared_scheme") or None, "shared_scheme_uses": user.get("shared_scheme_uses", 0),
+            "gifted_schemes": [{"id": g["id"], "from_name": g.get("from_name", "")} for g in user.get("gifted_schemes") or []],
+            "scheme_crown": crowned(user),
             "language": user.get("language") or "English (US)", "language_set": bool(user.get("language_set")),
             "privacy": {"share_off": bool((user.get("privacy") or {}).get("share_off")), **{k: shares({"privacy": {**(user.get("privacy") or {}), "share_off": False}}, k) for k in PRIVACY_KEYS}},
             **{k: user.get(k, d) for k, d in PREFS.items()}}
@@ -617,7 +628,7 @@ async def delete_account(user=Depends(current_user)):
                    ("stream_frames", {"stream_id": {"$in": sids}}), ("streams", {"user_id": uid}), ("transactions", {"user_id": uid}),
                    ("payouts", {"user_id": uid}), ("user_sessions", {"user_id": uid}), ("moderation_events", {"user_id": uid}),
                    ("meta_connections", {"user_id": uid}), ("blocks", {"$or": [{"blocker_id": uid}, {"blocked_id": uid}]}),
-                   ("gamer_profiles", {"user_id": uid}), ("gamer_swipes", {"$or": [{"from_id": uid}, {"to_id": uid}]}), ("tribe_members", {"user_id": uid}), ("tribe_messages", {"user_id": uid}),
+                   ("gamer_profiles", {"user_id": uid}), ("scheme_votes", {"$or": [{"voter_id": uid}, {"owner_id": uid}]}), ("gamer_swipes", {"$or": [{"from_id": uid}, {"to_id": uid}]}), ("tribe_members", {"user_id": uid}), ("tribe_messages", {"user_id": uid}),
                    ("contact_perms", {"$or": [{"owner_id": uid}, {"other_id": uid}]}), ("calls", {"$or": [{"caller_id": uid}, {"callee_id": uid}]}),
                    ("subscriptions", {"$or": [{"subscriber_id": uid}, {"streamer_id": uid}]}), ("ai_buddy", {"user_id": uid}), ("age_reports", {"$or": [{"target_id": uid}, {"reporter_id": uid}]})):
         await db[col].delete_many(f)
@@ -790,7 +801,8 @@ async def reset_password(body: ResetIn):
         await db.password_resets.update_one({"_id": r["_id"]}, {"$inc": {"attempts": 1}})
         raise HTTPException(400, "That code is wrong or expired. Ask for a new one.")
     await db.password_resets.update_one({"_id": r["_id"]}, {"$set": {"used": True}})
-    await db.users.update_one({"user_id": u["user_id"]}, {"$set": {"password_hash": pwd.hash(body.password)}})
+    # new password signs out every other device (old login tokens stop working)
+    await db.users.update_one({"user_id": u["user_id"]}, {"$set": {"password_hash": pwd.hash(body.password)}, "$inc": {"token_version": 1}})
     await db.user_sessions.delete_many({"user_id": u["user_id"]})
     return {"ok": True}
 
@@ -1078,7 +1090,9 @@ async def get_user(uid: str, family_of: Optional[str] = None, user=Depends(curre
             "posts_count": await db.posts.count_documents({"user_id": uid}),
             "is_following": bool(await db.follows.find_one({"follower_id": user["user_id"], "following_id": uid})),
             "is_me": uid == user["user_id"], **(await streamer_info(u)),
-            "diamonds": None if u.get("email") == OWNER_EMAIL else u.get("diamonds_balance", 0), **(await sub_info(u, user["user_id"])),
+            # earnings balance is private: only you (or an admin) see it
+            "diamonds": u.get("diamonds_balance", 0) if (uid == user["user_id"] or user.get("role") == "admin") and u.get("email") != OWNER_EMAIL else None,
+            **(await sub_info(u, user["user_id"])), "scheme_crown": crowned(u),
             "headline": u.get("headline", ""), "mood": u.get("mood", ""), "about_me": u.get("about_me", ""), "want_to_meet": u.get("want_to_meet", ""),
             "profile_theme": u.get("profile_theme", "midnight"), "song": u.get("song"), "banner": u.get("banner") or None,
             "page_style": u.get("style") or {}, "family_name": u.get("family_name") or "",
@@ -3037,7 +3051,7 @@ async def livekit_token(body: LKTokenIn, user=Depends(current_user)):
         publish = True
     elif body.room_type == "stream":
         s = await db.streams.find_one({"stream_id": body.id, "is_live": True}, {"_id": 0, "user_id": 1})
-        if not s:
+        if not s or not await can_see(user, s["user_id"]):  # 13-17 and 18+ never share live video/voice
             raise HTTPException(404, "This stream is not live")
         g = await db.streams.find_one({"stream_id": body.id, "guests.user_id": me}, {"_id": 1})
         publish = s["user_id"] == me or bool(g)  # streamer + guests in a box send camera/mic
@@ -3242,7 +3256,7 @@ async def active_viewers(sid: str, user=Depends(current_user)):
     us = {u["user_id"]: u async for u in db.users.find({"user_id": {"$in": ids}, "ghost": {"$ne": True}}, {"_id": 0})}
     host = await db.users.find_one({"user_id": st["user_id"]}, {"_id": 0, "security_ids": 1}) or {}
     sec = set(host.get("security_ids") or [])
-    out = [{**public_user(us[i]), "diamonds": None if us[i].get("email") == OWNER_EMAIL else us[i].get("diamonds_balance", 0), "security": i in sec, "guest": any(g["user_id"] == i for g in st.get("guests") or [])} for i in ids if i in us]
+    out = [{**public_user(us[i]), "diamonds": us[i].get("diamonds_balance", 0) if user.get("role") == "admin" and us[i].get("email") != OWNER_EMAIL else None, "security": i in sec, "guest": any(g["user_id"] == i for g in st.get("guests") or [])} for i in ids if i in us]
     return {"viewers": out, "count": len(out)}
 
 
@@ -4929,7 +4943,7 @@ async def startup():
     await db.users.update_one({"email": OWNER_EMAIL}, {"$set": {"role": "admin", "ghost": True}})  # owner is also a hidden admin
     await db.admin_wallet.update_one({"_id": "platform"}, {"$setOnInsert": {"balance_usd": 0, "lifetime_usd": 0}}, upsert=True)
     await db.users.update_many({"email": {"$regex": "@buddystream\\.app$"}, "birthdate": {"$exists": False}}, {"$set": {"birthdate": "1996-05-20"}})
-    if await db.users.find_one({"email": "maya@buddystream.app"}):
+    if IS_PROD or await db.users.find_one({"email": "maya@buddystream.app"}):  # demo accounts only in the preview
         return
     for i, (name, uname, avatar, away, posts, stream) in enumerate(SEED):
         uid = new_id("user")
@@ -6113,7 +6127,14 @@ async def scheme_gallery(user=Depends(current_user)):
     us = await db.users.find({"shared_scheme": {"$ne": None}, "user_id": {"$nin": skip}, "suspended": {"$ne": True}, "ghost": {"$ne": True},
                               "$or": [{"banned_until": None}, {"banned_until": {"$lt": now()}}]}, {"_id": 0}) \
         .sort([("shared_scheme_uses", -1), ("shared_scheme.updated_at", -1)]).limit(24).to_list(24)
-    return [{"user": public_user(u), "scheme": u["shared_scheme"], "uses": u.get("shared_scheme_uses", 0)} for u in us]
+    w = await crown_last_month()  # last month's winner gets the top spot
+    wid = (w or {}).get("user_id")
+    if wid and wid not in skip and not any(u["user_id"] == wid for u in us):
+        wu = await db.users.find_one({"user_id": wid, "shared_scheme": {"$ne": None}, "suspended": {"$ne": True}, "ghost": {"$ne": True}}, {"_id": 0})
+        if wu and not ban_message(wu):
+            us.insert(0, wu)
+    us.sort(key=lambda u: u["user_id"] != wid)
+    return [{"user": public_user(u), "scheme": u["shared_scheme"], "uses": u.get("shared_scheme_uses", 0), "crowned": crowned(u)} for u in us]
 
 
 @api.post("/users/{uid}/scheme/applied")
@@ -6125,6 +6146,131 @@ async def scheme_applied(uid: str, user=Depends(current_user)):
         r = await db.scheme_applies.update_one({"owner_id": uid, "fan_id": user["user_id"]}, {"$setOnInsert": {"created_at": now()}}, upsert=True)
         if r.upserted_id:  # count each fan once
             await db.users.update_one({"user_id": uid}, {"$inc": {"shared_scheme_uses": 1}})
+    return {"ok": True}
+
+
+# ---------------- Seasonal scheme gifts (free, during a live) ----------------
+SEASONS = {"lunar": ("Lunar New Year", (1, 15), (2, 20)), "valentine": ("Valentine's", (2, 1), (2, 21)), "spring": ("Spring bloom", (3, 20), (4, 25)),
+           "summer": ("Summer fireworks", (6, 20), (7, 15)), "halloween": ("Halloween", (10, 10), (11, 7)), "harvest": ("Autumn harvest", (11, 1), (11, 30)),
+           "winter": ("Winter holidays", (12, 1), (1, 7))}  # same windows as the app (src/theme.ts SEASONAL)
+
+
+def season_active(sid: str) -> bool:
+    """Open somewhere in the world right now (phones use their local date, so allow ±14h around UTC)."""
+    _, f, t = SEASONS[sid]
+    a, b = f[0] * 100 + f[1], t[0] * 100 + t[1]
+    for d in (now() - timedelta(hours=14), now(), now() + timedelta(hours=14)):
+        md = d.month * 100 + d.day
+        if (a <= md <= b) if a <= b else (md >= a or md <= b):
+            return True
+    return False
+
+
+class SchemeGiftIn(BaseModel):
+    scheme_id: str
+
+
+@api.post("/streams/{sid}/scheme-gift")
+async def gift_scheme(sid: str, body: SchemeGiftIn, user=Depends(current_user)):
+    """A fan gifts the streamer a seasonal scheme: free, and the streamer keeps it unlocked all year."""
+    st = await live_stream_or_404(sid)
+    if st["user_id"] == user["user_id"]:
+        raise HTTPException(400, "You can't gift a scheme to yourself")
+    if not await can_see(user, st["user_id"]):
+        raise HTTPException(404, "Live stream not found")
+    check_not_kicked(st, user["user_id"])
+    if body.scheme_id not in SEASONS or not season_active(body.scheme_id):
+        raise HTTPException(400, "That seasonal scheme isn't available right now")
+    label = SEASONS[body.scheme_id][0]
+    host = await db.users.find_one({"user_id": st["user_id"]}, {"_id": 0, "username": 1, "name": 1})
+    hname = host.get("username") or host.get("name") or "the streamer"
+    fname = user.get("username") or user["name"]
+    r = await db.users.update_one({"user_id": st["user_id"], "gifted_schemes.id": {"$ne": body.scheme_id}},
+                                  {"$push": {"gifted_schemes": {"id": body.scheme_id, "from_id": user["user_id"], "from_name": fname, "at": iso(now())}}})
+    if not r.modified_count:
+        raise HTTPException(409, f"@{hname} already has the {label} scheme")
+    await db.stream_chat.insert_one({"id": new_id("sc"), "stream_id": sid, "user_id": user["user_id"], "kind": "scheme_gift", "scheme": body.scheme_id,
+                                     "name": fname, "ns": name_style(user), "text": f"gifted @{hname} the {label} scheme 🎨 — theirs to keep all year!", "created_at": now()})
+    return {"ok": True, "label": label}
+
+
+# ---------------- Scheme of the month contest ----------------
+SCHEME_PRIZE_COINS = 500
+
+
+def month_key(d: Optional[datetime] = None) -> str:
+    d = d or now()
+    return f"{d.year}-{d.month:02d}"
+
+
+def prev_month_key() -> str:
+    return month_key(now().replace(day=1) - timedelta(days=1))
+
+
+def crowned(u: dict) -> bool:
+    """Wears the 👑 for the month after winning."""
+    return u.get("scheme_crown") == prev_month_key()
+
+
+async def crown_last_month() -> Optional[dict]:
+    """Crown last month's most-voted scheme once (500 bonus coins + crown + top spot in the gallery)."""
+    pm = prev_month_key()
+    w = await db.scheme_winners.find_one({"month": pm}, {"_id": 0})
+    if w:
+        return w
+    top = await db.scheme_votes.aggregate([{"$match": {"month": pm}}, {"$group": {"_id": "$owner_id", "n": {"$sum": 1}, "first": {"$min": "$created_at"}}},
+                                           {"$sort": {"n": -1, "first": 1}}, {"$limit": 5}]).to_list(5)
+    win = None
+    for t in top:
+        u = await db.users.find_one({"user_id": t["_id"], "suspended": {"$ne": True}}, {"_id": 0})
+        if u:
+            win = (u, t["n"])
+            break
+    w = {"month": pm, "user_id": win[0]["user_id"] if win else None, "votes": win[1] if win else 0,
+         "scheme": win[0].get("shared_scheme") if win else None, "created_at": now()}
+    try:
+        await db.scheme_winners.insert_one(dict(w))
+    except DuplicateKeyError:
+        return await db.scheme_winners.find_one({"month": pm}, {"_id": 0})
+    if win:
+        uid = win[0]["user_id"]
+        await ensure_wallet(uid)
+        await db.users.update_one({"user_id": uid}, {"$inc": {"coins": SCHEME_PRIZE_COINS}, "$set": {"scheme_crown": pm}})
+        await ledger(uid, "scheme_contest_prize", SCHEME_PRIZE_COINS, f"scc_{pm}", {"month": pm})
+    return w
+
+
+@api.get("/schemes/contest")
+async def scheme_contest(user=Depends(current_user)):
+    w = await crown_last_month()
+    mk = month_key()
+    votes = {v["_id"]: v["n"] async for v in db.scheme_votes.aggregate([{"$match": {"month": mk}}, {"$group": {"_id": "$owner_id", "n": {"$sum": 1}}}])}
+    mine = await db.scheme_votes.find_one({"month": mk, "voter_id": user["user_id"]}, {"_id": 0, "owner_id": 1})
+    nxt = (now().replace(day=1) + timedelta(days=32)).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    winner = None
+    if w and w.get("user_id") and await can_see(user, w["user_id"]):
+        wu = await db.users.find_one({"user_id": w["user_id"]}, {"_id": 0})
+        if wu:
+            winner = {"user": public_user(wu), "scheme": w.get("scheme"), "votes": w["votes"], "month": w["month"]}
+    return {"month": mk, "ends_at": iso(nxt), "votes": votes, "my_vote": (mine or {}).get("owner_id"), "winner": winner, "prize": SCHEME_PRIZE_COINS}
+
+
+class SchemeVoteIn(BaseModel):
+    owner_id: str
+
+
+@api.post("/schemes/contest/vote")
+async def scheme_vote(body: SchemeVoteIn, user=Depends(current_user)):
+    """One vote a month for your favourite shared colour scheme."""
+    if body.owner_id == user["user_id"]:
+        raise HTTPException(400, "You can't vote for your own scheme")
+    u = await db.users.find_one({"user_id": body.owner_id, "shared_scheme": {"$ne": None}, "suspended": {"$ne": True}, "ghost": {"$ne": True}}, {"_id": 0, "user_id": 1})
+    if not u or not await can_see(user, body.owner_id) or body.owner_id in await blocked_pairs(user["user_id"]):
+        raise HTTPException(404, "Scheme not found")
+    try:
+        await db.scheme_votes.insert_one({"month": month_key(), "voter_id": user["user_id"], "owner_id": body.owner_id, "created_at": now()})
+    except DuplicateKeyError:
+        raise HTTPException(409, "You've already used your vote this month")
     return {"ok": True}
 
 
@@ -6305,7 +6451,9 @@ async def translate_content(body: ContentTrIn, user=Depends(current_user)):
 
 
 app.include_router(api)
-app.add_middleware(CORSMiddleware, allow_credentials=True, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+# Only VlBΞ's own web pages may call the API from a browser (the phone apps don't send an Origin, so they're unaffected).
+app.add_middleware(CORSMiddleware, allow_credentials=False, allow_methods=["*"], allow_headers=["*"],
+                   allow_origin_regex=r"https://([a-z0-9-]+\.)*(emergent\.host|emergentagent\.com|emergent\.sh|exp\.direct)|http://(localhost|127\.0\.0\.1)(:\d+)?")
 
 
 @app.on_event("shutdown")

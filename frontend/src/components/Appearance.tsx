@@ -6,7 +6,7 @@ import { api, imgSrc, uploadImage } from "@/src/api";
 import { useAuth } from "@/src/auth";
 import { Button, pickImage, toast } from "@/src/components/ui";
 import { CUSTOM_KEY, CUSTOM_LABEL_KEY, CustomSchemeEditor, loadCustomPalette, SchemePreviewModal } from "@/src/components/SchemePreview";
-import { fiveOf, font, SEASONAL, seasonActive, seasonDate, getCustomLabel, getCustomPalette, getPalette, makeStyles, paletteColors, PALETTES, setCustomPalette, setPalette, spacing, subscribePalette, useTheme } from "@/src/theme";
+import { daysUntil, fiveOf, font, SEASONAL, seasonActive, seasonDate, getCustomLabel, getCustomPalette, getPalette, makeStyles, paletteColors, PALETTES, setCustomPalette, setPalette, spacing, subscribePalette, useTheme } from "@/src/theme";
 import { storage } from "@/src/utils/storage";
 
 export const PALETTE_KEY = "palette_pref";
@@ -37,6 +37,10 @@ export function PalettePicker() {
   const [editing, setEditing] = useState(false);
   const shared = (user as any)?.shared_scheme as { label: string; colors: string[] } | null | undefined;
   const all = [...PALETTES, ...(custom ? [{ id: "custom", label: getCustomLabel(), colors: custom }] : [])];
+  const gifts = ((user as any)?.gifted_schemes ?? []) as { id: string; from_name: string }[];
+  // Season countdown: tease the next seasonal scheme that unlocks within 30 days
+  const next = SEASONAL.filter((p) => !seasonActive(p) && !gifts.some((g) => g.id === p.id))
+    .map((p) => ({ p, days: daysUntil(seasonDate(p, "from")) })).filter((x) => x.days <= 30).sort((a, b) => a.days - b.days)[0];
   const share = async (on: boolean) => {
     try {
       const pc = paletteColors(cur);
@@ -64,10 +68,22 @@ export function PalettePicker() {
         </Pressable>
       </View>
       <Text style={s.palText}>🎉 Seasonal (limited time)</Text>
+      {!!next && (
+        <View testID="season-countdown" style={[s.teaser, { borderColor: next.p.colors.accent1 }]}>
+          <View style={s.dots}>
+            {[next.p.colors.accent1, next.p.colors.accent2, next.p.colors.accent3, next.p.colors.accent4, next.p.colors.accent5].map((c, i) => <View key={i} style={[s.dot, { backgroundColor: c }]} />)}
+          </View>
+          <Text style={[s.palText, { flex: 1 }]}>⏳ {next.p.label} unlocks {next.days <= 1 ? "tomorrow" : `in ${next.days} days`}</Text>
+        </View>
+      )}
       <View style={s.wrap}>
         {SEASONAL.map((p) => {
-          const on = seasonActive(p);
-          const when = seasonDate(p, on ? "to" : "from").toLocaleDateString(undefined, { month: "short", day: "numeric" });
+          const live = seasonActive(p);
+          const gift = gifts.find((g) => g.id === p.id);
+          const on = live || !!gift;
+          const dt = seasonDate(p, live ? "to" : "from");
+          const when = dt.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+          const days = daysUntil(dt);
           return (
             <Pressable key={p.id} testID={`palette-${p.id}`} disabled={!on} onPress={() => setPreview({ id: p.id, label: p.label })}
               style={[s.pal, !on && { opacity: 0.45 }, cur === p.id && { borderColor: colors.onSurface, borderWidth: 3 }]}>
@@ -75,7 +91,9 @@ export function PalettePicker() {
                 {[p.colors.accent1, p.colors.accent2, p.colors.accent3, p.colors.accent4, p.colors.accent5].map((c, i) => <View key={i} style={[s.dot, { backgroundColor: c }]} />)}
               </View>
               <Text style={s.palText}>{on ? "" : "🔒 "}{p.label}{cur === p.id ? " ✓" : ""}</Text>
-              <Text testID={`palette-${p.id}-window`} style={s.hint}>{on ? `Limited · ends ${when}` : `Unlocks ${when}`}</Text>
+              <Text testID={`palette-${p.id}-window`} style={s.hint}>
+                {gift ? `🎁 Gifted by @${gift.from_name} · yours all year` : live ? `Limited · ends ${when}` : `Unlocks ${when}${days <= 30 ? ` · in ${days} day${days === 1 ? "" : "s"}` : ""}`}
+              </Text>
             </Pressable>
           );
         })}
@@ -150,5 +168,6 @@ const useStyles = makeStyles((c) => ({
   palText: { fontFamily: font, fontWeight: "800", fontSize: 13, color: c.onSurface },
   preview: { width: 120, height: 200, borderRadius: 12, borderWidth: 2, borderColor: c.onSurface },
   hint: { fontFamily: font, fontSize: 12, color: c.muted },
+  teaser: { flexDirection: "row", alignItems: "center", gap: spacing.sm, minHeight: 48, padding: spacing.sm, borderRadius: 12, borderWidth: 2, borderStyle: "dashed", backgroundColor: c.surfaceSecondary },
   shareRow: { flexDirection: "row", alignItems: "center", gap: spacing.md, minHeight: 56, padding: spacing.sm, borderRadius: 12, borderWidth: 2, borderColor: c.border },
 }));
