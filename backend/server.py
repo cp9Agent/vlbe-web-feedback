@@ -8,6 +8,7 @@ import uuid
 import re
 import base64
 import json
+import unicodedata
 import hashlib
 from collections import defaultdict, deque
 from contextlib import suppress
@@ -111,6 +112,7 @@ INDEXES: dict[str, list[IndexModel]] = {
     "gamer_profiles": [IndexModel([("user_id", ASCENDING)], name="user_id", unique=True), IndexModel([("games_key", ASCENDING)], name="games")],
     "gamer_swipes": [IndexModel([("from_id", ASCENDING), ("to_id", ASCENDING)], name="pair", unique=True), IndexModel([("to_id", ASCENDING), ("like", ASCENDING)], name="to_like")],
     "tribes": [IndexModel([("tag", ASCENDING)], name="tag", unique=True), IndexModel([("members", DESCENDING)], name="members")],
+    "tribe_events": [IndexModel([("event_id", ASCENDING)], name="event_id", unique=True), IndexModel([("tag", ASCENDING), ("starts_at", ASCENDING)], name="tag_time")],
     "tribe_messages": [IndexModel([("tag", ASCENDING), ("created_at", DESCENDING)], name="tag_time")],
     "tribe_members": [IndexModel([("tag", ASCENDING), ("user_id", ASCENDING)], name="pair", unique=True), IndexModel([("user_id", ASCENDING)], name="user")],
 }
@@ -1078,6 +1080,7 @@ async def get_user(uid: str, family_of: Optional[str] = None, user=Depends(curre
             "profile_theme": u.get("profile_theme", "midnight"), "song": u.get("song"), "banner": u.get("banner") or None,
             "page_style": u.get("style") or {}, "family_name": u.get("family_name") or "",
             "family_emoji": u.get("family_emoji") or "", "family_emblem": u.get("family_emblem") or None,
+            **({"family_chat_color": u.get("family_chat_color") or ""} if u["user_id"] == user["user_id"] else {}),
             "family": await family_tag(uid, family_of),
             "family_badge": await family_badge(uid, family_of) if family_of else None,
             "top_friends": await top_friends_out(u),
@@ -1099,12 +1102,13 @@ async def family_badge(uid: str, host_id: Optional[str]) -> Optional[dict]:
     """The host's family emblem/emoji, shown next to the host's own name and their subscribers' names on their live."""
     if not host_id:
         return None
-    host = await db.users.find_one({"user_id": host_id}, {"_id": 0, "family_name": 1, "family_emoji": 1, "family_emblem": 1, "sub_enabled": 1}) or {}
-    if not (host.get("family_emoji") or host.get("family_emblem")):
+    host = await db.users.find_one({"user_id": host_id}, {"_id": 0, "family_name": 1, "family_emoji": 1, "family_emblem": 1, "family_chat_color": 1}) or {}
+    if not (host.get("family_emoji") or host.get("family_emblem") or host.get("family_chat_color")):
         return None
     if uid != host_id and not await db.subscriptions.find_one({"subscriber_id": uid, "streamer_id": host_id, "expires_at": {"$gt": now()}}, {"_id": 1}):
         return None
-    return {"name": host.get("family_name") or "", "emoji": host.get("family_emoji") or "", "emblem": host.get("family_emblem")}
+    return {"name": host.get("family_name") or "", "emoji": host.get("family_emoji") or "", "emblem": host.get("family_emblem"),
+            "chat_color": host.get("family_chat_color") or None, "sub": uid != host_id}
 
 
 async def top_friends_out(u: dict) -> list:
@@ -3184,6 +3188,8 @@ async def post_stream_chat(sid: str, body: TextIn, user=Depends(current_user)):
          "ns": None if user.get("ghost") else name_style(user), "fam": await family_tag(user["user_id"], st["user_id"]),
          "fb": None if user.get("ghost") else await family_badge(user["user_id"], st["user_id"]),
          "sec": await is_stream_security(st["user_id"], user), "text": body.text.strip()[:300], "created_at": now()}
+    if c["fb"] and c["fb"].get("sub"):
+        c["fav"] = user.get("avatar")  # family perk: emblem-framed avatar next to the message
     await db.stream_chat.insert_one(dict(c))
     asyncio.create_task(hype_check(st, c["text"], uid=user["user_id"]))
     bg(check_chat_spam(c["id"], sid, user["user_id"], c["text"]))
@@ -4391,7 +4397,7 @@ async def stream_live(sid: str, request: Request, since: Optional[str] = None, u
         "frame_seq": s.get("frame_seq", 0), "gift_total": s.get("gift_total", 0), "host_muted": bool(s.get("host_muted")), "ingress": bool(s.get("ingress_id")),
         "gift_sound": s.get("gift_sound", True), "gift_anim": s.get("gift_anim", True), "subs_only_chat": s.get("subs_only_chat", False), "likes": s.get("likes", 0), "filter": s.get("filter", "none"), "wallpaper": s.get("wallpaper"), "paused": bool(s.get("paused")), "paused_reason": s.get("paused_reason"),
         "goal": {"title": s["goal_title"], "target": s["goal_target"], "progress": s.get("goal_progress", 0)} if s.get("goal_target") else None,
-        "chat": [{"id": c["id"], "user_id": None if c.get("name") == "VlBΞ Team" else c.get("user_id"), "name": c["name"], "text": c["text"], "sub": c.get("sub", False), "ns": c.get("ns"), "fam": c.get("fam"), "fb": c.get("fb"), "sec": c.get("sec", False), "kind": c.get("kind"), "created_at": iso(c["created_at"])} for c in reversed(cs)],
+        "chat": [{"id": c["id"], "user_id": None if c.get("name") == "VlBΞ Team" else c.get("user_id"), "name": c["name"], "text": c["text"], "sub": c.get("sub", False), "ns": c.get("ns"), "fam": c.get("fam"), "fb": c.get("fb"), "fav": c.get("fav"), "sec": c.get("sec", False), "kind": c.get("kind"), "created_at": iso(c["created_at"])} for c in reversed(cs)],
         **(await guest_state(s, user, role)),
         "gifts": [{**{k: v for k, v in gk.items() if k != "created_at"}, "created_at": iso(gk["created_at"])} for gk in reversed(gifts)],
         "sounds": [{"id": e["id"], "pad": e["pad"], "sound": e["sound"], "stop": e.get("stop", False), "created_at": iso(e["created_at"])} for e in reversed(sfx)],
@@ -5468,7 +5474,8 @@ async def gamer_card(gp: dict, u: dict, mine: dict, my_tags: set) -> dict:
 
 
 @api.get("/gamer/deck")
-async def gamer_deck(game: Optional[str] = None, tribe: Optional[str] = None, user=Depends(current_user)):
+async def gamer_deck(game: Optional[str] = None, tribe: Optional[str] = None, platform: Optional[str] = None, style: Optional[str] = None,
+                     user=Depends(current_user)):
     """Gamers to swipe on, best matches first (shared games + shared tribes). Never shows people you blocked or already swiped."""
     me = user["user_id"]
     mine = await db.gamer_profiles.find_one({"user_id": me}, {"_id": 0})
@@ -5479,6 +5486,10 @@ async def gamer_deck(game: Optional[str] = None, tribe: Optional[str] = None, us
     q: dict = {"user_id": {"$nin": skip}}
     if game:
         q["games_key"] = game.strip().lower()
+    if platform:
+        q["platforms"] = platform
+    if style:
+        q["styles"] = style
     if tribe:
         q["user_id"]["$in"] = await db.tribe_members.distinct("user_id", {"tag": clean_tag(tribe)})
     gps = await db.gamer_profiles.find(q, {"_id": 0}).sort("updated_at", -1).limit(200).to_list(200)
@@ -5685,6 +5696,87 @@ async def tribe_send(tag: str, body: TribeMsgIn, user=Depends(current_user)):
     return {"message_id": doc["message_id"], "text": text, "user": public_user(user), "created_at": iso(doc["created_at"])}
 
 
+class TribeEventIn(BaseModel):
+    title: str
+    game: str = ""
+    starts_at: datetime
+
+
+def tribe_event_out(e: dict, uid: str, users: dict) -> dict:
+    going = e.get("going", [])
+    return {"event_id": e["event_id"], "tag": e["tag"], "title": e["title"], "game": e.get("game", ""), "starts_at": iso(e["starts_at"]),
+            "going_count": len(going), "going": uid in going, "is_creator": e["created_by"] == uid,
+            "going_users": [public_user(users[g]) for g in going[:8] if g in users]}
+
+
+@api.get("/tribes/{tag}/events")
+async def tribe_events(tag: str, user=Depends(current_user)):
+    """Upcoming game nights for a tribe."""
+    tag = await tribe_member_or_403(tag, user)
+    evs = await db.tribe_events.find({"tag": tag, "cancelled": {"$ne": True}, "starts_at": {"$gte": now() - timedelta(hours=3)}}, {"_id": 0}).sort("starts_at", 1).limit(20).to_list(20)
+    ids = list({g for e in evs for g in e.get("going", [])[:8]})
+    skip = set(await hidden_for(user))
+    users = {u["user_id"]: u async for u in db.users.find({"user_id": {"$in": [i for i in ids if i not in skip]}, "suspended": {"$ne": True}}, {"_id": 0})}
+    return [tribe_event_out(e, user["user_id"], users) for e in evs]
+
+
+@api.post("/tribes/{tag}/events")
+async def create_tribe_event(tag: str, body: TribeEventIn, user=Depends(current_user)):
+    tag = await tribe_member_or_403(tag, user)
+    t = _aware(body.starts_at)
+    if t < now() + timedelta(minutes=5) or t > now() + timedelta(days=60):
+        raise HTTPException(400, "Pick a time from 5 minutes to 60 days from now")
+    title, game = body.title.strip()[:80], body.game.strip()[:40]
+    if not title:
+        raise HTTPException(400, "Give your game night a name")
+    if await db.tribe_events.count_documents({"tag": tag, "created_by": user["user_id"], "cancelled": {"$ne": True}, "starts_at": {"$gte": now()}}) >= 5:
+        raise HTTPException(400, "You can plan up to 5 upcoming game nights per tribe")
+    await check_text(user, title, game, where="chat", gaming=True)
+    e = {"event_id": new_id("te"), "tag": tag, "title": title, "game": game, "starts_at": t, "created_by": user["user_id"], "going": [user["user_id"]], "created_at": now()}
+    await db.tribe_events.insert_one(dict(e))
+    await db.tribe_messages.insert_one({"message_id": new_id("tm"), "tag": tag, "user_id": user["user_id"], "created_at": now(), "event_id": e["event_id"],
+                                        "text": f"📅 New game night: {title}{f' ({game})' if game else ''} — RSVP in the events bar"})
+    return tribe_event_out(e, user["user_id"], {user["user_id"]: user})
+
+
+@api.post("/tribes/events/{eid}/rsvp")
+async def rsvp_tribe_event(eid: str, user=Depends(current_user)):
+    e = await db.tribe_events.find_one({"event_id": eid, "cancelled": {"$ne": True}}, {"_id": 0})
+    if not e:
+        raise HTTPException(404, "Game night not found")
+    await tribe_member_or_403(e["tag"], user)
+    going = user["user_id"] in e.get("going", [])
+    await db.tribe_events.update_one({"event_id": eid}, {"$pull" if going else "$addToSet": {"going": user["user_id"]}})
+    e = await db.tribe_events.find_one({"event_id": eid}, {"_id": 0})
+    users = {u["user_id"]: u async for u in db.users.find({"user_id": {"$in": e.get("going", [])[:8]}}, {"_id": 0})}
+    return tribe_event_out(e, user["user_id"], users)
+
+
+@api.delete("/tribes/events/{eid}")
+async def cancel_tribe_event(eid: str, user=Depends(current_user)):
+    r = await db.tribe_events.update_one({"event_id": eid, "created_by": user["user_id"]}, {"$set": {"cancelled": True}})
+    if not r.matched_count:
+        raise HTTPException(404, "Only the person who planned it can cancel")
+    await db.tribe_messages.update_many({"event_id": eid}, {"$set": {"text": "📅 A game night was cancelled"}})
+    return {"ok": True}
+
+
+@api.get("/tribes/events/{eid}.ics")
+async def tribe_event_ics(eid: str):
+    """Calendar file for browsers (phones add the game night to the calendar directly)."""
+    e = await db.tribe_events.find_one({"event_id": eid, "cancelled": {"$ne": True}}, {"_id": 0})
+    if not e:
+        raise HTTPException(404, "Game night not found")
+    t0 = _aware(e["starts_at"])
+    f = lambda d: d.strftime("%Y%m%dT%H%M%SZ")
+    esc = lambda v: re.sub(r"([,;\\])", r"\\\1", v).replace("\n", " ")
+    ics = "\r\n".join(["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//VlBΞ//Tribes//EN", "BEGIN:VEVENT", f"UID:{eid}@vlbe",
+                        f"DTSTAMP:{f(now())}", f"DTSTART:{f(t0)}", f"DTEND:{f(t0 + timedelta(hours=2))}",
+                        f"SUMMARY:{esc('#' + e['tag'] + ' game night: ' + e['title'])}", "DESCRIPTION:Plan it in the tribe chat on VlBΞ",
+                        "BEGIN:VALARM", "TRIGGER:-PT15M", "ACTION:DISPLAY", "DESCRIPTION:Game night starts soon", "END:VALARM", "END:VEVENT", "END:VCALENDAR", ""])
+    return Response(content=ics, media_type="text/calendar", headers={"Content-Disposition": f'attachment; filename="vlbe-game-night-{eid}.ics"'})
+
+
 # ---------------- Family emblem & emoji (set with subscriptions) ----------------
 EMBLEM_SHAPES = ("shield", "circle", "diamond", "hex")
 
@@ -5701,6 +5793,7 @@ class EmblemIn(BaseModel):
 class FamilyIn(BaseModel):
     family_name: Optional[str] = None
     family_emoji: Optional[str] = None
+    chat_color: Optional[str] = None  # subscribers' exclusive chat bubble colour on your lives ("" = off)
     emblem: Optional[EmblemIn] = None
     clear_emblem: bool = False
 
@@ -5713,9 +5806,18 @@ async def set_family(body: FamilyIn, user=Depends(adult_user)):
         upd["family_name"] = re.sub(r"\s+", " ", body.family_name).strip()[:24]
     if body.family_emoji is not None:
         em = body.family_emoji.strip()
-        if len(em) > 8 or re.search(r"[A-Za-z0-9<>]", em):
-            raise HTTPException(400, "Pick one emoji for your family")
+        bare = re.sub(r"[0-9#*]\ufe0f?\u20e3", "", em)  # keycap emoji like 1️⃣ are fine
+        try:
+            em.encode("utf-8")
+        except UnicodeEncodeError:
+            raise HTTPException(400, "Use emoji only for your family emoji")
+        if len(em) > 24 or any(ord(ch) < 128 or unicodedata.category(ch).startswith(("L", "N", "Z")) for ch in bare):
+            raise HTTPException(400, "Use emoji only for your family emoji")
         upd["family_emoji"] = em
+    if body.chat_color is not None:
+        if body.chat_color and not HEX_RE.match(body.chat_color):
+            raise HTTPException(400, "Pick a chat colour")
+        upd["family_chat_color"] = body.chat_color.upper() or None
     if body.clear_emblem:
         upd["family_emblem"] = None
     elif body.emblem:
@@ -5737,8 +5839,9 @@ async def set_family(body: FamilyIn, user=Depends(adult_user)):
     await check_text(user, upd.get("family_name"), (upd.get("family_emblem") or {}).get("text"), where="profile")
     if upd:
         await db.users.update_one({"user_id": user["user_id"]}, {"$set": upd})
-    u = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0, "family_name": 1, "family_emoji": 1, "family_emblem": 1})
-    return {"family_name": u.get("family_name") or "", "family_emoji": u.get("family_emoji") or "", "family_emblem": u.get("family_emblem")}
+    u = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0, "family_name": 1, "family_emoji": 1, "family_emblem": 1, "family_chat_color": 1})
+    return {"family_name": u.get("family_name") or "", "family_emoji": u.get("family_emoji") or "", "family_emblem": u.get("family_emblem"),
+            "family_chat_color": u.get("family_chat_color") or ""}
 
 
 

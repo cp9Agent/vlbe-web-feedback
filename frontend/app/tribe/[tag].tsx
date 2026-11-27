@@ -9,6 +9,7 @@ import { api, User } from "@/src/api";
 import { useAuth } from "@/src/auth";
 import { StyledName } from "@/src/components/NameText";
 import { TranslatableText } from "@/src/components/Translatable";
+import { TribeEvents } from "@/src/components/TribeEvents";
 import { Avatar, Button, Empty, Icon, IconButton, Loading, toast } from "@/src/components/ui";
 import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 
@@ -67,7 +68,8 @@ export default function TribeChat() {
           <Empty icon="people-outline" title={`Join #${tag} to chat with the tribe`} />
           <Button testID="tribe-chat-join" title="Join tribe" onPress={join} />
         </View>
-      ) : msgs.isLoading ? <Loading /> : (
+      ) : msgs.isLoading ? <Loading /> : (<>
+        <TribeEvents tag={tag} />
         <FlatList
           ref={list}
           testID="tribe-chat-list"
@@ -90,7 +92,7 @@ export default function TribeChat() {
             );
           }}
         />
-      )}
+      </>)}
       {!notMember && (
         <View style={[s.inputBar, { paddingBottom: insets.bottom + spacing.sm }]}>
           <TextInput testID="tribe-chat-input" style={s.input} placeholder="Message the tribe…" placeholderTextColor={colors.muted} value={text} onChangeText={setText} multiline maxLength={500} />

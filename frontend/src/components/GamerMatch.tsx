@@ -141,12 +141,36 @@ function SwipeCard({ card, onSwipe }: { card: Card; onSwipe: (like: boolean) => 
   );
 }
 
-function Deck({ filter }: { filter: string }) {
+function FilterRow({ label, items, value, onChange, testID }: { label: string; items: string[]; value: string; onChange: (v: string) => void; testID: string }) {
+  const s = useStyles();
+  return (
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: spacing.xs, alignItems: "center", paddingHorizontal: spacing.lg }}>
+      <Text style={s.filterLabel}>{label}</Text>
+      {items.map((v) => {
+        const on = value === v;
+        return (
+          <Pressable key={v} testID={`${testID}-${v.replace(/\W/g, "")}`} onPress={() => onChange(on ? "" : v)} style={[s.fchip, on && s.chipOn]}>
+            <Text style={[s.fchipText, on && s.chipTextOn]}>{v}</Text>
+          </Pressable>
+        );
+      })}
+    </ScrollView>
+  );
+}
+
+function Deck({ filter, myGames }: { filter: string; myGames: string[] }) {
   const s = useStyles();
   const router = useRouter();
   const qc = useQueryClient();
-  const deck = useQuery({ queryKey: ["gamer", "deck", filter], queryFn: () => api<Card[]>(`/gamer/deck${filter ? `?tribe=${encodeURIComponent(filter)}` : ""}`) });
+  const [showFilters, setShowFilters] = useState(false);
+  const [game, setGame] = useState("");
+  const [platform, setPlatform] = useState("");
+  const [style, setStyle] = useState("");
+  const qs = new URLSearchParams({ ...(filter ? { tribe: filter } : {}), ...(game ? { game } : {}), ...(platform ? { platform } : {}), ...(style ? { style } : {}) }).toString();
+  const deck = useQuery({ queryKey: ["gamer", "deck", qs], queryFn: () => api<Card[]>(`/gamer/deck${qs ? `?${qs}` : ""}`) });
+  const active = [game, platform, style].filter(Boolean).length;
   const [i, setI] = useState(0);
+  const setF = (f: (v: string) => void) => (v: string) => { f(v); setI(0); };
   const [matched, setMatched] = useState<User | null>(null);
   const cards = deck.data ?? [];
   const card = cards[i];
@@ -165,12 +189,32 @@ function Deck({ filter }: { filter: string }) {
     setI(0);
     deck.refetch();
   };
-  if (deck.isLoading) return <Loading />;
+  const filters = (
+    <View style={{ gap: spacing.xs }}>
+      <View style={{ flexDirection: "row", paddingHorizontal: spacing.lg }}>
+        <Pressable testID="gamer-filters-toggle" onPress={() => setShowFilters((v) => !v)} style={[s.fchip, active > 0 && s.chipOn]}>
+          <Icon name="options" size={14} color={(active > 0 ? s.chipTextOn.color : s.rowName.color) as string} />
+          <Text style={[s.fchipText, active > 0 && s.chipTextOn]}>{active ? `Filters · ${active}` : "Filters"}</Text>
+        </Pressable>
+        {active > 0 && <Pressable testID="gamer-filters-clear" onPress={() => { setGame(""); setPlatform(""); setStyle(""); setI(0); }} style={[s.fchip, { borderWidth: 0 }]}><Text style={s.fchipText}>Clear</Text></Pressable>}
+      </View>
+      {showFilters && (
+        <View testID="gamer-filters" style={{ gap: spacing.xs }}>
+          <FilterRow testID="gamer-filter-game" label="Game" items={[...new Set([...myGames, ...POPULAR])]} value={game} onChange={setF(setGame)} />
+          <FilterRow testID="gamer-filter-platform" label="Platform" items={PLATFORMS} value={platform} onChange={setF(setPlatform)} />
+          <FilterRow testID="gamer-filter-style" label="Style" items={STYLES} value={style} onChange={setF(setStyle)} />
+        </View>
+      )}
+    </View>
+  );
+  if (deck.isLoading) return <View style={{ flex: 1 }}>{filters}<Loading /></View>;
   return (
+    <View style={{ flex: 1 }}>
+    {filters}
     <View style={{ flex: 1, padding: spacing.lg }}>
       {card ? <SwipeCard key={card.user.user_id} card={card} onSwipe={swipe} /> : (
         <View style={{ flex: 1, justifyContent: "center", gap: spacing.md }}>
-          <Empty icon="game-controller-outline" title={filter ? `No more gamers in #${filter}` : "You've seen every gamer for now"} />
+          <Empty icon="game-controller-outline" title={active ? "No gamers match these filters" : filter ? `No more gamers in #${filter}` : "You've seen every gamer for now"} />
           <Button testID="gamer-reset-passes" title="See passed gamers again" variant="secondary" onPress={reset} />
           <Button testID="gamer-refresh-deck" title="Refresh" variant="secondary" onPress={() => { setI(0); deck.refetch(); }} />
         </View>
@@ -186,6 +230,7 @@ function Deck({ filter }: { filter: string }) {
           </View>
         </View>
       </Modal>
+    </View>
     </View>
   );
 }
@@ -354,7 +399,7 @@ export function GamerMatch() {
               <Text style={s.chipTextOn}>#{filter}  ✕</Text>
             </Pressable>
           )}
-          {tab === "swipe" && <Deck filter={filter} />}
+          {tab === "swipe" && <Deck filter={filter} myGames={profile.games} />}
           {tab === "matches" && <Matches />}
           {tab === "tribes" && <Tribes onBrowse={(t) => { setFilter(t); setTab("swipe"); }} />}
         </>
@@ -410,5 +455,8 @@ const useStyles = makeStyles((c) => ({
   subTabText: { fontFamily: font, fontWeight: "700", fontSize: 13, color: c.onSurface },
   liveTag: { backgroundColor: c.live, borderRadius: radius.sm, paddingHorizontal: 6, paddingVertical: 2 },
   liveText: { fontFamily: font, fontWeight: "900", fontSize: 11, color: "#FFFFFF" },
+  filterLabel: { fontFamily: font, fontWeight: "800", fontSize: 11, color: c.muted, textTransform: "uppercase", width: 64 },
+  fchip: { flexDirection: "row", gap: 4, minHeight: 44, paddingHorizontal: spacing.md, borderRadius: radius.pill, borderWidth: 1.5, borderColor: c.border, alignItems: "center", justifyContent: "center" },
+  fchipText: { fontFamily: font, fontWeight: "700", fontSize: 12, color: c.onSurface },
   editBtn: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
 }));

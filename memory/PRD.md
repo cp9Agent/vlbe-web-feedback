@@ -108,3 +108,8 @@ Feed with photos + 1:1 chat + profiles/follow, AIM-style chat-first, photo-first
 - Squad Up Live: POST /api/gamer/squad/{uid} (mutual match only, adults): joins match's live guest box (posts a chat notice to host) or invites match into your live (live_alert kind "squad"). Matches list shows LIVE + Join live / Squad up.
 - Family Leaderboard: top-supporters rows include family badge `fb` for subscribers; board titled "FAMILY LEADERBOARD".
 - LiveKit keys still invalid (identical placeholder values) — awaiting real values.
+
+## Iteration 52 (Nov 2026)
+- Family emoji: type/paste any emoji (whole-emoji capped, backend validates emoji-only, UTF-8 safe). Family perk: streamer picks a family chat colour; subscribers' live chat bubbles use it with an emblem-framed avatar (chat item `fav`).
+- Tribe events (game nights): create/RSVP/cancel/ICS + add to phone calendar (addEventToCalendar). Collection tribe_events.
+- Gamer deck filters: game, platform, play style.

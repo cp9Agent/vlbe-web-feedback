@@ -23,12 +23,13 @@ export function SubscriptionSetup({ info, uid }: { info: SubInfo; uid: string })
   const [family, setFamily] = useState((info as any).family_name ?? "");
   const [emoji, setEmoji] = useState<string>((info as any).family_emoji ?? "");
   const [emblem, setEmblem] = useState<Emblem | null>((info as any).family_emblem ?? null);
+  const [chatColor, setChatColor] = useState<string>((info as any).family_chat_color ?? "");
   const [busy, setBusy] = useState(false);
   const save = async (enabled = on) => {
     setBusy(true);
     try {
       await api("/me/subscription", { method: "PUT", body: { enabled, price_coins: parseInt(price, 10) || 0, perks } });
-      if (enabled) await api("/me/family", { method: "PUT", body: { family_name: family, family_emoji: emoji, ...(emblem ? { emblem } : { clear_emblem: true }) } });
+      if (enabled) await api("/me/family", { method: "PUT", body: { family_name: family, family_emoji: emoji, chat_color: chatColor, ...(emblem ? { emblem } : { clear_emblem: true }) } });
       qc.invalidateQueries({ queryKey: ["user", uid] });
       toast(enabled ? "Subscription saved" : "Subscriptions turned off");
     } catch (e: any) {
@@ -56,6 +57,12 @@ export function SubscriptionSetup({ info, uid }: { info: SubInfo; uid: string })
           <TextInput testID="family-name-input" style={s.input} value={family} onChangeText={setFamily} maxLength={24} placeholder="Family name for your subscribers (e.g. Night Owls)" placeholderTextColor={colors.muted} />
           <Text style={s.muted}>Your subscribers show this family name under their name when someone views them from your live.</Text>
           <EmblemEditor emblem={emblem} setEmblem={setEmblem} emoji={emoji} setEmoji={setEmoji} family={family} />
+          <Text style={s.label}>Family chat colour</Text>
+          <View style={s.wrap}>
+            <Pressable testID="family-chat-color-none" onPress={() => setChatColor("")} style={[s.chip, !chatColor && s.chipOn]}><Text style={[s.chipText, !chatColor && s.chipTextOn]}>Off</Text></Pressable>
+            {CHAT_COLORS.map((c) => <Pressable key={c} testID={`family-chat-color-${c.slice(1)}`} onPress={() => setChatColor(c)} style={[s.swatch, { backgroundColor: c }, chatColor === c && s.swatchOn]} />)}
+          </View>
+          <Text style={s.muted}>Perk: your subscribers' chat messages use this colour on your lives, with an emblem-framed photo.</Text>
           <Text style={s.muted}>You earn 1 diamond per coin. VlBΞ keeps 10% when you cash out.</Text>
           <Button testID="sub-save-button" title="Save subscription" loading={busy} onPress={() => save(true)} />
         </>
@@ -67,6 +74,17 @@ export function SubscriptionSetup({ info, uid }: { info: SubInfo; uid: string })
 // Emblem colours/emoji are the streamer's own art: identical in light and dark themes.
 const EMBLEM_COLORS = ["#FF6A00", "#E11D48", "#7C3AED", "#2563EB", "#059669", "#F5B301", "#111111", "#FFFFFF"];
 const SHAPES = ["shield", "circle", "diamond", "hex"] as const;
+const CHAT_COLORS = ["#FFB37A", "#FFD166", "#7CE3B5", "#8EC5FF", "#C9A7FF", "#FF9EC7"];
+// Keep only emoji from the keyboard or pasted text (letters, numbers and spaces are dropped).
+// Up to 2 whole emoji (never cut one in half); Segmenter keeps family/skin-tone emoji together.
+const onlyEmoji = (t: string) => {
+  const clean = t.replace(/[A-Za-z0-9\s<>{}[\]\\/?!.,;:'"`~@$%^&()_+=|-]/g, "");
+  const Seg = (Intl as any).Segmenter;
+  const parts: string[] = Seg ? Array.from(new Seg(undefined, { granularity: "grapheme" }).segment(clean), (x: any) => x.segment) : Array.from(clean);
+  let out = "";
+  for (const p of parts.slice(0, Seg ? 2 : 8)) { if ((out + p).length > 24) break; out += p; }
+  return out;
+};
 const FAMILY_EMOJIS = ["👪", "🦉", "🐺", "🦁", "🐉", "🔥", "👑", "💎", "⚡", "🎮", "🌙", "🦋"];
 
 function EmblemEditor({ emblem, setEmblem, emoji, setEmoji, family }: { emblem: Emblem | null; setEmblem: (e: Emblem | null) => void; emoji: string; setEmoji: (e: string) => void; family: string }) {
@@ -127,6 +145,12 @@ function EmblemEditor({ emblem, setEmblem, emoji, setEmoji, family }: { emblem: 
         </View>
       )}
       <Text style={s.label}>Family emoji</Text>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: spacing.sm }}>
+        <TextInput testID="family-emoji-input" style={[s.input, { flex: 1, fontSize: 22 }]} value={emoji} onChangeText={(t) => setEmoji(onlyEmoji(t))}
+          placeholder="Type or paste any emoji" placeholderTextColor={colors.muted} autoCorrect={false} />
+        {!!emoji && <Pressable testID="family-emoji-clear" hitSlop={8} onPress={() => setEmoji("")} style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}><Icon name="close-circle" size={22} color={colors.muted} /></Pressable>}
+      </View>
+      <Text style={s.muted}>Use your emoji keyboard, paste one, or tap a quick pick:</Text>
       <View style={s.wrap}>
         {FAMILY_EMOJIS.map((e) => (
           <Pressable key={e} testID={`family-emoji-${e}`} onPress={() => setEmoji(emoji === e ? "" : e)} style={[s.emojiCell, emoji === e && s.chipOn]}>
@@ -196,7 +220,7 @@ const useStyles = makeStyles((c) => ({
   chipOn: { backgroundColor: c.accent1, borderColor: c.onSurface },
   chipText: { fontFamily: font, fontWeight: "700", fontSize: 13, color: c.onSurface },
   chipTextOn: { color: c.onAccent },
-  swatch: { width: 36, height: 36, borderRadius: 18, borderWidth: 2, borderColor: c.border },
+  swatch: { width: 44, height: 44, borderRadius: 22, borderWidth: 2, borderColor: c.border },
   swatchOn: { borderWidth: 4, borderColor: c.onSurface },
   emojiCell: { width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center", borderWidth: 1.5, borderColor: c.border },
   emblemPreview: { width: 56, height: 56, borderRadius: radius.md, backgroundColor: c.surfaceTertiary, alignItems: "center", justifyContent: "center" },

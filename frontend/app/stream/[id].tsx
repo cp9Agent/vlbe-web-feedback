@@ -12,7 +12,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { api, authHeader, BASE, frameUrl, Gift, GiftEvent, imgSrc, LiveState, Stream, StreamerInfo, uploadImage } from "@/src/api";
 import { useAuth } from "@/src/auth";
 import { FilterOverlay, FilterPicker } from "@/src/components/filters";
-import { FamilyBadge } from "@/src/components/FamilyEmblem";
+import { FamilyBadge, FamilyFramedAvatar, type FamilyBadgeData } from "@/src/components/FamilyEmblem";
 import { translateText } from "@/src/components/Translatable";
 import { UT } from "@/src/i18n/patch";
 import { COIN, GiftLayer, GiftSheet, GoalBar, RankTrophy, TopGifters } from "@/src/components/gifts";
@@ -500,14 +500,17 @@ export default function StreamScreen() {
         contentContainerStyle={{ paddingHorizontal: spacing.lg, gap: spacing.xs }}
         ListEmptyComponent={<Text style={s.chatText}>Welcome to the chat! Say hello.</Text>}
         renderItem={({ item }) => {
-          const c = CHAT_COLORS[[...item.name].reduce((h, ch) => h + ch.charCodeAt(0), 0) % CHAT_COLORS.length];
+          const fb = (item as any).fb as FamilyBadgeData & { chat_color?: string; sub?: boolean } | null;
+          const perk = !!fb?.sub;
+          const c = (perk && fb?.chat_color) || CHAT_COLORS[[...item.name].reduce((h, ch) => h + ch.charCodeAt(0), 0) % CHAT_COLORS.length];
           return (
             <Pressable testID={`stream-chat-msg-${item.id}`} disabled={!item.user_id || item.user_id === user?.user_id}
               onPress={() => setChatUser({ user_id: item.user_id!, name: item.name })} onLongPress={() => translateChat(item.id, item.text)} style={[s.chatBubble, { backgroundColor: c }]}>
               <View style={s.chatLine}>
+                {perk && item.kind !== "join" && <FamilyFramedAvatar testID={`chat-family-avatar-${item.id}`} uri={(item as any).fav} name={item.name} fb={fb!} />}
                 {item.sec && <GoldRibbon testID={`chat-security-ribbon-${item.id}`} size={15} />}
                 {!!item.user_id && topRank[item.user_id] && <RankTrophy rank={topRank[item.user_id]} testID={`chat-trophy-${item.id}`} />}
-                {!!(item as any).fb && <FamilyBadge testID={`chat-family-badge-${item.id}`} fb={(item as any).fb} size={15} />}
+                {!!fb && !(perk && item.kind !== "join") && <FamilyBadge testID={`chat-family-badge-${item.id}`} fb={(item as any).fb} size={15} />}
                 <Text style={[s.chatBubbleText, { flexShrink: 1 }]}>{item.sub && <Text testID="chat-sub-badge">★ </Text>}<Text style={[{ fontWeight: "900" }, nameTextStyle(item.ns)]}>{item.name}</Text>{!!item.fam && <Text testID={`chat-family-${item.id}`} style={s.famTag}> 👪{item.fam}</Text>}{item.kind === "join" ? <Text testID={`chat-join-${item.id}`} style={{ fontStyle: "italic" }}> {item.sec ? "(security) " : ""}{item.text}</Text> : <><Text style={{ fontWeight: "900" }}>: </Text><UT>{chatTr[item.id] ?? item.text}</UT>{!!chatTr[item.id] && <Text testID={`chat-translated-${item.id}`}> 🌐</Text>}</>}</Text>
               </View>
             </Pressable>

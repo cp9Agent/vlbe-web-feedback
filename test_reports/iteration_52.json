@@ -1,0 +1,48 @@
+{
+  "summary": "Iteration 52: Family emoji (any emoji / ZWJ) + family chat colour perk, Tribe Events (game nights, RSVP, .ics, cancel), Gamer deck filters. Backend: new suite 17/17 pass + iter50/51 regression 33/33 pass. Frontend (390x844, Maya): stream chat perk (sub bubble uses family colour #7CE3B5, chat-family-avatar framed photo with emblem; host msg has no framed avatar), tribe events bar (create sheet, time validation toast, card, chat notice, RSVP toggle 1->0->1, calendar .ics download, creator cancel) and gamer filters (chips, refetch with query params, 'Filters · N', empty state, Clear) all work. Subscription setup: family-emoji-input strips letters/digits/spaces from pasted text, keyboard insert of ZWJ emoji works, chat colour swatch saved and persisted. One real bug: the 16-char cap in the frontend emoji filter counts UTF-16 units, so it can cut an emoji in half, and the backend then returns 500. No deprecated Expo packages detected.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "PUT /api/me/family", "issue": "family_emoji with a lone UTF-16 surrogate (e.g. JSON '\\u2728\\ud83d') -> 500 UnicodeEncodeError from pymongo ('surrogates not allowed'). The frontend can send this (see the integration issue below). Validate with em.encode('utf-8') in a try block and return 400."},
+      {"endpoint": "PUT /api/me/family", "issue": "family_emoji check is a blacklist: '?!', '...', 'ü' are accepted as 'emoji', while keycap '1️⃣' is rejected and '#️⃣' is accepted. Consider an allow-list of emoji code-point ranges plus ZWJ/VS16/keycap."},
+      {"endpoint": "DELETE /api/tribes/events/{eid}", "issue": "Cancelling leaves the '📅 New game night ... RSVP in the events bar' notice in tribe chat, which now points at nothing. It also returns ok:true on repeat cancels."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Subscriptions.tsx onlyEmoji", "issue": "slice(0,16) counts UTF-16 units, not graphemes. Two ZWJ family emoji became '👨‍👩‍👧‍👦👨‍👩' (verified in the UI). Input like '✨' plus eight '🔥' leaves a lone high surrogate, and saving it hits the backend 500. Use Array.from / Intl.Segmenter and cap by graphemes. Reference: src/components/Subscriptions.tsx:79", "testID": "family-emoji-input", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [
+      {"flow": "Family emoji save", "issue": "A truncated emoji with a lone surrogate is sent to PUT /me/family -> 500 (see above).", "affected_testIDs": ["family-emoji-input", "sub-save-button"]}
+    ],
+    "design_issues": [
+      {"screen": "Tribe chat events bar", "issues": ["tribe-event-rsvp/calendar/cancel are 36px tall (<44)", "Cancel (trash) deletes immediately with no confirmation", "The gamer_match 'You matched with @leo' banner still covers the tribe header and back button (carried over from iter51)"]},
+      {"screen": "Gamer Match filters", "issues": ["Filter chips are 36px tall (<44)", "testIDs drop non-word chars: 'Co-op' becomes gamer-filter-style-Coop and 'Pokémon' becomes gamer-filter-game-Pokmon", "The filtered empty state offers 'See passed gamers again', which resets passes when the user really only needs to loosen the filters"]},
+      {"screen": "Subscription setup", "issues": ["family-chat-color-* swatches are 36x36 (<44)"]},
+      {"screen": "Live chat", "issues": ["A subscriber message shows the emblem twice: on the framed-avatar corner and again in FamilyBadge next to the name"]}
+    ],
+    "react_native_issues": [
+      {"component": "TribeEvents create sheet", "issue": "The bottom-sheet Modal with TextInputs has no KeyboardAvoidingView, so on native the keyboard will cover the title, time and Post fields. Subscriptions.tsx already uses react-native-keyboard-controller. Reference: src/components/TribeEvents.tsx:92"}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iter52_events_filters_family_perks.py", "/app/backend/tests/ui_setup_iter52.py", "/app/test_reports/pytest/pytest_iter52.xml"],
+  "action_items": [
+    "Fix onlyEmoji in Subscriptions.tsx to cap by graphemes (Array.from or Intl.Segmenter) so it never splits a surrogate pair or a ZWJ sequence",
+    "Backend set_family: reject non-UTF-8-encodable family_emoji with 400 instead of 500; consider an emoji allow-list (punctuation and accented letters currently pass)",
+    "Wrap the TribeEvents create sheet in KeyboardAvoidingView (react-native-keyboard-controller)",
+    "Add a confirm step before cancelling a game night; optionally post a 'cancelled' notice or remove the creation notice",
+    "Bump the tribe event action buttons, filter chips and chat colour swatches to 44px touch targets"
+  ],
+  "critical_code_review_comments": [
+    "GET /tribes/events/{eid}.ics needs no auth, so anyone with the event id can read a private tribe's event title. Acceptable for the web download, but note it.",
+    "post_stream_chat looks up the subscription twice (is_sub and inside family_badge) and the stream twice. Minor inefficiency.",
+    "server.py is 5944 lines and should be split into modules."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter52_events_filters_family_perks.py", "/app/backend/tests/ui_setup_iter52.py"],
+  "success_rate": {"backend": "100% (50/50 incl. regression)", "frontend": "~95% (all flows work; emoji truncation bug)"},
+  "seed_data_creation": "TEST_ users, tribes, events, streams and subscriptions were created and deleted by id. Maya's family settings were changed by the UI save test and restored in the DB (family_emoji 👨‍👩‍👧‍👦, chat colour #FFD166, sub_enabled/sub_price/sub_perks unset as before). Maya's TEST_UI52 tribe event and chat notice in valorantqueens were deleted.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run pytest with -n 0 and source backend/.env plus frontend/.env (EXPO_PUBLIC_BACKEND_URL). UI setup: `python tests/ui_setup_iter52.py` (state /tmp/ui52.json); `heartbeat N` keeps the TEST live alive; `cleanup` removes everything. Turning on the subscription toggle in Maya's UI enables subscriptions for her real account, so restore it afterwards. The tribe event sheet slides in: wait ~1.5s after tribe-event-new before clicking day chips.",
+  "rca_of_issue": "Emoji 500: onlyEmoji() in Subscriptions.tsx does t.replace(...).slice(0,16). JS slice works on UTF-16 code units, so it can end on a high surrogate. JSON.stringify sends it as \\ud83d. Python decodes it to a lone surrogate str, it passes the regex and len<=16 checks, and pymongo's BSON UTF-8 encode raises UnicodeEncodeError, giving a 500. Reproduced with PUT /me/family {family_emoji:'\\u2728\\ud83d'} -> 500 (backend.err.log). Mitigation: grapheme-aware slicing on the client and a UTF-8 encode check on the server returning 400."
+}
