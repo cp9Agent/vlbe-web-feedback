@@ -135,3 +135,8 @@ Feed with photos + 1:1 chat + profiles/follow, AIM-style chat-first, photo-first
 - Silver thank-you: family_silver_gift (must cost less than gold); send_tier_gift handles silver/gold once each with retry.
 - Settings colour schemes: added 6 bolder/masculine palettes (Gunmetal, Midnight navy, Tactical olive, Racing carbon, Leather & bourbon, Arctic steel) in src/theme.ts PALETTES.
 - Small fixes: trophy shelf "1 night" plural; "Reply with my clip" hides after you've replied.
+
+## Iteration 57 (Nov 2026)
+- Scheme preview: tapping any colour scheme opens SchemePreviewModal (sample screen) with Apply / Not now.
+- Custom scheme: CustomSchemeEditor (5 colour-wheel pickers + live sample); stored locally (custom_palette) as palette id "custom" (theme.ts accentsFrom/setCustomPalette).
+- Scheme sharing: Settings switch → PUT /api/me/scheme {label, colors[5]} / {clear}; profile shows "Use X's scheme" (SharedSchemeButton) → preview → applies as custom; POST /api/users/{uid}/scheme/applied counts uses (shown to owner).

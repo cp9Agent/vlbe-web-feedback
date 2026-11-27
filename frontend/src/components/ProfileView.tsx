@@ -10,6 +10,7 @@ import { CashOutCard } from "@/src/components/CashOutCard";
 import { AdminBanSheet, BlockSheet } from "@/src/components/Contacts";
 import { MySpaceSections, pageInk, ThemeBackdrop } from "@/src/components/MySpace";
 import { FamilyBadge } from "@/src/components/FamilyEmblem";
+import { SharedSchemeButton } from "@/src/components/SharedScheme";
 import { StyledHandle, StyledName } from "@/src/components/NameText";
 import { SubscribeButton, SubscriptionSetup } from "@/src/components/Subscriptions";
 import { UpcomingLives } from "@/src/components/ScheduleLive";
@@ -131,6 +132,7 @@ export function ProfileView({ uid, bottomPad = 0 }: { uid: string; bottomPad?: n
       {p.is_me && <StreakRewards />}
       <TopSupporters uid={uid} name={p.name} />
       {!me?.is_minor && p.is_me && <CashOutCard />}
+      {!p.is_me && !!(p as any).shared_scheme && <SharedSchemeButton uid={uid} name={p.name} scheme={(p as any).shared_scheme} />}
       {me?.is_minor ? null : p.is_me ? <SubscriptionSetup info={p as any} uid={uid} /> : <SubscribeButton info={p as any} uid={uid} name={p.name} />}
       {!p.is_me && me?.role !== "admin" && <BlockSheet user={p} visible={blockOpen} onClose={() => setBlockOpen(false)} />}
       {!p.is_me && me?.role === "admin" && <AdminBanSheet user={p} banned={!!(p as any).banned} visible={banOpen} onClose={() => setBanOpen(false)} onDone={() => qc.invalidateQueries({ queryKey: ["user", uid] })} />}

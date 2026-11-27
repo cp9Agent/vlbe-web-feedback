@@ -1,0 +1,45 @@
+{
+  "summary": "Tested Scheme Preview, Custom Scheme and Scheme Sharing end-to-end (backend pytest 18 cases + Playwright at 390x844 with TEST_ users). One CRITICAL bug: GET /api/auth/me did not return shared_scheme / shared_scheme_uses, so the Settings share-scheme-switch could never show ON, the hint never showed the sharing label and share-scheme-update never appeared. Fixed by tester (2 fields added to /auth/me in server.py); after the fix every flow passed: palette preview, cancel (button and scrim), apply (tick on the tile, accents change, persists on reload), custom editor (5 colour-wheel fields, live sample, save, 'My custom' tile, persists), share on/update/off, fan profile shared-scheme-button -> preview -> apply as custom + toast + uses counter. Remaining issues are minor: the custom scheme name is ignored, RESET does nothing in the custom editor, and black text on dark custom colours has poor contrast. No deprecated Expo packages were seen in the files reviewed.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "GET /api/auth/me", "issue": "Did not include shared_scheme / shared_scheme_uses, so Settings (which reads user.shared_scheme from /auth/me) could never reflect sharing state. FIXED by tester at server.py me().", "priority": "CRITICAL"}
+    ],
+    "minor": [
+      {"endpoint": "POST /api/users/{uid}/scheme/applied", "issue": "Not deduplicated per fan: the same fan applying repeatedly adds 1 each time, so 'applied by N fans' counts applies, not fans. Unknown uid returns 200 {ok:true} instead of 404."},
+      {"endpoint": "PUT /api/me/scheme", "issue": "shared_scheme_uses is not reset when the scheme is cleared or replaced by a different scheme, so the old count carries over."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "CustomSchemeEditor name input", "issue": "The name typed in custom-scheme-name-input is passed to onSave but ignored by Appearance.tsx:76. The tile always reads 'My custom' and sharing always uses the label 'My custom scheme' (Appearance.tsx:42).", "testID": "custom-scheme-name-input", "priority": "MEDIUM"},
+      {"component": "CustomSchemeEditor RESET", "issue": "ColorField shows RESET, which calls onChange(undefined), but the editor ignores falsy values (SchemePreview.tsx:91), so RESET does nothing.", "testID": "custom-scheme-color-{i}-reset", "priority": "LOW"},
+      {"component": "Share hint", "issue": "No plural handling: 'applied by 1 fans' (Appearance.tsx:68).", "testID": "share-scheme-switch", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Custom / shared schemes (app-wide)", "issues": ["onAccent is fixed at #000000 (theme.ts:45/91). When a custom or shared scheme has dark colours (e.g. #011627), black text on accent buttons, chips and the sample banner is unreadable (seen in the shared-scheme preview: 'Ranked grind tonight' on navy). Pick the text colour from each accent's luminance in accentsFrom/themedWith, or warn or block in the editor."]},
+      {"screen": "Scheme preview sheet", "issues": ["The sheet is ~525px tall with no ScrollView. It fits 390x844 and 375x667 but can overflow on short or landscape screens."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter57_shared_scheme.py", "/app/backend/tests/ui_setup_iter57.py", "/app/test_reports/pytest/pytest_iter57.xml"],
+  "action_items": [
+    "Keep the tester's /auth/me fix (shared_scheme + shared_scheme_uses) at server.py me().",
+    "Use the custom scheme name: store the label with custom_palette, show it on the tile, and send it as the share label.",
+    "Make RESET in the custom editor restore the default colour, or hide RESET there.",
+    "Choose black or white text on accents by contrast for custom and shared schemes.",
+    "Optional: count each fan once in scheme/applied (e.g. an applied_by set), return 404 for an unknown uid, reset uses when the shared scheme changes, and pluralise 'fan/fans'."
+  ],
+  "critical_code_review_comments": [
+    "server.py me(): fields read by the Settings UI must be in /auth/me; profile-only fields from /users/{uid} are not available to useAuth().user.",
+    "SharedSchemeButton.apply fires scheme/applied without dedupe and counts even if the fan already uses the same colours.",
+    "Palette storage double-encodes JSON (custom_palette saved as a JSON string inside storage's own JSON). It works, but it is redundant."
+  ],
+  "updated_files": ["/app/backend/server.py (/auth/me now returns shared_scheme, shared_scheme_uses)", "/app/backend/tests/test_iter57_shared_scheme.py", "/app/backend/tests/ui_setup_iter57.py"],
+  "success_rate": {"backend": "100% (18/18 after fix; 17/18 before)", "frontend": "100% of requested flows after the backend fix (share switch flow failed before it)"},
+  "seed_data_creation": "Created TEST_ users (test_it57_*, test_ui57_*) and deleted them by id. Maya and Leo were not touched (shared_scheme still None).",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: cd /app/backend && set -a && . ./.env && export EXPO_PUBLIC_BACKEND_URL=<from frontend/.env> && pytest tests/test_iter57_shared_scheme.py -n 0. UI: python tests/ui_setup_iter57.py setup (users s=streamer sharing 'TEST Sunset', f=fan; password test1234; writes /tmp/ui57.json), then 'cleanup'. The preview modal slides in; wait ~1s before clicking scheme-preview-cancel or apply, otherwise you get 'outside of viewport'. Palette is stored in localStorage keys palette_pref and custom_palette, so a fresh browser starts on jewel. The colour wheel sheet has one <input> (HEX) that can be filled directly.",
+  "rca_of_issue": "Share switch never ON: Appearance.tsx reads (user as any).shared_scheme from useAuth(), which is filled by GET /auth/me. The backend only added shared_scheme to GET /users/{uid}, so the value was always undefined. Reproduced via pytest (test_auth_me_exposes_shared_scheme failed); fixed by adding both fields to /auth/me, then verified in the UI (switch ON, hint shows the label, update and OFF work)."
+}

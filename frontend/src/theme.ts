@@ -115,11 +115,37 @@ export const PALETTES: { id: string; label: string; colors: Accents }[] = [
   { id: "arctic", label: "Arctic steel", colors: { accent1: "#6FA8C9", accent2: "#9BB3C4", accent3: "#5E86A3", accent4: "#B8D3E3", accent5: "#4A7C9E", logo: "#FF5F1F", gradientA: "#8FBCD6", gradientB: "#2F4A5E" } },
 ];
 let palette = "jewel";
+let custom: Accents | null = null;
+let customLabel = "My custom";
+export const getCustomLabel = () => customLabel;
+// Five picked colours -> a full accent set (gradient from the 1st and 3rd; the logo stays neon orange).
+export const accentsFrom = (five: string[]): Accents => ({ accent1: five[0], accent2: five[1], accent3: five[2], accent4: five[3], accent5: five[4],
+  logo: "#FF5F1F", gradientA: five[0], gradientB: five[2] });
+export const fiveOf = (a: Accents) => [a.accent1, a.accent2, a.accent3, a.accent4, a.accent5];
+export const getCustomPalette = () => custom;
+export function paletteColors(id: string): Accents | null {
+  if (id === "custom") return custom;
+  return PALETTES.find((p) => p.id === id)?.colors ?? null;
+}
 export const getPalette = () => palette;
 export const subscribePalette = (fn: () => void) => subscribe(fn);
 export function setPalette(id: string) {
-  palette = PALETTES.some((p) => p.id === id) ? id : "jewel";
+  palette = id === "custom" ? (custom ? "custom" : "jewel") : PALETTES.some((p) => p.id === id) ? id : "jewel";
   listeners.forEach((fn) => fn());
+}
+export function setCustomPalette(five: string[] | null, label?: string) {
+  custom = five ? accentsFrom(five) : null;
+  if (label?.trim()) customLabel = label.trim().slice(0, 30);
+  if (!custom && palette === "custom") palette = "jewel";
+  listeners.forEach((fn) => fn());
+}
+// Theme colours for a given accent set (used by scheme previews without applying them).
+export function themedWith(base: ThemeColors, p: Accents | null, scheme: ColorScheme): ThemeColors {
+  if (!p) return base;
+  // Text on accent buttons: white on dark accents (custom/shared schemes), black otherwise
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(p.accent1.slice(i, i + 2), 16) / 255);
+  const onAccent = 0.2126 * r + 0.7152 * g + 0.0722 * b < 0.42 ? "#FFFFFF" : base.onAccent;
+  return { ...base, ...p, onAccent, ...(scheme === "dark" ? { offsetShadow: p.accent1 } : {}) };
 }
 
 export const themes: { light: ThemeColors; dark?: ThemeColors } = { light, dark };
@@ -139,13 +165,13 @@ export function useTheme(): { scheme: ColorScheme; colors: ThemeColors } {
   const system = useColorScheme();
   const forced = useSyncExternalStore(subscribe, () => override, () => override);
   const pal = useSyncExternalStore(subscribe, getPalette, getPalette);
+  const cust = useSyncExternalStore(subscribe, getCustomPalette, getCustomPalette);
   const pick = forced ?? system;
   const scheme: ColorScheme = (pick === "light" || pick === "dark") && themes[pick] ? pick : defaultScheme;
   const colors = useMemo(() => {
     const base = themes[scheme] ?? themes.light;
-    const p = PALETTES.find((x) => x.id === pal);
-    return pal === "jewel" || !p ? base : { ...base, ...p.colors, ...(scheme === "dark" ? { offsetShadow: p.colors.accent1 } : {}) };
-  }, [scheme, pal]);
+    return pal === "jewel" ? base : themedWith(base, paletteColors(pal), scheme);
+  }, [scheme, pal, cust]);
   return { scheme, colors };
 }
 

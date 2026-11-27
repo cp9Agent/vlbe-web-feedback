@@ -112,6 +112,7 @@ INDEXES: dict[str, list[IndexModel]] = {
     "gamer_profiles": [IndexModel([("user_id", ASCENDING)], name="user_id", unique=True), IndexModel([("games_key", ASCENDING)], name="games")],
     "gamer_swipes": [IndexModel([("from_id", ASCENDING), ("to_id", ASCENDING)], name="pair", unique=True), IndexModel([("to_id", ASCENDING), ("like", ASCENDING)], name="to_like")],
     "tribes": [IndexModel([("tag", ASCENDING)], name="tag", unique=True), IndexModel([("members", DESCENDING)], name="members")],
+    "scheme_applies": [IndexModel([("owner_id", ASCENDING), ("fan_id", ASCENDING)], name="pair", unique=True)],
     "tribe_trophies": [IndexModel([("week", ASCENDING), ("tag", ASCENDING)], name="week_tag", unique=True), IndexModel([("tag", ASCENDING), ("week", DESCENDING)], name="tag_week")],
     "tribe_events": [IndexModel([("event_id", ASCENDING)], name="event_id", unique=True), IndexModel([("tag", ASCENDING), ("starts_at", ASCENDING)], name="tag_time")],
     "tribe_messages": [IndexModel([("tag", ASCENDING), ("created_at", DESCENDING)], name="tag_time")],
@@ -584,6 +585,7 @@ async def me(user=Depends(current_user)):
             "needs_phone": bool(user.get("phone_required")) and not user.get("phone_verified") and ig.twilio_ready(),
             "phone": user.get("phone"), "phone_verified": bool(user.get("phone_verified")), "wallpaper": user.get("wallpaper"),
             "email_digest": bool(user.get("email_digest")), "sms_alerts": bool(user.get("sms_alerts")),
+            "shared_scheme": user.get("shared_scheme") or None, "shared_scheme_uses": user.get("shared_scheme_uses", 0),
             "language": user.get("language") or "English (US)", "language_set": bool(user.get("language_set")),
             "privacy": {"share_off": bool((user.get("privacy") or {}).get("share_off")), **{k: shares({"privacy": {**(user.get("privacy") or {}), "share_off": False}}, k) for k in PRIVACY_KEYS}},
             **{k: user.get(k, d) for k, d in PREFS.items()}}
@@ -1081,6 +1083,7 @@ async def get_user(uid: str, family_of: Optional[str] = None, user=Depends(curre
             "profile_theme": u.get("profile_theme", "midnight"), "song": u.get("song"), "banner": u.get("banner") or None,
             "page_style": u.get("style") or {}, "family_name": u.get("family_name") or "",
             "family_emoji": u.get("family_emoji") or "", "family_emblem": u.get("family_emblem") or None,
+            "shared_scheme": u.get("shared_scheme") or None, **({"shared_scheme_uses": u.get("shared_scheme_uses", 0)} if u["user_id"] == user["user_id"] else {}),
             **({"family_chat_color": u.get("family_chat_color") or "", "family_gold_gift": u.get("family_gold_gift") or "", "family_silver_gift": u.get("family_silver_gift") or ""} if u["user_id"] == user["user_id"] else {}),
             "family": await family_tag(uid, family_of),
             "family_badge": await family_badge(uid, family_of) if family_of else None,
@@ -6078,6 +6081,41 @@ async def tribe_event_ics(eid: str):
                         f"SUMMARY:{esc('#' + e['tag'] + ' game night: ' + e['title'])}", "DESCRIPTION:Plan it in the tribe chat on VlBΞ",
                         "BEGIN:VALARM", "TRIGGER:-PT15M", "ACTION:DISPLAY", "DESCRIPTION:Game night starts soon", "END:VALARM", "END:VEVENT", "END:VCALENDAR", ""])
     return Response(content=ics, media_type="text/calendar", headers={"Content-Disposition": f'attachment; filename="vlbe-game-night-{eid}.ics"'})
+
+
+# ---------------- Shared colour schemes ----------------
+class SchemeIn(BaseModel):
+    label: str = ""
+    colors: List[str] = []
+    clear: bool = False
+
+
+@api.put("/me/scheme")
+async def share_scheme(body: SchemeIn, user=Depends(current_user)):
+    """Show your colour scheme on your profile so fans can apply it in one tap."""
+    if body.clear:
+        await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"shared_scheme": None, "shared_scheme_uses": 0}})
+        await db.scheme_applies.delete_many({"owner_id": user["user_id"]})
+        return {"shared_scheme": None}
+    if len(body.colors) != 5 or not all(HEX_RE.match(c or "") for c in body.colors):
+        raise HTTPException(400, "A scheme needs five colours")
+    label = re.sub(r"\s+", " ", body.label).strip()[:30] or f"{user.get('username') or 'My'} scheme"
+    await check_text(user, label, where="profile")
+    sc = {"label": label, "colors": [c.upper() for c in body.colors], "updated_at": iso(now())}
+    await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"shared_scheme": sc}})
+    return {"shared_scheme": sc}
+
+
+@api.post("/users/{uid}/scheme/applied")
+async def scheme_applied(uid: str, user=Depends(current_user)):
+    """Count fans who applied a streamer's scheme (shown to the streamer)."""
+    if not await db.users.find_one({"user_id": uid, "shared_scheme": {"$ne": None}}, {"_id": 1}):
+        raise HTTPException(404, "No shared scheme")
+    if uid != user["user_id"]:
+        r = await db.scheme_applies.update_one({"owner_id": uid, "fan_id": user["user_id"]}, {"$setOnInsert": {"created_at": now()}}, upsert=True)
+        if r.upserted_id:  # count each fan once
+            await db.users.update_one({"user_id": uid}, {"$inc": {"shared_scheme_uses": 1}})
+    return {"ok": True}
 
 
 # ---------------- Family emblem & emoji (set with subscriptions) ----------------
