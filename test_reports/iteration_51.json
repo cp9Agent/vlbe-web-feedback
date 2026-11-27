@@ -1,0 +1,49 @@
+{
+  "summary": "Iteration 51: Tribe Group Chat, Squad Up Live, Family Leaderboard. Backend 16/16 pytest pass (new test_iter51_tribe_chat_squad_family.py) + iter50 regression 17/17 pass. Frontend (375x667) verified: Tribes > valorantqueens detail > tribe-detail-chat -> /tribe/valorantqueens, send message (input clears, bubble shows, persists after poll); non-member sees tribe-chat-join and joining reveals input; Matches row shows 'Squad up' (409 toast when neither live) and 'Join live' + LIVE tag when Leo live -> tap navigates to /stream/{sid} with @maya in guest box; caller-live invite flow: Leo sees join-alert-banner '@maya wants you to squad up in their live!' -> Join -> 'You're invited — join the guest box' -> guest box @leo. Family leaderboard: title 'X'S FAMILY LEADERBOARD · THIS WEEK', badge top-supporter-family-1 shown only for subscriber. Found and FIXED one bug: supporter names were invisible (width 0) on the leaderboard. No deprecated Expo packages detected. LiveKit media not tested (per request).",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/gamer/squad/{uid}", "issue": "If caller is already a guest in the target's live, response is 409 'All 5 guest boxes are full' (misleading, comes from guest_join's update filter) and a stale guest_invites entry is re-added. Should return joined:true (idempotent) or a clear 'already in the guest box' message."},
+      {"endpoint": "POST /api/gamer/squad/{uid}", "issue": "When target is live, caller is auto-added to guest_invites and joins with no host approval/notification (bypasses guest request/accept flow). Confirm this is intended product behaviour; at least notify host in live chat."},
+      {"endpoint": "GET /api/tribes/{tag}/messages", "issue": "Messages from suspended users are not filtered (users lookup lacks suspended/ghost filter like get_tribe uses)."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "TopSupporters (Family Leaderboard)", "issue": "Supporter names rendered with 0 width (invisible) because StyledName had style {flex: 0, flexShrink: 1} on RN-web. FIXED by removing flex from s.name and using {flexShrink: 1}. Verified names now visible (85px).", "testID": "top-supporter-1", "priority": "HIGH (fixed)"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Global JoinAlertWatcher banner", "issues": ["Unseen 'gamer_match' alerts persist 12h and the banner floats over the top of every screen, covering the back button/header on /tribe/{tag}, user profile and live stream screens until 'Later' is tapped. Leo also had 2 duplicate gamer_match alerts (one per match event) so dismissing one shows the next. Consider auto-dismiss/timeout or dedupe by host_id."]},
+      {"screen": "Gamer Match > Matches", "issues": ["gamer-squad-{uid} button height is 40px (< 44px touch target)."]},
+      {"screen": "/tribe/[tag]", "issues": ["Messages query polls /tribes/{tag}/messages every 3s even for non-members (403 each time) — set enabled: !!tribe.data?.joined.", "After joining from the chat screen, the ['gamer','tribes'] list query isn't invalidated (Tribes tab shows stale Join state until refetch)."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iter51_tribe_chat_squad_family.py",
+    "/app/backend/tests/ui_setup_iter51.py",
+    "/app/backend/tests/ui_iter51_leo_live.py",
+    "/app/backend/tests/ui_iter51_maya_invite.py",
+    "/app/test_reports/pytest/iter51.xml"
+  ],
+  "action_items": [
+    "Make POST /gamer/squad/{uid} idempotent when caller is already a guest (return joined:true + stream_id, don't re-add guest_invites).",
+    "Decide on host consent/notification when a match squads into a live; filter suspended users in tribe chat messages.",
+    "JoinAlertWatcher: dedupe/auto-expire gamer_match banners so they don't cover screen headers/back buttons.",
+    "Tribe chat: disable messages polling for non-members; invalidate tribes list after join.",
+    "Bump Squad up button to 44px height."
+  ],
+  "critical_code_review_comments": [
+    "Tribe chat rate-limit (5/10s), membership 403 / unknown 404, empty 400 and block filtering are correctly implemented and verified.",
+    "gamer_matches live_stream_id lookup and squad alert surfaced via /me/join-alerts (kind 'squad', only while stream live) work as specified; alert disappears after the stream ends.",
+    "top_supporters calls family_badge per row (N+1 host lookups, max 10) — acceptable but could fetch host once."
+  ],
+  "updated_files": ["/app/frontend/src/components/TopSupporters.tsx (name style fix: removed flex:0/flex:1 that collapsed name width)"],
+  "success_rate": {"backend": "100% (16/16 new + 17/17 iter50 regression)", "frontend": "100% of requested flows after TopSupporters name fix"},
+  "seed_data_creation": "Only TEST_ users/tribe/streams/messages created via tests/ui_setup_iter51.py and pytest fixtures; all cleaned up by id/state file. Maya/Leo match, valorantqueens membership, and subscriptions untouched; no Maya/Leo streams left live.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run pytest with -n 0. UI setup: `python tests/ui_setup_iter51.py` (state /tmp/ui51.json), cleanup with `cleanup` arg. Streams auto-end after ~30s without host heartbeat, so keep a heartbeat loop when testing live flows. EXPO env var is EXPO_PUBLIC_BACKEND_URL in frontend/.env.",
+  "rca_of_issue": "Family leaderboard names invisible: TopSupporters passed style [s.name(flex:1), {flex:0, flexShrink:1}] to Text inside a flex row; on react-native-web flex:0 resolves to flex-basis 0 with shrink so the Text collapsed to width 0. Removing flex from the name style fixed it."
+}

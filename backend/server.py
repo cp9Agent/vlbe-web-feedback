@@ -111,6 +111,7 @@ INDEXES: dict[str, list[IndexModel]] = {
     "gamer_profiles": [IndexModel([("user_id", ASCENDING)], name="user_id", unique=True), IndexModel([("games_key", ASCENDING)], name="games")],
     "gamer_swipes": [IndexModel([("from_id", ASCENDING), ("to_id", ASCENDING)], name="pair", unique=True), IndexModel([("to_id", ASCENDING), ("like", ASCENDING)], name="to_like")],
     "tribes": [IndexModel([("tag", ASCENDING)], name="tag", unique=True), IndexModel([("members", DESCENDING)], name="members")],
+    "tribe_messages": [IndexModel([("tag", ASCENDING), ("created_at", DESCENDING)], name="tag_time")],
     "tribe_members": [IndexModel([("tag", ASCENDING), ("user_id", ASCENDING)], name="pair", unique=True), IndexModel([("user_id", ASCENDING)], name="user")],
 }
 
@@ -611,7 +612,7 @@ async def delete_account(user=Depends(current_user)):
                    ("stream_frames", {"stream_id": {"$in": sids}}), ("streams", {"user_id": uid}), ("transactions", {"user_id": uid}),
                    ("payouts", {"user_id": uid}), ("user_sessions", {"user_id": uid}), ("moderation_events", {"user_id": uid}),
                    ("meta_connections", {"user_id": uid}), ("blocks", {"$or": [{"blocker_id": uid}, {"blocked_id": uid}]}),
-                   ("gamer_profiles", {"user_id": uid}), ("gamer_swipes", {"$or": [{"from_id": uid}, {"to_id": uid}]}), ("tribe_members", {"user_id": uid}),
+                   ("gamer_profiles", {"user_id": uid}), ("gamer_swipes", {"$or": [{"from_id": uid}, {"to_id": uid}]}), ("tribe_members", {"user_id": uid}), ("tribe_messages", {"user_id": uid}),
                    ("contact_perms", {"$or": [{"owner_id": uid}, {"other_id": uid}]}), ("calls", {"$or": [{"caller_id": uid}, {"callee_id": uid}]}),
                    ("subscriptions", {"$or": [{"subscriber_id": uid}, {"streamer_id": uid}]}), ("ai_buddy", {"user_id": uid}), ("age_reports", {"$or": [{"target_id": uid}, {"reporter_id": uid}]})):
         await db[col].delete_many(f)
@@ -1627,7 +1628,8 @@ async def top_supporters(uid: str, user=Depends(current_user)):
         {"$match": {"stream_id": {"$in": sids}, "test": {"$ne": True}, "sender_id": {"$nin": [uid, *hid]}, "created_at": {"$gte": now() - timedelta(days=7)}}},
         {"$group": {"_id": "$sender_id", "coins": {"$sum": "$coins"}}}, {"$sort": {"coins": -1}}, {"$limit": 10}]).to_list(10)
     us = {u["user_id"]: u async for u in db.users.find({"user_id": {"$in": [r["_id"] for r in rows]}}, {"_id": 0})}
-    return [{"user": public_user(us[r["_id"]]), "coins": r["coins"]} for r in rows if r["_id"] in us and r["_id"] not in hid][:10]
+    return [{"user": public_user(us[r["_id"]]), "coins": r["coins"], "fb": await family_badge(r["_id"], uid)}
+            for r in rows if r["_id"] in us and r["_id"] not in hid][:10]
 
 
 @api.get("/users/{uid}/posts")
@@ -5503,6 +5505,8 @@ async def gamer_swipe(body: SwipeIn, user=Depends(current_user)):
     u = await db.users.find_one({"user_id": other}, {"_id": 0})
     if match:
         for a, b in ((other, me),):  # the swiper already sees the match screen
+            if await db.live_alerts.find_one({"kind": "gamer_match", "user_id": a, "host_id": b, "seen": {"$ne": True}}, {"_id": 1}):
+                continue
             await db.live_alerts.insert_one({"alert_id": new_id("la"), "kind": "gamer_match", "user_id": a, "host_id": b, "stream_id": None,
                                              "title": "You matched with a gamer!", "created_at": now()})
     return {"match": match, "user": public_user(u) if u else None}
@@ -5519,7 +5523,44 @@ async def gamer_matches(user=Depends(current_user)):
     gps = {g["user_id"]: g async for g in db.gamer_profiles.find({"user_id": {"$in": ids}}, {"_id": 0})}
     mine = await db.gamer_profiles.find_one({"user_id": me}, {"_id": 0}) or {}
     my_tags = set(await db.tribe_members.distinct("tag", {"user_id": me}))
-    return [await gamer_card(gps.get(i, {}), us[i], mine, my_tags) for i in ids if i in us]
+    lives = {s["user_id"]: s["stream_id"] async for s in db.streams.find({"user_id": {"$in": ids}, "is_live": True}, {"_id": 0, "user_id": 1, "stream_id": 1})}
+    return [{**await gamer_card(gps.get(i, {}), us[i], mine, my_tags), "live_stream_id": lives.get(i)} for i in ids if i in us]
+
+
+async def is_gamer_match(a: str, b: str) -> bool:
+    return await db.gamer_swipes.count_documents({"$or": [{"from_id": a, "to_id": b, "like": True}, {"from_id": b, "to_id": a, "like": True}]}) == 2
+
+
+@api.post("/gamer/squad/{uid}")
+async def gamer_squad(uid: str, user=Depends(adult_user)):
+    """Squad up with a match: hop straight into their live as a guest, or invite them into yours."""
+    me = user["user_id"]
+    if not await is_gamer_match(me, uid) or uid in await blocked_pairs(me) or not await can_see(user, uid):
+        raise HTTPException(404, "You can only squad up with your matches")
+    theirs = await db.streams.find_one({"user_id": uid, "is_live": True}, {"_id": 0})
+    if theirs:
+        check_not_kicked(theirs, me)
+        if any(g["user_id"] == me for g in theirs.get("guests", [])):
+            return {"joined": True, "stream_id": theirs["stream_id"]}
+        await db.streams.update_one({"stream_id": theirs["stream_id"]}, {"$addToSet": {"guest_invites": me}})
+        try:
+            await guest_join(theirs["stream_id"], user)
+        except HTTPException:
+            await db.streams.update_one({"stream_id": theirs["stream_id"]}, {"$pull": {"guest_invites": me}})
+            raise
+        await db.stream_chat.insert_one({"id": new_id("sc"), "stream_id": theirs["stream_id"], "user_id": me, "name": user.get("username") or user["name"],
+                                         "kind": "join", "text": "squadded up as your Gamer Match guest 🎮 (the host can remove guests any time)", "created_at": now()})
+        return {"joined": True, "stream_id": theirs["stream_id"]}
+    mine = await db.streams.find_one({"user_id": me, "is_live": True}, {"_id": 0})
+    if mine:
+        target = await db.users.find_one({"user_id": uid}, {"_id": 0})
+        if not target or is_minor(target):
+            raise HTTPException(403, "Users under 18 can't join guest boxes")
+        await db.streams.update_one({"stream_id": mine["stream_id"]}, {"$addToSet": {"guest_invites": uid}})
+        await db.live_alerts.insert_one({"alert_id": new_id("la"), "kind": "squad", "user_id": uid, "host_id": me, "stream_id": mine["stream_id"],
+                                         "title": mine.get("title", ""), "created_at": now()})
+        return {"invited": True, "stream_id": mine["stream_id"]}
+    raise HTTPException(409, "Neither of you is live — go live first, then squad up")
 
 
 @api.post("/gamer/unmatch/{uid}")
@@ -5604,6 +5645,44 @@ async def get_tribe(tag: str, user=Depends(current_user)):
     us = {u["user_id"]: u async for u in db.users.find({"user_id": {"$in": ids}, "ghost": {"$ne": True}, "suspended": {"$ne": True}}, {"_id": 0})}
     joined = bool(await db.tribe_members.find_one({"tag": t["tag"], "user_id": user["user_id"]}, {"_id": 1}))
     return {**tribe_out(t, joined), "is_owner": t.get("owner_id") == user["user_id"], "member_list": [public_user(us[i]) for i in ids if i in us]}
+
+
+class TribeMsgIn(BaseModel):
+    text: str
+
+
+async def tribe_member_or_403(tag: str, user: dict) -> str:
+    tag = clean_tag(tag)
+    if not await db.tribes.find_one({"tag": tag, "removed": {"$ne": True}}, {"_id": 1}):
+        raise HTTPException(404, "Tribe not found")
+    if not await db.tribe_members.find_one({"tag": tag, "user_id": user["user_id"]}, {"_id": 1}):
+        raise HTTPException(403, "Join the tribe to see and send messages")
+    return tag
+
+
+@api.get("/tribes/{tag}/messages")
+async def tribe_messages(tag: str, user=Depends(current_user)):
+    """The tribe's group chat (last 100 messages), for planning matches together."""
+    tag = await tribe_member_or_403(tag, user)
+    skip = set(await hidden_for(user) + await blocked_pairs(user["user_id"]))
+    rows = await db.tribe_messages.find({"tag": tag, "user_id": {"$nin": list(skip)}}, {"_id": 0}).sort("created_at", -1).limit(100).to_list(100)
+    us = {u["user_id"]: u async for u in db.users.find({"user_id": {"$in": list({r["user_id"] for r in rows})}, "suspended": {"$ne": True}}, {"_id": 0})}
+    return [{"message_id": r["message_id"], "text": r["text"], "user": public_user(us[r["user_id"]]), "created_at": iso(r["created_at"])}
+            for r in reversed(rows) if r["user_id"] in us]
+
+
+@api.post("/tribes/{tag}/messages")
+async def tribe_send(tag: str, body: TribeMsgIn, user=Depends(current_user)):
+    tag = await tribe_member_or_403(tag, user)
+    text = body.text.strip()[:500]
+    if not text:
+        raise HTTPException(400, "Write a message")
+    if await db.tribe_messages.count_documents({"tag": tag, "user_id": user["user_id"], "created_at": {"$gte": now() - timedelta(seconds=10)}}) >= 5:
+        raise HTTPException(429, "Slow down a little")
+    await check_text(user, text, where="chat", gaming=True)
+    doc = {"message_id": new_id("tm"), "tag": tag, "user_id": user["user_id"], "text": text, "created_at": now()}
+    await db.tribe_messages.insert_one(doc)
+    return {"message_id": doc["message_id"], "text": text, "user": public_user(user), "created_at": iso(doc["created_at"])}
 
 
 # ---------------- Family emblem & emoji (set with subscriptions) ----------------

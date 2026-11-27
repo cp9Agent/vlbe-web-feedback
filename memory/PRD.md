@@ -102,3 +102,9 @@ Feed with photos + 1:1 chat + profiles/follow, AIM-style chat-first, photo-first
 - Host taps gift banner to thank gifter in chat; recap PNG shows Top 3 gifters podium; neon glow toggle for @username (style.handle_glow).
 - App language: default English (US); any language AI-translated (POST /api/i18n/translate, cached in ui_translations, rate limited); sign up asks language (device language preselected); LanguageGate once for users without language_set; Settings › Language. Translate button on posts/DMs, long-press stream chat to translate (POST /api/translate).
 - i18n works via src/i18n/patch.ts (routes RN Text/TextInput placeholder through tr()); only strings in src/i18n/strings.json are translated — run `node scripts/extract-strings.js` after changing UI text.
+
+## Iteration 51 (Nov 2026)
+- Tribe group chat: /tribe/[tag] screen; GET/POST /api/tribes/{tag}/messages (members only, rate limited, blocked/suspended hidden). Collection tribe_messages.
+- Squad Up Live: POST /api/gamer/squad/{uid} (mutual match only, adults): joins match's live guest box (posts a chat notice to host) or invites match into your live (live_alert kind "squad"). Matches list shows LIVE + Join live / Squad up.
+- Family Leaderboard: top-supporters rows include family badge `fb` for subscribers; board titled "FAMILY LEADERBOARD".
+- LiveKit keys still invalid (identical placeholder values) — awaiting real values.

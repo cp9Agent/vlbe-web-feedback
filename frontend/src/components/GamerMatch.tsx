@@ -13,7 +13,7 @@ import { Avatar, Button, Empty, Icon, Loading, toast } from "@/src/components/ui
 import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 
 type GamerProfile = { games: string[]; platforms: string[]; styles: string[]; bio: string; looking_for: string };
-type Card = GamerProfile & { user: User; tribes: string[]; shared_games: string[]; shared_tribes: string[] };
+type Card = GamerProfile & { user: User; tribes: string[]; shared_games: string[]; shared_tribes: string[]; live_stream_id?: string | null };
 type Tribe = { tag: string; description: string; game: string; members: number; joined: boolean; is_owner?: boolean; member_list?: User[] };
 
 const PLATFORMS = ["PC", "PlayStation", "Xbox", "Switch", "Mobile", "VR", "Retro"];
@@ -193,7 +193,19 @@ function Deck({ filter }: { filter: string }) {
 function Matches() {
   const s = useStyles();
   const router = useRouter();
-  const q = useQuery({ queryKey: ["gamer", "matches"], queryFn: () => api<Card[]>("/gamer/matches") });
+  const q = useQuery({ queryKey: ["gamer", "matches"], queryFn: () => api<Card[]>("/gamer/matches"), refetchInterval: 15000 });
+  const [busy, setBusy] = useState<string | null>(null);
+  const squad = async (c: Card) => {
+    setBusy(c.user.user_id);
+    try {
+      const r = await api<{ joined?: boolean; invited?: boolean; stream_id: string }>(`/gamer/squad/${c.user.user_id}`, { method: "POST" });
+      if (r.joined) { toast(`You're in ${c.user.name}'s guest box!`); router.push(`/stream/${r.stream_id}` as any); }
+      else toast(`Invited ${c.user.name} into your live`);
+    } catch (e: any) {
+      toast(e.message);
+    }
+    setBusy(null);
+  };
   if (q.isLoading) return <Loading />;
   return (
     <FlatList testID="gamer-matches-list" data={q.data ?? []} keyExtractor={(c) => c.user.user_id}
@@ -207,7 +219,9 @@ function Matches() {
             <StyledName st={item.user.style} style={s.rowName}>{item.user.name}</StyledName>
             <Text numberOfLines={1} style={s.muted}>🎮 {(item.shared_games.length ? item.shared_games : item.games).join(", ")}</Text>
           </View>
-          <Icon name="chatbubble-ellipses" size={22} color={s.rowName.color as string} />
+          {!!item.live_stream_id && <View testID={`gamer-match-live-${item.user.user_id}`} style={s.liveTag}><Text style={s.liveText}>LIVE</Text></View>}
+          <Button testID={`gamer-squad-${item.user.user_id}`} title={item.live_stream_id ? "Join live" : "Squad up"} icon="game-controller" loading={busy === item.user.user_id}
+            style={{ height: 44, paddingHorizontal: spacing.md }} onPress={() => squad(item)} />
         </Pressable>
       )} />
   );
@@ -292,6 +306,7 @@ function Tribes({ onBrowse }: { onBrowse: (tag: string) => void }) {
                   <Text style={s.muted}>{detail.data.members} member{detail.data.members === 1 ? "" : "s"}</Text>
                   <Button testID="tribe-detail-join" title={detail.data.joined ? "Leave tribe" : "Join tribe"} variant={detail.data.joined ? "secondary" : "primary"}
                     onPress={() => act(`/tribes/${open}/${detail.data!.joined ? "leave" : "join"}`)} />
+                  {detail.data.joined && <Button testID="tribe-detail-chat" title="Group chat" icon="chatbubbles" onPress={() => { const t = open!; setOpen(null); router.push(`/tribe/${t}` as any); }} />}
                   <Button testID="tribe-detail-swipe" title={`Swipe gamers in #${open}`} icon="game-controller" variant="secondary" onPress={() => { const t = open!; setOpen(null); onBrowse(t); }} />
                 </View>}
               renderItem={({ item }) => (
@@ -393,5 +408,7 @@ const useStyles = makeStyles((c) => ({
   subTab: { flex: 1, height: 40, borderRadius: radius.pill, alignItems: "center", justifyContent: "center", backgroundColor: c.surfaceTertiary },
   subTabOn: { backgroundColor: c.accent1 },
   subTabText: { fontFamily: font, fontWeight: "700", fontSize: 13, color: c.onSurface },
+  liveTag: { backgroundColor: c.live, borderRadius: radius.sm, paddingHorizontal: 6, paddingVertical: 2 },
+  liveText: { fontFamily: font, fontWeight: "900", fontSize: 11, color: "#FFFFFF" },
   editBtn: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
 }));

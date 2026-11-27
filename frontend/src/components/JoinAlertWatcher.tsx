@@ -8,7 +8,7 @@ import { api, User } from "@/src/api";
 import { Avatar } from "@/src/components/ui";
 import { font, radius, spacing } from "@/src/theme";
 
-type JoinAlert = { alert_id: string; kind: "join" | "reminder" | "shoutout" | "nudge" | "gamer_match"; post_id?: string | null; stream_id: string | null; title: string; host: User; starts_at?: string | null; created_at: string };
+type JoinAlert = { alert_id: string; kind: "join" | "reminder" | "shoutout" | "nudge" | "gamer_match" | "squad"; post_id?: string | null; stream_id: string | null; title: string; host: User; starts_at?: string | null; created_at: string };
 
 // Fixed colours: this banner floats over any screen.
 const WHITE = "#FFFFFF";
@@ -37,6 +37,7 @@ export function JoinAlertWatcher() {
           : a.kind === "shoutout" ? `@${a.host.username} gave you a shoutout! 🏆`
           : a.kind === "nudge" ? `🔥 Keep your ${a.title}-week streak alive`
           : a.kind === "gamer_match" ? `🎮 You matched with @${a.host.username}!`
+          : a.kind === "squad" ? `🎮 @${a.host.username} wants you to squad up in their live!`
           : `@${a.host.username} wants you to join their live`}</Text>
         {!!a.title && a.kind !== "nudge" && <Text numberOfLines={1} style={s.sub}>{a.title}</Text>}
         {a.kind === "nudge" && <Text numberOfLines={2} style={s.sub}>Go live on schedule before the week ends</Text>}
