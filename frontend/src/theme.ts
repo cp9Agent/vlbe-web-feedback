@@ -46,7 +46,7 @@ const light = {
   offsetShadow: "#111827",
   gradientA: "#A9C99A",
   gradientB: "#D98AA2",
-  logo: "#C8322F",
+  logo: "#FF5F1F",
 };
 
 export type ThemeColors = typeof light;
@@ -92,7 +92,7 @@ const dark: ThemeColors = {
   offsetShadow: "#8DBB78",
   gradientA: "#A9C99A",
   gradientB: "#D98AA2",
-  logo: "#E04A43",
+  logo: "#FF5F1F",
 };
 
 export const defaultScheme = "light" satisfies ColorScheme;
@@ -100,12 +100,12 @@ export const defaultScheme = "light" satisfies ColorScheme;
 // Colour schemes users can pick in Settings. They swap the accent colours; light/dark still applies.
 type Accents = Pick<ThemeColors, "accent1" | "accent2" | "accent3" | "accent4" | "accent5" | "logo" | "gradientA" | "gradientB">;
 export const PALETTES: { id: string; label: string; colors: Accents }[] = [
-  { id: "jewel", label: "Muted jewel", colors: { accent1: "#7FAF6A", accent2: "#D9804F", accent3: "#CC6685", accent4: "#D9AE45", accent5: "#4F9AB3", logo: "#C8322F", gradientA: "#A9C99A", gradientB: "#D98AA2" } },
-  { id: "ocean", label: "Ocean", colors: { accent1: "#5BA4A4", accent2: "#6F8FCF", accent3: "#8C7BC9", accent4: "#9CC6D9", accent5: "#3F7FA8", logo: "#C8322F", gradientA: "#9CC6D9", gradientB: "#8C7BC9" } },
-  { id: "sunset", label: "Sunset", colors: { accent1: "#E39A5B", accent2: "#D9695F", accent3: "#C9608F", accent4: "#E8C26A", accent5: "#9A6FB0", logo: "#B8322F", gradientA: "#E8C26A", gradientB: "#C9608F" } },
-  { id: "forest", label: "Forest", colors: { accent1: "#6E9A5C", accent2: "#B5835A", accent3: "#A86B6B", accent4: "#C9B66A", accent5: "#5E8C7D", logo: "#B23A2E", gradientA: "#A9C18F", gradientB: "#C9B66A" } },
-  { id: "berry", label: "Berry", colors: { accent1: "#B2668F", accent2: "#D07A7A", accent3: "#8E5FA8", accent4: "#D9A3B8", accent5: "#6A79B5", logo: "#C2263A", gradientA: "#D9A3B8", gradientB: "#8E5FA8" } },
-  { id: "neon", label: "Classic neon", colors: { accent1: "#9FD600", accent2: "#E8650F", accent3: "#E0207F", accent4: "#E6C800", accent5: "#00BCD9", logo: "#E0201F", gradientA: "#C6FF00", gradientB: "#FF2E93" } },
+  { id: "jewel", label: "Muted jewel", colors: { accent1: "#7FAF6A", accent2: "#D9804F", accent3: "#CC6685", accent4: "#D9AE45", accent5: "#4F9AB3", logo: "#FF5F1F", gradientA: "#A9C99A", gradientB: "#D98AA2" } },
+  { id: "ocean", label: "Ocean", colors: { accent1: "#5BA4A4", accent2: "#6F8FCF", accent3: "#8C7BC9", accent4: "#9CC6D9", accent5: "#3F7FA8", logo: "#FF5F1F", gradientA: "#9CC6D9", gradientB: "#8C7BC9" } },
+  { id: "sunset", label: "Sunset", colors: { accent1: "#E39A5B", accent2: "#D9695F", accent3: "#C9608F", accent4: "#E8C26A", accent5: "#9A6FB0", logo: "#FF5F1F", gradientA: "#E8C26A", gradientB: "#C9608F" } },
+  { id: "forest", label: "Forest", colors: { accent1: "#6E9A5C", accent2: "#B5835A", accent3: "#A86B6B", accent4: "#C9B66A", accent5: "#5E8C7D", logo: "#FF5F1F", gradientA: "#A9C18F", gradientB: "#C9B66A" } },
+  { id: "berry", label: "Berry", colors: { accent1: "#B2668F", accent2: "#D07A7A", accent3: "#8E5FA8", accent4: "#D9A3B8", accent5: "#6A79B5", logo: "#FF5F1F", gradientA: "#D9A3B8", gradientB: "#8E5FA8" } },
+  { id: "neon", label: "Classic neon", colors: { accent1: "#9FD600", accent2: "#E8650F", accent3: "#E0207F", accent4: "#E6C800", accent5: "#00BCD9", logo: "#FF5F1F", gradientA: "#C6FF00", gradientB: "#FF2E93" } },
 ];
 let palette = "jewel";
 export const getPalette = () => palette;

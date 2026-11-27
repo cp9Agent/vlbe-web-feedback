@@ -442,7 +442,7 @@ export default function StreamScreen() {
       <GuestBoxes sid={id} lv={lv} myId={user?.user_id} camGranted={!!cam?.granted} askCam={reqCam} />
 
       <View style={{ flex: 1 }} />
-      <GiftLayer events={events} gifts={catalog.data?.gifts ?? []} ready={!!lv && !!catalog.data} sound={lv?.gift_sound !== false} animate={lv?.gift_anim !== false} />
+      <GiftLayer events={events} gifts={catalog.data?.gifts ?? []} ready={!!lv && !!catalog.data} sound={lv?.gift_sound !== false} animate={lv?.gift_anim !== false} topRank={topRank} />
       {isLive && <LiveLikes sid={id} likes={lv?.likes ?? 0} canLike={!isHost} />}
       <GuestPanel sid={id} lv={lv} isMinor={user?.is_minor} />
       <ChatUserSheet sid={id} target={chatUser} lv={lv} hostId={st?.host.user_id} onClose={() => setChatUser(null)} />

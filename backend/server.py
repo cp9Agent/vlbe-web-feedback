@@ -38,6 +38,7 @@ JWT_ALG = "HS256"
 JWT_DAYS = 7
 pwd = PasswordHash.recommended()
 logger = logging.getLogger("buddystream")
+logging.getLogger("httpx").setLevel(logging.WARNING)  # httpx logs full request URLs, which can contain API keys
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
 
 # ---------------- Object storage ----------------
@@ -2331,6 +2332,8 @@ async def reminder_loop():
         await asyncio.sleep(30)
         with suppress(Exception):
             await send_due_reminders()
+        with suppress(Exception):
+            await send_streak_nudges()
 
 
 async def send_due_reminders():
@@ -2428,6 +2431,12 @@ async def start_scheduled(host: dict, st: dict):
     x = await db.scheduled_lives.find_one_and_update(
         {"user_id": host["user_id"], "status": "upcoming", "starts_at": {"$gte": now() - timedelta(hours=2), "$lte": now() + timedelta(hours=2)}},
         {"$set": {"status": "started", "stream_id": st["stream_id"], "started_at": now()}}, sort=[("starts_at", 1)])
+    if not x and await db.streak_nudges.find_one_and_update({"user_id": host["user_id"], "week": list(now().isocalendar()[:2]), "used": {"$ne": True}},
+                                                            {"$set": {"used": True}}):
+        # went live from the Sunday streak nudge: counts as this week's on-schedule live
+        x = {"schedule_id": new_id("sch"), "user_id": host["user_id"], "title": st.get("title", ""), "category": st.get("category"), "starts_at": now(),
+             "status": "started", "stream_id": st["stream_id"], "started_at": now(), "created_at": now(), "from_nudge": True}
+        await db.scheduled_lives.insert_one(dict(x))
     if x:
         await db.streams.update_one({"stream_id": st["stream_id"]}, {"$set": {"alert_all_at": now(), "schedule_id": x["schedule_id"]}})
         # followers + everyone who tapped Remind me get a one-tap Join alert the moment it starts
@@ -2534,15 +2543,18 @@ async def deliver_join_alerts(host: dict, st: dict, users: list):
 
 @api.get("/me/join-alerts")
 async def my_join_alerts(user=Depends(current_user)):
-    rows = await db.live_alerts.find({"user_id": user["user_id"], "seen": {"$ne": True}, "created_at": {"$gte": now() - timedelta(minutes=30)}},
+    rows = await db.live_alerts.find({"user_id": user["user_id"], "seen": {"$ne": True}, "$or": [
+        {"created_at": {"$gte": now() - timedelta(minutes=30)}},
+        {"kind": {"$in": ["shoutout", "nudge"]}, "created_at": {"$gte": now() - timedelta(hours=12)}}]},
                                      {"_id": 0}).sort("created_at", -1).limit(5).to_list(5)
     live = set(await db.streams.distinct("stream_id", {"stream_id": {"$in": [r["stream_id"] for r in rows if r.get("stream_id")]}, "is_live": True}))
     upcoming = {x["schedule_id"]: x async for x in db.scheduled_lives.find(
         {"schedule_id": {"$in": [r.get("schedule_id") for r in rows if r.get("kind") == "reminder"]}, "status": "upcoming"}, {"_id": 0, "schedule_id": 1, "starts_at": 1})}
     hosts = {u["user_id"]: public_user(u) async for u in db.users.find({"user_id": {"$in": [r["host_id"] for r in rows]}}, {"_id": 0})}
     return [{"alert_id": r["alert_id"], "kind": r.get("kind", "join"), "stream_id": r.get("stream_id"), "title": r["title"], "host": hosts.get(r["host_id"]),
-             "starts_at": iso(upcoming[r["schedule_id"]]["starts_at"]) if r.get("kind") == "reminder" else None, "created_at": iso(r["created_at"])}
-            for r in rows if r["host_id"] in hosts and (r.get("stream_id") in live or r.get("schedule_id") in upcoming)]
+             "starts_at": iso(upcoming[r["schedule_id"]]["starts_at"]) if r.get("kind") == "reminder" else None, "post_id": r.get("post_id"),
+             "created_at": iso(r["created_at"])}
+            for r in rows if r["host_id"] in hosts and (r.get("stream_id") in live or r.get("schedule_id") in upcoming or r.get("kind") in ("shoutout", "nudge"))]
 
 
 @api.post("/me/join-alerts/{aid}/seen")
@@ -2612,9 +2624,10 @@ async def stream_recap(sid: str, user=Depends(current_user)):
             "chat_messages": await db.stream_chat.count_documents({"stream_id": sid, "user_id": {"$ne": None}}), "likes": st.get("likes", 0)}
 
 
-def _render_recap_png(name: str, title: str, stats: list, avatar: Optional[bytes]) -> bytes:
+def _render_recap_png(name: str, title: str, stats: list, avatar: Optional[bytes], header: str = "LIVE RECAP",
+                      footer: str = "Follow me for the next live") -> bytes:
     from PIL import Image, ImageDraw, ImageFont, ImageOps
-    W, H = 1080, 1350
+    W, H = 1080, (1350 if stats else 1080)  # no stats (shoutouts): square, so the post view doesn't crop it
     img = Image.new("RGB", (W, H), (23, 21, 28))
     d = ImageDraw.Draw(img)
     for y in range(H):  # red-to-dark glow at the top
@@ -2623,7 +2636,7 @@ def _render_recap_png(name: str, title: str, stats: list, avatar: Optional[bytes
     F = "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf"
     f = lambda n: ImageFont.truetype(F, n)
     d.text((W // 2, 90), "VlBΞ", font=f(72), fill=(255, 255, 255), anchor="mm")
-    d.text((W // 2, 160), "LIVE RECAP", font=f(36), fill=(245, 179, 1), anchor="mm")
+    d.text((W // 2, 160), header, font=f(36), fill=(245, 179, 1), anchor="mm")
     if avatar:
         try:
             av = ImageOps.fit(Image.open(io.BytesIO(avatar)).convert("RGB"), (300, 300))
@@ -2643,27 +2656,115 @@ def _render_recap_png(name: str, title: str, stats: list, avatar: Optional[bytes
         d.rounded_rectangle((cx - 150, cy - 90, cx + 150, cy + 100), radius=28, fill=(40, 36, 48))
         d.text((cx, cy - 10), value, font=f(70), fill=(255, 255, 255), anchor="mm")
         d.text((cx, cy + 60), label, font=f(28), fill=(190, 190, 200), anchor="mm")
-    d.text((W // 2, H - 70), "Follow me for the next live", font=f(38), fill=(245, 179, 1), anchor="mm")
+    d.text((W // 2, H - 70), footer[:48], font=f(38), fill=(245, 179, 1), anchor="mm")
     out = io.BytesIO()
     img.save(out, "PNG", optimize=True)
     return out.getvalue()
+
+
+async def avatar_bytes(u: dict) -> Optional[bytes]:
+    a = u.get("avatar")
+    try:
+        if a and a.startswith("https://"):
+            async with httpx.AsyncClient(timeout=8, follow_redirects=False) as cl:
+                resp = await cl.get(a)
+            return resp.content if resp.status_code == 200 and len(resp.content) < 8_000_000 else None
+        if a and not a.startswith("http"):
+            return (await run_in_threadpool(get_object, a))[0]
+    except Exception:
+        return None
+    return None
+
+
+def kfmt(v: int) -> str:
+    return f"{v / 1000:.1f}k" if v >= 10000 else f"{v:,}"
+
+
+@api.get("/me/weekly-highlights.png")
+async def weekly_highlights_png(user=Depends(current_user)):
+    """Last week's highlights as a shareable picture."""
+    w = await weekly_highlights(user)
+    stats = [("Lives", kfmt(w["lives"])), ("Minutes", kfmt(w["minutes"])), ("Best crowd", kfmt(w["peak_viewers"])),
+             ("Diamonds", kfmt(w["diamonds"])), ("Gifts", kfmt(w["gifts"])), ("New fans", kfmt(w["new_fans"]))]
+    title = f"Week of {w['week_start'][5:].replace('-', '/')} – {w['week_end'][5:].replace('-', '/')}"
+    png = await run_in_threadpool(_render_recap_png, user.get("name") or "", title, stats, await avatar_bytes(user), "MY WEEK")
+    return Response(content=png, media_type="image/png", headers={"Cache-Control": "no-store"})
+
+
+class ShoutoutIn(BaseModel):
+    user_id: str
+    message: Optional[str] = None
+
+
+@api.post("/me/shoutout")
+async def fan_shoutout(body: ShoutoutIn, user=Depends(current_user)):
+    """Thank a fan who gifted you in the last 30 days: posts a shoutout card to your profile and tells them."""
+    me, fan = user["user_id"], body.user_id
+    sids = await db.streams.distinct("stream_id", {"user_id": me, "created_at": {"$gte": (now() - timedelta(days=30)).replace(tzinfo=None)}})
+    agg = await db.stream_gifts.aggregate([{"$match": {"stream_id": {"$in": sids}, "sender_id": fan, "test": {"$ne": True}}},
+                                           {"$group": {"_id": None, "coins": {"$sum": "$coins"}}}]).to_list(1)
+    u = await db.users.find_one({"user_id": fan, "suspended": {"$ne": True}}, {"_id": 0})
+    if not u or not await can_see(user, fan):
+        raise HTTPException(404, "User not found")
+    if not agg or fan == me:
+        raise HTTPException(400, "You can only thank fans who gifted you in the last 30 days")
+    await db.shoutout_locks.delete_many({"host_id": me, "fan_id": fan, "created_at": {"$lt": now() - timedelta(days=7)}})
+    try:  # one shoutout per fan per 7 days, even if tapped twice at once
+        await db.shoutout_locks.insert_one({"host_id": me, "fan_id": fan, "created_at": now()})
+    except DuplicateKeyError:
+        raise HTTPException(429, "You already gave them a shoutout this week")
+    msg = (body.message or "").strip()[:200]
+    try:
+        if msg:
+            await check_text(user, msg, where="post")
+        return await _post_shoutout(user, u, fan, msg, agg[0]["coins"])
+    except Exception:
+        await db.shoutout_locks.delete_one({"host_id": me, "fan_id": fan})  # failed: let them try again
+        raise
+
+
+async def _post_shoutout(user: dict, u: dict, fan: str, msg: str, coins: int):
+    me = user["user_id"]
+    fan_name = u.get("username") or u["name"]
+    png = await run_in_threadpool(_render_recap_png, u.get("name") or fan_name, f"Thank you for {coins:,} coins of gifts!", [], await avatar_bytes(u),
+                                  "FAN SHOUTOUT", f"With love, @{user.get('username') or user['name']}")
+    path = f"{APP_NAME}/uploads/{me}/{uuid.uuid4().hex}.png"
+    res = await run_in_threadpool(put_object, path, png, "image/png")
+    await db.files.insert_one({"storage_path": res["path"], "owner_id": me, "content_type": "image/png", "created_at": now(), "is_deleted": False})
+    caption = f"🏆 Shoutout to @{fan_name}! " + (msg or "Thank you for the gifts and the love on my lives ❤️")
+    p = await insert_post(user, res["path"], caption, extra={"kind": "shoutout", "shoutout_user": fan})
+    await db.live_alerts.insert_one({"alert_id": new_id("la"), "kind": "shoutout", "user_id": fan, "host_id": me, "stream_id": None,
+                                     "post_id": p["post_id"], "title": caption[:80], "created_at": now()})
+    return (await hydrate_posts([p], me))[0]
+
+
+async def send_streak_nudges():
+    """Sunday afternoon (UTC): nudge streamers with a streak who haven't gone live on schedule this week."""
+    t = now()
+    if t.weekday() != 6 or t.hour < 12:
+        return
+    wk = list(t.isocalendar()[:2])
+    ids = await db.scheduled_lives.distinct("user_id", {"status": "started", "started_at": {"$gte": (t - timedelta(days=14)).replace(tzinfo=None)}})
+    ids = await db.users.distinct("user_id", {"user_id": {"$in": ids}, "suspended": {"$ne": True}})
+    for uid in ids:
+        if await db.scheduled_lives.find_one({"user_id": uid, "status": "started", "started_at": {"$gte": (t - timedelta(days=t.weekday())).replace(hour=0, minute=0, second=0, microsecond=0, tzinfo=None)}}, {"_id": 1}):
+            continue
+        streak = await schedule_streak(uid)
+        if streak < 1:
+            continue
+        try:
+            await db.streak_nudges.insert_one({"user_id": uid, "week": wk, "created_at": t})
+        except DuplicateKeyError:
+            continue
+        await db.live_alerts.insert_one({"alert_id": new_id("la"), "kind": "nudge", "user_id": uid, "host_id": uid, "stream_id": None,
+                                         "title": f"{streak}", "created_at": t})
 
 
 @api.get("/streams/{sid}/recap-card.png")
 async def recap_card(sid: str, user=Depends(current_user)):
     """The live recap as a shareable picture (streamer's photo + stats). Streamer only."""
     r = await stream_recap(sid, user)
-    av = None
-    a = user.get("avatar")
-    try:
-        if a and a.startswith("https://"):
-            async with httpx.AsyncClient(timeout=8, follow_redirects=False) as cl:
-                resp = await cl.get(a)
-            av = resp.content if resp.status_code == 200 and len(resp.content) < 8_000_000 else None
-        elif a and not a.startswith("http"):
-            av = (await run_in_threadpool(get_object, a))[0]
-    except Exception:
-        av = None
+    av = await avatar_bytes(user)
     k = lambda v: f"{v / 1000:.1f}k" if v >= 10000 else f"{v:,}"
     stats = [("Peak viewers", k(r["peak_viewers"])), ("Total viewers", k(r["total_viewers"])), ("Diamonds", k(r["diamonds_earned"])),
              ("Gifts", k(r["gifts"])), ("New followers", k(r["new_followers"])), ("Minutes live", k(r["minutes"]))]
@@ -4617,6 +4718,8 @@ async def startup():
         await db.payout_locks.create_index("user_id", unique=True)
         await db.streak_rewards.create_index([("user_id", 1), ("weeks", 1)], unique=True)
         await db.streak_shields.create_index([("user_id", 1), ("week", 1)], unique=True)
+        await db.streak_nudges.create_index([("user_id", 1), ("week", 1)], unique=True)
+        await db.shoutout_locks.create_index([("host_id", 1), ("fan_id", 1)], unique=True)
     try:
         await run_in_threadpool(init_storage)
     except Exception as e:
@@ -4776,6 +4879,7 @@ CHANGELOG = [
     ("2026-06-remind-streaks", "update", "Remind me, recap pictures & streaks", "Tap Remind me on an upcoming live, share your recap as a picture, and earn the On Schedule badge for 3 weeks in a row."),
     ("2026-06-streak-coins", "update", "Streak coins & live calendar", "Earn bonus coins at 3, 6, 12, 26 and 52-week streaks, and see this week's lives from people you follow on Explore."),
     ("2026-06-shield-calendar", "update", "Streak shield, calendar & weekly highlights", "Protect a streak once with coins, add lives to your calendar, and see last week's highlights every Monday."),
+    ("2026-06-shoutouts", "update", "Fan shoutouts & streak nudges", "Thank your top gifter with one tap, share your week as a picture, and get a Sunday nudge to keep your streak."),
 ]
 
 

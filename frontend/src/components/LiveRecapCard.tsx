@@ -6,6 +6,7 @@ import { useAuth } from "@/src/auth";
 import { Icon } from "@/src/components/ui";
 import { shareLink } from "@/src/share";
 import { shareImage } from "@/src/shareImage";
+import { ShoutoutButton } from "@/src/components/ShoutoutButton";
 import { font, radius, spacing } from "@/src/theme";
 
 type Recap = { minutes: number; peak_viewers: number; total_viewers: number; gifts: number; diamonds_earned: number; gifters: number;
@@ -53,7 +54,12 @@ export function LiveRecapCard({ sid }: { sid: string }) {
           </View>
         ))}
       </View>
-      {!!r.top_gifter && <Text testID="recap-top-gifter" style={s.top}>🏆 Top gifter: {r.top_gifter.name}</Text>}
+      {!!r.top_gifter && (
+        <View style={{ flexDirection: "row", alignItems: "center", gap: spacing.sm }}>
+          <Text testID="recap-top-gifter" style={[s.top, { flex: 1 }]}>🏆 Top gifter: {r.top_gifter.name}</Text>
+          <ShoutoutButton fan={r.top_gifter} dark />
+        </View>
+      )}
     </View>
   );
 }

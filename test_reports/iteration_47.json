@@ -1,0 +1,45 @@
+{
+  "summary": "Iteration 47: Weekly highlights picture, Fan Shoutouts and Streak Nudges. Backend: 17 of 18 new pytest tests pass, and the iter46 regression (17/17) still passes. The weekly highlights PNG returns 200 image/png at 1080x1350 and 401 without auth. Shoutout returns 400 for a non-gifter, a test-gift-only fan, a fan whose gift is more than 30 days old, and yourself. On success it creates a post with kind shoutout, the caption '🏆 Shoutout to @fan! ...', a PNG uploaded to /uploads/{me}/ that can be fetched, and shoutout_user set. The post shows up in GET /posts/{id} and /users/{id}/posts. The fan's join-alerts get a shoutout alert with post_id, the streamer does not get one, a custom message goes into the caption, and a second shoutout within 7 days returns 429 with no duplicate post. The one failure: an unknown user_id returns 400, not the 404 in the spec. send_streak_nudges was run in-process with server.now patched to Sunday 2030-06-16 13:00 UTC, so real users were not touched. It does nothing on Saturday or on Sunday at 11:59. On Sunday a streamer whose last on-schedule live was last week (streak 1) gets exactly one nudge (title '1'), and a second run makes no duplicate. A streamer who went live on schedule this week gets none, and a streamer with streak 0 gets none. /me/join-alerts returns kind nudge, and the unique index streak_nudges(user_id, week) exists. Frontend (390x844), all checks pass: the Interactions weekly-highlights card shows the right stats, shoutout-{uid} ('Thank them', 44px tall) and weekly-share-image. On web the share button downloaded my-week.png (44KB) and showed the toast 'Picture saved. Post it anywhere!'. Tapping Thank them changed the button to 'Thanked ✓' and created the post. The fan's banner said '@host gave you a shoutout! 🏆', and View opened /post/{id} with the FAN SHOUTOUT image. The nudge banner said '🔥 Keep your 3-week streak alive', Go live opened /stream/new, and the banner did not come back after a reload. On the live recap, the shoutout button for an already-thanked fan showed the 429 toast and went back to idle. No deprecated Expo packages were seen in the files reviewed.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/me/shoutout", "issue": "An unknown user_id returns 400 ('You can only thank fans who gifted you...'), not 404. The gifter check runs before the user lookup, so 404 can only happen for a suspended or hidden gifter."},
+      {"endpoint": "POST /api/me/shoutout", "issue": "The 7-day 429 check is a find_one followed by an insert. Two taps at the same time could create two shoutout posts and two alerts. Consider a unique key or an atomic marker."},
+      {"endpoint": "send_streak_nudges", "issue": "Suspended or banned streamers are not filtered out, so they can still get nudges. Minor."},
+      {"endpoint": "background youtube trending", "issue": "Pre-existing. The YouTube API key is invalid (HTTPStatusError repeats), and the raw key shows up in the httpx INFO log URLs."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {"flow": "Streak nudge -> Go live", "issue": "Go live opens /stream/new, but only start_scheduled (an upcoming schedule within ±2h) counts toward the streak. A streamer with no scheduled live who follows the nudge goes live and the streak still breaks. The nudge should open the schedule flow, or going live from the nudge should create and start a schedule.", "affected_testIDs": ["join-alert-join"]},
+      {"flow": "WeeklyHighlights/LiveRecap shoutout", "issue": "'Thanked ✓' is only local state. After a reload the button shows 'Thank them' again and a tap returns the 429 toast. The API could return an already_thanked flag for top_gifter.", "affected_testIDs": ["shoutout-{uid}"]}
+    ],
+    "design_issues": [
+      {"screen": "Post detail / feed (shoutout post)", "issues": ["The 1080x1350 (4:5) shoutout PNG is cropped into a square frame, which cuts off the top 'VlBΞ' brand and the bottom 'With love, @streamer' footer.", "The shoutout card has no stats, so the lower half of the image is a large empty dark area. Move the text down or make the canvas shorter for shoutouts."]},
+      {"screen": "Join alert banner (shoutout)", "issues": ["At 390px the title '@user gave you a shoutout! 🏆' is cut off with an ellipsis before the emoji when the username is long."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter47_share_shoutout_nudge.py", "/app/backend/tests/ui_setup_iter47.py", "/app/test_reports/pytest/pytest_iter47.xml"],
+  "action_items": [
+    "POST /me/shoutout: look up the fan (404) before the gifter check (400) to match the spec.",
+    "Make the shoutout 7-day limit atomic so two taps at once can't double-post.",
+    "Streak nudge 'Go live' should keep the streak: open the schedule flow, or start a schedule automatically for a live opened from the nudge.",
+    "Shoutout image: stop it being cropped to a square in the post view (or render shoutouts at 1:1), and remove the empty space under the text.",
+    "Optional: return already-thanked state for top_gifter in weekly-highlights and recap so the button stays 'Thanked'."
+  ],
+  "critical_code_review_comments": [
+    "fan_shoutout: the 400 check runs before the 404 lookup (server.py ~2699-2703).",
+    "send_streak_nudges relies on the unique index to prevent duplicates (tested, works). Nudge alerts use created_at=t and are visible for 12h through the join-alerts extra window.",
+    "The shoutout post skips bg(tag_post), so shoutout posts get no topic tags. Minor.",
+    "The shoutout PNG uploads are not deleted from object storage on cleanup. Only db.files and posts rows are removed."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter47_share_shoutout_nudge.py", "/app/backend/tests/ui_setup_iter47.py"],
+  "success_rate": {"backend": "94% (17/18 new; 17/17 iter46 regression)", "frontend": "100% of tested flows"},
+  "seed_data_creation": "TEST_ @example.com users with seeded streams, gifts, schedules, alerts and posts were all removed by user_id and stream_id after the run. Checks after cleanup: 0 test_i47 users, 0 streak_nudges, 0 t47ui alerts.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: set -a; . backend/.env; . frontend/.env; set +a; cd backend; pytest tests/test_iter47_share_shoutout_nudge.py -n 0. The nudge tests import server and patch server.now to the Sunday 2030-06-16 13:00 UTC, with a fresh motor client per asyncio.run. Seeded started_at values are in 2030 so real users are never nudged. UI setup: python backend/tests/ui_setup_iter47.py (host with last-week stream + fan gift, a fan, and a nudge user with a seeded nudge alert, password test1234), then '... cleanup'. Interactions tab = /buddies. The host recap is at /stream/{ended_sid}.",
+  "rca_of_issue": "Unknown user -> 400: fan_shoutout aggregates gifts for body.user_id first. An unknown id has no gifts, so it raises 400 before db.users.find_one can raise 404."
+}

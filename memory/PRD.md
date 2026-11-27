@@ -92,3 +92,5 @@ Feed with photos + 1:1 chat + profiles/follow, AIM-style chat-first, photo-first
 - Iter 44: streak leaderboard (/explore/streaks), remind-me users get join alert at scheduled start, AI graffiti icon/splash, iso() now always UTC offset.
 - Iter 45: streak milestone coins (3:100,6:250,12:600,26:1500,52:4000; streak_rewards unique idx), /explore/schedule calendar tab, /brand-preview admin screen.
 - Iter 46: streak shield (200 coins, 1 per 8 wks, /me/streak-shield), calendar sync (expo-calendar native, .ics web), weekly highlights card (/me/weekly-highlights).
+- Iter 47: weekly highlights PNG, fan shoutouts (/me/shoutout posts card, alerts fan), Sunday streak nudges (kind nudge in /me/join-alerts).
+- Iter 49: logo neon orange #FF5F1F, profile header @username uses handle_color, gift banners/fullscreen show sender avatar+name with top-3 trophy. Nudge used-once, shoutout lock released on failure.

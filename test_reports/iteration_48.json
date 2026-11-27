@@ -1,0 +1,41 @@
+{
+  "summary": "Retested the iteration 47 fixes (pytest -n 0, 13 tests in the new file; the iteration 47 file passes 18/18). All 6 requested fixes work. (1) Going live with a streak_nudges doc for the current ISO week creates a scheduled_lives doc with status started, from_nudge true and the stream_id. The stream gets a schedule_id, and the streak goes 1 -> 2. Without a nudge doc, or with a nudge doc from an earlier week, nothing is created and the streak stays 1. (2) /me/shoutout returns 404 for unknown and suspended fans. With 2 concurrent threads, results are exactly [200, 429]: 1 post and 1 lock. A lock older than 7 days allows a new shoutout, and the next call gets 429 again. The unique index on (host_id, fan_id) exists. (3) The shoutout PNG downloaded via /api/files/{path} is 1080x1080. weekly-highlights.png is still 1080x1350. (4) A suspended streamer gets no nudge and no streak_nudges doc on a 2030 Sunday at 13:00 UTC; the unsuspended control user gets 1 nudge. (5) No 'HTTP Request:' lines appear in backend.err.log after a /api/explore/youtube call. The last such line (08:34:42) is from before the backend restart. (6) Frontend at 375px: the shoutout banner title wraps to 3 lines (54px, WebkitLineClamp 3). A 21-character username shows in full. A 38-character username is cut with an ellipsis after 'gave you a ...'. View goes to /post/{id}, the square card shows without cropping, and Later hides the banner. One edge case fails: a second live in the same nudge week creates a second from_nudge doc.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/streams (start_scheduled nudge branch)", "issue": "After a nudge, every later live in the same ISO week has no upcoming schedule, so each one inserts another from_nudge scheduled_lives doc and sends the follower Join alerts again (fanout_join_alerts). With 2 lives in the nudge week there were 2 from_nudge docs. The streak count is not affected, but followers get alert spam. Fix: skip the insert if a scheduled_lives doc with status started already exists this week (or mark the nudge doc as used)."},
+      {"endpoint": "POST /api/me/shoutout", "issue": "The 7-day lock is inserted before check_text(msg), PNG rendering and put_object. If moderation rejects the message or the storage upload fails, the lock stays and the host can't thank this fan for 7 days. Fix: delete the lock in an except/finally on failure, or check the message before taking the lock."},
+      {"endpoint": "GET /api/explore/youtube", "issue": "Returns 200, but the backend logs 'youtube trending failed: HTTPStatusError' on every call, so the upstream YouTube API request is failing (key or quota). This was already happening before this iteration; the endpoint is likely returning a fallback."},
+      {"endpoint": "logs", "issue": "backend.err.log still holds 138 old 'HTTP Request: ... key=' lines from before the fix, with the API key in plain text. Consider rotating the YouTube key and truncating or rotating the log."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "JoinAlertWatcher shoutout banner", "issue": "With a very long username (38 characters), the 3-line clamp cuts the title to '@test_i48_superlon gstreamername_baf e2f gave you a ...', so the word 'shoutout' is hidden. Words also break in the middle. Typical usernames of about 21 characters display in full. Consider putting the @username on its own 1-line row, then 'gave you a shoutout! 🏆'.", "testID": "join-alert-banner", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Shoutout PNG", "issues": ["The footer 'With love, @username' is cut at 48 characters with no ellipsis (footer[:48]), so long usernames are cut mid-name ('..._bafe2')."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter48_nudge_shoutout_fixes.py", "/app/backend/tests/ui_setup_iter48.py", "/app/test_reports/pytest/pytest_iter48.xml"],
+  "action_items": [
+    "start_scheduled: don't create a second from_nudge schedule or send Join alerts again for a later live in the same nudge week.",
+    "fan_shoutout: release the shoutout_locks entry if check_text, PNG rendering or upload fails.",
+    "Optional: show the @username on its own line in the shoutout banner, and add an ellipsis to the PNG footer for long usernames.",
+    "Check the YouTube API key or quota (HTTPStatusError on every call), and rotate the key that is visible in old logs."
+  ],
+  "critical_code_review_comments": [
+    "The 404 check in fan_shoutout now runs before the gifter 400 check, as intended. The aggregate query still runs first; it is harmless.",
+    "send_streak_nudges filters out suspended users with users.distinct before the loop. Correct.",
+    "logging.getLogger('httpx').setLevel(WARNING) is set at import. Correct."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter48_nudge_shoutout_fixes.py (new)", "/app/backend/tests/ui_setup_iter48.py (new)", "/app/backend/tests/test_iter47_share_shoutout_nudge.py (cleanup now also deletes shoutout_locks)"],
+  "success_rate": {"backend": "92% (12/13; the 1 failure is the extra edge case, a second live in the nudge week)", "frontend": "100% of the requested check (the banner wraps to 3 lines); low-priority truncation note for extreme usernames"},
+  "seed_data_creation": "Only TEST_ users with test_i48 @example.com emails plus their streams, gifts, posts, locks, nudges and alerts. All cleaned up by id. Also deleted 4 shoutout_locks left by earlier iteration 47 test runs; their host users no longer exist.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: set -a; . backend/.env; . frontend/.env; set +a; cd backend; pytest tests/test_iter48_nudge_shoutout_fixes.py -n 0. start_scheduled runs as a background task, so poll for the scheduled_lives doc (wait_for). The nudge tests reuse run_nudges and seed_started from the iteration 47 file.",
+  "rca_of_issue": "Repeat from_nudge docs: the nudge branch in start_scheduled only checks that the nudge doc exists. It doesn't check whether a started schedule already exists this week, so each live in the nudge week inserts a new doc and sends the Join alerts again."
+}

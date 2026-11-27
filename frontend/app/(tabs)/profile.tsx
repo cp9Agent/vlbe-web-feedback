@@ -1,3 +1,4 @@
+import { handleTextStyle } from "@/src/components/NameText";
 import { useRouter } from "expo-router";
 import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -18,7 +19,7 @@ export default function Profile() {
   return (
     <View style={{ flex: 1, backgroundColor: colors.surface }}>
       <AppWallpaper />
-      <Header large title={`@${user.username}`} right={<IconButton testID="settings-button" name="settings-outline" onPress={() => router.push("/settings")} />} />
+      <Header large title={`@${user.username}`} titleStyle={handleTextStyle(user.style)} right={<IconButton testID="settings-button" name="settings-outline" onPress={() => router.push("/settings")} />} />
       <ProfileView uid={user.user_id} bottomPad={usesNativeTabs ? insets.bottom : 0} />
     </View>
   );

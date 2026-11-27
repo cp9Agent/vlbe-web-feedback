@@ -264,7 +264,10 @@ function BigGift({ ev, gift, onDone, sound }: { ev: GiftEvent; gift: Gift; onDon
       <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: WHITE }, flash]} />
       <View style={s.titleWrap}>
         {gift.tier >= 1 && <Animated.Text testID="gift-tier-title" style={[s.tierTitle, { textShadowColor: gift.color }, title]}>{ev.combo > 1 ? `COMBO x${ev.combo}!` : TIER_TITLE[gift.tier] ?? ""}</Animated.Text>}
-        <Animated.Text entering={ZoomIn.delay(250)} style={s.bigText}>{ev.sender_name} sent {gift.name}{ev.combo > 1 ? ` x${ev.combo}` : ""}!</Animated.Text>
+        <Animated.View entering={ZoomIn.delay(250)} testID="gift-fullscreen-sender" style={{ flexDirection: "row", alignItems: "center", gap: 8, justifyContent: "center", alignSelf: "center", maxWidth: "88%", backgroundColor: "rgba(0,0,0,0.55)", borderRadius: 24, paddingHorizontal: 12, paddingVertical: 6 }}>
+          <Avatar uri={ev.sender_avatar} name={ev.sender_name} size={36} />
+          <Text numberOfLines={2} style={[s.bigText, { flexShrink: 1 }]}>{ev.sender_name} sent {gift.name}{ev.combo > 1 ? ` x${ev.combo}` : ""}!</Text>
+        </Animated.View>
       </View>
     </Animated.View>
   );
@@ -273,7 +276,7 @@ function BigGift({ ev, gift, onDone, sound }: { ev: GiftEvent; gift: Gift; onDon
 type Banner = { key: string; ev: GiftEvent };
 
 // Shows incoming gifts: side banners with combo counters, full-screen bursts for big gifts, pinned notes.
-export function GiftLayer({ events, gifts, ready, sound = true, animate = true }: { events: GiftEvent[]; gifts: Gift[]; ready: boolean; sound?: boolean; animate?: boolean }) {
+export function GiftLayer({ events, gifts, ready, sound = true, animate = true, topRank = {} }: { events: GiftEvent[]; gifts: Gift[]; ready: boolean; sound?: boolean; animate?: boolean; topRank?: Record<string, number> }) {
   const s = useStyles();
   const seen = useRef<Set<string> | null>(null);
   const [banners, setBanners] = useState<Banner[]>([]);
@@ -330,7 +333,10 @@ export function GiftLayer({ events, gifts, ready, sound = true, animate = true }
             <Animated.View key={key} entering={SlideInLeft.springify()} exiting={FadeOut} testID="gift-banner" style={s.banner}>
               <Avatar uri={ev.sender_avatar} name={ev.sender_name} size={30} />
               <View style={{ flexShrink: 1 }}>
-                <Text numberOfLines={1} style={s.bName}>{ev.sender_name}</Text>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                  {!!topRank[ev.sender_id] && <RankTrophy rank={topRank[ev.sender_id]} testID={`gift-banner-trophy-${topRank[ev.sender_id]}`} />}
+                  <Text numberOfLines={1} testID="gift-banner-name" style={[s.bName, { flexShrink: 1 }]}>{ev.sender_name}</Text>
+                </View>
                 <Text numberOfLines={1} style={s.bSub}>sent {g.name}</Text>
               </View>
               <GiftArt gift={g} size={40} live />

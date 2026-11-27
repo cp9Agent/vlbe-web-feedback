@@ -1,0 +1,32 @@
+{
+  "summary": "Iteration 49 (backend + frontend, 390x844). Every requested feature passed. (1) The VlBΞ logo is neon orange rgb(255,95,31) = #FF5F1F on the login graffiti logo and on the Home header. (2) Edit profile @username colour: picked #00FF00 in the colour wheel, and the preview, Profile tab header-title and the header after re-login all showed rgb(0,255,0). Pressing RESET and saving brought back the default orange #FF5F1F, which also held after a reload. (3) Live gifting: host and viewer both get a gift-banner with the sender's avatar (an unsplash image is shown when the user has one, otherwise an initial) and gift-banner-name = the sender's username. gift-banner-trophy-1 and -3 appeared for the top-1 and top-3 gifters, and there was no trophy for the 4th-ranked gifter. When the 4th gifter overtook everyone, their own banner showed trophy-1 straight away. gift-fullscreen-sender showed the avatar plus 'X sent Rose/Rocket/Champion!'. A viewer sent a gift through the UI (open-gift-sheet → gift-option-rocket → gift-send-button), and the host saw both the banner and the full-screen animation. (4) Backend regression with -n 0: test_iter48 + test_iter47 = 31/31 passed. The new test_iter49_gift_sender_top3.py = 4/4 passed. No deprecated Expo packages found (no expo-av, expo-barcode-scanner or expo-background-fetch).",
+  "backend_issues": {"critical": [], "minor": [
+    {"endpoint": "POST /api/auth/register", "issue": "The backend log shows a burst of 'email send refused 429 rate_limited' warnings while tests register TEST users. These are welcome emails being rate-limited. They don't block anything."}
+  ]},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "stream/[id] full-screen gift (host view)", "issues": [
+        "The gift-fullscreen-sender row (avatar + 'X sent Y!') sits at y≈195-245. That puts it on top of the host control button grid (the End button and the effects row) and the top-gifters strip. Long usernames wrap onto 2 lines and are hard to read on top of the busy controls. Consider moving it lower, e.g. under the centre animation or above the banners, or adding a dark pill background.",
+        "During the tier-3 shake animation the sender row's bounding box went past the right edge of the screen (right ≈ 398px on a 390px-wide viewport). The text could be clipped for a moment."
+      ]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter49_gift_sender_top3.py", "/app/backend/tests/ui_setup_iter49.py", "/app/test_reports/pytest/pytest_iter49.xml", "/app/test_reports/pytest/pytest_iter49_new.xml"],
+  "action_items": [
+    "Optional polish: move or add a background to gift-fullscreen-sender so it doesn't overlap the host controls and top-gifters strip, and keep it inside the screen width during the shake animation."
+  ],
+  "critical_code_review_comments": [
+    "Header: every `large` Header now uses colors.logo (neon orange) for its title, not just the VlBΞ one. So the Profile @username is orange by default and other large headers are orange too. This looks intended, but confirm it is.",
+    "top_gifters aggregate uses $last for name/avatar without sorting first, so the name/avatar picked is the last one in natural order. That's fine in practice, but add a {$sort: {created_at: 1}} stage if you need it to be deterministic.",
+    "fan_shoutout releases the lock for any Exception, including the moderation HTTPException 400. Releasing it is correct here because nothing was posted."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter49_gift_sender_top3.py", "/app/backend/tests/ui_setup_iter49.py"],
+  "success_rate": {"backend": "100% (35/35)", "frontend": "100%"},
+  "seed_data_creation": "Only TEST_ users were used (test_i49ui_* / test_i49pt_*), each with 5000/3000 coins, plus a live stream for them. The streams were ended and all users, gifts, streams and related records were deleted by id. Demo users were not modified. Ava's avatar URL was only copied onto a TEST user.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Run python tests/ui_setup_iter49.py to create a TEST host that is live plus gifters g1-g4. Then use `gift <key> <gift_id>` or `cleanup`. The host stream auto-ends after 30s without a heartbeat, so loop POST /api/streams/{sid}/heartbeat while doing UI tests. Gifts with tier>=1 (all of them) trigger the full-screen animation. Banners last 4.5s."
+}

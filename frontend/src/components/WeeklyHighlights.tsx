@@ -5,7 +5,9 @@ import { Pressable, Text, View } from "react-native";
 
 import { api, User } from "@/src/api";
 import { useAuth } from "@/src/auth";
+import { ShoutoutButton } from "@/src/components/ShoutoutButton";
 import { Icon } from "@/src/components/ui";
+import { shareImage } from "@/src/shareImage";
 import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 
 type Week = { week_start: string; week_end: string; lives: number; minutes: number; peak_viewers: number; best_live?: string | null;
@@ -48,9 +50,17 @@ export function WeeklyHighlights() {
           </View>
         ))}
       </View>
-      {!!w.top_gifter && <Text style={s.sub}>🏆 Top gifter: {w.top_gifter.name}</Text>}
+      {!!w.top_gifter && (
+        <View style={{ flexDirection: "row", alignItems: "center", gap: spacing.sm }}>
+          <Text style={[s.sub, { flex: 1 }]}>🏆 Top gifter: {w.top_gifter.name}</Text>
+          <ShoutoutButton fan={w.top_gifter} />
+        </View>
+      )}
       {!!w.best_live && <Text numberOfLines={1} style={s.sub}>🔥 Best live: {w.best_live}</Text>}
       {w.streak > 0 && <Text style={s.sub}>📅 On-schedule streak: {w.streak} week{w.streak === 1 ? "" : "s"}</Text>}
+      <Pressable testID="weekly-share-image" style={s.share} onPress={() => shareImage("/api/me/weekly-highlights.png", "my-week.png", "My week on VlBΞ")}>
+        <Icon name="image" size={16} color={colors.surface} /><Text style={s.shareText}>Share as picture</Text>
+      </Pressable>
     </View>
   );
 }
@@ -63,5 +73,7 @@ const useStyles = makeStyles((c) => ({
   cell: { width: "33.33%", alignItems: "center" },
   num: { fontFamily: font, fontWeight: "900", fontSize: 20, color: c.onSurface },
   lbl: { fontFamily: font, fontSize: 11, color: c.muted },
+  share: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, minHeight: 44, borderRadius: radius.pill, backgroundColor: c.onSurface },
+  shareText: { fontFamily: font, fontWeight: "800", color: c.surface },
   sub: { fontFamily: font, fontSize: 13, color: c.onSurface },
 }));

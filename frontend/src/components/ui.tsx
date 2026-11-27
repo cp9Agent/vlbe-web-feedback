@@ -3,7 +3,7 @@ import { Ionicons, IoniconsIconName } from "@react-native-vector-icons/ionicons"
 import { Image } from "expo-image";
 import * as ImagePicker from "expo-image-picker";
 import { useEffect, useState } from "react";
-import { ActivityIndicator, Pressable, StyleProp, Text, View, ViewStyle } from "react-native";
+import { ActivityIndicator, Pressable, StyleProp, Text, TextStyle, View, ViewStyle } from "react-native";
 import Animated, { FadeInDown, FadeOutUp } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -62,7 +62,7 @@ export function IconButton({ name, onPress, testID, color, size = 24 }: { name: 
   );
 }
 
-export function Header({ title, left, right, large }: { title: string; left?: React.ReactNode; right?: React.ReactNode; large?: boolean }) {
+export function Header({ title, left, right, large, titleStyle }: { title: string; left?: React.ReactNode; right?: React.ReactNode; large?: boolean; titleStyle?: TextStyle }) {
   const s = useStyles();
   const insets = useSafeAreaInsets();
   return (
@@ -70,7 +70,7 @@ export function Header({ title, left, right, large }: { title: string; left?: Re
       {left}
       {large && title === "VlBΞ"
         ? <BrandName style={[s.headerLarge, { flex: 1, marginLeft: left ? spacing.xs : spacing.lg }]} />
-        : <Text numberOfLines={1} style={[large ? s.headerLarge : s.headerTitle, { flex: 1, marginLeft: left ? spacing.xs : spacing.lg }]}>{title}</Text>}
+        : <Text testID="header-title" numberOfLines={1} style={[large ? s.headerLarge : s.headerTitle, { flex: 1, marginLeft: left ? spacing.xs : spacing.lg }, titleStyle]}>{title}</Text>}
       <View style={s.row}>{right}</View>
     </View>
   );
