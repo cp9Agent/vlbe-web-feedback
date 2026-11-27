@@ -123,3 +123,8 @@ Feed with photos + 1:1 chat + profiles/follow, AIM-style chat-first, photo-first
 - Clip previews: video posts get a still frame (imageio-ffmpeg, cached in posts.thumb, generated on video post creation or lazily in clip_out).
 - Tier celebrations: tier_celebrate() on live join/chat posts chat kind "tier_up" once per tier (subscriptions.celebrated_tier, reset on lapse); stream screen shows TierConfetti overlay.
 - Tribe leaderboard: GET /api/tribes-leaderboard (active members 7d ×3 + game nights ×5 + members); Tribes tab "🔥 Liveliest" toggle.
+
+## Iteration 55 (Nov 2026)
+- Tribe badges: tribe_champions() (rolling 7-day leaderboard top 3, refreshed hourly) → gamer cards include tribe_badges; shown on swipe cards and Matches rows.
+- Clip reactions: POST /api/gamer/clip-react {user_id, emoji} (matches only, emoji from fixed set) sends a DM referencing the clip and opens the chat; Matches clip tile opens react sheet.
+- Anniversary gifts: streamer picks family_gold_gift (PUT /api/me/family gold_gift); when a subscriber's gold celebration fires, send_gold_gift atomically moves coins host→subscriber once (subscriptions.gold_gift_sent), ledger entries, chat line kind "thank_gift" and a DM; skipped if host lacks coins.

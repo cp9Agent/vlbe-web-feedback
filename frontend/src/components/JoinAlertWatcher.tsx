@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { usePathname, useRouter } from "expo-router";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -23,11 +23,18 @@ export function JoinAlertWatcher() {
   const [gone, setGone] = useState<Set<string>>(new Set());
   const q = useQuery({ queryKey: ["join-alerts"], queryFn: () => api<JoinAlert[]>("/me/join-alerts"), refetchInterval: 15000 });
   const a = (q.data ?? []).find((x) => !gone.has(x.alert_id) && !(x.stream_id && path.startsWith(`/stream/${x.stream_id}`)));
-  if (!a) return null;
-  const close = () => {
-    setGone((g) => new Set(g).add(a.alert_id));
-    api(`/me/join-alerts/${a.alert_id}/seen`, { method: "POST" }).catch(() => {});
+  const close = (x = a) => {
+    if (!x) return;
+    setGone((g) => new Set(g).add(x.alert_id));
+    api(`/me/join-alerts/${x.alert_id}/seen`, { method: "POST" }).catch(() => {});
   };
+  // Info-only banners (matches, shoutouts) slide away on their own so they don't cover screen headers
+  useEffect(() => {
+    if (!a || !["gamer_match", "shoutout"].includes(a.kind)) return;
+    const t = setTimeout(() => close(a), 8000);
+    return () => clearTimeout(t);
+  }, [a?.alert_id]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!a) return null;
   return (
     <View testID="join-alert-banner" style={[s.box, { top: insets.top + spacing.sm }]}>
       <Avatar uri={a.host.avatar} name={a.host.name} size={40} />
@@ -43,7 +50,7 @@ export function JoinAlertWatcher() {
         {!!a.title && a.kind !== "nudge" && <Text numberOfLines={1} style={s.sub}>{a.title}</Text>}
         {a.kind === "nudge" && <Text numberOfLines={2} style={s.sub}>Go live on schedule before the week ends</Text>}
       </View>
-      <Pressable testID="join-alert-dismiss" hitSlop={8} style={s.later} onPress={close}><Text style={s.laterText}>Later</Text></Pressable>
+      <Pressable testID="join-alert-dismiss" hitSlop={8} style={s.later} onPress={() => close()}><Text style={s.laterText}>Later</Text></Pressable>
       <Pressable testID="join-alert-join" style={s.join} onPress={() => { close(); router.push((a.stream_id ? `/stream/${a.stream_id}` : a.kind === "nudge" ? "/stream/new" : a.kind === "gamer_match" ? `/chat/${a.host.user_id}` : a.kind === "game_night" ? `/tribe/${a.tag}` : a.post_id ? `/post/${a.post_id}` : `/user/${a.host.user_id}`) as any); }}>
         <Text style={s.joinText}>{a.stream_id ? "Join" : a.kind === "nudge" ? "Go live" : a.kind === "gamer_match" ? "Chat" : a.kind === "game_night" ? "Open" : "View"}</Text>
       </Pressable>

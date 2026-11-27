@@ -1,0 +1,46 @@
+{
+  "summary": "Tested Tribe Badges, Clip Reactions and Anniversary (Gold) Gifts on the backend (15 pytest tests, 14 pass) and the frontend (Playwright at 375x667 with TEST_ accounts). Tribe badges show up in the deck and matches APIs and on the swipe card and match row, and an idle tribe gets no badge. Clip reactions check the emoji (400), the match and the pinned clip (404), then create the DM with post_id, set chat perms to accepted in both directions (not a request) and open /chat/{uid} with the reaction message. Gold gift checks the gift id (yacht and unknown ids get 400), sends the gift exactly once on join, writes both ledger entries, the thank_gift chat line and the host DM, and sends nothing when the gift is Off. One bug: if the host can't afford the gift, it is never retried later. No deprecated Expo packages detected (expo-av, expo-barcode-scanner and expo-background-fetch are absent). Media/LiveKit not tested, as requested.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "send_gold_gift / tier_celebrate (server.py ~1120-1160)", "issue": "Spec says 'if host lacks coins nothing moves and it can retry later', but no retry ever happens. tier_celebrate sets celebrated_tier='gold' before calling send_gold_gift. When the host can't pay, send_gold_gift resets gold_gift_sent=False, but on every later join or chat tier_celebrate returns early ('if not r.modified_count: return') and never reaches send_gold_gift. Reproduced: host coins=0, gold subscriber joins (nothing moves, correct). Host then has 10000 coins, subscriber joins again and chats: still no gift. The same cause means a subscriber who reached gold before the host turned on a gold gift never gets it.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "POST /api/gamer/clip-react", "issue": "No rate limit or dedupe: a match can send unlimited reaction DMs. Chat perms are only set when perm() is None, so if a 'pending' request already exists it stays pending and the reaction lands in requests."},
+      {"endpoint": "tribe_champions", "issue": "The cache is per process (1h). It goes stale or differs between workers, and deleted or changed tribes keep their rank for up to 1h. It filters inactive tribes after slicing rows[:3], so fewer than 3 badges can be awarded even when active tribes are ranked 4th or lower (may be intended)."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Gamer Match > Matches row", "issues": ["The row is cramped by the clip tile and the Squad up button: the name wraps mid-word ('TEST_UI5 / 5x') and the tribe badge is cut to '🥇 Top trib…', so the tribe tag is not readable at 375px. Consider moving the badge to its own line or shrinking the Squad up button to an icon."]},
+      {"screen": "Profile > Subscription setup", "issues": ["Gold anniversary gift chips are 40px tall, below the 44pt touch-target minimum (gold-gift-none is 47x40)."]},
+      {"screen": "Global", "issues": ["The in-app 'You matched with…' banner stays on screen for a long time and covers the chat header after navigating to /chat/{uid} (seen while testing clip reactions)."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iter55_tribe_badges_clip_react_gold_gift.py",
+    "/app/backend/tests/ui_setup_iter55.py",
+    "/app/test_reports/pytest/pytest_iter55.xml"
+  ],
+  "action_items": [
+    "Fix the gold gift retry: in tier_celebrate, when the subscriber is gold, call send_gold_gift(sid, host_id, user) even if the celebration was already recorded. send_gold_gift is already idempotent through the gold_gift_sent claim. Optionally throttle retries using gold_gift_skipped.",
+    "Optional: rate-limit clip reactions (for example 1 per clip per hour) and set the chat perm to accepted even when it is 'pending'.",
+    "Optional: give the Matches row tribe badge its own line or room so the tag isn't cut off; make the gold gift chips at least 44px tall."
+  ],
+  "critical_code_review_comments": [
+    "The retry path in send_gold_gift (resetting gold_gift_sent=False) is unreachable because celebrated_tier blocks re-entry. See the critical backend issue.",
+    "server.py is 6200+ lines; it should be split into modules (gamer, tribes, family/subscriptions, streams)."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iter55_tribe_badges_clip_react_gold_gift.py (new)",
+    "/app/backend/tests/ui_setup_iter55.py (new)"
+  ],
+  "success_rate": {"backend": "93% (14/15)", "frontend": "100% of the requested flows"},
+  "seed_data_creation": "Only TEST_ accounts, tribes, posts, streams and subscriptions were created, and all were cleaned up by id (pytest fixture teardown plus 'ui_setup_iter55.py cleanup'). Maya, Leo and the real tribe 'valorantqueens' were not changed. The backend was restarted twice to clear the tribe_champions cache.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: cd /app/backend && export $(grep -v '^#' .env | xargs) && export $(grep EXPO_PUBLIC_BACKEND_URL ../frontend/.env | xargs) && pytest tests/test_iter55_*.py -n 0. The test restarts the backend (sudo supervisorctl restart backend) to clear the tribe_champions cache. test_host_broke_retry_later is the known failing test until the retry fix lands. For the UI: ui_setup_iter55.py setup creates the data and restarts the backend; 'live' starts a host stream and triggers the gold gift (keep the stream alive with POST /api/streams/{sid}/heartbeat as the host every ~8s); 'cleanup' removes everything.",
+  "rca_of_issue": "Gold gift never retried. The flow is tier_celebrate, then update_one({celebrated_tier: {$nin: [gold]}}) sets celebrated_tier=gold, then send_gold_gift. When the host has too few coins, gold_gift_sent is reset to False, but celebrated_tier stays 'gold', so on later joins or chats the celebration update matches nothing (modified_count=0) and tier_celebrate returns before send_gold_gift. Fix: call send_gold_gift for gold subscribers outside or before the celebration guard."
+}

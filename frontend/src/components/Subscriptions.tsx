@@ -25,12 +25,13 @@ export function SubscriptionSetup({ info, uid }: { info: SubInfo; uid: string })
   const [emoji, setEmoji] = useState<string>((info as any).family_emoji ?? "");
   const [emblem, setEmblem] = useState<Emblem | null>((info as any).family_emblem ?? null);
   const [chatColor, setChatColor] = useState<string>((info as any).family_chat_color ?? "");
+  const [goldGift, setGoldGift] = useState<string>((info as any).family_gold_gift ?? "");
   const [busy, setBusy] = useState(false);
   const save = async (enabled = on) => {
     setBusy(true);
     try {
       await api("/me/subscription", { method: "PUT", body: { enabled, price_coins: parseInt(price, 10) || 0, perks } });
-      if (enabled) await api("/me/family", { method: "PUT", body: { family_name: family, family_emoji: emoji, chat_color: chatColor, ...(emblem ? { emblem } : { clear_emblem: true }) } });
+      if (enabled) await api("/me/family", { method: "PUT", body: { family_name: family, family_emoji: emoji, chat_color: chatColor, gold_gift: goldGift, ...(emblem ? { emblem } : { clear_emblem: true }) } });
       qc.invalidateQueries({ queryKey: ["user", uid] });
       toast(enabled ? "Subscription saved" : "Subscriptions turned off");
     } catch (e: any) {
@@ -64,6 +65,16 @@ export function SubscriptionSetup({ info, uid }: { info: SubInfo; uid: string })
             {CHAT_COLORS.map((c) => <Pressable key={c} testID={`family-chat-color-${c.slice(1)}`} onPress={() => setChatColor(c)} style={[s.swatch, { backgroundColor: c }, chatColor === c && s.swatchOn]} />)}
           </View>
           <Text style={s.muted}>Perk: your subscribers' chat messages use this colour on your lives, with an emblem-framed photo.</Text>
+          <Text style={s.label}>Gold anniversary gift</Text>
+          <View style={s.wrap}>
+            <Pressable testID="gold-gift-none" onPress={() => setGoldGift("")} style={[s.chip, !goldGift && s.chipOn]}><Text style={[s.chipText, !goldGift && s.chipTextOn]}>Off</Text></Pressable>
+            {GOLD_GIFTS.map((g) => (
+              <Pressable key={g.id} testID={`gold-gift-${g.id}`} onPress={() => setGoldGift(g.id)} style={[s.chip, goldGift === g.id && s.chipOn]}>
+                <Text style={[s.chipText, goldGift === g.id && s.chipTextOn]}>{g.name} · {g.coins}</Text>
+              </Pressable>
+            ))}
+          </View>
+          <Text style={s.muted}>Sent automatically (once) when a subscriber reaches gold — 6 months in a row. It's paid from your coins and lands in their wallet; skipped if you don't have enough coins.</Text>
           <Text style={s.muted}>You earn 1 diamond per coin. VlBΞ keeps 10% when you cash out.</Text>
           <Button testID="sub-save-button" title="Save subscription" loading={busy} onPress={() => save(true)} />
         </>
@@ -75,6 +86,9 @@ export function SubscriptionSetup({ info, uid }: { info: SubInfo; uid: string })
 // Emblem colours/emoji are the streamer's own art: identical in light and dark themes.
 const EMBLEM_COLORS = ["#FF6A00", "#E11D48", "#7C3AED", "#2563EB", "#059669", "#F5B301", "#111111", "#FFFFFF"];
 const SHAPES = ["shield", "circle", "diamond", "hex"] as const;
+const GOLD_GIFTS = [{ id: "rose", name: "Rose", coins: 1 }, { id: "heart", name: "Big Love", coins: 5 }, { id: "fire", name: "On Fire", coins: 10 },
+  { id: "balloons", name: "Balloons", coins: 25 }, { id: "star", name: "Superstar", coins: 50 }, { id: "diamond", name: "Diamond", coins: 100 },
+  { id: "music", name: "Encore", coins: 250 }, { id: "rocket", name: "Rocket", coins: 500 }, { id: "trophy", name: "Champion", coins: 1000 }];
 const CHAT_COLORS = ["#FFB37A", "#FFD166", "#7CE3B5", "#8EC5FF", "#C9A7FF", "#FF9EC7"];
 // Keep only emoji from the keyboard or pasted text (letters, numbers and spaces are dropped).
 // Up to 2 whole emoji (never cut one in half); Segmenter keeps family/skin-tone emoji together.
@@ -224,7 +238,7 @@ const useStyles = makeStyles((c) => ({
   input: { height: 44, borderRadius: radius.md, backgroundColor: c.surfaceTertiary, paddingHorizontal: spacing.md, fontFamily: font, fontSize: 14, color: c.onSurface },
   backdrop: { flex: 1, backgroundColor: c.scrim },
   wrap: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
-  chip: { minHeight: 40, paddingHorizontal: spacing.md, borderRadius: radius.pill, borderWidth: 1.5, borderColor: c.border, alignItems: "center", justifyContent: "center" },
+  chip: { minHeight: 44, paddingHorizontal: spacing.md, borderRadius: radius.pill, borderWidth: 1.5, borderColor: c.border, alignItems: "center", justifyContent: "center" },
   chipOn: { backgroundColor: c.accent1, borderColor: c.onSurface },
   chipText: { fontFamily: font, fontWeight: "700", fontSize: 13, color: c.onSurface },
   chipTextOn: { color: c.onAccent },

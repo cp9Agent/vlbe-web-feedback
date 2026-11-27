@@ -28,10 +28,21 @@ function ClipTile({ clip, size = 96, testID, onPress, on }: { clip: Clip; size?:
     </Pressable>
   );
 }
-type Card = Omit<GamerProfile, "clip"> & { clip?: Clip | null; user: User; tribes: string[]; shared_games: string[]; shared_tribes: string[]; live_stream_id?: string | null };
+type Card = Omit<GamerProfile, "clip"> & { clip?: Clip | null; tribe_badges?: { tag: string; rank: number }[]; user: User; tribes: string[]; shared_games: string[]; shared_tribes: string[]; live_stream_id?: string | null };
 type Tribe = { tag: string; description: string; game: string; members: number; joined: boolean; is_owner?: boolean; member_list?: User[];
   rank?: number; active_members?: number; game_nights?: number };
 const MEDALS = ["🥇", "🥈", "🥉"];
+const REACTIONS = ["🔥", "😂", "😮", "👏", "❤️", "🎯"];
+
+function TribeBadges({ badges, testID }: { badges?: { tag: string; rank: number }[]; testID: string }) {
+  const s = useStyles();
+  if (!badges?.length) return null;
+  return (
+    <View testID={testID} style={s.wrap}>
+      {badges.map((b) => <View key={b.tag} style={s.champ}><Text style={s.champText}>{MEDALS[b.rank - 1]} Top tribe #{b.tag}</Text></View>)}
+    </View>
+  );
+}
 
 const PLATFORMS = ["PC", "PlayStation", "Xbox", "Switch", "Mobile", "VR", "Retro"];
 const STYLES = ["Casual", "Competitive", "Chill", "Streamer", "Pro", "Co-op"];
@@ -171,6 +182,7 @@ function SwipeCard({ card, onSwipe }: { card: Card; onSwipe: (like: boolean) => 
                 <Text numberOfLines={1} style={s.muted}>📌 {card.clip.title || card.clip.caption || "Pinned clip"}</Text>
               </View>
             )}
+            <TribeBadges testID={`gamer-card-tribe-badges-${card.user.user_id}`} badges={card.tribe_badges} />
             {!!card.shared_games.length && <Text testID="gamer-shared" style={s.shared}>🔥 You both play {card.shared_games.join(", ")}</Text>}
             {!!card.bio && <Text style={s.body}>{card.bio}</Text>}
             <View style={s.wrap}>{card.games.map((g) => <View key={g} style={[s.tag, card.shared_games.includes(g) && s.tagShared]}><Text style={s.tagText}>🎮 {g}</Text></View>)}</View>
@@ -286,6 +298,17 @@ function Matches() {
   const router = useRouter();
   const q = useQuery({ queryKey: ["gamer", "matches"], queryFn: () => api<Card[]>("/gamer/matches"), refetchInterval: 15000 });
   const [busy, setBusy] = useState<string | null>(null);
+  const [reacting, setReacting] = useState<Card | null>(null);
+  const react = async (emoji: string) => {
+    const c = reacting!;
+    setReacting(null);
+    try {
+      await api("/gamer/clip-react", { method: "POST", body: { user_id: c.user.user_id, emoji } });
+      router.push(`/chat/${c.user.user_id}` as any);
+    } catch (e: any) {
+      toast(e.message);
+    }
+  };
   const squad = async (c: Card) => {
     setBusy(c.user.user_id);
     try {
@@ -309,13 +332,31 @@ function Matches() {
           <View style={{ flex: 1 }}>
             <StyledName st={item.user.style} style={s.rowName}>{item.user.name}</StyledName>
             <Text numberOfLines={1} style={s.muted}>🎮 {(item.shared_games.length ? item.shared_games : item.games).join(", ")}</Text>
+            {!!item.tribe_badges?.length && <Text testID={`gamer-match-tribe-badge-${item.user.user_id}`} numberOfLines={1} style={s.champText}>{MEDALS[item.tribe_badges[0].rank - 1]} #{item.tribe_badges[0].tag}</Text>}
           </View>
-          {!!item.clip && <ClipTile testID={`gamer-match-clip-${item.user.user_id}`} clip={item.clip} size={60} onPress={() => router.push(`/post/${item.clip!.post_id}` as any)} />}
+          {!!item.clip && <ClipTile testID={`gamer-match-clip-${item.user.user_id}`} clip={item.clip} size={60} onPress={() => setReacting(item)} />}
           {!!item.live_stream_id && <View testID={`gamer-match-live-${item.user.user_id}`} style={s.liveTag}><Text style={s.liveText}>LIVE</Text></View>}
           <Button testID={`gamer-squad-${item.user.user_id}`} title={item.live_stream_id ? "Join live" : "Squad up"} icon="game-controller" loading={busy === item.user.user_id}
             style={{ height: 44, paddingHorizontal: spacing.md }} onPress={() => squad(item)} />
         </Pressable>
-      )} />
+      )}
+      ListFooterComponent={
+        <Modal visible={!!reacting} transparent animationType="fade" onRequestClose={() => setReacting(null)}>
+          <View style={s.matchWrap}>
+            <View testID="clip-react-sheet" style={s.matchBox}>
+              <Text style={s.sheetTitle}>{reacting?.user.name}'s clip</Text>
+              {reacting?.clip && <ClipTile testID="clip-react-preview" clip={reacting.clip} size={200} onPress={() => { const c = reacting!; setReacting(null); router.push(`/post/${c.clip!.post_id}` as any); }} />}
+              <Text style={s.muted}>Tap the clip to watch it, or react to start a chat</Text>
+              <View style={[s.wrap, { justifyContent: "center" }]}>
+                {REACTIONS.map((e) => (
+                  <Pressable key={e} testID={`clip-react-${REACTIONS.indexOf(e)}`} onPress={() => react(e)} style={s.reactBtn}><Text style={{ fontSize: 26 }}>{e}</Text></Pressable>
+                ))}
+              </View>
+              <Button testID="clip-react-close" title="Close" variant="secondary" onPress={() => setReacting(null)} />
+            </View>
+          </View>
+        </Modal>
+      } />
   );
 }
 
@@ -516,5 +557,8 @@ const useStyles = makeStyles((c) => ({
   clipOn: { borderWidth: 3, borderColor: c.accent1 },
   clipPlay: { width: 40, height: 40, borderRadius: 20, backgroundColor: "#00000088", alignItems: "center", justifyContent: "center" },
   clipPin: { position: "absolute", top: 4, right: 4, width: 22, height: 22, borderRadius: 11, backgroundColor: c.accent1, alignItems: "center", justifyContent: "center" },
+  champ: { paddingHorizontal: spacing.md, paddingVertical: 6, borderRadius: radius.pill, backgroundColor: c.surfaceTertiary, borderWidth: 2, borderColor: "#F5B301" },
+  champText: { fontFamily: font, fontWeight: "800", fontSize: 12, color: c.onSurface },
+  reactBtn: { width: 52, height: 52, borderRadius: 26, alignItems: "center", justifyContent: "center", backgroundColor: c.surfaceTertiary },
   editBtn: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
 }));
