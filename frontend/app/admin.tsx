@@ -184,6 +184,11 @@ export default function Admin() {
           contentContainerStyle={{ padding: spacing.lg, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl }}
           ListHeaderComponent={
             <View style={{ gap: spacing.md }}>
+              {!!reports.data?.some((r) => r.overdue) && (
+                <Text testID="admin-reports-overdue" style={[s.name, { color: colors.error }]}>
+                  ⏰ {reports.data.filter((r) => r.overdue).length} second-look request{reports.data.filter((r) => r.overdue).length === 1 ? " is" : "s are"} overdue (waiting 24h+)
+                </Text>
+              )}
               {!!reportStats.data && (
                 <View testID="admin-report-stats" style={{ gap: 6, borderWidth: 2, borderColor: colors.onSurface, padding: spacing.md }}>
                   <Text style={s.name}>This week: {reportStats.data.total} report{reportStats.data.total === 1 ? "" : "s"} <Text style={s.muted}>(last week {reportStats.data.prev_total})</Text></Text>
@@ -205,13 +210,22 @@ export default function Admin() {
           renderItem={({ item }) => (
             <View testID={`admin-report-${item.id}`} style={{ gap: 6, borderWidth: item.repeat ? 3 : 2, borderColor: item.repeat ? colors.error : colors.onSurface, padding: spacing.md }}>
               {item.repeat && <Text testID={`admin-report-repeat-${item.id}`} style={[s.name, { color: colors.error }]}>⚠️ Repeat offender · @{item.owner.username} reported by {item.owner_reporters} different people</Text>}
-              <Text style={s.name}>{item.reason_label} · {({ post: "Post", comment: "Comment", stream_chat: "Live chat", message: "Message", user: "Profile", stream: "Live" } as any)[item.kind]}{item.reports > 1 ? ` · ${item.reports} reports` : ""}</Text>
-              {item.review_requested && <Text testID={`admin-report-second-look-${item.id}`} style={[s.name, { color: colors.error }]}>📨 The poster asked for a second look</Text>}
+              <Text style={s.name}>{({ post: "Post", comment: "Comment", stream_chat: "Live chat", message: "Message", user: "Profile", stream: "Live" } as any)[item.kind]} · {item.reports} report{item.reports === 1 ? "" : "s"}</Text>
+              <View testID={`admin-report-reasons-${item.id}`} style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+                {(item.reasons ?? []).map((r: { label: string; count: number }) => (
+                  <Text key={r.label} style={[s.muted, { borderWidth: 1, borderColor: colors.onSurface, paddingHorizontal: 8, paddingVertical: 2 }]}>{r.label}{r.count > 1 ? ` ×${r.count}` : ""}</Text>
+                ))}
+              </View>
+              {item.review_requested && (
+                <Text testID={`admin-report-second-look-${item.id}`} style={[s.name, { color: colors.error }]}>
+                  {item.overdue ? `⏰ Overdue — the poster asked for a second look ${item.waiting_hours}h ago` : `📨 The poster asked for a second look${item.waiting_hours != null ? ` · ${item.waiting_hours}h ago` : ""}`}
+                </Text>
+              )}
               {item.auto_hidden && <Text testID={`admin-report-autohidden-${item.id}`} style={[s.muted, { color: colors.error }]}>🙈 Hidden until reviewed (Dismiss puts it back)</Text>}
-              <Text style={s.muted}>@{item.owner.username} · reported by @{item.reporter}</Text>
+              <Text style={s.muted}>@{item.owner.username} · reported by {(item.reporters ?? [item.reporter]).slice(0, 3).map((u: string) => `@${u}`).join(", ")}{(item.reporters?.length ?? 1) > 3 ? ` +${item.reporters.length - 3} more` : ""}</Text>
               {!!item.text && <Text testID={`admin-report-text-${item.id}`} style={s.name} numberOfLines={4}>“{item.text}”</Text>}
               {!!item.image && <Image source={imgSrc(item.image)} style={{ width: 120, height: 120, borderRadius: radius.sm }} contentFit="cover" />}
-              {!!item.note && <Text style={s.muted}>Note: {item.note}</Text>}
+              {(item.notes ?? (item.note ? [item.note] : [])).map((n: string, i: number) => <Text key={i} style={s.muted}>Note: {n}</Text>)}
               <View style={{ flexDirection: "row", gap: spacing.sm, flexWrap: "wrap" }}>
                 <Pressable testID={`admin-report-remove-${item.id}`} style={s.btn} onPress={() => confirm("Take this content down?", () => run(`/admin/reports/${item.id}/remove`, "Removed", reports.refetch))}>
                   <Text style={s.btnText}>Remove</Text>

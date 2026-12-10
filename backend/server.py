@@ -1242,6 +1242,7 @@ SOURCES = ("instagram", "facebook")
 async def hydrate_posts(posts: list, me_id: str) -> list:
     uids = list({p["user_id"] for p in posts} | {p["repost_author_id"] for p in posts if p.get("repost_author_id")})
     users = {u["user_id"]: public_user(u) async for u in db.users.find({"user_id": {"$in": uids}}, {"_id": 0})}
+    eta = await review_eta_hours() if any(p.get("auto_hidden") and p["user_id"] == me_id for p in posts) else None
     return [{"post_id": p["post_id"], "image": p["image"], "caption": p.get("caption", ""), "created_at": iso(p["created_at"]),
              "media_type": p.get("media_type", "image"), "source": p.get("source"), "repost_count": p.get("repost_count", 0),
              "repost_of": ({"post_id": p["repost_of"], "author": users.get(p.get("repost_author_id"))} if p.get("repost_of") else None),
@@ -1249,7 +1250,7 @@ async def hydrate_posts(posts: list, me_id: str) -> list:
              "live": p.get("live"), "topic": p.get("topic"),
              "like_count": len(p.get("likes", [])), "liked": me_id in p.get("likes", []),
              "comment_count": p.get("comment_count", 0), "author": users.get(p["user_id"]),
-             **({"auto_hidden": True, "review_requested": bool(p.get("review_requested"))} if p.get("auto_hidden") and p["user_id"] == me_id else {})} for p in posts]
+             **({"auto_hidden": True, "review_requested": bool(p.get("review_requested")), "review_eta_hours": eta} if p.get("auto_hidden") and p["user_id"] == me_id else {})} for p in posts]
 
 
 async def insert_post(user: dict, image: str, caption: str, media_type: str = "image", source: Optional[str] = None, extra: Optional[dict] = None) -> dict:
@@ -4828,12 +4829,13 @@ async def post_review_request(pid: str, user=Depends(current_user)):
     """Owner of an auto-hidden post asks the team for a quick second look."""
     r = await db.posts.update_one({"post_id": pid, "user_id": user["user_id"], "auto_hidden": True, "review_requested": {"$ne": True}},
                                   {"$set": {"review_requested": True, "review_requested_at": now()}})
+    eta = await review_eta_hours()
     if not r.modified_count:
         p = await db.posts.find_one({"post_id": pid, "user_id": user["user_id"]}, {"_id": 0, "auto_hidden": 1, "review_requested": 1})
         if not p or not p.get("auto_hidden"):
             raise HTTPException(404, "This post isn't under review")
-        return {"ok": True, "already": True}
-    return {"ok": True}
+        return {"ok": True, "already": True, "eta_hours": eta}
+    return {"ok": True, "eta_hours": eta}
 
 
 REPORT_OUTCOMES = {"open": "Under review", "dismissed": "Reviewed — we didn't find a rule break",
@@ -4882,27 +4884,52 @@ async def admin_report_stats(user=Depends(admin_only)):
     return {"total": sum(cur.values()), "prev_total": sum(prev.values()), "reasons": rows}
 
 
+REVIEW_OVERDUE_HOURS = 24  # second-look requests older than this are flagged for admins
+
+
+async def review_eta_hours() -> int:
+    """How long a second look usually takes: median of the last 50 reviews (24h until we have data)."""
+    hs = sorted(r["hours"] for r in await db.review_times.find({}, {"_id": 0, "hours": 1}).sort("at", -1).limit(50).to_list(50))
+    return max(1, round(hs[len(hs) // 2])) if hs else REVIEW_OVERDUE_HOURS
+
+
 @api.get("/admin/reports")
 async def admin_reports(status: str = "open", user=Depends(admin_only)):
-    rs = await db.reports.find({"status": status}, {"_id": 0}).sort("created_at", -1).limit(100).to_list(100)
+    """One card per reported thing, with every reason and reporter combined."""
+    rs = await db.reports.find({"status": status}, {"_id": 0}).sort("created_at", -1).limit(500).to_list(500)
     ids = list({r["owner_id"] for r in rs} | {r["reporter_id"] for r in rs})
     us = {u["user_id"]: u async for u in db.users.find({"user_id": {"$in": ids}}, {"_id": 0, "user_id": 1, "username": 1, "name": 1, "email": 1})}
-    counts = {c["_id"]: c["n"] async for c in db.reports.aggregate([{"$match": {"status": "open"}}, {"$group": {"_id": {"$concat": ["$kind", ":", "$target_id"]}, "n": {"$sum": 1}}}])}
     # Repeat offenders: how many different people have reported this account (any report, last 90 days)
     people = {c["_id"]: len(c["r"]) async for c in db.reports.aggregate([{"$match": {"owner_id": {"$in": ids}, "created_at": {"$gte": now() - timedelta(days=90)}}},
                                                                           {"$group": {"_id": "$owner_id", "r": {"$addToSet": "$reporter_id"}}}])}
-    hidden_posts = set(await db.posts.distinct("post_id", {"post_id": {"$in": [r["target_id"] for r in rs if r["kind"] == "post"]}, "auto_hidden": True}))
-    asked = set(await db.posts.distinct("post_id", {"post_id": {"$in": list(hidden_posts)}, "review_requested": True}))
-    hidden_posts |= {f"c:{i}" for i in await db.comments.distinct("comment_id", {"comment_id": {"$in": [r["target_id"] for r in rs if r["kind"] == "comment"]}, "auto_hidden": True})}
-    hidden_posts |= {f"s:{i}" for i in await db.stream_chat.distinct("id", {"id": {"$in": [r["target_id"] for r in rs if r["kind"] == "stream_chat"]}, "auto_hidden": True})}
-    out = [{**{k: v for k, v in r.items() if k != "reporter_id"}, "created_at": iso(r["created_at"]), "reason_label": REPORT_REASONS.get(r["reason"], r["reason"]),
-            "auto_hidden": {"post": r["target_id"], "comment": f"c:{r['target_id']}", "stream_chat": f"s:{r['target_id']}"}.get(r["kind"]) in hidden_posts,
-            "review_requested": r["kind"] == "post" and r["target_id"] in asked,
-            "owner": {"user_id": r["owner_id"], "username": us.get(r["owner_id"], {}).get("username", "deleted")},
-            "reporter": us.get(r["reporter_id"], {}).get("username", "deleted"), "reports": counts.get(f"{r['kind']}:{r['target_id']}", 1),
-            "owner_reporters": people.get(r["owner_id"], 1), "repeat": people.get(r["owner_id"], 1) >= REPEAT_REPORTERS} for r in rs]
-    out.sort(key=lambda r: (not r["review_requested"], not r["repeat"]))  # second-look requests, then flagged accounts
-    return out
+    post_ids = [r["target_id"] for r in rs if r["kind"] == "post"]
+    hidden = {f"post:{p['post_id']}": p async for p in db.posts.find({"post_id": {"$in": post_ids}, "auto_hidden": True}, {"_id": 0, "post_id": 1, "review_requested": 1, "review_requested_at": 1})}
+    hidden |= {f"comment:{i}": {} for i in await db.comments.distinct("comment_id", {"comment_id": {"$in": [r["target_id"] for r in rs if r["kind"] == "comment"]}, "auto_hidden": True})}
+    hidden |= {f"stream_chat:{i}": {} for i in await db.stream_chat.distinct("id", {"id": {"$in": [r["target_id"] for r in rs if r["kind"] == "stream_chat"]}, "auto_hidden": True})}
+    groups: dict = {}
+    for r in rs:  # newest first, so the first report seen is the latest
+        groups.setdefault(f"{r['kind']}:{r['target_id']}", []).append(r)
+    out = []
+    for key, g in groups.items():
+        r, h = g[0], hidden.get(f"{g[0]['kind']}:{g[0]['target_id']}")
+        reasons: dict = {}
+        for x in g:
+            reasons[x["reason"]] = reasons.get(x["reason"], 0) + 1
+        top = sorted(reasons.items(), key=lambda kv: -kv[1])
+        asked_at = (h or {}).get("review_requested_at")
+        waiting = int((now() - _aware(asked_at)).total_seconds() // 3600) if asked_at else None
+        out.append({"id": r["id"], "kind": r["kind"], "target_id": r["target_id"], "text": r.get("text", ""), "image": r.get("image"),
+                    "created_at": iso(r["created_at"]), "first_at": iso(g[-1]["created_at"]),
+                    "reason_label": REPORT_REASONS.get(top[0][0], top[0][0]), "reasons": [{"label": REPORT_REASONS.get(k, k), "count": n} for k, n in top],
+                    "reporters": [us.get(x["reporter_id"], {}).get("username", "deleted") for x in g], "reporter": us.get(r["reporter_id"], {}).get("username", "deleted"),
+                    "notes": [x["note"] for x in g if x.get("note")][:5], "note": next((x["note"] for x in g if x.get("note")), ""), "reports": len(g),
+                    "owner": {"user_id": r["owner_id"], "username": us.get(r["owner_id"], {}).get("username", "deleted")},
+                    "auto_hidden": h is not None, "review_requested": bool((h or {}).get("review_requested")),
+                    "waiting_hours": waiting, "overdue": waiting is not None and waiting >= REVIEW_OVERDUE_HOURS,
+                    "owner_reporters": people.get(r["owner_id"], 1), "repeat": people.get(r["owner_id"], 1) >= REPEAT_REPORTERS})
+    # overdue second looks, then other second looks, then flagged accounts, then most-reported
+    out.sort(key=lambda x: (not x["overdue"], not x["review_requested"], not x["repeat"], -x["reports"]))
+    return out[:100]
 
 
 @api.post("/admin/reports/{rid}/{action}")
@@ -4912,7 +4939,10 @@ async def admin_report_action(rid: str, action: str, user=Depends(admin_only)):
     if not r or action not in ("dismiss", "remove", "ban"):
         raise HTTPException(404, "Report not found")
     k, tid = r["kind"], r["target_id"]
-    hidden_before = k == "post" and bool(await db.posts.find_one({"post_id": tid, "auto_hidden": True}, {"_id": 1}))
+    hp = await db.posts.find_one({"post_id": tid, "auto_hidden": True}, {"_id": 0, "review_requested_at": 1}) if k == "post" else None
+    hidden_before = bool(hp)
+    if hp and hp.get("review_requested_at"):  # feeds the "usually takes" estimate
+        await db.review_times.insert_one({"post_id": tid, "hours": (now() - _aware(hp["review_requested_at"])).total_seconds() / 3600, "at": now()})
     if action == "ban":
         o = await db.users.find_one({"user_id": r["owner_id"]}, {"_id": 0, "email": 1, "role": 1})
         if not o or o.get("email") == OWNER_EMAIL or o.get("role") == "admin" or r["owner_id"] == user["user_id"]:

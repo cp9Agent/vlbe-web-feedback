@@ -81,7 +81,7 @@ class TestAutoHide:
         # admin list: auto_hidden flag + repeat flag (5 distinct reporters on this owner)
         lst = requests.get(f"{BASE}/admin/reports", headers=H(adm)).json()
         mine = [x for x in lst if x["target_id"] == pid]
-        assert len(mine) == 5 and all(x["auto_hidden"] for x in mine)
+        assert len(mine) == 1 and mine[0]["reports"] == 5 and mine[0]["auto_hidden"]  # grouped: one card per post
         assert all(x["repeat"] and x["owner_reporters"] >= 5 for x in mine)
         assert "reporter_id" not in mine[0]
         reps_flags = [x["repeat"] for x in lst]
@@ -163,7 +163,7 @@ class TestRepeatAndStats:
         assert len(lst) == 2 and all(not x["repeat"] and x["owner_reporters"] == 2 for x in lst)
         rep(rs[2]["token"], "post", p1, "hate")
         lst = [x for x in requests.get(f"{BASE}/admin/reports", headers=H(env["adm"])).json() if x["owner"]["user_id"] == own["id"]]
-        assert len(lst) == 3 and all(x["repeat"] and x["owner_reporters"] == 3 for x in lst)
+        assert len(lst) == 2 and all(x["repeat"] and x["owner_reporters"] == 3 for x in lst)  # grouped: post card + profile card
         assert all(not x["auto_hidden"] for x in lst)
 
     def test_report_stats(self, env):

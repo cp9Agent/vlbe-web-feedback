@@ -97,7 +97,7 @@ class TestHiddenPostNotice:
         # review-request: non-owner 404, owner ok, again already
         assert requests.post(f"{BASE}/posts/{pid}/review-request", headers=H(rs[0]["token"])).status_code == 404
         r1 = requests.post(f"{BASE}/posts/{pid}/review-request", headers=H(o["token"]))
-        assert r1.status_code == 200 and r1.json() == {"ok": True}, r1.text
+        assert r1.status_code == 200 and r1.json().get("ok") is True and "eta_hours" in r1.json(), r1.text
         r2 = requests.post(f"{BASE}/posts/{pid}/review-request", headers=H(o["token"]))
         assert r2.status_code == 200 and r2.json().get("already") is True
         assert requests.post(f"{BASE}/posts/nonexistent_x/review-request", headers=H(o["token"])).status_code == 404

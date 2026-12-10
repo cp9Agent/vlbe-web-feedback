@@ -18,6 +18,9 @@ import { speak } from "@/src/speech";
 import { TranslatableText } from "@/src/components/Translatable";
 import { font, makeStyles, spacing, useTheme } from "@/src/theme";
 
+const etaText = (h?: number | null) => (!h ? "a day" : h < 2 ? "an hour" : h < 24 ? `${h} hours` : h < 48 ? "a day" : `${Math.round(h / 24)} days`);
+
+
 export function PostCard({ post, onDeleted }: { post: Post; onDeleted?: () => void }) {
   const s = useStyles();
   const { colors } = useTheme();
@@ -101,10 +104,12 @@ export function PostCard({ post, onDeleted }: { post: Post; onDeleted?: () => vo
   const a = post.author;
   const [report, setReport] = useState<ReportTarget | null>(null);
   const [asked, setAsked] = useState(false);
+  const [eta, setEta] = useState<number | null>(null);
   const askReview = async () => {
     try {
-      await api(`/posts/${post.post_id}/review-request`, { method: "POST" });
+      const r = await api<{ eta_hours: number }>(`/posts/${post.post_id}/review-request`, { method: "POST" });
       setAsked(true);
+      setEta(r.eta_hours);
       toast("Thanks — we'll take a second look");
     } catch (e: any) {
       toast(e.message);
@@ -154,11 +159,14 @@ export function PostCard({ post, onDeleted }: { post: Post; onDeleted?: () => vo
           <View testID={`post-hidden-notice-${post.post_id}`} style={[s.liveStrip, { backgroundColor: colors.surfaceSecondary, gap: 6 }]}>
             <Text style={[s.caption, { fontWeight: "800" }]}>🙈 Hidden from feeds while we review reports. Only you can see it.</Text>
             {(post as any).review_requested || asked ? (
-              <Text testID={`post-review-requested-${post.post_id}`} style={s.caption}>📨 Second look requested — we'll message you.</Text>
+              <Text testID={`post-review-requested-${post.post_id}`} style={s.caption}>📨 Second look requested — usually takes about {etaText(eta ?? (post as any).review_eta_hours)}. We'll message you.</Text>
             ) : (
-              <Pressable testID={`post-review-request-${post.post_id}`} onPress={askReview} style={{ minHeight: 44, justifyContent: "center" }}>
-                <Text style={[s.caption, { fontWeight: "900", textDecorationLine: "underline" }]}>Ask for a second look</Text>
-              </Pressable>
+              <>
+                <Text testID={`post-review-eta-${post.post_id}`} style={s.caption}>A second look usually takes about {etaText((post as any).review_eta_hours)}.</Text>
+                <Pressable testID={`post-review-request-${post.post_id}`} onPress={askReview} style={{ minHeight: 44, justifyContent: "center" }}>
+                  <Text style={[s.caption, { fontWeight: "900", textDecorationLine: "underline" }]}>Ask for a second look</Text>
+                </Pressable>
+              </>
             )}
           </View>
         )}
