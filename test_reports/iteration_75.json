@@ -1,0 +1,46 @@
+{
+  "summary": "Iteration 75 tested Purchase Receipts, Live Status History and the Viewer Outage Banner on both backend and frontend. Backend: 8/8 pytest passed. That is 7 API tests plus 1 unit test of check_livekit_health against a separate scratch DB, which confirmed one check doc per run, the down alert after 2 failures in a row, no duplicate alert, the ok alert on recovery, and the cold-start cache read from system_state. UI (390x844): the Wallet Receipts list shows coins, price, method, date/time, Receipt # and status. The Admin Setup 7-day history shows 7 day rows and the test outage. The live-trouble-banner appears when media_trouble is true, using the real backend with system_state set to down and a restart, and it also appears when the viewer's /livekit/token call fails. No banner shows when healthy. The real backend check then changed the status back to ok on its own. One medium issue: the viewer LiveRoom never reconnects, so the banner can stay after LiveKit comes back. No deprecated Expo packages were found in the reviewed files.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/wallet/store-purchases", "issue": "The coin-claim row dict sets the 'usd' key twice (server.py:5420). Harmless, but it should be cleaned up."},
+      {"endpoint": "GET /api/admin/livekit-history", "issue": "An outage starts at the first single failed check, but admin alerts need 2 failures in a row. One blip shows as an outage in the history but sends no alert. Confirm this is intended."},
+      {"endpoint": "stream_out / live_video_trouble()", "issue": "If system_state has no livekit_health doc, the status stays 'unknown'. live_video_trouble() then reads the DB again for every stream in GET /streams (up to 50 queries). Cache the 'unknown' result too."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "LiveRoom.web.tsx / LiveRoom.native.tsx (viewer)", "issue": "The connect effect only depends on [roomType, id] and never retries. After a token error or a LiveKit Disconnected event, viewerMedia stays 'unavailable' for good. The live-trouble-banner then stays up after LiveKit recovers, even though its text says 'the video will come back on its own'. The viewer has to leave and rejoin. Add a retry with backoff, or reconnect when media_trouble goes from true to false.", "testID": "live-trouble-banner", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Wallet > Receipts", "issues": ["Refunded receipts use the ⏳ hourglass, which reads as 'pending'. Use a distinct icon or colour (for example ↩ in a muted or red tone) for Refunded."]},
+      {"screen": "Stream viewer", "issues": ["live-trouble-banner is rendered after the header and chat bar, so its dark overlay sits on top of them and slightly dims the chat input and gift buttons. They still work because pointerEvents is none. Consider rendering it under the controls, as the video layer is."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iter75_receipts_lk_history_trouble.py",
+    "/app/backend/tests/test_iter75_lk_health_unit.py",
+    "/app/backend/tests/ui_seed_iter75.py",
+    "/app/test_reports/pytest/iter75.xml"
+  ],
+  "action_items": [
+    "MEDIUM: Make the viewer LiveRoom (web and native) reconnect after 'unavailable', with a retry and backoff or a reconnect when media_trouble clears. Without this, the outage banner stays after recovery.",
+    "Minor: Show a different status icon for Refunded receipts in wallet.tsx:221.",
+    "Minor: Remove the duplicate 'usd' key in server.py:5420.",
+    "Minor: Cache the 'unknown' livekit health status so stream lists don't query system_state once per stream."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 7375 lines, far above the 700-line guideline. Split it into routers, for example wallet, admin and live health.",
+    "check_livekit_health sets _lk_health['at'] before livekit_check(). If livekit_check raises, that run records nothing and the next try waits 10 minutes. Acceptable.",
+    "store-purchases sorts on ISO strings. This works because iso() always outputs the same UTC +00:00 format."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "100% (8/8)", "frontend": "100% of requested flows rendered (1 medium robustness issue)"},
+  "seed_data_creation": "Temporary data, all deleted by id afterwards: db.orders ord_test*/rc_test* (pytest) and ord_testui75pp/upi (UI), db.livekit_checks test docs (deleted by _id), stream live_testui75 for leo (UI, deleted). system_state livekit_health was set to 'down' for the banner test. The real health check set it back to 'ok' (fails 0, same as before) about 30 seconds after the backend restart. That recovery made the app send 2 real livekit_ok admin alerts (la_4775b6899eaf, la_5edc9843cc7f), which were then deleted by alert_id. The isolated scratch DB <DB_NAME>_t75scratch was dropped.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Admin password: read ADMIN_PASSWORD from /proc/$(pgrep -f 'uvicorn server:app')/environ (it is not in backend/.env). backend/pytest.ini adds xdist, so use '-n 0' for module fixtures. The background health check runs about 30 seconds after backend start and every 10 minutes after that. The viewer banner can be forced by routing /api/livekit/token to 503 in Playwright. Maya has old orphan 'purchase' transactions (rc_GPA.c1, rc_GPA.test1) with no matching orders, left by earlier test cleanup, so they don't appear in Receipts. This is expected.",
+  "rca_of_issue": ""
+}

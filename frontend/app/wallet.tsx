@@ -32,7 +32,7 @@ export default function WalletScreen() {
   const { user } = useAuth();
   useEffect(() => { if (user?.is_minor) router.replace("/"); }, [user, router]);
   const w = useQuery({ queryKey: ["wallet"], queryFn: () => api<Wallet>("/wallet") });
-  const storeBuys = useQuery({ queryKey: ["store-purchases"], queryFn: () => api<{ id: string; store: string; coins: number; status: string; ok: boolean; restored: boolean; created_at: string }[]>("/wallet/store-purchases") });
+  const storeBuys = useQuery({ queryKey: ["store-purchases"], queryFn: () => api<{ id: string; store: string; coins: number; usd?: number | null; status: string; ok: boolean; restored: boolean; created_at: string }[]>("/wallet/store-purchases") });
   const [restoring, setRestoring] = useState(false);
   const restoreCoins = async () => {
     setRestoring(true);
@@ -208,16 +208,17 @@ export default function WalletScreen() {
           ))}
         </View>
 
-        <Text style={s.section}>Store purchases</Text>
+        <Text style={s.section}>Receipts</Text>
         <View testID="wallet-store-purchases" style={s.card}>
-          {!storeBuys.data?.length && <Text style={s.cardSub}>No App Store or Google Play purchases yet.</Text>}
+          {!storeBuys.data?.length && <Text style={s.cardSub}>No coin packs bought yet.</Text>}
           {storeBuys.data?.map((p) => (
             <View key={p.id} testID={`store-purchase-${p.id}`} style={s.tx}>
               <View style={{ flex: 1 }}>
-                <Text style={s.txLabel}>{p.coins.toLocaleString()} coins · {p.store}</Text>
-                <Text style={s.cardSub}>{new Date(p.created_at).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}{p.restored ? " · rechecked" : ""}</Text>
+                <Text style={s.txLabel}>{p.coins.toLocaleString()} coins{p.usd != null ? ` · $${p.usd.toFixed(2)}` : ""}</Text>
+                <Text style={s.cardSub}>{p.store} · {new Date(p.created_at).toLocaleString(undefined, { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" })}{p.restored ? " · rechecked" : ""}</Text>
+                <Text selectable testID={`receipt-id-${p.id}`} style={s.cardSub}>Receipt #{p.id.replace(/^(rc_|ord_|claim_)/, "").slice(-12).toUpperCase()}</Text>
               </View>
-              <Text style={[s.cardSub, { fontWeight: "800", color: p.ok ? colors.success : colors.onSurface }]}>{p.ok ? "✓ " : "⏳ "}{p.status}</Text>
+              <Text style={[s.cardSub, { fontWeight: "800", color: p.ok ? colors.success : colors.onSurface }]}>{p.ok ? "✓ " : p.status === "Refunded" ? "↩ " : "⏳ "}{p.status}</Text>
             </View>
           ))}
         </View>

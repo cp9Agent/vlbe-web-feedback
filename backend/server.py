@@ -3406,7 +3406,7 @@ async def stream_out(s, users=None):
     host = (users or {}).get(s["user_id"]) or public_user(await db.users.find_one({"user_id": s["user_id"]}, {"_id": 0}))
     return {"stream_id": s["stream_id"], "title": s["title"], "category": s.get("category", ""), "cover": s.get("cover"),
             "is_live": s["is_live"], "viewers": await db.stream_viewers.count_documents({"stream_id": s["stream_id"], "last_seen": {"$gte": now() - timedelta(seconds=25)}}) if s["is_live"] else s.get("viewers", 0), "started_at": iso(s["created_at"]), "host": host,
-            "has_video": bool(s.get("frame_seq")), "media_ready": bool(livekit_cfg()), "gift_total": s.get("gift_total", 0), "paused": bool(s.get("paused"))}
+            "has_video": bool(s.get("frame_seq")), "media_ready": bool(livekit_cfg()), "media_trouble": await live_video_trouble(), "gift_total": s.get("gift_total", 0), "paused": bool(s.get("paused"))}
 
 
 @api.get("/streams")
@@ -5400,12 +5400,16 @@ async def admin_support_reply(uid: str, body: SupportReplyIn, user=Depends(admin
     return {"ok": True}
 
 
+RECEIPT_METHOD = {"app store": "App Store", "google play": "Google Play", "store (manual check)": "Store", "paypal": "PayPal", "razorpay": "UPI", "stripe": "Card"}
+
+
 @api.get("/wallet/store-purchases")
 async def store_purchases(user=Depends(current_user)):
     """Every App Store / Google Play coin purchase and missing-coin claim, newest first."""
-    os_ = await db.orders.find({"user_id": user["user_id"], "order_id": {"$regex": "^rc_"}}, {"_id": 0}).sort("created_at", -1).limit(50).to_list(50)
+    os_ = await db.orders.find({"user_id": user["user_id"], "$or": [{"order_id": {"$regex": "^rc_"}}, {"credited": True}, {"status": "refunded"}]},
+                               {"_id": 0}).sort("created_at", -1).limit(100).to_list(100)
     cs = await db.coin_claims.find({"user_id": user["user_id"]}, {"_id": 0}).sort("created_at", -1).limit(50).to_list(50)
-    out = [{"id": o["order_id"], "store": "App Store" if o.get("provider") == "app store" else "Google Play", "pack": o.get("pack_id"), "coins": o.get("coins", 0),
+    out = [{"id": o["order_id"], "store": RECEIPT_METHOD.get(o.get("provider") or "", "Card"), "pack": o.get("pack_id"), "coins": o.get("coins", 0), "usd": o.get("usd"),
             "status": "Refunded" if o.get("status") == "refunded" else "Added to wallet" if o.get("credited") else "Waiting for the store",
             "ok": bool(o.get("credited")) and o.get("status") != "refunded", "restored": bool(o.get("restored") or o.get("approved_by")), "created_at": iso(o["created_at"])} for o in os_]
     seen = {o["id"] for o in out}
@@ -5413,7 +5417,7 @@ async def store_purchases(user=Depends(current_user)):
         if f"rc_{c['txn']}" in seen:
             continue
         p = PACK_MAP.get(c["product_id"])
-        out.append({"id": f"claim_{c['txn']}", "store": "Store", "pack": c["product_id"], "coins": (p["coins"] + p["bonus"]) if p else 0,
+        out.append({"id": f"claim_{c['txn']}", "store": "Store", "pack": c["product_id"], "coins": (p["coins"] + p["bonus"]) if p else 0, "usd": p["usd"] if p else None,
                     "status": {"open": "Being checked by our team", "rejected": "Not found in the store"}.get(c["status"], "Approved"),
                     "ok": c["status"] == "approved", "restored": True, "created_at": iso(c["created_at"])})
     return sorted(out, key=lambda x: x["created_at"], reverse=True)
@@ -5771,8 +5775,39 @@ async def livekit_status(user=Depends(admin_only)):
     return await livekit_check()
 
 
+@api.get("/admin/livekit-history")
+async def livekit_history(user=Depends(admin_only)):
+    """Live Status History: the last 7 days of automatic live video checks, one row per day plus each outage."""
+    t = now()
+    rows = await db.livekit_checks.find({"at": {"$gte": t - timedelta(days=7)}}, {"_id": 0}).sort("at", 1).to_list(2000)
+    days = {(t - timedelta(days=i)).date().isoformat(): {"checks": 0, "failed": 0} for i in range(7)}
+    outages, cur = [], None
+    for r in rows:
+        d = days.get(_aware(r["at"]).date().isoformat())
+        if d is not None:
+            d["checks"] += 1
+            d["failed"] += 0 if r["ready"] else 1
+        if not r["ready"] and cur is None:
+            cur = {"start": iso(r["at"]), "end": None, "message": r.get("message", "")}
+        elif r["ready"] and cur is not None:
+            cur["end"] = iso(r["at"])
+            outages.append(cur)
+            cur = None
+    if cur:
+        outages.append(cur)
+    return {"days": [{"date": k, **v} for k, v in sorted(days.items(), reverse=True)], "outages": outages[::-1][:20],
+            "last_check": iso(rows[-1]["at"]) if rows else None}
+
+
+async def live_video_trouble() -> bool:
+    if _lk_health["status"] == "unknown":
+        st = await db.system_state.find_one({"key": "livekit_health"}, {"_id": 0, "status": 1})
+        _lk_health["status"] = (st or {}).get("status") or "unknown"
+    return _lk_health["status"] == "down"
+
+
 LIVEKIT_HEALTH_EVERY = timedelta(minutes=10)
-_lk_health = {"at": None}
+_lk_health = {"at": None, "status": "unknown"}
 
 
 async def check_livekit_health():
@@ -5782,9 +5817,12 @@ async def check_livekit_health():
         return
     _lk_health["at"] = t
     r = await livekit_check()
+    await db.livekit_checks.insert_one({"at": t, "ready": r["ready"], "message": r["message"]})
+    await db.livekit_checks.delete_many({"at": {"$lt": t - timedelta(days=8)}})
     st = await db.system_state.find_one({"key": "livekit_health"}, {"_id": 0}) or {"status": "unknown", "fails": 0}
     fails = 0 if r["ready"] else st.get("fails", 0) + 1
     status = "ok" if r["ready"] else ("down" if fails >= 2 else st.get("status", "unknown"))
+    _lk_health["status"] = status
     await db.system_state.update_one({"key": "livekit_health"}, {"$set": {"status": status, "fails": fails, "checked_at": t, "message": r["message"]}}, upsert=True)
     if status == st.get("status") or (status == "ok" and st.get("status") != "down") or status == "unknown":
         return

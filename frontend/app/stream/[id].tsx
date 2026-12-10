@@ -112,6 +112,8 @@ export default function StreamScreen() {
   const topRank: Record<string, number> = Object.fromEntries((lv?.top_gifters ?? []).map((t, i) => [t.user_id, i + 1]));
   const activeFilter = filter ?? lv?.filter ?? "none";
   const [hostMedia, setHostMedia] = useState<"connecting" | "connected" | "unavailable">(Platform.OS === "web" ? "unavailable" : "connecting");
+  const [viewerMedia, setViewerMedia] = useState<"connecting" | "connected" | "unavailable">("connecting");
+  const [viewerTry, setViewerTry] = useState(0);
   const lkHost = !!(isHost && isLive && (st as any)?.media_ready && hostMedia !== "unavailable");
   // First live: tutorial then 3-2-1. Every live after that starts right away.
   const [started, setStarted] = useState(false);
@@ -375,6 +377,14 @@ export default function StreamScreen() {
       { text: "Not now", style: "cancel", onPress: leave }, { text: "Post it", onPress: save }]);
   };
 
+  // Viewer video reconnect: after a failed/dropped connection, retry every 20s (and right away once the server says video is healthy again).
+  const mediaTrouble = !!(stream.data as any)?.media_trouble;
+  useEffect(() => {
+    if (viewerMedia !== "unavailable") return;
+    const t = setTimeout(() => { setViewerMedia("connecting"); setViewerTry((n) => n + 1); }, mediaTrouble ? 20000 : 5000);
+    return () => clearTimeout(t);
+  }, [viewerMedia, mediaTrouble]);
+
   if (stream.isLoading) return <View style={s.root}><Loading /></View>;
 
   const events = [...(lv?.gifts ?? []), ...extra.filter((e) => !(lv?.gifts ?? []).some((g) => g.id === e.id))];
@@ -395,7 +405,7 @@ export default function StreamScreen() {
           placeholderContentFit="cover" style={s.video} contentFit="cover" transition={0} cachePolicy="none" />
       ) : st?.cover ? <Image source={imgSrc(st.cover)} style={s.video} contentFit="cover" /> : <View style={s.video} />}
       {isLive && !isHost && (st as any)?.media_ready && !lv?.paused && (
-        <LiveRoom roomType="stream" id={id} video style={s.video} hostId={st?.host.user_id}
+        <LiveRoom key={`viewer-${viewerTry}`} roomType="stream" id={id} video style={s.video} hostId={st?.host.user_id} onStatus={setViewerMedia}
           muted={!!(lv?.guests ?? []).find((g) => g.user_id === user?.user_id)?.muted} />
       )}
       {broadcasting && !lkHost && !!lv?.wallpaper && currentFrame && (
@@ -597,6 +607,13 @@ export default function StreamScreen() {
         )}
         <Pressable testID="stream-chat-send" onPress={send} style={s.send}><Icon name="send" size={18} color={WHITE} /></Pressable>
       </View>
+      {isLive && !isHost && !lv?.paused && !currentFrame && ((st as any)?.media_trouble || ((st as any)?.media_ready && viewerMedia === "unavailable")) && (
+        <View testID="live-trouble-banner" style={[s.video, s.paused]} pointerEvents="none">
+          <Icon name="videocam-off" size={48} color={WHITE} />
+          <Text style={s.pausedTitle}>Live video is having trouble</Text>
+          <Text style={s.pausedSub}>We&apos;re working on it. Chat and gifts still work, and the video will come back on its own.</Text>
+        </View>
+      )}
       {isLive && lv?.paused && !isHost && (
         <View testID="stream-paused-overlay" style={[s.video, s.paused]}>
           <Icon name={lv.paused_reason === "background" || lv.paused_reason === "away" ? "pause-circle" : "shield-checkmark"} size={56} color={WHITE} />
