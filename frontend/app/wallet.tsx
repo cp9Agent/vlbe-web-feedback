@@ -51,8 +51,8 @@ export default function WalletScreen() {
   const [agree, setAgree] = useState(false);
   const prov = useQuery({ queryKey: ["pay-providers"], queryFn: () => api<{ paypal: boolean; razorpay: boolean; inr_per_usd: number }>("/payments/providers") });
   const iap = iapAvailable();
-  // Google Play rules: on Android, coins can only be bought through Google Play billing
-  const playOnly = Platform.OS === "android";
+  // Store rules: on phones (iPhone and Android), coins can only be bought through the App Store / Google Play
+  const playOnly = Platform.OS !== "web";
   const [method, setMethod] = useState<"store" | "stripe" | "paypal" | "razorpay">(iap || playOnly ? "store" : "stripe");
   const [storePrices, setStorePrices] = useState<Record<string, string>>({});
   useEffect(() => { if (iap && cat.data) iapPrices(cat.data.packs.map((p) => p.id)).then(setStorePrices); }, [iap, cat.data]);
@@ -153,7 +153,7 @@ export default function WalletScreen() {
         </View>
 
         <Text style={s.section}>Get coins</Text>
-        {!canBuy && <Text testID="play-billing-unavailable" style={s.payNote}>Coin packs are bought through Google Play on Android. Google Play purchases aren't available on this version of the app.</Text>}
+        {!canBuy && <Text testID="play-billing-unavailable" style={s.payNote}>{Platform.OS === "ios" ? "Coin packs are bought through the App Store on iPhone. App Store purchases aren't available on this version of the app." : "Coin packs are bought through Google Play on Android. Google Play purchases aren't available on this version of the app."}</Text>}
         {canBuy && <>
         <View style={s.methods} testID="pay-methods">
           {methods.map((m) => (

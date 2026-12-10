@@ -22,7 +22,7 @@ export function AppleSignInButton() {
       });
       if (!c.identityToken) throw new Error("Apple didn't return a sign-in token");
       const name = [c.fullName?.givenName, c.fullName?.familyName].filter(Boolean).join(" ") || null;  // only sent the first time
-      await appleLogin(c.identityToken, name, c.email);
+      await appleLogin(c.identityToken, name, c.email, c.authorizationCode);
     } catch (e: any) {
       if (e?.code === "ERR_REQUEST_CANCELED") return;
       toast(e?.message ?? "Apple sign-in failed");

@@ -1,0 +1,26 @@
+{
+  "summary": "Iteration 69 (App Store readiness): Backend 9/9 pytest passed. POST /api/auth/apple takes an optional authorization_code (or null) and still returns 401 for an invalid token; a missing identity_token returns 422. DELETE /api/me works for a newly registered TEST user: the user is removed, the old token gets 401 and login is refused. It also returns 200 when apple_refresh_token is set in Mongo but the Apple keys are missing; the backend logs 'apple revoke skipped: Apple key not configured'. app.json is valid JSON with expo.ios.privacyManifests (NSPrivacyTracking=false, 4 API types with reasons) and ios.config.usesNonExemptEncryption=false. Web UI at 375x667: the login screen loads, the Google button is visible, and the Apple button is hidden on web. /wallet on web shows pay-methods with Card, PayPal and UPI / Razorpay ₹, no store chip, no play-billing-unavailable notice, 4 coin packs and the terms checkbox. Tapping a pack without agreeing shows the 'Please confirm that all sales are final' toast. No page errors. Code review of wallet.tsx: playOnly = Platform.OS !== 'web'; on native without RevenueCat keys, iapAvailable() is false, so canBuy is false and play-billing-unavailable shows with iOS-specific (App Store) text. The native path was checked by code review only; it was not run on a device. Deprecated packages detected: none (expo-audio and expo-video are used).",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter69_apple_unlink_wallet.py", "/app/backend/tests/ui_setup_iter69.py", "/app/test_reports/pytest/pytest_iter69.xml"],
+  "action_items": [
+    "Optional: remove the stale duplicate comment at app/wallet.tsx:54 ('Google Play rules: on Android...'). Line 55 replaces it.",
+    "To make the Apple revoke actually run in production, set the APPLE_TEAM_ID, APPLE_KEY_ID and APPLE_PRIVATE_KEY secrets. Until then the refresh token is never stored and revoke is skipped."
+  ],
+  "critical_code_review_comments": [
+    "server.py apple_login: the refresh token is stored only when the code exchange succeeds. The exchange never runs without Apple keys, so no error is possible. Good.",
+    "server.py delete_account: apple_revoke runs before the data is erased. A failure is logged and the deletion continues, which is correct for 5.1.1(v).",
+    "wallet.tsx: native shows only the store method; if the store isn't available, the pack UI is hidden and an explanatory notice shows. Web is unchanged."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter69_apple_unlink_wallet.py", "/app/backend/tests/ui_setup_iter69.py"],
+  "success_rate": {"backend": "100%", "frontend": "100%"},
+  "seed_data_creation": "Throwaway TEST users (test_iter69_*/test_ui69_*@example.com) were registered and deleted via DELETE /api/me. No demo accounts were touched.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "The frontend .env uses EXPO_PUBLIC_BACKEND_URL, not EXPO_BACKEND_URL. backend/pytest.ini adds xdist (-n), so don't pass -p no:xdist. The native wallet (iOS/Android store-only) can't be tested on web preview."
+}

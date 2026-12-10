@@ -13,7 +13,7 @@ type Ctx = {
   login: (email: string, password: string) => Promise<void>;
   register: (name: string, email: string, password: string, birthdate: string, language?: string) => Promise<void>;
   googleLogin: () => Promise<void>;
-  appleLogin: (identityToken: string, name?: string | null, email?: string | null) => Promise<void>;
+  appleLogin: (identityToken: string, name?: string | null, email?: string | null, code?: string | null) => Promise<void>;
   logout: () => Promise<void>;
   refresh: () => Promise<void>;
 };
@@ -101,8 +101,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const sid = sidFrom(url);
     if (sid) await exchange(sid);
   };
-  const appleLogin = async (identityToken: string, name?: string | null, email?: string | null) => {
-    const r = await api<{ token: string; user: User }>("/auth/apple", { method: "POST", body: { identity_token: identityToken, name, email } });
+  const appleLogin = async (identityToken: string, name?: string | null, email?: string | null, code?: string | null) => {
+    const r = await api<{ token: string; user: User }>("/auth/apple", { method: "POST", body: { identity_token: identityToken, authorization_code: code, name, email } });
     await saveToken(r.token);
     await refresh();
   };

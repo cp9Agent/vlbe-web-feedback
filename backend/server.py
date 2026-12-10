@@ -594,8 +594,48 @@ _apple_jwks = jwt.PyJWKClient("https://appleid.apple.com/auth/keys", cache_keys=
 
 class AppleIn(BaseModel):
     identity_token: str
+    authorization_code: Optional[str] = None
     name: Optional[str] = None
     email: Optional[str] = None
+
+
+def apple_client_secret() -> Optional[str]:
+    """Signed client secret for Apple's token/revoke endpoints (needs APPLE_TEAM_ID, APPLE_KEY_ID, APPLE_PRIVATE_KEY)."""
+    team, kid, key = os.environ.get("APPLE_TEAM_ID"), os.environ.get("APPLE_KEY_ID"), os.environ.get("APPLE_PRIVATE_KEY", "").replace("\\n", "\n")
+    if not (team and kid and "PRIVATE KEY" in key):
+        return None
+    t = int(time.time())
+    return jwt.encode({"iss": team, "iat": t, "exp": t + 3600, "aud": "https://appleid.apple.com", "sub": APPLE_BUNDLE_ID}, key, algorithm="ES256", headers={"kid": kid})
+
+
+APPLE_BUNDLE_ID = "com.emergent.socialglow.wfyyco"
+
+
+async def apple_refresh_token(code: str) -> Optional[str]:
+    secret = apple_client_secret()
+    if not secret or not code:
+        return None
+    try:
+        async with httpx.AsyncClient(timeout=10) as c:
+            r = await c.post("https://appleid.apple.com/auth/token", data={"client_id": APPLE_BUNDLE_ID, "client_secret": secret, "code": code, "grant_type": "authorization_code"})
+        return r.json().get("refresh_token") if r.status_code == 200 else None
+    except Exception as e:
+        logger.warning("apple code exchange failed: %s", type(e).__name__)
+        return None
+
+
+async def apple_revoke(refresh_token: str) -> bool:
+    secret = apple_client_secret()
+    if not secret:
+        logger.warning("apple revoke skipped: Apple key not configured")
+        return False
+    try:
+        async with httpx.AsyncClient(timeout=10) as c:
+            r = await c.post("https://appleid.apple.com/auth/revoke", data={"client_id": APPLE_BUNDLE_ID, "client_secret": secret, "token": refresh_token, "token_type_hint": "refresh_token"})
+        return r.status_code == 200
+    except Exception as e:
+        logger.warning("apple revoke failed: %s", type(e).__name__)
+        return False
 
 
 @api.post("/auth/apple")
@@ -629,6 +669,8 @@ async def apple_login(body: AppleIn):
         user.pop("_id", None)
     elif body.name and not user.get("name"):
         await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"name": body.name.strip()[:60]}})
+    if body.authorization_code and (rt := await apple_refresh_token(body.authorization_code)):  # kept so deletion can revoke it
+        await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"apple_refresh_token": rt}})
     return {"token": issue_token(user["user_id"], user.get("token_version", 0)), "user": await me(await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0}))}
 
 
@@ -670,6 +712,8 @@ async def ack_notice(user=Depends(current_user)):
 async def delete_account(user=Depends(current_user)):
     """Erase the account and all personal data. Payment records are anonymized (kept only for tax/fraud law)."""
     uid = user["user_id"]
+    if user.get("apple_refresh_token"):  # Apple 5.1.1(v): revoke Sign in with Apple on deletion
+        await apple_revoke(user["apple_refresh_token"])
     pids = [p["post_id"] async for p in db.posts.find({"user_id": uid}, {"post_id": 1})]
     sids = [s["stream_id"] async for s in db.streams.find({"user_id": uid}, {"stream_id": 1})]
     await db.comments.delete_many({"$or": [{"user_id": uid}, {"post_id": {"$in": pids}}]})
