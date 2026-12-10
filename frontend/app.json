@@ -16,7 +16,9 @@
         "NSMicrophoneUsageDescription": "Let viewers hear you when you go live",
         "NSContactsUsageDescription": "Find friends from your contacts on VYBΞ",
         "NSCalendarsUsageDescription": "Add upcoming lives to your calendar",
-        "NSCalendarsFullAccessUsageDescription": "Add upcoming lives to your calendar"
+        "NSCalendarsFullAccessUsageDescription": "Add upcoming lives to your calendar",
+        "CFBundleDisplayName": "VlBΞ",
+        "ITSAppUsesNonExemptEncryption": false
       },
       "usesAppleSignIn": true,
       "config": {
