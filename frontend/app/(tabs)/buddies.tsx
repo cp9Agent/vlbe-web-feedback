@@ -10,6 +10,7 @@ import { api, Message, User } from "@/src/api";
 import { useAuth } from "@/src/auth";
 import { GamerMatch } from "@/src/components/GamerMatch";
 import { MissedRecap } from "@/src/components/MissedRecap";
+import { SafetyCheckIn } from "@/src/components/SafetyCheckIn";
 import { WeeklyHighlights } from "@/src/components/WeeklyHighlights";
 import { Suggestions } from "@/src/components/Suggestions";
 import { Avatar, Button, Empty, Header, Icon, Loading, timeAgo, toast } from "@/src/components/ui";
@@ -70,6 +71,7 @@ export default function Buddies() {
         ))}
       </View>
       {section === "gamers" ? <View style={{ flex: 1, paddingBottom: bottomChrome }}><GamerMatch /></View> : <>
+      <SafetyCheckIn />
       <View style={s.top}>
         <Pressable testID="away-message-button" style={s.awayChip} onPress={() => { setAway(user?.away_message ?? ""); setAwayOpen(true); }}>
           <View style={s.onDot} />

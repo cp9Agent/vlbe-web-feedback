@@ -160,3 +160,4 @@ Feed with photos + 1:1 chat + profiles/follow, AIM-style chat-first, photo-first
 - Hidden "coming soon": YouTube tab only when configured; GIF search hidden when GIPHY not set.
 - Report Updates: GET /api/me/reports (peek=true doesn't mark seen; unseen count); Settings › Safety › My reports (app/my-reports.tsx) shows status/outcome and NEW badges.
 - Report Alerts: admin action on a report DMs every reporter (messages.kind=report_update). Safety center page (app/safety.tsx) linked from Settings › Safety. Repeat offenders: admin Reports flags owners reported by ≥3 different people in 90 days (sorted first, red border).
+- Auto-hide: posts reported by ≥5 different people get posts.auto_hidden=True (filtered from feeds/explore/others' profiles; owner still sees); admin Dismiss restores. Admin report-stats chart (GET /api/admin/report-stats, this week vs last). Safety check-in modal on first visit to Interactions › People & chats (AsyncStorage per user).

@@ -1080,7 +1080,7 @@ async def list_users(q: str = "", user=Depends(current_user)):
 @api.get("/users/{uid}")
 async def get_user(uid: str, family_of: Optional[str] = None, user=Depends(current_user)):
     u = await db.users.find_one({"user_id": uid}, {"_id": 0})
-    if u and uid == await appeal_admin_id(user) and not await can_see(user, uid):  # banned user's appeal chat header
+    if u and uid in await staff_ids(user) and not await can_see(user, uid):  # appeal / report-update chat header
         return {**ADMIN_CONTACT, "user_id": uid, "is_me": False, "followers": 0, "following": 0, "posts": 0, "admin_contact": True}
     if not u or not await can_see(user, uid):
         raise HTTPException(404, "User not found")
@@ -1697,13 +1697,13 @@ async def feed(topic: Optional[str] = None, user=Depends(current_user)):
     if topic:
         if topic not in POST_TOPICS:
             raise HTTPException(400, "Unknown topic")
-        posts = await db.posts.find({"topic": topic, "user_id": {"$nin": hidden}}, {"_id": 0}).sort("created_at", -1).limit(50).to_list(50)
+        posts = await db.posts.find({"topic": topic, "user_id": {"$nin": hidden}, "auto_hidden": {"$ne": True}}, {"_id": 0}).sort("created_at", -1).limit(50).to_list(50)
         return await hydrate_posts(posts, user["user_id"])
     ids = await following_ids(user["user_id"]) + [user["user_id"]]
-    posts = await db.posts.find({"user_id": {"$in": ids, "$nin": hidden}}, {"_id": 0}).sort("created_at", -1).limit(50).to_list(50)
+    posts = await db.posts.find({"user_id": {"$in": ids, "$nin": hidden}, "auto_hidden": {"$ne": True}}, {"_id": 0}).sort("created_at", -1).limit(50).to_list(50)
     if len(posts) < 5:  # discover: fill with recent posts from everyone
         seen = {p["post_id"] for p in posts}
-        more = await db.posts.find({"post_id": {"$nin": list(seen)}, "user_id": {"$nin": hidden}}, {"_id": 0}).sort("created_at", -1).limit(30).to_list(30)
+        more = await db.posts.find({"post_id": {"$nin": list(seen)}, "user_id": {"$nin": hidden}, "auto_hidden": {"$ne": True}}, {"_id": 0}).sort("created_at", -1).limit(30).to_list(30)
         posts += more
     return await hydrate_posts(posts, user["user_id"])
 
@@ -1727,14 +1727,15 @@ async def top_supporters(uid: str, user=Depends(current_user)):
 async def user_posts(uid: str, user=Depends(current_user)):
     if not await can_see(user, uid):
         return []
-    posts = await db.posts.find({"user_id": uid}, {"_id": 0}).sort("created_at", -1).limit(60).to_list(60)
+    q = {"user_id": uid} if uid == user["user_id"] else {"user_id": uid, "auto_hidden": {"$ne": True}}  # reported posts stay visible to their owner
+    posts = await db.posts.find(q, {"_id": 0}).sort("created_at", -1).limit(60).to_list(60)
     return await hydrate_posts(posts, user["user_id"])
 
 
 @api.get("/posts/{pid}")
 async def get_post(pid: str, request: Request, user=Depends(current_user)):
     p = await db.posts.find_one({"post_id": pid}, {"_id": 0})
-    if not p:
+    if not p or (p.get("auto_hidden") and p["user_id"] != user["user_id"] and user.get("role") != "admin"):  # hidden pending review
         raise HTTPException(404, "Post not found")
     owner = await db.users.find_one({"user_id": p["user_id"]}, {"_id": 0}) or {}
     if not await can_see(user, p["user_id"]):
@@ -1871,7 +1872,7 @@ from html import escape as h
 
 @api.get("/p/{pid}")
 async def share_page(pid: str, request: Request):
-    p = await db.posts.find_one({"post_id": pid}, {"_id": 0})
+    p = await db.posts.find_one({"post_id": pid, "auto_hidden": {"$ne": True}}, {"_id": 0})
     if not p:
         return Response("<h2 style='font-family:sans-serif;text-align:center;padding:60px'>This post is no longer on VlBΞ.</h2>", media_type="text/html", status_code=404)
     u = await db.users.find_one({"user_id": p["user_id"]}, {"_id": 0}) or {}
@@ -2050,9 +2051,9 @@ async def conversations(user=Depends(current_user)):
     other_ids = [r["last"]["recipient_id"] if r["last"]["sender_id"] == uid else r["last"]["sender_id"] for r in rows]
     hid = await hidden_for(user)
     users = {u["user_id"]: public_user(u) async for u in db.users.find({"user_id": {"$in": other_ids, "$nin": hid}, "ghost": {"$ne": True}}, {"_id": 0})}
-    aid = await appeal_admin_id(user)
-    if aid and aid in other_ids:
-        users[aid] = ADMIN_CONTACT | {"user_id": aid}
+    for aid in await staff_ids(user):
+        if aid in other_ids:
+            users[aid] = ADMIN_CONTACT | {"user_id": aid}
     pending = {p["other_id"]: p.get("spam", False) async for p in db.contact_perms.find({"owner_id": uid, "kind": "chat", "status": "pending"}, {"other_id": 1, "spam": 1})}
     return [{"user": users.get(oid), "last_message": msg_out(r["last"]), "request": oid in pending, "spam": bool(pending.get(oid))}
             for r, oid in zip(rows, other_ids) if users.get(oid)]
@@ -2067,9 +2068,16 @@ async def appeal_admin_id(user: dict) -> Optional[str]:
     return m["recipient_id"] if m else None
 
 
+async def staff_ids(user: dict) -> set:
+    """Admins this user can always read as the official "VlBΞ Admin" contact: appeal replies and report updates."""
+    ids = set(await db.messages.distinct("sender_id", {"recipient_id": user["user_id"], "kind": "report_update"}))
+    aid = await appeal_admin_id(user)
+    return ids | {aid} if aid else ids
+
+
 @api.get("/messages/{other_id}")
 async def get_messages(other_id: str, after: Optional[str] = None, user=Depends(current_user)):
-    if not await can_see(user, other_id) and other_id != await appeal_admin_id(user):
+    if not await can_see(user, other_id) and other_id not in await staff_ids(user):
         raise HTTPException(404, "User not found")
     q = {"conv_id": conv_id(user["user_id"], other_id)}
     if after:
@@ -4552,12 +4560,12 @@ async def streak_leaders(user=Depends(current_user)):
 async def explore_vybe(user=Depends(current_user)):
     """Trending VlBΞ posts from the last 2 weeks (likes, comments and reposts), topped up with the newest posts."""
     hidden = await hidden_for(user)
-    posts = await db.posts.find({"user_id": {"$nin": hidden}, "created_at": {"$gte": now() - timedelta(days=14)}}, {"_id": 0}).to_list(500)
+    posts = await db.posts.find({"user_id": {"$nin": hidden}, "created_at": {"$gte": now() - timedelta(days=14)}, "auto_hidden": {"$ne": True}}, {"_id": 0}).to_list(500)
     posts.sort(key=lambda p: len(p.get("likes", [])) * 2 + p.get("comment_count", 0) * 3 + p.get("repost_count", 0) * 4, reverse=True)
     posts = posts[:40]
     if len(posts) < 10:
         seen = [p["post_id"] for p in posts]
-        posts += await db.posts.find({"post_id": {"$nin": seen}, "user_id": {"$nin": hidden}}, {"_id": 0}).sort("created_at", -1).limit(20).to_list(20)
+        posts += await db.posts.find({"post_id": {"$nin": seen}, "user_id": {"$nin": hidden}, "auto_hidden": {"$ne": True}}, {"_id": 0}).sort("created_at", -1).limit(20).to_list(20)
     return await hydrate_posts(posts, user["user_id"])
 
 
@@ -4792,6 +4800,10 @@ async def report_content(body: ReportIn, user=Depends(current_user)):
     if await db.reports.find_one(q, {"_id": 1}):
         return {"ok": True, "already": True}
     await db.reports.insert_one({**q, "id": new_id("rep"), "reason": body.reason, "note": body.note.strip()[:300], **t, "created_at": now()})
+    if body.kind == "post":  # auto-hide from feeds once enough different people report it, until an admin reviews
+        n = len(await db.reports.distinct("reporter_id", {"kind": "post", "target_id": body.target_id, "status": "open"}))
+        if n >= AUTO_HIDE_REPORTERS:
+            await db.posts.update_one({"post_id": body.target_id}, {"$set": {"auto_hidden": True}})
     return {"ok": True}
 
 
@@ -4799,6 +4811,7 @@ REPORT_OUTCOMES = {"open": "Under review", "dismissed": "Reviewed — we didn't 
                    "remove": "Reviewed — the content was removed", "ban": "Reviewed — the content was removed and the account was restricted"}
 KIND_LABELS = {"post": "Post", "comment": "Comment", "stream_chat": "Live chat message", "message": "Message", "user": "Profile", "stream": "Live"}
 REPEAT_REPORTERS = 3  # different people reporting one account → flagged in the admin Reports tab
+AUTO_HIDE_REPORTERS = 5  # different people reporting one post → hidden from feeds until reviewed
 
 
 @api.get("/me/reports")
@@ -4822,6 +4835,17 @@ async def my_reports(peek: bool = False, user=Depends(current_user)):
     return {"unseen": unseen, "items": items}
 
 
+@api.get("/admin/report-stats")
+async def admin_report_stats(user=Depends(admin_only)):
+    """Most common report reasons: this week (last 7 days) vs the week before."""
+    t = now()
+    async def week(a, b):
+        return {c["_id"]: c["n"] async for c in db.reports.aggregate([{"$match": {"created_at": {"$gte": a, "$lt": b}}}, {"$group": {"_id": "$reason", "n": {"$sum": 1}}}])}
+    cur, prev = await week(t - timedelta(days=7), t), await week(t - timedelta(days=14), t - timedelta(days=7))
+    rows = sorted([{"reason": k, "label": v, "count": cur.get(k, 0), "prev": prev.get(k, 0)} for k, v in REPORT_REASONS.items()], key=lambda r: (-r["count"], -r["prev"]))
+    return {"total": sum(cur.values()), "prev_total": sum(prev.values()), "reasons": rows}
+
+
 @api.get("/admin/reports")
 async def admin_reports(status: str = "open", user=Depends(admin_only)):
     rs = await db.reports.find({"status": status}, {"_id": 0}).sort("created_at", -1).limit(100).to_list(100)
@@ -4831,7 +4855,9 @@ async def admin_reports(status: str = "open", user=Depends(admin_only)):
     # Repeat offenders: how many different people have reported this account (any report, last 90 days)
     people = {c["_id"]: len(c["r"]) async for c in db.reports.aggregate([{"$match": {"owner_id": {"$in": ids}, "created_at": {"$gte": now() - timedelta(days=90)}}},
                                                                           {"$group": {"_id": "$owner_id", "r": {"$addToSet": "$reporter_id"}}}])}
+    hidden_posts = set(await db.posts.distinct("post_id", {"post_id": {"$in": [r["target_id"] for r in rs if r["kind"] == "post"]}, "auto_hidden": True}))
     out = [{**{k: v for k, v in r.items() if k != "reporter_id"}, "created_at": iso(r["created_at"]), "reason_label": REPORT_REASONS.get(r["reason"], r["reason"]),
+            "auto_hidden": r["kind"] == "post" and r["target_id"] in hidden_posts,
             "owner": {"user_id": r["owner_id"], "username": us.get(r["owner_id"], {}).get("username", "deleted")},
             "reporter": us.get(r["reporter_id"], {}).get("username", "deleted"), "reports": counts.get(f"{r['kind']}:{r['target_id']}", 1),
             "owner_reporters": people.get(r["owner_id"], 1), "repeat": people.get(r["owner_id"], 1) >= REPEAT_REPORTERS} for r in rs]
@@ -4868,6 +4894,8 @@ async def admin_report_action(rid: str, action: str, user=Depends(admin_only)):
         elif k == "user" and action == "remove":
             await db.users.update_one({"user_id": tid}, {"$set": {"bio": "", "avatar": None}})
     status = "dismissed" if action == "dismiss" else "actioned"
+    if k == "post" and action == "dismiss":  # reviewed and fine: back in feeds
+        await db.posts.update_one({"post_id": tid}, {"$unset": {"auto_hidden": ""}})
     reporters = await db.reports.distinct("reporter_id", {"kind": k, "target_id": tid, "status": "open"})
     await db.reports.update_many({"kind": k, "target_id": tid, "status": "open"}, {"$set": {"status": status, "action": action, "by": user["user_id"], "closed_at": now()}})
     # Report alerts: a short in-app message to everyone who reported it

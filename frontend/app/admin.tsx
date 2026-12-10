@@ -37,6 +37,8 @@ export default function Admin() {
   const appeals = useQuery({ queryKey: ["admin-appeals"], queryFn: () => api<Appeal[]>("/admin/appeals"), enabled: tab === "Appeals" });
   const ageReports = useQuery({ queryKey: ["admin-age"], queryFn: () => api<any[]>("/admin/age-reports"), enabled: tab === "Age" });
   const reports = useQuery({ queryKey: ["admin-reports"], queryFn: () => api<any[]>("/admin/reports"), enabled: tab === "Reports" });
+  const reportStats = useQuery({ queryKey: ["admin-report-stats"], queryFn: () => api<{ total: number; prev_total: number; reasons: { reason: string; label: string; count: number; prev: number }[] }>("/admin/report-stats"), enabled: tab === "Reports" });
+  const maxReason = Math.max(1, ...(reportStats.data?.reasons ?? []).map((r) => r.count));
 
   const run = async (path: string, done: string, refetch: () => void) => {
     try {
@@ -180,12 +182,31 @@ export default function Admin() {
           data={reports.data ?? []}
           keyExtractor={(r) => r.id}
           contentContainerStyle={{ padding: spacing.lg, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl }}
-          ListHeaderComponent={<Text style={s.muted}>Reports from users about posts, comments, live chat, messages, profiles and lives. "Remove" takes the content down; "Ban" also bans whoever posted it.</Text>}
+          ListHeaderComponent={
+            <View style={{ gap: spacing.md }}>
+              {!!reportStats.data && (
+                <View testID="admin-report-stats" style={{ gap: 6, borderWidth: 2, borderColor: colors.onSurface, padding: spacing.md }}>
+                  <Text style={s.name}>This week: {reportStats.data.total} report{reportStats.data.total === 1 ? "" : "s"} <Text style={s.muted}>(last week {reportStats.data.prev_total})</Text></Text>
+                  {reportStats.data.reasons.map((r) => (
+                    <View key={r.reason} testID={`admin-report-stat-${r.reason}`} style={{ flexDirection: "row", alignItems: "center", gap: spacing.sm }}>
+                      <Text numberOfLines={1} style={[s.muted, { width: 120 }]}>{r.label}</Text>
+                      <View style={{ flex: 1, height: 14, backgroundColor: colors.surfaceSecondary }}>
+                        <View style={{ width: `${(r.count / maxReason) * 100}%`, height: 14, backgroundColor: r.reason === "child_safety" ? colors.error : colors.accent1 }} />
+                      </View>
+                      <Text style={[s.name, { width: 56, textAlign: "right" }]}>{r.count}{r.count !== r.prev ? (r.count > r.prev ? " ▲" : " ▼") : ""}</Text>
+                    </View>
+                  ))}
+                </View>
+              )}
+              <Text style={s.muted}>Reports from users about posts, comments, live chat, messages, profiles and lives. "Remove" takes the content down; "Ban" also bans whoever posted it. Posts reported by 5+ people are hidden from feeds until you review them.</Text>
+            </View>
+          }
           ListEmptyComponent={<Text style={s.muted}>No open reports.</Text>}
           renderItem={({ item }) => (
             <View testID={`admin-report-${item.id}`} style={{ gap: 6, borderWidth: item.repeat ? 3 : 2, borderColor: item.repeat ? colors.error : colors.onSurface, padding: spacing.md }}>
               {item.repeat && <Text testID={`admin-report-repeat-${item.id}`} style={[s.name, { color: colors.error }]}>⚠️ Repeat offender · @{item.owner.username} reported by {item.owner_reporters} different people</Text>}
               <Text style={s.name}>{item.reason_label} · {({ post: "Post", comment: "Comment", stream_chat: "Live chat", message: "Message", user: "Profile", stream: "Live" } as any)[item.kind]}{item.reports > 1 ? ` · ${item.reports} reports` : ""}</Text>
+              {item.auto_hidden && <Text testID={`admin-report-autohidden-${item.id}`} style={[s.muted, { color: colors.error }]}>🙈 Hidden from feeds until reviewed (Dismiss puts it back)</Text>}
               <Text style={s.muted}>@{item.owner.username} · reported by @{item.reporter}</Text>
               {!!item.text && <Text testID={`admin-report-text-${item.id}`} style={s.name} numberOfLines={4}>“{item.text}”</Text>}
               {!!item.image && <Image source={imgSrc(item.image)} style={{ width: 120, height: 120, borderRadius: radius.sm }} contentFit="cover" />}

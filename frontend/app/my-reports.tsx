@@ -27,7 +27,7 @@ export default function MyReports() {
           testID="my-reports-list"
           data={q.data?.items ?? []}
           keyExtractor={(r) => r.id}
-          refreshControl={<RefreshControl refreshing={q.isRefetching} onRefresh={() => q.refetch()} />}
+          refreshControl={<RefreshControl refreshing={q.isRefetching} onRefresh={() => { q.refetch(); }} />}
           contentContainerStyle={{ padding: spacing.lg, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl }}
           ListHeaderComponent={<Text style={s.meta}>Reports are private — the people you report never see your name.</Text>}
           ListEmptyComponent={<Text style={s.empty}>{"You haven't reported anything."}</Text>}
