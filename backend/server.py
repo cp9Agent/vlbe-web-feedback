@@ -2676,6 +2676,8 @@ async def reminder_loop():
             await send_game_night_reminders()
         with suppress(Exception):
             await award_weekly_trophies()
+        with suppress(Exception):
+            await send_support_overdue_alerts()
 
 
 async def award_weekly_trophies():
@@ -2918,7 +2920,7 @@ async def deliver_join_alerts(host: dict, st: dict, users: list):
 async def my_join_alerts(user=Depends(current_user)):
     rows = await db.live_alerts.find({"user_id": user["user_id"], "seen": {"$ne": True}, "$or": [
         {"created_at": {"$gte": now() - timedelta(minutes=30)}},
-        {"kind": {"$in": ["shoutout", "nudge", "gamer_match", "game_night"]}, "created_at": {"$gte": now() - timedelta(hours=12)}}]},
+        {"kind": {"$in": ["shoutout", "nudge", "gamer_match", "game_night", "support_overdue"]}, "created_at": {"$gte": now() - timedelta(hours=12)}}]},
                                      {"_id": 0}).sort("created_at", -1).limit(5).to_list(5)
     live = set(await db.streams.distinct("stream_id", {"stream_id": {"$in": [r["stream_id"] for r in rows if r.get("stream_id")]}, "is_live": True}))
     upcoming = {x["schedule_id"]: x async for x in db.scheduled_lives.find(
@@ -2927,7 +2929,7 @@ async def my_join_alerts(user=Depends(current_user)):
     return [{"alert_id": r["alert_id"], "kind": r.get("kind", "join"), "stream_id": r.get("stream_id"), "title": r["title"], "host": hosts.get(r["host_id"]),
              "starts_at": iso(upcoming[r["schedule_id"]]["starts_at"]) if r.get("kind") == "reminder" else iso(r["starts_at"]) if r.get("starts_at") else None, "post_id": r.get("post_id"),
              "tag": r.get("tag"), "created_at": iso(r["created_at"])}
-            for r in rows if r["host_id"] in hosts and (r.get("stream_id") in live or r.get("schedule_id") in upcoming or r.get("kind") in ("shoutout", "nudge", "gamer_match", "game_night"))]
+            for r in rows if r["host_id"] in hosts and (r.get("stream_id") in live or r.get("schedule_id") in upcoming or r.get("kind") in ("shoutout", "nudge", "gamer_match", "game_night", "support_overdue"))]
 
 
 @api.post("/me/join-alerts/{aid}/seen")
@@ -5208,6 +5210,59 @@ async def staff_admin_ids() -> list:
     return [a["user_id"] async for a in db.users.find({"role": "admin"}, {"_id": 0, "user_id": 1})]
 
 
+SUPPORT_TAGS = ("billing", "safety", "bug")
+_overdue_check = {"at": None}
+
+
+async def send_support_overdue_alerts():
+    """Overdue reminder: once per waiting stretch, ping every admin in the app when someone has waited 2+ hours for help."""
+    t = now()
+    if _overdue_check["at"] and t - _overdue_check["at"] < timedelta(minutes=5):
+        return
+    _overdue_check["at"] = t
+    aids = await staff_admin_ids()
+    for r in await admin_support(user={}):
+        since = r.get("waiting_since")
+        if not (r["needs_reply"] and since and _aware(datetime.fromisoformat(since)) < t - timedelta(hours=2)):
+            continue
+        uid = r["user"]["user_id"]
+        res = await db.support_overdue_pings.update_one({"user_id": uid, "since": since}, {"$setOnInsert": {"created_at": t}}, upsert=True)
+        if not res.upserted_id:
+            continue  # already reminded for this wait
+        await db.live_alerts.insert_many([{"alert_id": new_id("la"), "kind": "support_overdue", "user_id": a, "host_id": uid, "stream_id": None,
+                                           "title": (r.get("last_text") or "")[:80], "created_at": t} for a in aids])
+
+
+class TagsIn(BaseModel):
+    tags: List[str] = []
+
+
+@api.post("/admin/support/{uid}/tags")
+async def set_support_tags(uid: str, body: TagsIn, user=Depends(admin_only)):
+    tags = [x for x in SUPPORT_TAGS if x in {t.lower() for t in body.tags}]
+    if len(tags) != len({t.lower() for t in body.tags}):
+        raise HTTPException(400, "Tags must be billing, safety or bug")
+    if not await db.users.find_one({"user_id": uid}, {"_id": 1}):
+        raise HTTPException(404, "User not found")
+    await db.support_tags.update_one({"user_id": uid}, {"$set": {"tags": tags, "updated_by": user["user_id"], "updated_at": now()}}, upsert=True)
+    return {"ok": True, "tags": tags}
+
+
+@api.get("/admin/support/trend")
+async def support_rating_trend(user=Depends(admin_only)):
+    """Satisfaction Trend: 👍 vs 👎 on admin answers for each of the last 8 weeks (Monday-start, UTC), oldest first."""
+    t = now()
+    this_week = (t - timedelta(days=t.weekday())).replace(hour=0, minute=0, second=0, microsecond=0)
+    weeks = [this_week - timedelta(weeks=i) for i in range(7, -1, -1)]
+    out = [{"week": w.date().isoformat(), "up": 0, "down": 0} for w in weeks]
+    async for m in db.messages.find({"sender_id": {"$in": await staff_admin_ids()}, "rating": {"$in": ["up", "down"]}, "rated_at": {"$gte": weeks[0]}},
+                                    {"_id": 0, "rating": 1, "rated_at": 1}):
+        i = (_aware(m["rated_at"]) - weeks[0]).days // 7
+        if 0 <= i < 8:
+            out[i][m["rating"]] += 1
+    return out
+
+
 @api.get("/admin/support/stats")
 async def admin_support_stats(user=Depends(admin_only)):
     """Support Response Times: this week's (since Monday, UTC) average wait from a person's first unanswered
@@ -5271,6 +5326,9 @@ async def admin_support(user=Depends(admin_only)):
             {"$sort": {"created_at": -1}}, {"$group": {"_id": "$recipient_id", "rating": {"$first": "$rating"}}}])}
         for o in out:
             o["low_rated"] = latest.get(o["user"]["user_id"]) == "down"
+        tags = {t["user_id"]: t.get("tags", []) async for t in db.support_tags.find({"user_id": {"$in": [o["user"]["user_id"] for o in out]}}, {"_id": 0})}
+        for o in out:
+            o["tags"] = tags.get(o["user"]["user_id"], [])
     # Overdue First: anyone waiting over an hour goes to the top, longest wait first; everything else stays newest first
     hour_ago = now() - timedelta(hours=1)
     overdue = sorted([o for o in out if o["needs_reply"] and o["waiting_since"] and _aware(datetime.fromisoformat(o["waiting_since"])) < hour_ago],
@@ -5335,6 +5393,8 @@ async def admin_support_reply(uid: str, body: SupportReplyIn, user=Depends(admin
         raise HTTPException(400, "Write a reply first")
     await db.messages.insert_one({"message_id": new_id("msg"), "conv_id": conv_id(user["user_id"], uid), "sender_id": user["user_id"], "recipient_id": uid,
                                   "kind": "support", "text": text, "created_at": now()})
+    # answered: clear any "waited over 2 hours" reminders about this person for every admin
+    await db.live_alerts.update_many({"kind": "support_overdue", "host_id": uid, "seen": {"$ne": True}}, {"$set": {"seen": True}})
     return {"ok": True}
 
 

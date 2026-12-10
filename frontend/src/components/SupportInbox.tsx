@@ -6,7 +6,13 @@ import { api, User } from "@/src/api";
 import { Avatar, Button, toast } from "@/src/components/ui";
 import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 
-type Row = { user: User; last_text: string; last_at: string; needs_reply: boolean; waiting_since?: string | null; low_rated?: boolean };
+type Row = { user: User; last_text: string; last_at: string; needs_reply: boolean; waiting_since?: string | null; low_rated?: boolean; tags?: string[] };
+const TAGS = [
+  { key: "billing", label: "💳 Billing" },
+  { key: "safety", label: "🛡️ Safety" },
+  { key: "bug", label: "🐞 Bug" },
+] as const;
+const tagLabel = (k: string) => TAGS.find((t) => t.key === k)?.label ?? k;
 type Msg = { message_id: string; from_staff: boolean; text: string; created_at: string; rating?: "up" | "down" | null };
 
 const HOUR = 3600000;
@@ -24,6 +30,24 @@ export function SupportInbox({ bottom }: { bottom: number }) {
   const thread = useQuery({ queryKey: ["admin-support", open?.user_id], queryFn: () => api<Msg[]>(`/admin/support/${open!.user_id}`), enabled: !!open });
   const [text, setText] = useState("");
   const [inputH, setInputH] = useState(48);
+  const [filter, setFilter] = useState<string | null>(null);
+  const [tagDraft, setTagDraft] = useState<string[] | null>(null);
+  const openTags = tagDraft ?? (list.data ?? []).find((r) => r.user.user_id === open?.user_id)?.tags ?? [];
+  const tagSave = useRef(Promise.resolve());
+  const toggleTag = (k: string) => {
+    const next = openTags.includes(k) ? openTags.filter((t) => t !== k) : [...openTags, k];
+    setTagDraft(next); // show it straight away; saves run one after another so quick taps land in order
+    const uid = open!.user_id;
+    tagSave.current = tagSave.current.then(async () => {
+      try {
+        await api(`/admin/support/${uid}/tags`, { method: "POST", body: { tags: next } });
+      } catch (e: any) {
+        toast(e.message);
+        setTagDraft(null);
+      }
+      await list.refetch();
+    });
+  };
   const qc = useQueryClient();
   const listRef = useRef<FlatList<Msg>>(null);
   const send = async () => {
@@ -41,8 +65,15 @@ export function SupportInbox({ bottom }: { bottom: number }) {
   if (open) {
     return (
       <View style={{ flex: 1, padding: spacing.lg, gap: spacing.md, paddingBottom: bottom + spacing.lg }}>
-        <Button testID="support-back" title={`← All conversations`} variant="secondary" onPress={() => setOpen(null)} />
+        <Button testID="support-back" title={`← All conversations`} variant="secondary" onPress={() => { setOpen(null); setTagDraft(null); }} />
         <Text style={s.name}>@{open.username}</Text>
+        <View style={s.tagRow}>
+          {TAGS.map((t) => (
+            <Pressable key={t.key} testID={`support-tag-toggle-${t.key}`} onPress={() => toggleTag(t.key)} style={[s.tagChip, openTags.includes(t.key) && s.tagOn]}>
+              <Text style={[s.tagText, openTags.includes(t.key) && s.tagTextOn]}>{t.label}</Text>
+            </Pressable>
+          ))}
+        </View>
         <FlatList ref={listRef} style={{ flex: 1 }} onContentSizeChange={() => listRef.current?.scrollToEnd({ animated: false })} testID="support-thread" data={thread.data ?? []} keyExtractor={(m) => m.message_id} contentContainerStyle={{ gap: spacing.sm }}
           renderItem={({ item }) => (
             <View style={[s.bubble, item.from_staff ? { alignSelf: "flex-end", backgroundColor: colors.accent1 } : { alignSelf: "flex-start" }]}>
@@ -63,16 +94,30 @@ export function SupportInbox({ bottom }: { bottom: number }) {
   return (
     <FlatList
       testID="admin-support-list"
-      data={list.data ?? []}
+      data={(list.data ?? []).filter((r) => !filter || (r.tags ?? []).includes(filter))}
       keyExtractor={(r) => r.user.user_id}
       contentContainerStyle={{ padding: spacing.lg, gap: spacing.md, paddingBottom: bottom + spacing.xl }}
-      ListHeaderComponent={<ReplyTimes />}
-      ListEmptyComponent={<Text style={s.muted}>No replies to VlBΞ Admin yet.</Text>}
+      ListHeaderComponent={
+        <View style={{ gap: spacing.md }}>
+          <ReplyTimes />
+          <RatingTrend />
+          <View style={s.tagRow}>
+            {[{ key: null, label: "All" }, ...TAGS].map((t) => (
+              <Pressable key={t.key ?? "all"} testID={`support-filter-${t.key ?? "all"}`} onPress={() => setFilter(t.key)} style={[s.tagChip, filter === t.key && s.tagOn]}>
+                <Text style={[s.tagText, filter === t.key && s.tagTextOn]}>
+                  {t.label}{t.key ? ` · ${(list.data ?? []).filter((r) => (r.tags ?? []).includes(t.key!)).length}` : ""}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
+        </View>
+      }
+      ListEmptyComponent={<Text style={s.muted}>{filter ? `No chats tagged ${tagLabel(filter)}` : "No replies to VlBΞ Admin yet."}</Text>}
       renderItem={({ item }) => {
         // Reply Goal Alerts: anyone waiting over an hour is shown in red
         const overdue = item.needs_reply && !!item.waiting_since && Date.now() - new Date(item.waiting_since).getTime() > HOUR;
         return (
-        <Pressable testID={`support-row-${item.user.user_id}`} onPress={() => setOpen(item.user)}
+        <Pressable testID={`support-row-${item.user.user_id}`} onPress={() => { setTagDraft(null); setOpen(item.user); }}
           style={[s.row, item.needs_reply && { borderColor: colors.error }, item.low_rated && { borderColor: colors.warning, borderWidth: 3 }, overdue && { backgroundColor: colors.error }]}>
           <Avatar uri={item.user.avatar} name={item.user.name} size={40} />
           <View style={{ flex: 1 }}>
@@ -84,11 +129,55 @@ export function SupportInbox({ bottom }: { bottom: number }) {
               </View>
             )}
             <Text numberOfLines={2} style={[s.muted, overdue && s.onError]}>{item.last_text}</Text>
+            {!!item.tags?.length && (
+              <View style={[s.tagRow, { marginTop: 4 }]}>
+                {item.tags.map((t) => (
+                  <View key={t} testID={`support-row-tag-${item.user.user_id}-${t}`} style={s.tagPill}><Text style={s.tagPillText}>{tagLabel(t)}</Text></View>
+                ))}
+              </View>
+            )}
           </View>
         </Pressable>
         );
       }}
     />
+  );
+}
+
+type Week = { week: string; up: number; down: number };
+
+// Satisfaction Trend: 👍 vs 👎 on admin answers for the last 8 weeks.
+function RatingTrend() {
+  const s = useStyles();
+  const { colors } = useTheme();
+  const q = useQuery({ queryKey: ["support-trend"], queryFn: () => api<Week[]>("/admin/support/trend") });
+  if (!q.data) return null;
+  const max = Math.max(1, ...q.data.map((w) => w.up + w.down));
+  const total = q.data.reduce((a, w) => a + w.up + w.down, 0);
+  return (
+    <View testID="support-trend" style={s.stats}>
+      <View style={{ flex: 1, gap: spacing.sm }}>
+        <Text style={s.muted}>👍 vs 👎 · last 8 weeks</Text>
+        {total === 0 ? <Text style={s.muted}>No ratings yet — they appear when people rate your answers.</Text> : (
+          <View style={s.chart}>
+            {q.data.map((w) => {
+              const n = w.up + w.down;
+              return (
+                <View key={w.week} testID={`support-trend-${w.week}`} style={s.barCol} accessibilityLabel={`Week of ${w.week}: ${w.up} up, ${w.down} down`}>
+                  <Text style={s.barNum}>{n ? `${Math.round((w.up / n) * 100)}%` : ""}</Text>
+                  <View style={[s.barTrack, { height: 72 }]}>
+                    <View style={{ height: (72 * w.down) / max, backgroundColor: colors.error }} />
+                    <View style={{ height: (72 * w.up) / max, backgroundColor: colors.success }} />
+                  </View>
+                  <Text style={s.barLabel}>{new Date(w.week + "T00:00:00Z").toLocaleDateString(undefined, { month: "numeric", day: "numeric", timeZone: "UTC" })}</Text>
+                </View>
+              );
+            })}
+          </View>
+        )}
+        {total > 0 && <Text style={s.muted}>Green = 👍 helpful · Red = 👎 not helpful · % = share of 👍</Text>}
+      </View>
+    </View>
   );
 }
 
@@ -184,6 +273,18 @@ const useStyles = makeStyles((c) => ({
   chipAdd: { width: "auto", borderStyle: "dashed" },
   chipText: { fontFamily: font, fontSize: 12, fontWeight: "700", color: c.onSurface },
   onError: { color: "#FFFFFF" },
+  tagRow: { flexDirection: "row", flexWrap: "wrap", gap: spacing.xs },
+  tagChip: { minHeight: 44, justifyContent: "center", paddingHorizontal: spacing.md, borderRadius: radius.pill, borderWidth: 2, borderColor: c.onSurface, backgroundColor: c.surface },
+  tagOn: { backgroundColor: c.onSurface },
+  tagText: { fontFamily: font, fontSize: 12, fontWeight: "800", color: c.onSurface },
+  tagTextOn: { color: c.surface },
+  tagPill: { paddingHorizontal: spacing.sm, paddingVertical: 2, borderRadius: radius.pill, backgroundColor: c.surfaceSecondary, borderWidth: 1, borderColor: c.border },
+  tagPillText: { fontFamily: font, fontSize: 11, fontWeight: "700", color: c.onSurface },
+  chart: { flexDirection: "row", alignItems: "flex-end", justifyContent: "space-between", gap: 4 },
+  barCol: { flex: 1, alignItems: "center", gap: 2 },
+  barTrack: { width: "70%", justifyContent: "flex-end", borderRadius: 4, overflow: "hidden", backgroundColor: c.surface },
+  barNum: { fontFamily: font, fontSize: 9, fontWeight: "800", color: c.onSurface },
+  barLabel: { fontFamily: font, fontSize: 9, color: c.muted },
   lowTag: { alignSelf: "flex-start", marginVertical: 2, paddingHorizontal: spacing.sm, paddingVertical: 2, borderRadius: radius.sm, backgroundColor: c.surface, borderWidth: 1, borderColor: c.onSurface },
   lowTagText: { fontFamily: font, fontSize: 11, fontWeight: "800", color: c.onSurface },
   hint: { fontFamily: font, fontSize: 12, fontWeight: "700", color: c.muted },

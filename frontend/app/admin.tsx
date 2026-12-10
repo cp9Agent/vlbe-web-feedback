@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Image } from "expo-image";
-import { useRouter } from "expo-router";
+import { useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useState } from "react";
 import { Alert, FlatList, Platform, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -28,7 +28,8 @@ export default function Admin() {
   const { colors } = useTheme();
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const [tab, setTab] = useState<(typeof TABS)[number]>("Users");
+  const params = useLocalSearchParams<{ tab?: string }>();
+  const [tab, setTab] = useState<(typeof TABS)[number]>(TABS.find((t) => t === params.tab) ?? "Users");
   const [q, setQ] = useState("");
   const { user } = useAuth();
   useEffect(() => { if (user && user.role !== "admin") router.replace("/"); }, [user, router]);
