@@ -7321,6 +7321,16 @@ async def translate_content(body: ContentTrIn, user=Depends(current_user)):
         await db.content_translations.insert_one({"key": key, "out": out, "created_at": now()})
     return {"text": out, "lang": lang}
 
+@api.get("/download/project.zip")
+async def download_project(t: str = ""):
+    """One-off project download: needs the secret link token; source zip only exists in the preview workspace."""
+    import hmac
+    from fastapi.responses import FileResponse
+    tok_file, zip_file = Path("/app/backend/.download_token"), Path("/app/vibe_project.zip")
+    if not (tok_file.exists() and zip_file.exists() and hmac.compare_digest(t, tok_file.read_text().strip())):
+        raise HTTPException(404, "Not found")
+    return FileResponse(zip_file, media_type="application/zip", filename="vibe_project.zip")
+
 
 app.include_router(api)
 # Only VlBΞ's own web pages may call the API from a browser (the phone apps don't send an Origin, so they're unaffected).
