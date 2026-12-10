@@ -5184,6 +5184,31 @@ async def staff_admin_ids() -> list:
     return [a["user_id"] async for a in db.users.find({"role": "admin"}, {"_id": 0, "user_id": 1})]
 
 
+@api.get("/admin/support/stats")
+async def admin_support_stats(user=Depends(admin_only)):
+    """Support Response Times: this week's (since Monday, UTC) average wait from a person's first unanswered
+    message to an admin's reply — for the signed-in admin and for the whole team. Automatic Safety notices don't count."""
+    aids = set(await staff_admin_ids())
+    t = now()
+    week = (t - timedelta(days=t.weekday())).replace(hour=0, minute=0, second=0, microsecond=0)
+    q = {"$or": [{"sender_id": {"$in": list(aids)}}, {"recipient_id": {"$in": list(aids)}}],
+         "created_at": {"$gte": week - timedelta(days=30)}, "kind": {"$nin": ["post_hidden", "report_update"]}}
+    pending, waits = {}, []  # person -> when they first wrote since the last admin reply
+    async for m in db.messages.find(q, {"_id": 0, "sender_id": 1, "recipient_id": 1, "created_at": 1}).sort("created_at", 1):
+        s_, r_ = m["sender_id"], m["recipient_id"]
+        if s_ not in aids and r_ in aids:
+            pending.setdefault(s_, _aware(m["created_at"]))
+        elif s_ in aids and r_ not in aids and r_ in pending:
+            at = _aware(m["created_at"])
+            start = pending.pop(r_)
+            if at >= week:
+                waits.append((s_, (at - start).total_seconds() / 60))
+
+    def summary(rows):
+        return {"avg_minutes": round(sum(w for _, w in rows) / len(rows), 1) if rows else None, "count": len(rows)}
+    return {"mine": summary([w for w in waits if w[0] == user["user_id"]]), "team": summary(waits)}
+
+
 @api.get("/admin/support")
 async def admin_support(user=Depends(admin_only)):
     """One inbox for replies people send to "VlBΞ Admin" (any admin account)."""
@@ -5192,7 +5217,8 @@ async def admin_support(user=Depends(admin_only)):
         {"$match": {"recipient_id": {"$in": aids}, "sender_id": {"$nin": aids}}}, {"$sort": {"created_at": -1}},
         {"$group": {"_id": "$sender_id", "text": {"$first": "$text"}, "at": {"$first": "$created_at"}, "n": {"$sum": 1}}},
         {"$sort": {"at": -1}}, {"$limit": 100}]).to_list(100)
-    last_staff = {r["_id"]: r["at"] async for r in db.messages.aggregate([{"$match": {"sender_id": {"$in": aids}, "recipient_id": {"$in": [r["_id"] for r in rows]}}},
+    last_staff = {r["_id"]: r["at"] async for r in db.messages.aggregate([{"$match": {"sender_id": {"$in": aids}, "recipient_id": {"$in": [r["_id"] for r in rows]},
+                                                                                     "kind": {"$nin": ["post_hidden", "report_update"]}}},
                                                                          {"$group": {"_id": "$recipient_id", "at": {"$max": "$created_at"}}}])}
     us = {u["user_id"]: u async for u in db.users.find({"user_id": {"$in": [r["_id"] for r in rows]}}, {"_id": 0})}
     return [{"user": public_user(us[r["_id"]]), "last_text": r["text"], "last_at": iso(r["at"]),

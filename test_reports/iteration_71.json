@@ -1,0 +1,41 @@
+{
+  "summary": "Iteration 71: Tested Reply Shortcuts (slash commands) and Support Response Times, backend and frontend (web, 390x844). Backend: 20/20 pytest passed (10 new iter71 tests plus the iter70 regression). GET /api/admin/support/stats: 403 for TEST_ users and leo, 401/403 without auth, and the shape is {mine:{avg_minutes,count}, team:{avg_minutes,count}}. A new admin starts at {null,0}. An admin reply nobody asked for doesn't count. The wait runs from the person's FIRST unanswered message (backdated 30 min, avg 30). An automatic report_update notice doesn't end the wait. A second admin reply adds no new wait. Two waits of 30 and 90 min average to 60. A message and reply from last week are left out. Team count goes up along with mine. Frontend: Settings > Admin control > Support shows the support-stats card ('Your avg reply · this week' 10 min / 5 replies, Team 10 min / 5 replies). In a thread, '/coins' shows the hint '1 saved reply match “coins” — tap one to insert' and only the 'Your missing coins have been checked...' chip. '/COINS' works the same (case-insensitive). '/zzz' shows 'No saved reply matches “zzz”' and no chips. saved-reply-add stays hidden for every '/' input. Plain text shows all 5 chips plus '+ Save this reply'. Tapping the filtered chip replaces '/coins' with the full reply. Send clears the input, the bubble appears, and the stats refresh right away to 12 min / 6 replies (about (51.5+20)/6). The chips are 180x48 and fully visible, so the iter70 squashed-row bug is fixed. Only minor UX and code issues found (below).",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/admin/support/stats", "issue": "The query only looks back to week_start minus 7 days. If someone wrote before that and an admin answers this week, the wait is dropped entirely. The longest waits are left out, so the average looks better than it is. Fix: also seed 'pending' from each person's earliest unanswered message, with no lower date limit."},
+      {"endpoint": "GET /api/admin/support (list needs_reply)", "issue": "last_staff (server.py ~5220) does not leave out the automatic kinds post_hidden/report_update, but support_waiting_count and the stats do. After an automatic coin-claim or report notice, the row loses 'needs reply' while the badge and stats still treat the person as waiting. This was already there before this change."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "SupportInbox reply input", "issue": "Send stays enabled while the text is a bare shortcut such as '/zzz' or '/coins', so an admin can send the literal shortcut to a user by mistake. Suggest disabling Send while the text starts with '/' and has no spaces, or picking the top match on submit.", "testID": "support-reply-send", "priority": "low"},
+      {"component": "saved-reply-hint text", "issue": "The singular reads '1 saved reply match' and should be '1 saved reply matches'. With only '/', the hint reads '5 saved replies match “”'. Show something like 'Type a word after / to filter' instead.", "testID": "saved-reply-hint", "priority": "low"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Admin > Support thread", "issues": ["On web the multiline support-reply-input stays about 50px tall after a saved reply is inserted (maxHeight 120 is never reached). The ~90-character reply is cut off after about 2.5 lines, so the admin can't read it all before sending. Grow the input with its content (onContentSizeChange to set the height).", "ReplyTimes returns null while loading or on error, so the stats card just disappears with no error or retry state."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter71_support_stats.py", "/app/backend/tests/test_iter70_saved_replies_support_badge.py", "/app/backend/tests/ui_setup_iter71.py", "/app/test_reports/pytest/pytest_iter71.xml"],
+  "action_items": [
+    "(low) Disable support-reply-send while the input is a bare '/word' shortcut, or make Enter/Send insert the top match.",
+    "(low) Fix the hint grammar ('1 saved reply matches') and the empty-query hint for a lone '/'.",
+    "(low) Make support-reply-input grow with its content so inserted saved replies can be read in full.",
+    "(low) admin_support_stats: don't drop waits that started more than 7 days before Monday (seed pending from older unanswered messages).",
+    "(low) admin_support needs_reply: leave out kinds post_hidden/report_update to match support_waiting_count and the stats."
+  ],
+  "critical_code_review_comments": [
+    "The /admin/support/stats route is declared before /admin/support/{uid}, so the routing order is correct.",
+    "The kind $nin filter also matches messages with no kind field, so regular chat replies from admins via /messages count. That's correct.",
+    "Note: a user can't send a second message to an admin until the admin replies (403 'Waiting for ... to accept'). In practice the 'first unanswered message' is usually the only one."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter71_support_stats.py (new)", "/app/backend/tests/ui_setup_iter71.py (new)"],
+  "success_rate": {"backend": "100% (20/20)", "frontend": "100% of requested flows (stats card, slash filter, no-match hint, add-chip hidden, tap-to-insert, send + stats refresh, chip layout regression)"},
+  "seed_data_creation": "TEST_ users (test_i71_*, test_ui71_*), their messages, and directly inserted msg_test71_* messages were all deleted by id afterwards. The real admin's stats went back to 10.3 min / 5. No seed or user data was changed.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Admin login: aremasin@gmail.com with os.environ['ADMIN_PASSWORD']. The ghost admin is invisible to new users (POST /messages/{admin} returns 404), so ui_setup_iter71.py inserts the support message straight into Mongo. Users can't send a second message to an admin before a reply (403), so insert follow-ups via the DB. Before this run the real admin's stats were mine and team 10.3 min / 5 replies. The admin's support list already has leo and maya rows.",
+  "rca_of_issue": ""
+}
