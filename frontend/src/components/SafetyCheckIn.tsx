@@ -1,8 +1,8 @@
-import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useRouter } from "expo-router";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Modal, Pressable, Text, View } from "react-native";
 
+import { api } from "@/src/api";
 import { useAuth } from "@/src/auth";
 import { Button, Icon } from "@/src/components/ui";
 import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
@@ -18,13 +18,10 @@ export function SafetyCheckIn() {
   const s = useStyles();
   const { colors } = useTheme();
   const router = useRouter();
-  const { user } = useAuth();
-  const [show, setShow] = useState(false);
-  const key = `vibe_safety_checkin_${user?.user_id}`;
-  useEffect(() => {
-    if (user?.user_id) AsyncStorage.getItem(key).then((v) => setShow(!v));
-  }, [key, user?.user_id]);
-  const done = () => { setShow(false); AsyncStorage.setItem(key, "1"); };
+  const { user, refresh } = useAuth();
+  const [closed, setClosed] = useState(false);
+  const show = !!user && !(user as any).safety_checkin_seen && !closed;
+  const done = () => { setClosed(true); api("/me/safety-checkin", { method: "POST" }).then(() => refresh()).catch(() => {}); };
   return (
     <Modal visible={show} transparent animationType="fade" onRequestClose={done}>
       <View style={s.backdrop}>

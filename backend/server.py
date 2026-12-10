@@ -596,6 +596,7 @@ async def me(user=Depends(current_user)):
             "phone": user.get("phone"), "phone_verified": bool(user.get("phone_verified")), "wallpaper": user.get("wallpaper"),
             "email_digest": bool(user.get("email_digest")), "sms_alerts": bool(user.get("sms_alerts")),
             "shared_scheme": user.get("shared_scheme") or None, "shared_scheme_uses": user.get("shared_scheme_uses", 0),
+            "safety_checkin_seen": bool(user.get("safety_checkin_seen")),
             "gifted_schemes": [{"id": g["id"], "from_name": g.get("from_name", "")} for g in user.get("gifted_schemes") or []],
             "scheme_crown": crowned(user),
             "language": user.get("language") or "English (US)", "language_set": bool(user.get("language_set")),
@@ -1247,7 +1248,8 @@ async def hydrate_posts(posts: list, me_id: str) -> list:
              "reposted": me_id in p.get("reposters", []), "kind": p.get("kind", "video" if p.get("media_type") == "video" else "post"),
              "live": p.get("live"), "topic": p.get("topic"),
              "like_count": len(p.get("likes", [])), "liked": me_id in p.get("likes", []),
-             "comment_count": p.get("comment_count", 0), "author": users.get(p["user_id"])} for p in posts]
+             "comment_count": p.get("comment_count", 0), "author": users.get(p["user_id"]),
+             **({"auto_hidden": True, "review_requested": bool(p.get("review_requested"))} if p.get("auto_hidden") and p["user_id"] == me_id else {})} for p in posts]
 
 
 async def insert_post(user: dict, image: str, caption: str, media_type: str = "image", source: Optional[str] = None, extra: Optional[dict] = None) -> dict:
@@ -1767,7 +1769,7 @@ class TextIn(BaseModel):
 
 @api.get("/posts/{pid}/comments")
 async def comments(pid: str, sort: str = Query("best", pattern="^(best|new)$"), user=Depends(current_user)):
-    cs = await db.comments.find({"post_id": pid}, {"_id": 0}).sort("created_at", 1).limit(200).to_list(200)
+    cs = await db.comments.find({"post_id": pid, "$or": [{"auto_hidden": {"$ne": True}}, {"user_id": user["user_id"]}]}, {"_id": 0}).sort("created_at", 1).limit(200).to_list(200)
     if sort == "best":  # Jev quality score first (unscored count as "okay"), newest-first within a tie
         cs.sort(key=lambda c: (-(c.get("quality") if c.get("quality") is not None else 2), -_aware(c["created_at"]).timestamp()))
     hid = await hidden_for(user)
@@ -2070,7 +2072,7 @@ async def appeal_admin_id(user: dict) -> Optional[str]:
 
 async def staff_ids(user: dict) -> set:
     """Admins this user can always read as the official "VlBΞ Admin" contact: appeal replies and report updates."""
-    ids = set(await db.messages.distinct("sender_id", {"recipient_id": user["user_id"], "kind": "report_update"}))
+    ids = set(await db.messages.distinct("sender_id", {"recipient_id": user["user_id"], "kind": {"$in": ["report_update", "post_hidden"]}}))
     aid = await appeal_admin_id(user)
     return ids | {aid} if aid else ids
 
@@ -2091,7 +2093,7 @@ async def send_message(other_id: str, body: TextIn, user=Depends(current_user)):
     if not body.text.strip():
         raise HTTPException(400, "Message is empty")
     other = await db.users.find_one({"user_id": other_id}, {"_id": 0})
-    if not other or not await can_see(user, other_id):
+    if not other or not (await can_see(user, other_id) or other_id in await staff_ids(user)):  # staff: reply to VlBΞ Admin
         raise HTTPException(404, "User not found")
     me = user["user_id"]
     if await is_blocked(me, other_id, "chat"):
@@ -4800,10 +4802,37 @@ async def report_content(body: ReportIn, user=Depends(current_user)):
     if await db.reports.find_one(q, {"_id": 1}):
         return {"ok": True, "already": True}
     await db.reports.insert_one({**q, "id": new_id("rep"), "reason": body.reason, "note": body.note.strip()[:300], **t, "created_at": now()})
-    if body.kind == "post":  # auto-hide from feeds once enough different people report it, until an admin reviews
-        n = len(await db.reports.distinct("reporter_id", {"kind": "post", "target_id": body.target_id, "status": "open"}))
-        if n >= AUTO_HIDE_REPORTERS:
-            await db.posts.update_one({"post_id": body.target_id}, {"$set": {"auto_hidden": True}})
+    n = len(await db.reports.distinct("reporter_id", {"kind": body.kind, "target_id": body.target_id, "status": "open"}))
+    if body.kind == "post" and n >= AUTO_HIDE_REPORTERS:  # hide from feeds until an admin reviews
+        r = await db.posts.update_one({"post_id": body.target_id, "auto_hidden": {"$ne": True}}, {"$set": {"auto_hidden": True, "hidden_at": now()}})
+        if r.modified_count:
+            await notify_post_hidden(t["owner_id"])
+    elif body.kind == "comment" and n >= AUTO_HIDE_COMMENT_REPORTERS:
+        await db.comments.update_one({"comment_id": body.target_id}, {"$set": {"auto_hidden": True}})
+    elif body.kind == "stream_chat" and n >= AUTO_HIDE_COMMENT_REPORTERS:
+        await db.stream_chat.update_one({"id": body.target_id}, {"$set": {"hidden": True, "auto_hidden": True}})
+    return {"ok": True}
+
+
+async def notify_post_hidden(owner_id: str):
+    """Hidden Post Notice: a message from the official VlBΞ Admin contact."""
+    a = await db.users.find_one({"role": "admin", "user_id": {"$ne": owner_id}}, {"_id": 0, "user_id": 1}, sort=[("created_at", 1)])
+    if a:
+        await db.messages.insert_one({"message_id": new_id("msg"), "conv_id": conv_id(a["user_id"], owner_id), "sender_id": a["user_id"], "recipient_id": owner_id,
+                                      "kind": "post_hidden", "created_at": now(),
+                                      "text": "🙈 VlBΞ Safety: one of your posts was reported by several people, so it's hidden from feeds while we review it. You can still see it on your profile — tap \"Ask for a second look\" on the post if you think it's a mistake."})
+
+
+@api.post("/posts/{pid}/review-request")
+async def post_review_request(pid: str, user=Depends(current_user)):
+    """Owner of an auto-hidden post asks the team for a quick second look."""
+    r = await db.posts.update_one({"post_id": pid, "user_id": user["user_id"], "auto_hidden": True, "review_requested": {"$ne": True}},
+                                  {"$set": {"review_requested": True, "review_requested_at": now()}})
+    if not r.modified_count:
+        p = await db.posts.find_one({"post_id": pid, "user_id": user["user_id"]}, {"_id": 0, "auto_hidden": 1, "review_requested": 1})
+        if not p or not p.get("auto_hidden"):
+            raise HTTPException(404, "This post isn't under review")
+        return {"ok": True, "already": True}
     return {"ok": True}
 
 
@@ -4812,6 +4841,13 @@ REPORT_OUTCOMES = {"open": "Under review", "dismissed": "Reviewed — we didn't 
 KIND_LABELS = {"post": "Post", "comment": "Comment", "stream_chat": "Live chat message", "message": "Message", "user": "Profile", "stream": "Live"}
 REPEAT_REPORTERS = 3  # different people reporting one account → flagged in the admin Reports tab
 AUTO_HIDE_REPORTERS = 5  # different people reporting one post → hidden from feeds until reviewed
+AUTO_HIDE_COMMENT_REPORTERS = 3  # different people reporting a comment or live chat message → hidden until reviewed
+
+
+@api.post("/me/safety-checkin")
+async def safety_checkin_seen(user=Depends(current_user)):
+    await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"safety_checkin_seen": True}})
+    return {"ok": True}
 
 
 @api.get("/me/reports")
@@ -4856,12 +4892,16 @@ async def admin_reports(status: str = "open", user=Depends(admin_only)):
     people = {c["_id"]: len(c["r"]) async for c in db.reports.aggregate([{"$match": {"owner_id": {"$in": ids}, "created_at": {"$gte": now() - timedelta(days=90)}}},
                                                                           {"$group": {"_id": "$owner_id", "r": {"$addToSet": "$reporter_id"}}}])}
     hidden_posts = set(await db.posts.distinct("post_id", {"post_id": {"$in": [r["target_id"] for r in rs if r["kind"] == "post"]}, "auto_hidden": True}))
+    asked = set(await db.posts.distinct("post_id", {"post_id": {"$in": list(hidden_posts)}, "review_requested": True}))
+    hidden_posts |= {f"c:{i}" for i in await db.comments.distinct("comment_id", {"comment_id": {"$in": [r["target_id"] for r in rs if r["kind"] == "comment"]}, "auto_hidden": True})}
+    hidden_posts |= {f"s:{i}" for i in await db.stream_chat.distinct("id", {"id": {"$in": [r["target_id"] for r in rs if r["kind"] == "stream_chat"]}, "auto_hidden": True})}
     out = [{**{k: v for k, v in r.items() if k != "reporter_id"}, "created_at": iso(r["created_at"]), "reason_label": REPORT_REASONS.get(r["reason"], r["reason"]),
-            "auto_hidden": r["kind"] == "post" and r["target_id"] in hidden_posts,
+            "auto_hidden": {"post": r["target_id"], "comment": f"c:{r['target_id']}", "stream_chat": f"s:{r['target_id']}"}.get(r["kind"]) in hidden_posts,
+            "review_requested": r["kind"] == "post" and r["target_id"] in asked,
             "owner": {"user_id": r["owner_id"], "username": us.get(r["owner_id"], {}).get("username", "deleted")},
             "reporter": us.get(r["reporter_id"], {}).get("username", "deleted"), "reports": counts.get(f"{r['kind']}:{r['target_id']}", 1),
             "owner_reporters": people.get(r["owner_id"], 1), "repeat": people.get(r["owner_id"], 1) >= REPEAT_REPORTERS} for r in rs]
-    out.sort(key=lambda r: not r["repeat"])  # flagged accounts first
+    out.sort(key=lambda r: (not r["review_requested"], not r["repeat"]))  # second-look requests, then flagged accounts
     return out
 
 
@@ -4872,6 +4912,7 @@ async def admin_report_action(rid: str, action: str, user=Depends(admin_only)):
     if not r or action not in ("dismiss", "remove", "ban"):
         raise HTTPException(404, "Report not found")
     k, tid = r["kind"], r["target_id"]
+    hidden_before = k == "post" and bool(await db.posts.find_one({"post_id": tid, "auto_hidden": True}, {"_id": 1}))
     if action == "ban":
         o = await db.users.find_one({"user_id": r["owner_id"]}, {"_id": 0, "email": 1, "role": 1})
         if not o or o.get("email") == OWNER_EMAIL or o.get("role") == "admin" or r["owner_id"] == user["user_id"]:
@@ -4894,13 +4935,24 @@ async def admin_report_action(rid: str, action: str, user=Depends(admin_only)):
         elif k == "user" and action == "remove":
             await db.users.update_one({"user_id": tid}, {"$set": {"bio": "", "avatar": None}})
     status = "dismissed" if action == "dismiss" else "actioned"
-    if k == "post" and action == "dismiss":  # reviewed and fine: back in feeds
-        await db.posts.update_one({"post_id": tid}, {"$unset": {"auto_hidden": ""}})
+    if action == "dismiss":  # reviewed and fine: back where it was
+        if k == "post":
+            await db.posts.update_one({"post_id": tid}, {"$unset": {"auto_hidden": "", "review_requested": ""}})
+        elif k == "comment":
+            await db.comments.update_one({"comment_id": tid}, {"$unset": {"auto_hidden": ""}})
+        elif k == "stream_chat":
+            await db.stream_chat.update_one({"id": tid, "auto_hidden": True}, {"$set": {"hidden": False}, "$unset": {"auto_hidden": ""}})
     reporters = await db.reports.distinct("reporter_id", {"kind": k, "target_id": tid, "status": "open"})
     await db.reports.update_many({"kind": k, "target_id": tid, "status": "open"}, {"$set": {"status": status, "action": action, "by": user["user_id"], "closed_at": now()}})
     # Report alerts: a short in-app message to everyone who reported it
     outcome = REPORT_OUTCOMES["dismissed" if action == "dismiss" else action].replace("Reviewed — ", "")
     outcome = outcome[0].upper() + outcome[1:]
+    if k == "post":  # tell the poster how the review went (dismiss only matters if they were told it was hidden)
+        if action != "dismiss" or hidden_before:
+            msg = "🛡️ VlBΞ Safety: we took a second look at your post — it's fine and back in feeds. Thanks for your patience!" if action == "dismiss" \
+                else "🛡️ VlBΞ Safety: we reviewed your reported post and removed it for breaking our community rules."
+            await db.messages.insert_one({"message_id": new_id("msg"), "conv_id": conv_id(user["user_id"], r["owner_id"]), "sender_id": user["user_id"], "recipient_id": r["owner_id"],
+                                          "kind": "report_update", "text": msg, "created_at": now()})
     for rid_ in reporters:
         if rid_ != user["user_id"]:
             await db.messages.insert_one({"message_id": new_id("msg"), "conv_id": conv_id(user["user_id"], rid_), "sender_id": user["user_id"], "recipient_id": rid_,

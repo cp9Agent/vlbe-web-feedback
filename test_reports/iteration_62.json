@@ -1,0 +1,42 @@
+{
+  "summary": "Iteration 62 tested: Hidden Post Notice, Comment and live chat Auto-Hide, and Safety check-in sync. BACKEND 4/4 new pytest pass, and 6/6 from iteration 61 still pass (the iteration-61 ghost-admin DM bug is now fixed). A post reported by 5 different people is auto-hidden and sends exactly one post_hidden message from the oldest admin (the ghost @arelmasin). The owner sees this message in /api/conversations as 'VlBΞ Admin' and can read it at /api/messages/{admin_id} (200). Other users get 404 for that chat. The owner's /api/users/{uid}/posts and /posts/{pid} include auto_hidden=true and review_requested. Review-request: 404 before the post is hidden, 404 for non-owners and unknown posts, {ok:true} on the first call, already:true on the second. /admin/reports marks review_requested and auto_hidden and sorts second-look requests first. Normal users get 403 there. Dismiss clears auto_hidden and review_requested, so the post shows again for others. A comment is hidden at 3 reporters, not at 2, and a duplicate report doesn't count. A hidden comment disappears from other users' /posts/{pid}/comments, including the post owner's, but its author still sees it, and Dismiss brings it back. A live chat message is hidden at 3 reporters from others' /streams/{sid}/live and /streams/{sid}/chat, its author still sees it, and Dismiss sets hidden=false. POST /me/safety-checkin sets /auth/me safety_checkin_seen=true and needs a login (401/403 without one). FRONTEND (390x844): a post-hidden-notice appears on the owner's post detail screen. Tapping post-review-request (44px tall) shows a toast and switches to post-review-requested, which stays after a reload. The VlBΞ Admin chat shows up in Recent chats and opens with the message. On the admin Reports tab there are 5 admin-report-second-look badges and auto-hidden notes, and the second-look card is first. The safety check-in appears on the first visit to People & chats. After 'Got it' it does not come back after clearing localStorage and logging in again, or in a brand-new browser context. Issues found: (1) the owner is never told what happened after the review, even though the UI says 'we'll message you'; (2) the chat with VlBΞ Admin shows a message box, but sending a reply returns 404 'User not found'; (3) the profile grid doesn't show which post is hidden.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/admin/reports/{rid}/dismiss|remove", "issue": "When an admin reviews an auto-hidden post that has review_requested, only reporters get a report_update DM. The post owner gets no message, even though the card says 'Second look requested — we'll message you.' Reference: server.py:4944-4953"},
+      {"endpoint": "POST /api/messages/{ghost_admin_id}", "issue": "An owner replying to the post_hidden notice gets 404 'User not found' because send_message only checks can_see and not staff_ids. Reference: server.py:2096"},
+      {"endpoint": "GET /api/posts/{pid}/comments", "issue": "comment_count on the post still counts auto-hidden comments, so others see 'N comments' but fewer are listed (cosmetic)."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "chat/[id].tsx with VlBΞ Admin contact", "issue": "The message box and send button are shown for the VlBΞ Admin (ghost staff) chat, but sending fails with 404 'User not found'. Either hide the composer and show an 'automated safety message' note, or allow replies.", "testID": "chat-message-input / chat-send-button", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [
+      {"flow": "Second look → admin review → owner", "issue": "There is no outcome message to the owner after Dismiss or Remove, so 'we'll message you' is never kept.", "affected_testIDs": ["post-review-requested-{pid}"]}
+    ],
+    "design_issues": [
+      {"screen": "Profile (ProfileView grid)", "issues": ["The grid tile (grid-post-{pid}) has no 'hidden' badge, so the owner must open each post to find the notice. The DM says 'You can still see it on your profile'; consider adding a 🙈 overlay on the auto_hidden tile."]},
+      {"screen": "Admin › Reports", "issues": ["One post reported by 5 people shows as 5 almost identical cards (one per reporter), each with the second-look and auto-hidden labels. Consider grouping by target."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter62_hidden_notice_comment_autohide.py", "/app/backend/tests/ui_setup_iter62.py", "/app/test_reports/pytest/pytest_iter62.xml"],
+  "action_items": [
+    "Send the post owner a VlBΞ Admin message (kind post_hidden or report_update) when an auto-hidden post is dismissed (post restored) or removed, at least when review_requested is true. The UI promises 'we'll message you'.",
+    "For the ghost VlBΞ Admin chat, either hide the composer in chat/[id].tsx (for example a read_only flag from /conversations or /messages) or let send_message allow replies when other_id is in staff_ids.",
+    "Optional: add a hidden badge on auto_hidden tiles in the ProfileView grid. Optional: don't count auto-hidden comments in comment_count for other viewers."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 6,676 lines, far over the 700-line guideline. Split it into routers (reports/moderation, posts, streams, messages).",
+    "notify_post_hidden always picks the oldest admin by created_at. That's fine, but if no admin exists the owner gets no notice and no error is logged.",
+    "The pytest module fixture is not xdist-safe (pytest.ini sets -n). Run the iteration 62/61 suites with -n 0, otherwise each worker registers its own users and a failing fixture leaves orphans. The fixture now logs in the admin first."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter62_hidden_notice_comment_autohide.py (new)", "/app/backend/tests/ui_setup_iter62.py (new)"],
+  "success_rate": {"backend": "100% (10/10 incl. iter61 regression)", "frontend": "100% of requested flows (3 minor UX/integration gaps reported)"},
+  "seed_data_creation": "Only TEST_ users, posts and streams with test62 prefixes, all removed by id. 12 orphan test_it62_ users from an aborted first run (a wrong admin password in my shell; no reports or messages) were deleted by id. 6 old test_it61_ users from iteration 61 are still in the database (not created by me).",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run with: cd /app/backend && set -a && . ./.env && . /app/frontend/.env && set +a && python -m pytest tests/test_iter62_hidden_notice_comment_autohide.py -n 0. ADMIN_PASSWORD is already in the shell env; do NOT override it (5 failed logins lock the admin). The UI uses ui_setup_iter62.py setup|cleanup (state in /tmp/ui62.json). The hidden notice appears only on /post/{pid} (PostCard), not on the profile grid. The frontend env key is EXPO_PUBLIC_BACKEND_URL.",
+  "rca_of_issue": "Owner not told the outcome: admin_report_action only messages the `reporters` list, and the owner is never added. Reply 404: send_message checks can_see(user, other_id); ghost admins are in hidden_for(), and unlike get_messages there is no staff_ids exception."
+}

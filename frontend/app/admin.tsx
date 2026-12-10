@@ -198,7 +198,7 @@ export default function Admin() {
                   ))}
                 </View>
               )}
-              <Text style={s.muted}>Reports from users about posts, comments, live chat, messages, profiles and lives. "Remove" takes the content down; "Ban" also bans whoever posted it. Posts reported by 5+ people are hidden from feeds until you review them.</Text>
+              <Text style={s.muted}>Reports from users about posts, comments, live chat, messages, profiles and lives. "Remove" takes the content down; "Ban" also bans whoever posted it. Posts reported by 5+ people (and comments or live chat by 3+) are hidden until you review them.</Text>
             </View>
           }
           ListEmptyComponent={<Text style={s.muted}>No open reports.</Text>}
@@ -206,7 +206,8 @@ export default function Admin() {
             <View testID={`admin-report-${item.id}`} style={{ gap: 6, borderWidth: item.repeat ? 3 : 2, borderColor: item.repeat ? colors.error : colors.onSurface, padding: spacing.md }}>
               {item.repeat && <Text testID={`admin-report-repeat-${item.id}`} style={[s.name, { color: colors.error }]}>⚠️ Repeat offender · @{item.owner.username} reported by {item.owner_reporters} different people</Text>}
               <Text style={s.name}>{item.reason_label} · {({ post: "Post", comment: "Comment", stream_chat: "Live chat", message: "Message", user: "Profile", stream: "Live" } as any)[item.kind]}{item.reports > 1 ? ` · ${item.reports} reports` : ""}</Text>
-              {item.auto_hidden && <Text testID={`admin-report-autohidden-${item.id}`} style={[s.muted, { color: colors.error }]}>🙈 Hidden from feeds until reviewed (Dismiss puts it back)</Text>}
+              {item.review_requested && <Text testID={`admin-report-second-look-${item.id}`} style={[s.name, { color: colors.error }]}>📨 The poster asked for a second look</Text>}
+              {item.auto_hidden && <Text testID={`admin-report-autohidden-${item.id}`} style={[s.muted, { color: colors.error }]}>🙈 Hidden until reviewed (Dismiss puts it back)</Text>}
               <Text style={s.muted}>@{item.owner.username} · reported by @{item.reporter}</Text>
               {!!item.text && <Text testID={`admin-report-text-${item.id}`} style={s.name} numberOfLines={4}>“{item.text}”</Text>}
               {!!item.image && <Image source={imgSrc(item.image)} style={{ width: 120, height: 120, borderRadius: radius.sm }} contentFit="cover" />}

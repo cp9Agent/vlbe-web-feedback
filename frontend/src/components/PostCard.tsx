@@ -100,6 +100,16 @@ export function PostCard({ post, onDeleted }: { post: Post; onDeleted?: () => vo
 
   const a = post.author;
   const [report, setReport] = useState<ReportTarget | null>(null);
+  const [asked, setAsked] = useState(false);
+  const askReview = async () => {
+    try {
+      await api(`/posts/${post.post_id}/review-request`, { method: "POST" });
+      setAsked(true);
+      toast("Thanks — we'll take a second look");
+    } catch (e: any) {
+      toast(e.message);
+    }
+  };
   const video = post.media_type === "video";
   const mine = a.user_id === user?.user_id || user?.role === "admin";
   const tint = SHADOWS[post.post_id.charCodeAt(post.post_id.length - 1) % SHADOWS.length](colors);
@@ -139,6 +149,18 @@ export function PostCard({ post, onDeleted }: { post: Post; onDeleted?: () => vo
           <Pressable testID={`post-live-replay-${post.post_id}`} style={[s.liveStrip, { backgroundColor: colors.live }]} onPress={() => router.push(`/replay/${post.post_id}` as any)}>
             <Text style={s.liveStripText}>▶ LIVE RECAP · {post.live.minutes} min · 👀 {post.live.peak_viewers} · ❤ {post.live.likes} · 🪙 {post.live.gift_total}</Text>
           </Pressable>
+        )}
+        {!!(post as any).auto_hidden && (
+          <View testID={`post-hidden-notice-${post.post_id}`} style={[s.liveStrip, { backgroundColor: colors.surfaceSecondary, gap: 6 }]}>
+            <Text style={[s.caption, { fontWeight: "800" }]}>🙈 Hidden from feeds while we review reports. Only you can see it.</Text>
+            {(post as any).review_requested || asked ? (
+              <Text testID={`post-review-requested-${post.post_id}`} style={s.caption}>📨 Second look requested — we'll message you.</Text>
+            ) : (
+              <Pressable testID={`post-review-request-${post.post_id}`} onPress={askReview} style={{ minHeight: 44, justifyContent: "center" }}>
+                <Text style={[s.caption, { fontWeight: "900", textDecorationLine: "underline" }]}>Ask for a second look</Text>
+              </Pressable>
+            )}
+          </View>
         )}
         {!!post.caption && <TranslatableText testID={`post-caption-${post.post_id}`} text={post.caption} style={s.caption} />}
         {!!post.topic && <View testID={`post-topic-${post.post_id}`} style={s.topic}><Text style={s.topicText}>#{post.topic}</Text></View>}

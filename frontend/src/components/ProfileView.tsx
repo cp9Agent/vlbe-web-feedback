@@ -184,6 +184,11 @@ export function ProfileView({ uid, bottomPad = 0 }: { uid: string; bottomPad?: n
           {item.kind === "live" && <View testID={`grid-live-${item.post_id}`} style={[s.srcDot, { backgroundColor: colors.live }]}><Icon name="radio" size={14} color={colors.onLive} /></View>}
           {!!item.repost_of && <View style={[s.srcDot, { left: 6, right: undefined }]}><Icon name="repeat" size={14} color={colors.onSurface} /></View>}
           {!!item.source && <View style={s.srcDot}><Icon name={item.source === "instagram" ? "logo-instagram" : "logo-facebook"} size={14} color={colors.onSurface} /></View>}
+          {!!(item as any).auto_hidden && (
+            <View testID={`grid-hidden-${item.post_id}`} style={[s.srcDot, { left: 6, right: undefined, top: undefined, bottom: 6, backgroundColor: colors.error }]}>
+              <Icon name="eye-off" size={14} color="#FFFFFF" />
+            </View>
+          )}
         </Pressable>
       )}
     />
