@@ -113,7 +113,15 @@
       "expo-asset",
       "expo-sharing",
       "expo-localization",
-      "expo-apple-authentication"
+      "expo-apple-authentication",
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "extraProguardRules": "-keep class livekit.org.webrtc.** { *; }\n-keep class livekit.org.jni_zero.** { *; }\n-dontwarn livekit.org.jni_zero.**\n-dontwarn livekit.org.webrtc.**"
+          }
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true

@@ -112,7 +112,7 @@ INDEXES: dict[str, list[IndexModel]] = {
     "calls": [IndexModel([("call_id", ASCENDING)], name="call_id", unique=True), IndexModel([("callee_id", ASCENDING), ("status", ASCENDING)], name="callee_status")],
     "oauth_states": [IndexModel([("expires_at", ASCENDING)], name="ttl", expireAfterSeconds=0)],
     "ui_translations": [IndexModel([("lang", ASCENDING), ("src", ASCENDING)], name="lang_src", unique=True)],
-    "content_translations": [IndexModel([("key", ASCENDING)], name="key", unique=True), IndexModel([("created_at", ASCENDING)], name="ttl", expireAfterSeconds=30 * 86400)],
+    "content_translations": [IndexModel([("key", ASCENDING)], name="key", unique=True), IndexModel([("created_at", ASCENDING)], name="created_at")],
     "gamer_profiles": [IndexModel([("user_id", ASCENDING)], name="user_id", unique=True), IndexModel([("games_key", ASCENDING)], name="games")],
     "gamer_swipes": [IndexModel([("from_id", ASCENDING), ("to_id", ASCENDING)], name="pair", unique=True), IndexModel([("to_id", ASCENDING), ("like", ASCENDING)], name="to_like")],
     "tribes": [IndexModel([("tag", ASCENDING)], name="tag", unique=True), IndexModel([("members", DESCENDING)], name="members")],
@@ -128,6 +128,10 @@ INDEXES: dict[str, list[IndexModel]] = {
 
 
 async def ensure_indexes():
+    try:  # old auto-expiry index on the translation cache; removing it keeps the cached rows
+        await db.content_translations.drop_index("ttl")
+    except Exception:
+        pass
     for col, models in INDEXES.items():
         for m in models:
             try:
@@ -601,9 +605,12 @@ class AppleIn(BaseModel):
 
 def apple_client_secret() -> Optional[str]:
     """Signed client secret for Apple's token/revoke endpoints (needs APPLE_TEAM_ID, APPLE_KEY_ID, APPLE_PRIVATE_KEY)."""
-    team, kid, key = os.environ.get("APPLE_TEAM_ID"), os.environ.get("APPLE_KEY_ID"), os.environ.get("APPLE_PRIVATE_KEY", "").replace("\\n", "\n")
-    if not (team and kid and "PRIVATE KEY" in key):
+    team, kid = os.environ.get("APPLE_TEAM_ID"), os.environ.get("APPLE_KEY_ID")
+    # accept the .p8 text pasted on one line, with or without the BEGIN/END lines
+    body = re.sub(r"-----(BEGIN|END) PRIVATE KEY-----|\\n|\s", "", os.environ.get("APPLE_PRIVATE_KEY", ""))
+    if not (team and kid and len(body) >= 100):
         return None
+    key = "-----BEGIN PRIVATE KEY-----\n" + "\n".join(body[i:i + 64] for i in range(0, len(body), 64)) + "\n-----END PRIVATE KEY-----\n"
     t = int(time.time())
     return jwt.encode({"iss": team, "iat": t, "exp": t + 3600, "aud": "https://appleid.apple.com", "sub": APPLE_BUNDLE_ID}, key, algorithm="ES256", headers={"kid": kid})
 
