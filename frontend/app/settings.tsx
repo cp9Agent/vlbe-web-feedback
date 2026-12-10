@@ -43,6 +43,14 @@ export default function Settings() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { logout, user, refresh } = useAuth();
+  // admin support badge: recheck who is waiting for a reply every minute while Settings is open
+  const supportQ = useQuery({
+    queryKey: ["support-waiting"],
+    queryFn: () => api<any>("/auth/me"),
+    enabled: user?.role === "admin",
+    refetchInterval: 60000,
+  });
+  const supportWaiting: number = supportQ.data?.support_waiting ?? (user as any)?.support_waiting ?? 0;
   const setPref = async (k: string, v: boolean) => {
     try {
       await api("/me", { method: "PATCH", body: { [k]: v } });
@@ -251,7 +259,7 @@ export default function Settings() {
 
         <Text style={s.section}>Blocked</Text>
         <View testID="blocked-list" style={s.card}>
-          {(blocks.data ?? []).length === 0 && <Text style={s.rowText}>You haven't blocked anyone.</Text>}
+          {(blocks.data ?? []).length === 0 && <Text style={s.rowText}>You haven&apos;t blocked anyone.</Text>}
           {(blocks.data ?? []).map((b) => (
             <View key={b.user.user_id} testID={`blocked-row-${b.user.user_id}`} style={s.linkRow}>
               <Avatar uri={b.user.avatar} name={b.user.name} size={36} />
@@ -309,9 +317,9 @@ export default function Settings() {
         {user?.role === "admin" && (
           <View>
             <Button testID="open-admin-button" title="Admin control" icon="shield-half-outline" onPress={() => router.push("/admin" as any)} />
-            {!!(user as any).support_waiting && (
+            {supportWaiting > 0 && (
               <View testID="admin-support-badge" style={[s.badge, { backgroundColor: colors.error }]} pointerEvents="none">
-                <Text style={s.badgeText}>{(user as any).support_waiting}</Text>
+                <Text style={s.badgeText}>{supportWaiting > 99 ? "99+" : supportWaiting}</Text>
               </View>
             )}
           </View>
