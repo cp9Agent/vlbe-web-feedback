@@ -5271,7 +5271,11 @@ async def admin_support(user=Depends(admin_only)):
             {"$sort": {"created_at": -1}}, {"$group": {"_id": "$recipient_id", "rating": {"$first": "$rating"}}}])}
         for o in out:
             o["low_rated"] = latest.get(o["user"]["user_id"]) == "down"
-    return out
+    # Overdue First: anyone waiting over an hour goes to the top, longest wait first; everything else stays newest first
+    hour_ago = now() - timedelta(hours=1)
+    overdue = sorted([o for o in out if o["needs_reply"] and o["waiting_since"] and _aware(datetime.fromisoformat(o["waiting_since"])) < hour_ago],
+                     key=lambda o: o["waiting_since"])
+    return overdue + [o for o in out if o not in overdue]
 
 
 @api.get("/admin/support/{uid}")
