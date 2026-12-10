@@ -1,0 +1,45 @@
+{
+  "summary": "Iteration 68 features (VIBΞ). Backend: 17 pytest cases, 15 pass and 2 fail, and both failures are real bugs. Linked logins work: the unlink guard returns 400 'Keep at least one way to sign in', apple unlink/link cycles correctly with logins_off, unlinking email turns off password login, and link email returns 400. Safety digest numbers work; POST sent the digest to 3 admins. Store purchases list works, wallet restore creates claims, approve credits coins and sends a DM, and the review leaderboard works. Most of the support inbox works: needs_reply, the thread, and replies of kind=support that the user sees as 'VlBΞ Admin'. Bug 1: a rejected coin claim is saved with status 'rejectd', so the wallet shows it as 'Approved'. Bug 2: if the user's first message to an admin was a cold DM, it stays a pending message request after the admin replies from the Support tab, so the user gets 403 on their follow-up. Frontend (390 and 375 px wide): the linked-logins card, Unlink/Allow toggles, wallet Store purchases section, admin Support list/thread/reply, Reports digest button, review board and coin claims (Reject) all work end to end. No console errors. No deprecated Expo packages.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/admin/coin-claims/{txn}/reject", "issue": "Status is saved as action + 'd', which gives 'rejectd' instead of 'rejected'. GET /api/wallet/store-purchases maps unknown statuses to 'Approved', so a rejected claim shows as 'Approved' to the user (ok=false). Reproduced through the API and through the UI Reject button. Reference: server.py:5081 (and the status map at around line 5168).", "priority": "HIGH"},
+      {"endpoint": "POST /api/admin/support/{uid}", "issue": "If the user's first message to an admin was a cold DM, a contact_perms request (admin<-user) stays 'pending'. The support reply does not accept it, so POST /api/messages/{admin_id} from the user returns 403 'Waiting for ... to accept your message request' and the conversation can't continue. This works when staff wrote first (report_update/appeal). Fix: in admin_support_reply, call set_perm(user['user_id'], uid, 'chat', 'accepted'), or let send_message skip the perm check when other_id is in staff_ids. Reference: server.py:5145, 2224.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "GET /api/wallet/store-purchases", "issue": "Orders from approved claims use provider 'store (manual check)', so the list labels them 'Google Play' even when the purchase may have been on the App Store."},
+      {"endpoint": "GET /api/admin/safety-digest?send=true", "issue": "This route can send emails and skips the 503 email_ready check that POST has. A GET with side effects should be removed."},
+      {"endpoint": "login_methods / POST /auth/session", "issue": "Password-only users show google:false ('Not linked'), but Google sign-in with the same email still logs them in (google_unlinked is never set). They can't block it because unlinking a method that isn't linked returns 400. Unlinking also leaves existing Google user_sessions valid."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {"flow": "Wallet store purchases after admin reject", "issue": "Shows 'Approved' for rejected claims because of the backend 'rejectd' typo.", "affected_testIDs": ["wallet-store-purchases"]},
+      {"flow": "Admin send digest", "issue": "The toast always says 'Safety digest emailed to admins', even when sent=0. It should show the count.", "affected_testIDs": ["admin-send-digest"]}
+    ],
+    "design_issues": [
+      {"screen": "Admin control tabs", "issues": ["7 segment tabs are each 48px wide at 375-390px. Labels like 'Reports', 'Support', 'Payouts' and 'Appeals' overflow their pill, and the active dark pill clips the text. Use a horizontal ScrollView or a smaller font."]},
+      {"screen": "Admin › Support thread", "issues": ["No KeyboardAvoidingView around the bottom reply input, so the keyboard may cover it on iOS. The thread doesn't refetch on an interval, so new user replies only appear after reopening."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter68_logins_support_digest_purchases.py", "/app/backend/tests/ui_setup_iter68.py", "/app/test_reports/pytest/pytest_iter68.xml"],
+  "action_items": [
+    "Fix server.py:5081: store 'approved'/'rejected' explicitly ({'approve': 'approved', 'reject': 'rejected'}[action]) so store-purchases shows 'Not found in the store'.",
+    "In admin_support_reply, accept the user's pending chat request (set_perm(admin_id, uid, 'chat', 'accepted')), or let send_message bypass the perm check when other_id is in staff_ids.",
+    "Make the admin tab bar scrollable or fit the labels.",
+    "Optional: add KeyboardAvoidingView and polling to the SupportInbox thread, show the sent count in the digest toast, remove send=true from the GET digest route, and label approved-claim orders correctly."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 7000+ lines; split it into routers.",
+    "The support inbox counts every DM to any admin account (including the owner's personal DMs) as support. Consider matching only conversations that have a staff kind message, or ghost admins.",
+    "The safety digest emails every admin with a real email address, including in the preview DB. The test POST sent 3 real emails."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter68_logins_support_digest_purchases.py", "/app/backend/tests/ui_setup_iter68.py"],
+  "success_rate": {"backend": "88% (15/17; 2 real bugs)", "frontend": "100% of flows render and act; 1 data-display bug inherited from the backend"},
+  "seed_data_creation": "Only TEST_ users, orders and claims, created by the scripts and cleaned up by id. No seeded data was changed. The safety digest POST ran once through the API and emailed 3 admins; in the UI the digest POST was intercepted with page.route so no extra emails went out.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run with: cd /app/backend && set -a && . ./.env && . /app/frontend/.env && set +a && python -m pytest tests/test_iter68_logins_support_digest_purchases.py -n 0 -k 'not digest_send' (skip digest_send to avoid emailing real admins). UI data comes from ui_setup_iter68.py setup|cleanup (state in /tmp/ui68.json); the user has password + apple_sub. Log in through /login with auth-email-input, auth-password-input and auth-submit-button (password test1234). In the UI, intercept POST /api/admin/safety-digest.",
+  "rca_of_issue": "Bug 1: f-string action + 'd' gives 'rejectd'. Bug 2: send_message calls perm(admin, user); a cold first DM writes contact_perms status 'pending', which takes precedence over the 'admin messaged before' fallback, and admin_support_reply never updates it."
+}

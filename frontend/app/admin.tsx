@@ -2,10 +2,11 @@ import { useQuery } from "@tanstack/react-query";
 import { Image } from "expo-image";
 import { useRouter } from "expo-router";
 import { useEffect, useState } from "react";
-import { Alert, FlatList, Platform, Pressable, Text, TextInput, View } from "react-native";
+import { Alert, FlatList, Platform, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { api, imgSrc, Stream, User } from "@/src/api";
+import { SupportInbox } from "@/src/components/SupportInbox";
 import { useAuth } from "@/src/auth";
 import { AdminWalletCard } from "@/src/components/AdminWalletCard";
 import { OwnerEarningsCard } from "@/src/components/OwnerEarningsCard";
@@ -14,7 +15,7 @@ import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 
 type AdminUser = User & { suspended: boolean; suspended_reason?: string | null; coins: number; diamonds_balance: number };
 type Payout = { payout_id: string; username?: string; diamonds: number; usd: number; platform_fee_usd: number; destination: string; status: string };
-const TABS = ["Users", "Reports", "Live", "Payouts", "Age", "Appeals"] as const;
+const TABS = ["Users", "Reports", "Support", "Live", "Payouts", "Age", "Appeals"] as const;
 type Appeal = { user: User; banned: boolean; text: string; count: number; created_at: string };
 
 const confirm = (msg: string, go: () => void) => {
@@ -55,12 +56,14 @@ export default function Admin() {
   return (
     <View style={s.root}>
       <Header title="Admin control" left={<IconButton testID="back-button" name="chevron-back" onPress={() => router.back()} />} />
-      <View style={s.segment}>
+      <View style={{ flexGrow: 0 }}>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.segment}>
         {TABS.map((t) => (
-          <Pressable key={t} testID={`admin-tab-${t.toLowerCase()}`} onPress={() => setTab(t)} style={[s.seg, tab === t && s.segOn]}>
-            <Text style={[s.segText, tab === t && { color: colors.surface }]}>{t}</Text>
+          <Pressable key={t} testID={`admin-tab-${t.toLowerCase()}`} onPress={() => setTab(t)} style={[s.seg, { paddingHorizontal: spacing.md }, tab === t && s.segOn]}>
+            <Text numberOfLines={1} style={[s.segText, tab === t && { color: colors.surface }]}>{t}</Text>
           </Pressable>
         ))}
+      </ScrollView>
       </View>
       {tab === "Users" && (
         <FlatList
@@ -147,6 +150,7 @@ export default function Admin() {
           )}
         />
       )}
+      {tab === "Support" && <SupportInbox bottom={insets.bottom} />}
       {tab === "Appeals" && (
         <FlatList
           testID="admin-appeals-list"
@@ -190,6 +194,11 @@ export default function Admin() {
                 <Text testID="admin-reports-overdue" style={[s.name, { color: colors.error }]}>
                   ⏰ {reports.data.filter((r) => r.overdue).length} second-look request{reports.data.filter((r) => r.overdue).length === 1 ? " is" : "s are"} overdue (waiting 24h+)
                 </Text>
+              )}
+              {!!board.data?.length && (
+                <Pressable testID="admin-send-digest" style={s.btn} onPress={() => run("/admin/safety-digest", "Safety digest emailed to admins", () => {})}>
+                  <Text style={s.btnText}>📧 Email this week's safety digest now</Text>
+                </Pressable>
               )}
               {!!board.data?.length && (
                 <View testID="admin-review-board" style={{ gap: 6, borderWidth: 2, borderColor: colors.onSurface, padding: spacing.md }}>
@@ -303,7 +312,7 @@ export default function Admin() {
 const useStyles = makeStyles((c) => ({
   root: { flex: 1, backgroundColor: c.surface },
   segment: { flexDirection: "row", backgroundColor: c.surfaceTertiary, borderRadius: radius.pill, padding: 4, marginHorizontal: spacing.lg },
-  seg: { flex: 1, height: 44, borderRadius: radius.pill, alignItems: "center", justifyContent: "center" },
+  seg: { height: 44, borderRadius: radius.pill, alignItems: "center", justifyContent: "center" },
   segOn: { backgroundColor: c.onSurface },
   segText: { fontFamily: font, fontWeight: "700", fontSize: 12, color: c.onSurface },
   search: { flexDirection: "row", alignItems: "center", gap: spacing.sm, height: 44, borderRadius: radius.md, backgroundColor: c.surfaceTertiary, paddingHorizontal: spacing.md, marginBottom: spacing.sm },

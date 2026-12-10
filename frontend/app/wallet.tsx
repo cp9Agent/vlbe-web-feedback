@@ -32,6 +32,7 @@ export default function WalletScreen() {
   const { user } = useAuth();
   useEffect(() => { if (user?.is_minor) router.replace("/"); }, [user, router]);
   const w = useQuery({ queryKey: ["wallet"], queryFn: () => api<Wallet>("/wallet") });
+  const storeBuys = useQuery({ queryKey: ["store-purchases"], queryFn: () => api<{ id: string; store: string; coins: number; status: string; ok: boolean; restored: boolean; created_at: string }[]>("/wallet/store-purchases") });
   const [restoring, setRestoring] = useState(false);
   const restoreCoins = async () => {
     setRestoring(true);
@@ -39,6 +40,7 @@ export default function WalletScreen() {
       const transactions = await iapRecentPurchases();
       const r = await api<{ credited: number; coins: number; already: number; pending: number }>("/wallet/restore", { method: "POST", body: { transactions } });
       qc.invalidateQueries({ queryKey: ["wallet"] });
+      qc.invalidateQueries({ queryKey: ["store-purchases"] });
       toast(r.coins ? `Found it! ${r.coins.toLocaleString()} coins added 🪙` : r.pending ? "We've sent your purchase to our team to check — we'll add the coins once it's confirmed." : "All your store purchases are already in your wallet.");
     } catch (e: any) {
       toast(e.message);
@@ -203,6 +205,20 @@ export default function WalletScreen() {
           <Text style={s.cardSub}>Cash-outs are reviewed for fraud and paid out by the VlBΞ team within 7 business days.</Text>
           {d?.payouts.map((p) => (
             <Text key={p.payout_id} style={s.cardSub}>${p.usd.toFixed(2)} · {p.status} · {timeAgo(p.created_at)} ago</Text>
+          ))}
+        </View>
+
+        <Text style={s.section}>Store purchases</Text>
+        <View testID="wallet-store-purchases" style={s.card}>
+          {!storeBuys.data?.length && <Text style={s.cardSub}>No App Store or Google Play purchases yet.</Text>}
+          {storeBuys.data?.map((p) => (
+            <View key={p.id} testID={`store-purchase-${p.id}`} style={s.tx}>
+              <View style={{ flex: 1 }}>
+                <Text style={s.txLabel}>{p.coins.toLocaleString()} coins · {p.store}</Text>
+                <Text style={s.cardSub}>{new Date(p.created_at).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}{p.restored ? " · rechecked" : ""}</Text>
+              </View>
+              <Text style={[s.cardSub, { fontWeight: "800", color: p.ok ? colors.success : colors.onSurface }]}>{p.ok ? "✓ " : "⏳ "}{p.status}</Text>
+            </View>
           ))}
         </View>
 

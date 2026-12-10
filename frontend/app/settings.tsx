@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "expo-router";
 import { useEffect, useState } from "react";
-import { Modal, Platform, Pressable, ScrollView, Share, Switch, Text, TextInput, View } from "react-native";
+import { Alert, Modal, Platform, Pressable, ScrollView, Share, Switch, Text, TextInput, View } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -55,6 +55,21 @@ export default function Settings() {
   const qc = useQueryClient();
   const blocks = useQuery({ queryKey: ["blocks"], queryFn: () => api<{ user: User; chat: boolean; call: boolean }[]>("/blocks") });
   const reportsPeek = useQuery({ queryKey: ["my-reports-peek"], queryFn: () => api<{ unseen: number }>("/me/reports?peek=true") });
+  const linkedCount = Object.values(((user as any)?.logins ?? {}) as Record<string, boolean>).filter(Boolean).length;
+  const changeLogin = (method: string, action: "unlink" | "link", label: string) => {
+    const go = async () => {
+      try {
+        await api(`/me/logins/${method}/${action}`, { method: "POST" });
+        await refresh();
+        toast(action === "unlink" ? `${label} sign-in removed` : `${label} sign-in allowed — sign in with it once to link`);
+      } catch (e: any) {
+        toast(e.message);
+      }
+    };
+    if (action === "link") return go();
+    if (Platform.OS === "web") { if (window.confirm(`Unlink ${label}? You won't be able to sign in with it.`)) go(); return; }
+    Alert.alert(`Unlink ${label}?`, "You won't be able to sign in with it until you allow it again.", [{ text: "Cancel", style: "cancel" }, { text: "Unlink", style: "destructive", onPress: go }]);
+  };
   const unblock = async (uid: string) => {
     try {
       await api(`/blocks/${uid}`, { method: "DELETE" });
@@ -271,10 +286,20 @@ export default function Settings() {
                 <Icon name={icon} size={18} color={colors.onSurface} />
                 <Text style={[s.rowText, { flex: 1, color: colors.onSurface }]}>{label}</Text>
                 <Text style={[s.small, { color: on ? colors.success : colors.muted, fontWeight: "800" }]}>{on ? "✓ Linked" : "Not linked"}</Text>
+                {on && linkedCount > 1 && (
+                  <Pressable testID={`unlink-login-${k}`} hitSlop={8} style={{ minHeight: 36, justifyContent: "center" }} onPress={() => changeLogin(k, "unlink", label)}>
+                    <Text style={[s.small, { color: colors.error, fontWeight: "800" }]}>Unlink</Text>
+                  </Pressable>
+                )}
+                {!on && k !== "email" && ((user as any)?.logins_off ?? []).includes(k) && (
+                  <Pressable testID={`link-login-${k}`} hitSlop={8} style={{ minHeight: 36, justifyContent: "center" }} onPress={() => changeLogin(k, "link", label)}>
+                    <Text style={[s.small, { color: colors.onSurface, fontWeight: "800" }]}>Allow</Text>
+                  </Pressable>
+                )}
               </View>
             );
           })}
-          <Text style={s.small}>Sign in with any linked method to reach this same account. Google or Apple link automatically when they use the same verified email.</Text>
+          <Text style={s.small}>Sign in with any linked method to reach this same account. Google or Apple link automatically when they use the same verified email. You can unlink a method as long as one stays.</Text>
         </View>
         {user?.role === "admin" && <Button testID="open-admin-button" title="Admin control" icon="shield-half-outline" onPress={() => router.push("/admin" as any)} />}
         {user?.role === "admin" && <Button testID="open-brand-preview" title="App icon & splash preview" icon="image-outline" variant="secondary" onPress={() => router.push("/brand-preview" as any)} />}

@@ -580,6 +580,8 @@ async def google_session(body: SessionIn):
         user.pop("_id", None)
         bg(ig.send_email(email, "Welcome to VlBΞ!", ig.email_shell(f"Hey {h(user['name'])}, you're in! 🎉",
             "<p>Follow friends, go live, send gifts and make your page your own. See you on VlBΞ!</p>")))
+    if user.get("google_unlinked"):
+        raise HTTPException(403, "Google sign-in is turned off for this account. Sign in another way and re-link it in Settings.")
     if not user.get("google_linked"):
         await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"google_linked": True}})
     token = data["session_token"]
@@ -613,6 +615,8 @@ async def apple_login(body: AppleIn):
         user = await db.users.find_one({"email": email}, {"_id": 0})  # same person who signed up with email/Google
         if user:
             await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"apple_sub": sub}})
+    if user and user.get("apple_unlinked"):
+        raise HTTPException(403, "Apple sign-in is turned off for this account. Sign in another way and re-link it in Settings.")
     if user and (IS_PROD and (user.get("email") or "").endswith(DEMO_DOMAIN) or user.get("deleted_at")):
         raise HTTPException(401, "This account can't sign in")
     if not user:
@@ -642,8 +646,8 @@ async def me(user=Depends(current_user)):
             "email_digest": bool(user.get("email_digest")), "sms_alerts": bool(user.get("sms_alerts")),
             "shared_scheme": user.get("shared_scheme") or None, "shared_scheme_uses": user.get("shared_scheme_uses", 0),
             "safety_checkin_seen": bool(user.get("safety_checkin_seen")),
-            "logins": {"email": bool(user.get("password_hash")), "apple": bool(user.get("apple_sub")),
-                       "google": bool(user.get("google_linked")) or not (user.get("password_hash") or user.get("apple_sub"))},
+            "logins": login_methods(user),
+            "logins_off": [k for k in ("google", "apple") if user.get(f"{k}_unlinked")],
             "gifted_schemes": [{"id": g["id"], "from_name": g.get("from_name", "")} for g in user.get("gifted_schemes") or []],
             "scheme_crown": crowned(user),
             "language": user.get("language") or "English (US)", "language_set": bool(user.get("language_set")),
@@ -942,6 +946,47 @@ async def digest_loop():
             await send_digests()
         except Exception as e:
             logger.warning("digest run failed: %s", e)
+        try:
+            await send_safety_digest()
+        except Exception as e:
+            logger.warning("safety digest failed: %s", e)
+
+
+async def safety_digest_data() -> dict:
+    t = now()
+    since = t - timedelta(days=7)
+    reasons = {c["_id"]: c["n"] async for c in db.reports.aggregate([{"$match": {"created_at": {"$gte": since}}}, {"$group": {"_id": "$reason", "n": {"$sum": 1}}}])}
+    closed = await db.reports.aggregate([{"$match": {"closed_at": {"$gte": since}, "status": {"$ne": "open"}}},
+                                         {"$group": {"_id": {"t": {"$concat": ["$kind", ":", "$target_id"]}, "c": "$closed_at"}, "first": {"$min": "$created_at"}}},
+                                         {"$group": {"_id": None, "n": {"$sum": 1}, "ms": {"$avg": {"$subtract": ["$_id.c", "$first"]}}}}]).to_list(1)
+    overdue = await db.posts.count_documents({"auto_hidden": True, "review_requested": True, "review_requested_at": {"$lt": t - timedelta(hours=REVIEW_OVERDUE_HOURS)}})
+    open_n = len(await db.reports.distinct("target_id", {"status": "open"}))
+    return {"new": sum(reasons.values()), "reasons": sorted(((REPORT_REASONS.get(k, k), n) for k, n in reasons.items()), key=lambda x: -x[1]),
+            "reviewed": closed[0]["n"] if closed else 0, "avg_hours": round((closed[0]["ms"] or 0) / 3600000, 1) if closed else 0,
+            "overdue": overdue, "open": open_n, "claims": await db.coin_claims.count_documents({"status": "open"})}
+
+
+async def send_safety_digest(force: bool = False) -> int:
+    """Monday safety summary email to every admin (once per week)."""
+    t = now()
+    wk = f"{t.isocalendar()[0]}-W{t.isocalendar()[1]:02d}"
+    if not ig.email_ready() or (not force and (t.weekday() != 0 or await db.safety_digests.find_one({"week": wk}))):
+        return 0
+    d = await safety_digest_data()
+    rows = "".join(f"<li>{h(k)}: <b>{n}</b></li>" for k, n in d["reasons"][:6]) or "<li>No new reports 🎉</li>"
+    body = (f"<p><b>{d['new']}</b> new reports this week · <b>{d['reviewed']}</b> reviewed · average time to act <b>{d['avg_hours']}h</b></p>"
+            f"<ul>{rows}</ul><p>⏰ Overdue second looks: <b>{d['overdue']}</b><br>📋 Still open: <b>{d['open']}</b><br>🪙 Missing-coin claims: <b>{d['claims']}</b></p>"
+            "<p>Open VlBΞ › Settings › Admin control › Reports to review.</p>")
+    n = 0
+    async for a in db.users.find({"role": "admin", "email": {"$regex": "@"}}, {"_id": 0, "email": 1}):
+        if not a["email"].endswith(DEMO_DOMAIN) and await ig.send_email(a["email"], "VlBΞ weekly safety digest", ig.email_shell("Your weekly safety digest", body)):
+            n += 1
+    if not force:
+        await db.safety_digests.update_one({"week": wk}, {"$setOnInsert": {"week": wk, "sent": n, "created_at": t}}, upsert=True)
+    return n
+
+
+
 
 
 async def send_digests():
@@ -2112,6 +2157,34 @@ async def conversations(user=Depends(current_user)):
 ADMIN_CONTACT = {"name": "VlBΞ Admin", "username": "vybe_admin", "avatar": None, "bio": "", "away_message": "", "online": False, "last_seen": None, "style": None}
 
 
+def login_methods(u: dict) -> dict:
+    """Which sign-in methods reach this account."""
+    return {"email": bool(u.get("password_hash")), "apple": bool(u.get("apple_sub")) and not u.get("apple_unlinked"),
+            "google": not u.get("google_unlinked") and (bool(u.get("google_linked")) or not (u.get("password_hash") or u.get("apple_sub")))}
+
+
+@api.post("/me/logins/{method}/{action}")
+async def change_login(method: str, action: str, user=Depends(current_user)):
+    """Unlink a sign-in method (one must stay), or re-allow Google/Apple."""
+    if method not in ("email", "google", "apple") or action not in ("unlink", "link"):
+        raise HTTPException(404, "Unknown sign-in method")
+    m = login_methods(user)
+    if action == "link":
+        if method == "email":
+            raise HTTPException(400, "Use \"Forgot password\" on the login screen to add a password")
+        await db.users.update_one({"user_id": user["user_id"]}, {"$unset": {f"{method}_unlinked": ""}, "$set": {f"{method}_allowed_at": now()}})
+        return {"ok": True}
+    if not m[method]:
+        raise HTTPException(400, "That sign-in method isn't linked")
+    if sum(m.values()) <= 1:
+        raise HTTPException(400, "Keep at least one way to sign in")
+    if method == "email":
+        await db.users.update_one({"user_id": user["user_id"]}, {"$unset": {"password_hash": ""}})
+    else:
+        await db.users.update_one({"user_id": user["user_id"]}, {"$set": {f"{method}_unlinked": True}})
+    return {"ok": True, "logins": login_methods(await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0}))}
+
+
 async def appeal_admin_id(user: dict) -> Optional[str]:
     """The (hidden) admin this user appealed to — the one hidden account they can still read replies from."""
     m = await db.messages.find_one({"sender_id": user["user_id"], "appeal": True}, {"_id": 0, "recipient_id": 1})
@@ -2120,7 +2193,7 @@ async def appeal_admin_id(user: dict) -> Optional[str]:
 
 async def staff_ids(user: dict) -> set:
     """Admins this user can always read as the official "VlBΞ Admin" contact: appeal replies and report updates."""
-    ids = set(await db.messages.distinct("sender_id", {"recipient_id": user["user_id"], "kind": {"$in": ["report_update", "post_hidden"]}}))
+    ids = set(await db.messages.distinct("sender_id", {"recipient_id": user["user_id"], "kind": {"$in": ["report_update", "post_hidden", "support"]}}))
     aid = await appeal_admin_id(user)
     return ids | {aid} if aid else ids
 
@@ -2149,6 +2222,8 @@ async def send_message(other_id: str, body: TextIn, user=Depends(current_user)):
     if await is_blocked(other_id, me, "chat"):
         raise HTTPException(403, "You can't message this user.")
     st = await perm(other_id, me, "chat")
+    if st == "pending" and other_id in await staff_ids(user):  # VlBΞ Admin replied, so the conversation is open
+        st = "accepted"
     if st == "pending":
         raise HTTPException(403, f"Waiting for {other.get('name', 'them')} to accept your message request.")
     await check_text(user, body.text, where="message")
@@ -5005,7 +5080,7 @@ async def admin_coin_claim_action(txn: str, action: str, user=Depends(admin_only
     c = await db.coin_claims.find_one({"txn": txn, "status": "open"}, {"_id": 0})
     if not c or action not in ("approve", "reject"):
         raise HTTPException(404, "Claim not found")
-    await db.coin_claims.update_one({"txn": txn}, {"$set": {"status": action + "d", "by": user["user_id"], "closed_at": now()}})
+    await db.coin_claims.update_one({"txn": txn}, {"$set": {"status": "approved" if action == "approve" else "rejected", "by": user["user_id"], "closed_at": now()}})
     pack = PACK_MAP.get(c["product_id"])
     n = (pack["coins"] + pack["bonus"]) if pack else 0
     text = (f"🪙 VlBΞ Support: good news — we confirmed your store purchase and added {n:,} coins to your wallet." if action == "approve"
@@ -5022,6 +5097,79 @@ async def admin_coin_claim_action(txn: str, action: str, user=Depends(admin_only
             return {"ok": True, "already": True}
         await credit_order(o)
     return {"ok": True}
+
+
+@api.get("/admin/safety-digest")
+async def admin_safety_digest(user=Depends(admin_only)):
+    """Preview this week's numbers (sending is POST only)."""
+    return await safety_digest_data()
+
+
+@api.post("/admin/safety-digest")
+async def admin_safety_digest_send(user=Depends(admin_only)):
+    if not ig.email_ready():
+        raise HTTPException(503, "Email isn't set up, so the digest can't be sent")
+    return {"sent": await send_safety_digest(force=True)}
+
+
+async def staff_admin_ids() -> list:
+    return [a["user_id"] async for a in db.users.find({"role": "admin"}, {"_id": 0, "user_id": 1})]
+
+
+@api.get("/admin/support")
+async def admin_support(user=Depends(admin_only)):
+    """One inbox for replies people send to "VlBΞ Admin" (any admin account)."""
+    aids = await staff_admin_ids()
+    rows = await db.messages.aggregate([
+        {"$match": {"recipient_id": {"$in": aids}, "sender_id": {"$nin": aids}}}, {"$sort": {"created_at": -1}},
+        {"$group": {"_id": "$sender_id", "text": {"$first": "$text"}, "at": {"$first": "$created_at"}, "n": {"$sum": 1}}},
+        {"$sort": {"at": -1}}, {"$limit": 100}]).to_list(100)
+    last_staff = {r["_id"]: r["at"] async for r in db.messages.aggregate([{"$match": {"sender_id": {"$in": aids}, "recipient_id": {"$in": [r["_id"] for r in rows]}}},
+                                                                         {"$group": {"_id": "$recipient_id", "at": {"$max": "$created_at"}}}])}
+    us = {u["user_id"]: u async for u in db.users.find({"user_id": {"$in": [r["_id"] for r in rows]}}, {"_id": 0})}
+    return [{"user": public_user(us[r["_id"]]), "last_text": r["text"], "last_at": iso(r["at"]),
+             "needs_reply": _aware(r["at"]) > _aware(last_staff[r["_id"]]) if r["_id"] in last_staff else True} for r in rows if r["_id"] in us]
+
+
+@api.get("/admin/support/{uid}")
+async def admin_support_thread(uid: str, user=Depends(admin_only)):
+    aids = await staff_admin_ids()
+    ms = await db.messages.find({"$or": [{"sender_id": uid, "recipient_id": {"$in": aids}}, {"recipient_id": uid, "sender_id": {"$in": aids}}]},
+                                {"_id": 0}).sort("created_at", -1).limit(100).to_list(100)
+    return [{"message_id": m["message_id"], "from_staff": m["sender_id"] in aids, "text": m.get("text", ""), "created_at": iso(m["created_at"])} for m in reversed(ms)]
+
+
+class SupportReplyIn(BaseModel):
+    text: str
+
+
+@api.post("/admin/support/{uid}")
+async def admin_support_reply(uid: str, body: SupportReplyIn, user=Depends(admin_only)):
+    text = body.text.strip()[:2000]
+    if not text or not await db.users.find_one({"user_id": uid}, {"_id": 1}):
+        raise HTTPException(400, "Write a reply first")
+    await db.messages.insert_one({"message_id": new_id("msg"), "conv_id": conv_id(user["user_id"], uid), "sender_id": user["user_id"], "recipient_id": uid,
+                                  "kind": "support", "text": text, "created_at": now()})
+    return {"ok": True}
+
+
+@api.get("/wallet/store-purchases")
+async def store_purchases(user=Depends(current_user)):
+    """Every App Store / Google Play coin purchase and missing-coin claim, newest first."""
+    os_ = await db.orders.find({"user_id": user["user_id"], "order_id": {"$regex": "^rc_"}}, {"_id": 0}).sort("created_at", -1).limit(50).to_list(50)
+    cs = await db.coin_claims.find({"user_id": user["user_id"]}, {"_id": 0}).sort("created_at", -1).limit(50).to_list(50)
+    out = [{"id": o["order_id"], "store": "App Store" if o.get("provider") == "app store" else "Google Play", "pack": o.get("pack_id"), "coins": o.get("coins", 0),
+            "status": "Refunded" if o.get("status") == "refunded" else "Added to wallet" if o.get("credited") else "Waiting for the store",
+            "ok": bool(o.get("credited")) and o.get("status") != "refunded", "restored": bool(o.get("restored") or o.get("approved_by")), "created_at": iso(o["created_at"])} for o in os_]
+    seen = {o["id"] for o in out}
+    for c in cs:
+        if f"rc_{c['txn']}" in seen:
+            continue
+        p = PACK_MAP.get(c["product_id"])
+        out.append({"id": f"claim_{c['txn']}", "store": "Store", "pack": c["product_id"], "coins": (p["coins"] + p["bonus"]) if p else 0,
+                    "status": {"open": "Being checked by our team", "rejected": "Not found in the store"}.get(c["status"], "Approved"),
+                    "ok": c["status"] == "approved", "restored": True, "created_at": iso(c["created_at"])})
+    return sorted(out, key=lambda x: x["created_at"], reverse=True)
 
 
 REVIEW_OVERDUE_HOURS = 24  # second-look requests older than this are flagged for admins
