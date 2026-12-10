@@ -291,6 +291,11 @@ export default function Settings() {
                     <Text style={[s.small, { color: colors.error, fontWeight: "800" }]}>Unlink</Text>
                   </Pressable>
                 )}
+                {!on && k !== "email" && !((user as any)?.logins_off ?? []).includes(k) && (
+                  <Pressable testID={`block-login-${k}`} hitSlop={8} style={{ minHeight: 36, justifyContent: "center" }} onPress={() => changeLogin(k, "unlink", label)}>
+                    <Text style={[s.small, { color: colors.error, fontWeight: "800" }]}>Turn off</Text>
+                  </Pressable>
+                )}
                 {!on && k !== "email" && ((user as any)?.logins_off ?? []).includes(k) && (
                   <Pressable testID={`link-login-${k}`} hitSlop={8} style={{ minHeight: 36, justifyContent: "center" }} onPress={() => changeLogin(k, "link", label)}>
                     <Text style={[s.small, { color: colors.onSurface, fontWeight: "800" }]}>Allow</Text>
@@ -301,7 +306,16 @@ export default function Settings() {
           })}
           <Text style={s.small}>Sign in with any linked method to reach this same account. Google or Apple link automatically when they use the same verified email. You can unlink a method as long as one stays.</Text>
         </View>
-        {user?.role === "admin" && <Button testID="open-admin-button" title="Admin control" icon="shield-half-outline" onPress={() => router.push("/admin" as any)} />}
+        {user?.role === "admin" && (
+          <View>
+            <Button testID="open-admin-button" title="Admin control" icon="shield-half-outline" onPress={() => router.push("/admin" as any)} />
+            {!!(user as any).support_waiting && (
+              <View testID="admin-support-badge" style={[s.badge, { backgroundColor: colors.error }]} pointerEvents="none">
+                <Text style={s.badgeText}>{(user as any).support_waiting}</Text>
+              </View>
+            )}
+          </View>
+        )}
         {user?.role === "admin" && <Button testID="open-brand-preview" title="App icon & splash preview" icon="image-outline" variant="secondary" onPress={() => router.push("/brand-preview" as any)} />}
         <Button testID="logout-button" title="Log out" variant="secondary" icon="log-out-outline" onPress={logout} />
         <Pressable testID="delete-profile-button" onPress={() => { setTyped(""); setConfirm(true); }} style={s.danger}>
@@ -346,6 +360,8 @@ const useStyles = makeStyles((c) => ({
   dangerText: { fontFamily: font, fontWeight: "700", fontSize: 15, color: c.error },
   small: { fontFamily: font, fontSize: 12, color: c.muted, lineHeight: 17 },
   dot: { width: 10, height: 10, borderRadius: 5 },
+  badge: { position: "absolute", top: -6, right: -4, minWidth: 24, height: 24, borderRadius: 12, alignItems: "center", justifyContent: "center", paddingHorizontal: 6 },
+  badgeText: { fontFamily: font, fontWeight: "900", fontSize: 12, color: "#FFFFFF" },
   backdrop: { flex: 1, backgroundColor: c.scrim },
   sheetWrap: { position: "absolute", left: 0, right: 0, bottom: 0 },
   sheet: { backgroundColor: c.surface, borderTopLeftRadius: radius.lg, borderTopRightRadius: radius.lg, padding: spacing.xl, gap: spacing.md },

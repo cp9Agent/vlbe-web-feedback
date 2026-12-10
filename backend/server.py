@@ -690,6 +690,7 @@ async def me(user=Depends(current_user)):
             "safety_checkin_seen": bool(user.get("safety_checkin_seen")),
             "logins": login_methods(user),
             "logins_off": [k for k in ("google", "apple") if user.get(f"{k}_unlinked")],
+            **({"support_waiting": await support_waiting_count()} if user.get("role") == "admin" else {}),
             "gifted_schemes": [{"id": g["id"], "from_name": g.get("from_name", "")} for g in user.get("gifted_schemes") or []],
             "scheme_crown": crowned(user),
             "language": user.get("language") or "English (US)", "language_set": bool(user.get("language_set")),
@@ -2219,6 +2220,9 @@ async def change_login(method: str, action: str, user=Depends(current_user)):
         await db.users.update_one({"user_id": user["user_id"]}, {"$unset": {f"{method}_unlinked": ""}, "$set": {f"{method}_allowed_at": now()}})
         return {"ok": True}
     if not m[method]:
+        if method in ("google", "apple") and not user.get(f"{method}_unlinked"):  # block a not-yet-linked Google/Apple from ever signing in
+            await db.users.update_one({"user_id": user["user_id"]}, {"$set": {f"{method}_unlinked": True}})
+            return {"ok": True, "logins": login_methods(await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0}))}
         raise HTTPException(400, "That sign-in method isn't linked")
     if sum(m.values()) <= 1:
         raise HTTPException(400, "Keep at least one way to sign in")
@@ -5154,6 +5158,18 @@ async def admin_safety_digest_send(user=Depends(admin_only)):
     if not ig.email_ready():
         raise HTTPException(503, "Email isn't set up, so the digest can't be sent")
     return {"sent": await send_safety_digest(force=True)}
+
+
+async def support_waiting_count() -> int:
+    """People whose latest message to VlBΞ Admin hasn't been answered yet."""
+    aids = await staff_admin_ids()
+    ins = {r["_id"]: r["at"] async for r in db.messages.aggregate([{"$match": {"recipient_id": {"$in": aids}, "sender_id": {"$nin": aids}}},
+                                                                    {"$group": {"_id": "$sender_id", "at": {"$max": "$created_at"}}}])}
+    if not ins:
+        return 0
+    outs = {r["_id"]: r["at"] async for r in db.messages.aggregate([{"$match": {"sender_id": {"$in": aids}, "recipient_id": {"$in": list(ins)}}},
+                                                                     {"$group": {"_id": "$recipient_id", "at": {"$max": "$created_at"}}}])}
+    return sum(1 for u, at in ins.items() if u not in outs or _aware(at) > _aware(outs[u]))
 
 
 async def staff_admin_ids() -> list:
