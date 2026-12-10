@@ -14,6 +14,7 @@ import { MicButton } from "@/src/components/MicButton";
 import { Avatar, Button, Empty, Icon, IconButton, Loading, toast } from "@/src/components/ui";
 import { TranslatableText } from "@/src/components/Translatable";
 import { ClipTile } from "@/src/components/GamerMatch";
+import { ReportSheet, ReportTarget } from "@/src/components/ReportSheet";
 import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 
 export default function Chat() {
@@ -26,6 +27,7 @@ export default function Chat() {
   const qc = useQueryClient();
   const list = useRef<FlatList>(null);
   const [text, setText] = useState("");
+  const [report, setReport] = useState<ReportTarget | null>(null);
   const other = useQuery({ queryKey: ["user", id], queryFn: () => api<User>(`/users/${id}`), refetchInterval: 30000 });
   const msgs = useQuery({ queryKey: ["msgs", id], queryFn: () => api<Message[]>(`/messages/${id}`), refetchInterval: 2500 });
   const ct = useContact(id, true);
@@ -113,7 +115,8 @@ export default function Chat() {
           renderItem={({ item }) => {
             const mine = item.sender_id === user?.user_id;
             return (
-              <View style={[s.bubble, mine ? s.mine : s.theirs]}>
+              <Pressable testID={`dm-bubble-${item.message_id}`} disabled={mine} delayLongPress={400}
+                onLongPress={() => setReport({ kind: "message", id: item.message_id, label: "this message" })} style={[s.bubble, mine ? s.mine : s.theirs]}>
                 {mine ? <Text style={[s.msg, { color: colors.onBrandPrimary }]}>{item.text}</Text>
                   : <TranslatableText testID={`dm-text-${item.message_id}`} text={item.text} style={s.msg} />}
                 {!!item.clip && (
@@ -126,11 +129,12 @@ export default function Chat() {
                     )}
                   </View>
                 )}
-              </View>
+              </Pressable>
             );
           }}
         />
       )}
+      <ReportSheet target={report} onClose={() => setReport(null)} />
       {incomingRequest ? (
         <View testID="chat-request-banner" style={[s.reqBar, { paddingBottom: insets.bottom + spacing.md }]}>
           <Text style={s.reqTitle}>{o?.name ?? "Someone"} wants to message you</Text>

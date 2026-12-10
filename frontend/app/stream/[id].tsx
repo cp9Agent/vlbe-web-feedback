@@ -14,6 +14,7 @@ import { useAuth } from "@/src/auth";
 import { FilterOverlay, FilterPicker } from "@/src/components/filters";
 import { FamilyBadge, FamilyFramedAvatar, type FamilyBadgeData } from "@/src/components/FamilyEmblem";
 import { SchemeGiftSheet } from "@/src/components/SchemeGiftSheet";
+import { ReportSheet, ReportTarget } from "@/src/components/ReportSheet";
 import { TierConfetti } from "@/src/components/TierConfetti";
 import { translateText } from "@/src/components/Translatable";
 import { UT } from "@/src/i18n/patch";
@@ -73,7 +74,8 @@ export default function StreamScreen() {
     refetchInterval: 10000,
   });
   const live = useQuery({ queryKey: ["live", id], queryFn: () => api<LiveState>(`/streams/${id}/live`), refetchInterval: 1200, retry: false });
-  const [chatUser, setChatUser] = useState<{ user_id: string; name: string } | null>(null);
+  const [chatUser, setChatUser] = useState<{ user_id: string; name: string; msg_id?: string } | null>(null);
+  const [report, setReport] = useState<ReportTarget | null>(null);
   // Kicked by the streamer or their security team: leave the live.
   useEffect(() => {
     const m = (live.error as any)?.message ?? (stream.error as any)?.message;
@@ -494,7 +496,8 @@ export default function StreamScreen() {
       {party && <TierConfetti key={party.id} name={party.name} avatar={party.avatar} tier={party.tier} />}
       {isLive && <LiveLikes sid={id} likes={lv?.likes ?? 0} canLike={!isHost} />}
       <GuestPanel sid={id} lv={lv} isMinor={user?.is_minor} />
-      <ChatUserSheet sid={id} target={chatUser} lv={lv} hostId={st?.host.user_id} onClose={() => setChatUser(null)} />
+      <ChatUserSheet sid={id} target={chatUser} lv={lv} hostId={st?.host.user_id} onClose={() => setChatUser(null)} onReport={(t) => { setChatUser(null); setReport(t); }} />
+      <ReportSheet target={report} onClose={() => setReport(null)} />
       <ClipEditor sid={id} job={editJob} onClose={() => setEditJob(null)} />
       <GameStreamSheet sid={id} visible={gameOpen} onClose={() => setGameOpen(false)} sharing={sharing} mediaReady={lkHost}
         onToggleShare={() => { setSharing(!sharing); toast(sharing ? "Stopped sharing your screen" : "Sharing your screen"); }} />
@@ -536,7 +539,7 @@ export default function StreamScreen() {
           const c = (perk && fb?.chat_color) || pal[[...item.name].reduce((h, ch) => h + ch.charCodeAt(0), 0) % pal.length];
           return (
             <Pressable testID={`stream-chat-msg-${item.id}`} disabled={!item.user_id || item.user_id === user?.user_id}
-              onPress={() => setChatUser({ user_id: item.user_id!, name: item.name })} onLongPress={() => translateChat(item.id, item.text)} style={[s.chatBubble, { backgroundColor: c }]}>
+              onPress={() => setChatUser({ user_id: item.user_id!, name: item.name, msg_id: item.id })} onLongPress={() => translateChat(item.id, item.text)} style={[s.chatBubble, { backgroundColor: c }]}>
               <View style={s.chatLine}>
                 {perk && item.kind !== "join" && <FamilyFramedAvatar testID={`chat-family-avatar-${item.id}`} uri={(item as any).fav} name={item.name} fb={fb!} />}
                 {item.sec && <GoldRibbon testID={`chat-security-ribbon-${item.id}`} size={15} />}

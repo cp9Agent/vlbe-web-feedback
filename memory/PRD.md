@@ -153,3 +153,8 @@ Feed with photos + 1:1 chat + profiles/follow, AIM-style chat-first, photo-first
 - Security: diamonds balance private (self/admin only), LiveKit stream token enforces age groups, password reset revokes all JWTs (token_version).
 - Production: IS_PROD = remote Mongo → no demo seeding, demo logins/sessions refused & hidden; CORS restricted to emergent domains + localhost.
 - Pending: real LiveKit Cloud keys; strong ADMIN_PASSWORD secret.
+
+## Iteration 60 (Dec 2026)
+- Google Play billing: Android wallet shows only Google Play (RevenueCat); Card/PayPal/UPI hidden on Android. Needs EXPO_PUBLIC_RC_ANDROID_KEY + RC_WEBHOOK_AUTH (+ RC_WEBHOOK_HMAC_SECRET) and Play products coins_100/550/1200/6500.
+- Report content: POST /api/reports (post, comment, stream_chat, message, user, stream; 8 reasons); admin Reports tab (GET /api/admin/reports, POST /api/admin/reports/{id}/dismiss|remove|ban). Entry points: post flag, comment flag, long-press DM, live chat name sheet, profile.
+- Hidden "coming soon": YouTube tab only when configured; GIF search hidden when GIPHY not set.

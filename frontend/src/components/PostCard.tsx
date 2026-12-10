@@ -13,6 +13,7 @@ import { PostVideo, SourceBadge } from "@/src/components/Media";
 import { Pop } from "@/src/components/Pop";
 import { Avatar, Icon, timeAgo, toast } from "@/src/components/ui";
 import { StyledHandle, StyledName } from "@/src/components/NameText";
+import { ReportSheet, ReportTarget } from "@/src/components/ReportSheet";
 import { speak } from "@/src/speech";
 import { TranslatableText } from "@/src/components/Translatable";
 import { font, makeStyles, spacing, useTheme } from "@/src/theme";
@@ -98,6 +99,7 @@ export function PostCard({ post, onDeleted }: { post: Post; onDeleted?: () => vo
   };
 
   const a = post.author;
+  const [report, setReport] = useState<ReportTarget | null>(null);
   const video = post.media_type === "video";
   const mine = a.user_id === user?.user_id || user?.role === "admin";
   const tint = SHADOWS[post.post_id.charCodeAt(post.post_id.length - 1) % SHADOWS.length](colors);
@@ -151,7 +153,9 @@ export function PostCard({ post, onDeleted }: { post: Post; onDeleted?: () => vo
           )}
           <View style={{ flex: 1 }} />
           {mine && <Block id={`post-delete-${post.post_id}`} icon="trash-outline" label="" onPress={del} />}
+          {a.user_id !== user?.user_id && <Block id={`post-report-${post.post_id}`} icon="flag-outline" label="" onPress={() => setReport({ kind: "post", id: post.post_id, label: "this post" })} />}
         </View>
+        <ReportSheet target={report} onClose={() => setReport(null)} />
         <Text testID={`post-likes-${post.post_id}`} style={s.stats}>{count} {count === 1 ? "like" : "likes"} · {post.comment_count} {post.comment_count === 1 ? "comment" : "comments"}</Text>
       </View>
     </View>

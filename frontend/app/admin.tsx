@@ -1,10 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
+import { Image } from "expo-image";
 import { useRouter } from "expo-router";
 import { useEffect, useState } from "react";
 import { Alert, FlatList, Platform, Pressable, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { api, Stream, User } from "@/src/api";
+import { api, imgSrc, Stream, User } from "@/src/api";
 import { useAuth } from "@/src/auth";
 import { AdminWalletCard } from "@/src/components/AdminWalletCard";
 import { OwnerEarningsCard } from "@/src/components/OwnerEarningsCard";
@@ -13,7 +14,7 @@ import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 
 type AdminUser = User & { suspended: boolean; suspended_reason?: string | null; coins: number; diamonds_balance: number };
 type Payout = { payout_id: string; username?: string; diamonds: number; usd: number; platform_fee_usd: number; destination: string; status: string };
-const TABS = ["Users", "Live", "Payouts", "Age", "Appeals"] as const;
+const TABS = ["Users", "Reports", "Live", "Payouts", "Age", "Appeals"] as const;
 type Appeal = { user: User; banned: boolean; text: string; count: number; created_at: string };
 
 const confirm = (msg: string, go: () => void) => {
@@ -35,6 +36,7 @@ export default function Admin() {
   const payouts = useQuery({ queryKey: ["admin-payouts"], queryFn: () => api<Payout[]>("/admin/payouts"), enabled: tab === "Payouts" });
   const appeals = useQuery({ queryKey: ["admin-appeals"], queryFn: () => api<Appeal[]>("/admin/appeals"), enabled: tab === "Appeals" });
   const ageReports = useQuery({ queryKey: ["admin-age"], queryFn: () => api<any[]>("/admin/age-reports"), enabled: tab === "Age" });
+  const reports = useQuery({ queryKey: ["admin-reports"], queryFn: () => api<any[]>("/admin/reports"), enabled: tab === "Reports" });
 
   const run = async (path: string, done: string, refetch: () => void) => {
     try {
@@ -166,6 +168,36 @@ export default function Admin() {
                 )}
                 <Pressable testID={`admin-appeal-reply-${item.user.user_id}`} style={s.btn} onPress={() => router.push(`/chat/${item.user.user_id}` as any)}>
                   <Text style={s.btnText}>Reply</Text>
+                </Pressable>
+              </View>
+            </View>
+          )}
+        />
+      )}
+      {tab === "Reports" && (
+        <FlatList
+          testID="admin-report-list"
+          data={reports.data ?? []}
+          keyExtractor={(r) => r.id}
+          contentContainerStyle={{ padding: spacing.lg, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl }}
+          ListHeaderComponent={<Text style={s.muted}>Reports from users about posts, comments, live chat, messages, profiles and lives. "Remove" takes the content down; "Ban" also bans whoever posted it.</Text>}
+          ListEmptyComponent={<Text style={s.muted}>No open reports.</Text>}
+          renderItem={({ item }) => (
+            <View testID={`admin-report-${item.id}`} style={{ gap: 6, borderWidth: 2, borderColor: colors.onSurface, padding: spacing.md }}>
+              <Text style={s.name}>{item.reason_label} · {({ post: "Post", comment: "Comment", stream_chat: "Live chat", message: "Message", user: "Profile", stream: "Live" } as any)[item.kind]}{item.reports > 1 ? ` · ${item.reports} reports` : ""}</Text>
+              <Text style={s.muted}>@{item.owner.username} · reported by @{item.reporter}</Text>
+              {!!item.text && <Text testID={`admin-report-text-${item.id}`} style={s.name} numberOfLines={4}>“{item.text}”</Text>}
+              {!!item.image && <Image source={imgSrc(item.image)} style={{ width: 120, height: 120, borderRadius: radius.sm }} contentFit="cover" />}
+              {!!item.note && <Text style={s.muted}>Note: {item.note}</Text>}
+              <View style={{ flexDirection: "row", gap: spacing.sm, flexWrap: "wrap" }}>
+                <Pressable testID={`admin-report-remove-${item.id}`} style={s.btn} onPress={() => confirm("Take this content down?", () => run(`/admin/reports/${item.id}/remove`, "Removed", reports.refetch))}>
+                  <Text style={s.btnText}>Remove</Text>
+                </Pressable>
+                <Pressable testID={`admin-report-ban-${item.id}`} style={[s.btn, { borderColor: colors.error }]} onPress={() => confirm(`Remove it and ban @${item.owner.username}?`, () => run(`/admin/reports/${item.id}/ban`, "Removed and banned", reports.refetch))}>
+                  <Text style={[s.btnText, { color: colors.error }]}>Ban</Text>
+                </Pressable>
+                <Pressable testID={`admin-report-dismiss-${item.id}`} style={s.btn} onPress={() => run(`/admin/reports/${item.id}/dismiss`, "Dismissed", reports.refetch)}>
+                  <Text style={s.btnText}>Dismiss</Text>
                 </Pressable>
               </View>
             </View>

@@ -10,6 +10,8 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { api, authHeader, BASE, guestFrameUrl, imgSrc, LiveState } from "@/src/api";
 import { Avatar, Button, Icon, toast } from "@/src/components/ui";
+import { useAuth } from "@/src/auth";
+import type { ReportTarget } from "@/src/components/ReportSheet";
 import { font, makeStyles, spacing, useTheme } from "@/src/theme";
 import { uploadForm } from "@/src/utils/upload";
 
@@ -139,10 +141,11 @@ export function GuestPanel({ sid, lv, isMinor }: { sid: string; lv?: LiveState; 
 }
 
 // Tap a name in live chat: profile, security team, guest invite, kick.
-export function ChatUserSheet({ sid, target, lv, hostId, onClose }: { sid: string; target: { user_id: string; name: string } | null; lv?: LiveState; hostId?: string; onClose: () => void }) {
+export function ChatUserSheet({ sid, target, lv, hostId, onClose, onReport }: { sid: string; target: { user_id: string; name: string; msg_id?: string } | null; lv?: LiveState; hostId?: string; onClose: () => void; onReport?: (t: ReportTarget) => void }) {
   const router = useRouter();
   const qc = useQueryClient();
   const isHost = lv?.my_role === "host";
+  const myId = useAuth().user?.user_id;
   const canMod = isHost || lv?.my_role === "security";
   const prof = useQuery({ queryKey: ["user-live", target?.user_id, hostId], queryFn: () => api<any>(`/users/${target!.user_id}?family_of=${hostId ?? ""}`), enabled: !!target });
   const p = prof.data;
@@ -175,6 +178,15 @@ export function ChatUserSheet({ sid, target, lv, hostId, onClose }: { sid: strin
       )}
       {canMod && !p?.vybe_security && (
         <Button testID="chat-user-kick" title="Kick from this live" icon="exit-outline" onPress={async () => { await act(`/streams/${sid}/kick`, { user_id: target!.user_id }, "Removed from your live"); close(); }} />
+      )}
+      {!!onReport && target?.msg_id && target.user_id !== myId && (
+        <Button testID="chat-user-report-msg" title="Report this message" variant="secondary" icon="flag-outline" onPress={() => onReport({ kind: "stream_chat", id: target.msg_id!, label: "this message" })} />
+      )}
+      {!!onReport && target && target.user_id === hostId && !isHost && (
+        <Button testID="chat-user-report-live" title="Report this live" variant="secondary" icon="flag-outline" onPress={() => onReport({ kind: "stream", id: sid, label: "this live" })} />
+      )}
+      {!!onReport && target && target.user_id !== myId && (
+        <Button testID="chat-user-report-user" title={`Report @${target.name}`} variant="secondary" icon="flag-outline" onPress={() => onReport({ kind: "user", id: target.user_id, label: `@${target.name}` })} />
       )}
     </Sheet>
   );

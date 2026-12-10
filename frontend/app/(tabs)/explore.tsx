@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Image } from "expo-image";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { FlatList, Linking, Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -37,7 +37,10 @@ export default function Explore() {
   const bottom = (usesNativeTabs ? insets.bottom : 0) + spacing.xl;
   const [tab, setTab] = useState<(typeof TABS)[number]>("VlBΞ");
   const vybe = useQuery({ queryKey: ["explore-vybe"], queryFn: () => api<Post[]>("/explore/vybe"), enabled: tab === "VlBΞ" });
-  const yt = useQuery({ queryKey: ["explore-youtube"], queryFn: () => api<YtResp>("/explore/youtube"), enabled: tab === "YouTube" });
+  const yt = useQuery({ queryKey: ["explore-youtube"], queryFn: () => api<YtResp>("/explore/youtube"), staleTime: 10 * 60000 });
+  // YouTube trending only shows once it's set up and working
+  const tabs = TABS.filter((t) => t !== "YouTube" || (yt.data?.configured === true && !yt.data?.error));
+  useEffect(() => { if (tab === "YouTube" && yt.data && (!yt.data.configured || yt.data.error)) setTab("VlBΞ"); }, [tab, yt.data]);
 
   const head = (
     <View style={{ gap: spacing.md }}>
@@ -53,7 +56,7 @@ export default function Explore() {
         ))}
       </ScrollView>
       <View style={s.segment}>
-        {TABS.map((t) => (
+        {tabs.map((t) => (
           <Pressable key={t} testID={`explore-tab-${TAB_ID[t]}`} onPress={() => setTab(t)} style={[s.seg, tab === t && { backgroundColor: colors.onSurface }]}>
             <Text style={[s.segText, tab === t && { color: colors.surface }]}>{LABEL[t]}</Text>
           </Pressable>
@@ -88,9 +91,8 @@ export default function Explore() {
           contentContainerStyle={{ padding: spacing.lg, gap: spacing.md, paddingBottom: bottom }}
           refreshControl={<RefreshControl refreshing={yt.isRefetching} onRefresh={() => { yt.refetch(); }} />}
           ListEmptyComponent={yt.isLoading ? <Loading /> : (
-            <Empty testID="explore-youtube-empty" icon="logo-youtube" title={yt.data && !yt.data.configured ? "YouTube trending is coming soon" : "Couldn't load YouTube trending"}
-              subtitle={yt.data && !yt.data.configured ? "Use the YouTube button above to watch trending videos for now." : yt.data?.error}
-              action={yt.data?.configured === false ? undefined : <Button title="Retry" onPress={() => yt.refetch()} />} />
+            <Empty testID="explore-youtube-empty" icon="logo-youtube" title="Couldn't load YouTube trending" subtitle={yt.data?.error}
+              action={<Button title="Retry" onPress={() => yt.refetch()} />} />
           )}
           renderItem={({ item }) => (
             <Pressable testID={`yt-video-${item.id}`} style={s.yt} onPress={() => Linking.openURL(item.url)}>

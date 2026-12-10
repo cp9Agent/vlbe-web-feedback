@@ -40,11 +40,13 @@ export function GifPicker({ visible, onClose, onPick, onPickLocal }: {
       <Pressable style={s.backdrop} onPress={onClose} />
       <KeyboardAvoidingView behavior="padding" style={s.wrap}>
         <View testID="gif-picker" style={[s.sheet, { paddingBottom: insets.bottom + spacing.md }]}>
-          <View style={s.search}>
-            <Icon name="search" size={18} color={colors.muted} />
-            <TextInput testID="gif-search-input" style={s.input} placeholder={res.data?.enabled === false ? "GIF search coming soon — pick below" : "Search GIFs"}
-              placeholderTextColor={colors.muted} value={q} onChangeText={setQ} editable={res.data?.enabled !== false} />
-          </View>
+          {res.data?.enabled !== false && (
+            <View style={s.search}>
+              <Icon name="search" size={18} color={colors.muted} />
+              <TextInput testID="gif-search-input" style={s.input} placeholder="Search GIFs"
+                placeholderTextColor={colors.muted} value={q} onChangeText={setQ} />
+            </View>
+          )}
           {res.isLoading ? <ActivityIndicator color={colors.onSurface} style={{ height: 260 }} /> : (
             <FlatList
               testID="gif-grid"
@@ -63,7 +65,7 @@ export function GifPicker({ visible, onClose, onPick, onPickLocal }: {
             />
           )}
           <Button testID="gif-from-phone" title="Use a GIF from my phone" variant="secondary" icon="phone-portrait-outline" onPress={fromPhone} />
-          <Text style={s.powered}>Powered by GIPHY</Text>
+          {res.data?.enabled !== false && <Text style={s.powered}>Powered by GIPHY</Text>}
         </View>
       </KeyboardAvoidingView>
     </Modal>

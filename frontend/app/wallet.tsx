@@ -36,15 +36,20 @@ export default function WalletScreen() {
   const [agree, setAgree] = useState(false);
   const prov = useQuery({ queryKey: ["pay-providers"], queryFn: () => api<{ paypal: boolean; razorpay: boolean; inr_per_usd: number }>("/payments/providers") });
   const iap = iapAvailable();
-  const [method, setMethod] = useState<"store" | "stripe" | "paypal" | "razorpay">(iap ? "store" : "stripe");
+  // Google Play rules: on Android, coins can only be bought through Google Play billing
+  const playOnly = Platform.OS === "android";
+  const [method, setMethod] = useState<"store" | "stripe" | "paypal" | "razorpay">(iap || playOnly ? "store" : "stripe");
   const [storePrices, setStorePrices] = useState<Record<string, string>>({});
   useEffect(() => { if (iap && cat.data) iapPrices(cat.data.packs.map((p) => p.id)).then(setStorePrices); }, [iap, cat.data]);
   const methods = [
     ...(iap ? [{ id: "store", label: Platform.OS === "ios" ? "App Store" : "Google Play", on: true }] as const : []),
-    { id: "stripe", label: "Card", on: true },
-    { id: "paypal", label: "PayPal", on: !!prov.data?.paypal },
-    { id: "razorpay", label: "UPI / Razorpay ₹", on: !!prov.data?.razorpay },
-  ] as const;
+    ...(playOnly ? [] : [
+      { id: "stripe", label: "Card", on: true },
+      { id: "paypal", label: "PayPal", on: !!prov.data?.paypal },
+      { id: "razorpay", label: "UPI / Razorpay ₹", on: !!prov.data?.razorpay },
+    ] as const),
+  ];
+  const canBuy = !playOnly || iap;
   const [buying, setBuying] = useState<string | null>(null);
   const [converting, setConverting] = useState(false);
   const convert = async (to: "coins" | "boost") => {
@@ -133,6 +138,8 @@ export default function WalletScreen() {
         </View>
 
         <Text style={s.section}>Get coins</Text>
+        {!canBuy && <Text testID="play-billing-unavailable" style={s.payNote}>Coin packs are bought through Google Play on Android. Google Play purchases aren't available on this version of the app.</Text>}
+        {canBuy && <>
         <View style={s.methods} testID="pay-methods">
           {methods.map((m) => (
             <Pressable key={m.id} testID={`pay-method-${m.id}`} onPress={() => (m.on ? setMethod(m.id) : toast(`${m.label} isn't set up yet`))}
@@ -156,6 +163,7 @@ export default function WalletScreen() {
           <Text style={s.termsText}><Text style={s.bold}>All sales are final. </Text>{cat.data?.terms.replace("All sales are final. ", "")}</Text>
         </Pressable>
         <Text style={s.payNote}>{method === "store" ? `Paid through your ${Platform.OS === "ios" ? "Apple" : "Google Play"} account.` : method === "paypal" ? "Secure checkout by PayPal." : method === "razorpay" ? "Secure checkout by Razorpay. Pay with UPI, cards or netbanking in ₹." : "Secure checkout by Stripe. Pay with card or Cash App Pay."}</Text>
+        </>}
 
         {user?.role === "admin" && <AdminWalletCard />}
         <Text style={s.section}>Streamer earnings</Text>

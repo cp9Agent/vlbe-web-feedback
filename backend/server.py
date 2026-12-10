@@ -118,6 +118,7 @@ INDEXES: dict[str, list[IndexModel]] = {
     "scheme_applies": [IndexModel([("owner_id", ASCENDING), ("fan_id", ASCENDING)], name="pair", unique=True)],
     "scheme_votes": [IndexModel([("month", ASCENDING), ("voter_id", ASCENDING)], name="month_voter", unique=True), IndexModel([("month", ASCENDING), ("owner_id", ASCENDING)], name="month_owner")],
     "scheme_winners": [IndexModel([("month", ASCENDING)], name="month", unique=True)],
+    "reports": [IndexModel([("id", ASCENDING)], name="id", unique=True), IndexModel([("status", ASCENDING), ("created_at", DESCENDING)], name="status_time")],
     "tribe_trophies": [IndexModel([("week", ASCENDING), ("tag", ASCENDING)], name="week_tag", unique=True), IndexModel([("tag", ASCENDING), ("week", DESCENDING)], name="tag_week")],
     "tribe_events": [IndexModel([("event_id", ASCENDING)], name="event_id", unique=True), IndexModel([("tag", ASCENDING), ("starts_at", ASCENDING)], name="tag_time")],
     "tribe_messages": [IndexModel([("tag", ASCENDING), ("created_at", DESCENDING)], name="tag_time")],
@@ -4741,6 +4742,101 @@ async def admin_unban(uid: str, user=Depends(admin_only)):
 async def admin_end_stream(sid: str, user=Depends(admin_only)):
     await db.streams.update_one({"stream_id": sid}, {"$set": {"is_live": False, "ended_reason": "admin", "ended_at": now()}})
     return {"ok": True}
+
+
+# ---------------- Content reports (posts, comments, live chat, messages, profiles, lives) ----------------
+REPORT_REASONS = {"spam": "Spam", "harassment": "Harassment or bullying", "hate": "Hate speech", "nudity": "Nudity or sexual content",
+                  "violence": "Violence or threats", "child_safety": "Child safety", "scam": "Scam or fraud", "other": "Something else"}
+
+
+class ReportIn(BaseModel):
+    kind: str
+    target_id: str
+    reason: str
+    note: str = ""
+
+
+async def report_target(kind: str, tid: str, user: dict) -> Optional[dict]:
+    """Owner + a snapshot of what was reported (kept even if the content is later deleted)."""
+    if kind == "post":
+        p = await db.posts.find_one({"post_id": tid}, {"_id": 0})
+        return p and {"owner_id": p["user_id"], "text": p.get("caption", ""), "image": p.get("image") or p.get("thumbnail"), "post_id": tid}
+    if kind == "comment":
+        c = await db.comments.find_one({"comment_id": tid}, {"_id": 0})
+        return c and {"owner_id": c["user_id"], "text": c.get("text", ""), "image": c.get("image") or c.get("gif"), "post_id": c["post_id"]}
+    if kind == "stream_chat":
+        c = await db.stream_chat.find_one({"id": tid}, {"_id": 0})
+        return c and c.get("user_id") and {"owner_id": c["user_id"], "text": c.get("text", ""), "stream_id": c["stream_id"]}
+    if kind == "message":
+        m = await db.messages.find_one({"message_id": tid, "recipient_id": user["user_id"]}, {"_id": 0})  # only messages sent to you
+        return m and {"owner_id": m["sender_id"], "text": m.get("text", ""), "image": m.get("image")}
+    if kind == "user":
+        u = await db.users.find_one({"user_id": tid}, {"_id": 0, "user_id": 1, "bio": 1, "avatar": 1})
+        return u and {"owner_id": tid, "text": u.get("bio", ""), "image": u.get("avatar")}
+    if kind == "stream":
+        st = await db.streams.find_one({"stream_id": tid}, {"_id": 0})
+        return st and {"owner_id": st["user_id"], "text": st.get("title", ""), "image": st.get("thumbnail"), "stream_id": tid}
+    return None
+
+
+@api.post("/reports")
+async def report_content(body: ReportIn, user=Depends(current_user)):
+    if body.reason not in REPORT_REASONS:
+        raise HTTPException(400, "Pick a reason")
+    t = await report_target(body.kind, body.target_id, user)
+    if not t or not await can_see(user, t["owner_id"]):
+        raise HTTPException(404, "We couldn't find that")
+    if t["owner_id"] == user["user_id"]:
+        raise HTTPException(400, "You can't report yourself")
+    q = {"kind": body.kind, "target_id": body.target_id, "reporter_id": user["user_id"], "status": "open"}
+    if await db.reports.find_one(q, {"_id": 1}):
+        return {"ok": True, "already": True}
+    await db.reports.insert_one({**q, "id": new_id("rep"), "reason": body.reason, "note": body.note.strip()[:300], **t, "created_at": now()})
+    return {"ok": True}
+
+
+@api.get("/admin/reports")
+async def admin_reports(status: str = "open", user=Depends(admin_only)):
+    rs = await db.reports.find({"status": status}, {"_id": 0}).sort("created_at", -1).limit(100).to_list(100)
+    ids = list({r["owner_id"] for r in rs} | {r["reporter_id"] for r in rs})
+    us = {u["user_id"]: u async for u in db.users.find({"user_id": {"$in": ids}}, {"_id": 0, "user_id": 1, "username": 1, "name": 1, "email": 1})}
+    counts = {c["_id"]: c["n"] async for c in db.reports.aggregate([{"$match": {"status": "open"}}, {"$group": {"_id": {"$concat": ["$kind", ":", "$target_id"]}, "n": {"$sum": 1}}}])}
+    return [{**{k: v for k, v in r.items() if k != "reporter_id"}, "created_at": iso(r["created_at"]), "reason_label": REPORT_REASONS.get(r["reason"], r["reason"]),
+             "owner": {"user_id": r["owner_id"], "username": us.get(r["owner_id"], {}).get("username", "deleted")},
+             "reporter": us.get(r["reporter_id"], {}).get("username", "deleted"), "reports": counts.get(f"{r['kind']}:{r['target_id']}", 1)} for r in rs]
+
+
+@api.post("/admin/reports/{rid}/{action}")
+async def admin_report_action(rid: str, action: str, user=Depends(admin_only)):
+    """dismiss | remove (take the content down) | ban (ban the person who posted it)."""
+    r = await db.reports.find_one({"id": rid}, {"_id": 0})
+    if not r or action not in ("dismiss", "remove", "ban"):
+        raise HTTPException(404, "Report not found")
+    k, tid = r["kind"], r["target_id"]
+    if action == "ban":
+        o = await db.users.find_one({"user_id": r["owner_id"]}, {"_id": 0, "email": 1, "role": 1})
+        if not o or o.get("email") == OWNER_EMAIL or o.get("role") == "admin" or r["owner_id"] == user["user_id"]:
+            raise HTTPException(400, "This account can't be banned")
+        await ban_user(r["owner_id"], "admin", {"by": user["user_id"], "note": f"report {rid}: {REPORT_REASONS.get(r['reason'])}"})
+    if action in ("remove", "ban"):
+        if k == "post":
+            if await db.posts.find_one({"post_id": tid}, {"_id": 1}):
+                await db.posts.delete_one({"post_id": tid})
+                await db.comments.delete_many({"post_id": tid})
+        elif k == "comment":
+            if (await db.comments.delete_one({"comment_id": tid})).deleted_count:
+                await db.posts.update_one({"post_id": r.get("post_id"), "comment_count": {"$gt": 0}}, {"$inc": {"comment_count": -1}})
+        elif k == "stream_chat":
+            await db.stream_chat.update_one({"id": tid}, {"$set": {"hidden": True}})
+        elif k == "message":
+            await db.messages.update_one({"message_id": tid}, {"$set": {"text": "Removed by VlBΞ moderation", "removed": True}, "$unset": {"image": "", "clip": "", "audio": ""}})
+        elif k == "stream":
+            await db.streams.update_one({"stream_id": tid}, {"$set": {"is_live": False, "ended_reason": "admin", "ended_at": now()}})
+        elif k == "user" and action == "remove":
+            await db.users.update_one({"user_id": tid}, {"$set": {"bio": "", "avatar": None}})
+    status = "dismissed" if action == "dismiss" else "actioned"
+    await db.reports.update_many({"kind": k, "target_id": tid, "status": "open"}, {"$set": {"status": status, "action": action, "by": user["user_id"], "closed_at": now()}})
+    return {"ok": True, "status": status}
 
 
 @api.delete("/posts/{pid}")

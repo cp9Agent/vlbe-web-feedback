@@ -11,6 +11,7 @@ import { AdminBanSheet, BlockSheet } from "@/src/components/Contacts";
 import { MySpaceSections, pageInk, ThemeBackdrop } from "@/src/components/MySpace";
 import { FamilyBadge } from "@/src/components/FamilyEmblem";
 import { SharedSchemeButton } from "@/src/components/SharedScheme";
+import { ReportSheet, ReportTarget } from "@/src/components/ReportSheet";
 import { StyledHandle, StyledName } from "@/src/components/NameText";
 import { SubscribeButton, SubscriptionSetup } from "@/src/components/Subscriptions";
 import { UpcomingLives } from "@/src/components/ScheduleLive";
@@ -26,6 +27,7 @@ export function ProfileView({ uid, bottomPad = 0 }: { uid: string; bottomPad?: n
   const s = useStyles();
   const { colors } = useTheme();
   const [blockOpen, setBlockOpen] = useState(false);
+  const [report, setReport] = useState<ReportTarget | null>(null);
   const [banOpen, setBanOpen] = useState(false);
   const router = useRouter();
   const qc = useQueryClient();
@@ -137,6 +139,13 @@ export function ProfileView({ uid, bottomPad = 0 }: { uid: string; bottomPad?: n
       {me?.is_minor ? null : p.is_me ? <SubscriptionSetup info={p as any} uid={uid} /> : <SubscribeButton info={p as any} uid={uid} name={p.name} />}
       {!p.is_me && me?.role !== "admin" && <BlockSheet user={p} visible={blockOpen} onClose={() => setBlockOpen(false)} />}
       {!p.is_me && me?.role === "admin" && <AdminBanSheet user={p} banned={!!(p as any).banned} visible={banOpen} onClose={() => setBanOpen(false)} onDone={() => qc.invalidateQueries({ queryKey: ["user", uid] })} />}
+      {!p.is_me && (
+        <Pressable testID="report-user-button" style={s.reportAge} onPress={() => setReport({ kind: "user", id: uid, label: `@${p.username || p.name}` })}>
+          <Icon name="flag-outline" size={14} color={colors.muted} />
+          <Text style={s.reportAgeText}>Report this account</Text>
+        </Pressable>
+      )}
+      <ReportSheet target={report} onClose={() => setReport(null)} />
       {!p.is_me && (
         <Pressable testID="report-age-button" style={s.reportAge} onPress={() => reportAge(uid)}>
           <Icon name="flag-outline" size={14} color={colors.muted} />

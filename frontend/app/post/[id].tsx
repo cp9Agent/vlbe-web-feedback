@@ -7,6 +7,8 @@ import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { api, Comment, imgSrc, Post, uploadImage } from "@/src/api";
+import { useAuth } from "@/src/auth";
+import { ReportSheet, ReportTarget } from "@/src/components/ReportSheet";
 import { GifPicker } from "@/src/components/GifPicker";
 import { PostCard } from "@/src/components/PostCard";
 import { StyledName } from "@/src/components/NameText";
@@ -27,6 +29,8 @@ export default function PostDetail() {
   const [att, setAtt] = useState<Attach | null>(null);
   const [gifOpen, setGifOpen] = useState(false);
   const [sending, setSending] = useState(false);
+  const { user } = useAuth();
+  const [report, setReport] = useState<ReportTarget | null>(null);
   const post = useQuery({ queryKey: ["post", id], queryFn: () => api<Post>(`/posts/${id}`) });
   const [sort, setSort] = useState<"best" | "new">("best");
   const comments = useQuery({ queryKey: ["comments", id, sort], queryFn: () => api<Comment[]>(`/posts/${id}/comments?sort=${sort}`), refetchInterval: 8000 });
@@ -107,10 +111,16 @@ export default function PostDetail() {
                 {!!item.transcript && <Text testID={`comment-transcript-${item.comment_id}`} style={s.transcript}>“{item.transcript}”</Text>}
                 <Text style={s.time}>{timeAgo(item.created_at)}</Text>
               </View>
+              {item.author.user_id !== user?.user_id && (
+                <Pressable testID={`comment-report-${item.comment_id}`} hitSlop={12} onPress={() => setReport({ kind: "comment", id: item.comment_id, label: "this comment" })} style={{ padding: 4 }}>
+                  <Icon name="flag-outline" size={16} color={colors.muted} />
+                </Pressable>
+              )}
             </View>
           )}
         />
       )}
+      <ReportSheet target={report} onClose={() => setReport(null)} />
       {opts.comments && (
         <View style={[s.barWrap, { paddingBottom: insets.bottom + spacing.sm }]}>
           {preview}
