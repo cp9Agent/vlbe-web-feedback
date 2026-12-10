@@ -39,6 +39,8 @@ export default function Admin() {
   const reports = useQuery({ queryKey: ["admin-reports"], queryFn: () => api<any[]>("/admin/reports"), enabled: tab === "Reports" });
   const reportStats = useQuery({ queryKey: ["admin-report-stats"], queryFn: () => api<{ total: number; prev_total: number; reasons: { reason: string; label: string; count: number; prev: number }[] }>("/admin/report-stats"), enabled: tab === "Reports" });
   const maxReason = Math.max(1, ...(reportStats.data?.reasons ?? []).map((r) => r.count));
+  const board = useQuery({ queryKey: ["admin-review-board"], queryFn: () => api<{ user_id: string; username: string; reviews: number; removed: number; avg_hours: number }[]>("/admin/review-leaderboard"), enabled: tab === "Reports" });
+  const claims = useQuery({ queryKey: ["admin-coin-claims"], queryFn: () => api<{ txn: string; username: string; product_id: string; coins: number; purchase_date: string }[]>("/admin/coin-claims"), enabled: tab === "Reports" });
 
   const run = async (path: string, done: string, refetch: () => void) => {
     try {
@@ -188,6 +190,32 @@ export default function Admin() {
                 <Text testID="admin-reports-overdue" style={[s.name, { color: colors.error }]}>
                   ⏰ {reports.data.filter((r) => r.overdue).length} second-look request{reports.data.filter((r) => r.overdue).length === 1 ? " is" : "s are"} overdue (waiting 24h+)
                 </Text>
+              )}
+              {!!board.data?.length && (
+                <View testID="admin-review-board" style={{ gap: 6, borderWidth: 2, borderColor: colors.onSurface, padding: spacing.md }}>
+                  <Text style={s.name}>🏅 Reviews this week</Text>
+                  {board.data.map((b, i) => (
+                    <View key={b.user_id} testID={`admin-review-board-${b.user_id}`} style={{ flexDirection: "row", alignItems: "center", gap: spacing.sm }}>
+                      <Text style={[s.name, { width: 24 }]}>{i + 1}.</Text>
+                      <Text numberOfLines={1} style={[s.name, { flex: 1 }]}>@{b.username}</Text>
+                      <Text style={s.muted}>{b.reviews} reviewed · {b.removed} removed · avg {b.avg_hours < 1 ? `${Math.round(b.avg_hours * 60)}m` : `${b.avg_hours}h`}</Text>
+                    </View>
+                  ))}
+                </View>
+              )}
+              {!!claims.data?.length && (
+                <View testID="admin-coin-claims" style={{ gap: 6, borderWidth: 2, borderColor: colors.accent4, padding: spacing.md }}>
+                  <Text style={s.name}>🪙 Missing-coin claims — check each transaction in RevenueCat first</Text>
+                  {claims.data.map((c) => (
+                    <View key={c.txn} style={{ gap: 4 }}>
+                      <Text style={s.muted}>@{c.username} · {c.product_id} ({c.coins} coins) · txn {c.txn}</Text>
+                      <View style={{ flexDirection: "row", gap: spacing.sm }}>
+                        <Pressable testID={`admin-claim-approve-${c.txn}`} style={s.btn} onPress={() => confirm(`Add ${c.coins} coins to @${c.username}?`, () => run(`/admin/coin-claims/${c.txn}/approve`, "Coins added", claims.refetch))}><Text style={s.btnText}>Approve</Text></Pressable>
+                        <Pressable testID={`admin-claim-reject-${c.txn}`} style={s.btn} onPress={() => run(`/admin/coin-claims/${c.txn}/reject`, "Rejected", claims.refetch)}><Text style={s.btnText}>Reject</Text></Pressable>
+                      </View>
+                    </View>
+                  ))}
+                </View>
               )}
               {!!reportStats.data && (
                 <View testID="admin-report-stats" style={{ gap: 6, borderWidth: 2, borderColor: colors.onSurface, padding: spacing.md }}>

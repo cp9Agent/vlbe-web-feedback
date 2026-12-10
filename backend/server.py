@@ -4326,6 +4326,10 @@ async def revenuecat_webhook(request: Request, authorization: Annotated[Optional
         return {"ok": True, "ignored": True}
     pack, uid, txn = PACK_MAP.get(ev.get("product_id") or ""), ev.get("app_user_id"), ev.get("transaction_id")
     if not pack or not uid or not txn or not await db.users.find_one({"user_id": uid}, {"_id": 1}):
+        if pack and txn:  # verified by RevenueCat but not tied to an account yet — "Missing coins?" can claim it
+            await db.iap_unmatched.update_one({"txn": txn}, {"$setOnInsert": {"txn": txn, "product_id": ev.get("product_id"), "app_user_id": uid,
+                                              "store": ev.get("store"), "environment": ev.get("environment"), "rc_event_id": ev.get("id"), "created_at": now()}}, upsert=True)
+            return {"ok": True, "unmatched": True}
         raise HTTPException(400, "invalid purchase fields")
     o = {"order_id": f"rc_{txn}", "user_id": uid, "pack_id": pack["id"], "coins": pack["coins"] + pack["bonus"], "usd": pack["usd"],
          "status": "pending", "credited": False, "created_at": now(), "provider": "app store" if ev.get("store") == "APP_STORE" else "google play",
@@ -4809,7 +4813,8 @@ async def report_content(body: ReportIn, user=Depends(current_user)):
         if r.modified_count:
             await notify_post_hidden(t["owner_id"])
     elif body.kind == "comment" and n >= AUTO_HIDE_COMMENT_REPORTERS:
-        await db.comments.update_one({"comment_id": body.target_id}, {"$set": {"auto_hidden": True}})
+        if (await db.comments.update_one({"comment_id": body.target_id, "auto_hidden": {"$ne": True}}, {"$set": {"auto_hidden": True}})).modified_count:
+            await db.posts.update_one({"post_id": t["post_id"], "comment_count": {"$gt": 0}}, {"$inc": {"comment_count": -1}})  # hidden ones don't count
     elif body.kind == "stream_chat" and n >= AUTO_HIDE_COMMENT_REPORTERS:
         await db.stream_chat.update_one({"id": body.target_id}, {"$set": {"hidden": True, "auto_hidden": True}})
     return {"ok": True}
@@ -4884,6 +4889,87 @@ async def admin_report_stats(user=Depends(admin_only)):
     return {"total": sum(cur.values()), "prev_total": sum(prev.values()), "reasons": rows}
 
 
+@api.get("/admin/review-leaderboard")
+async def admin_review_leaderboard(user=Depends(admin_only)):
+    """Who reviewed reports this week (one review = one reported thing closed) and their average time to act."""
+    rows = await db.reports.aggregate([
+        {"$match": {"status": {"$ne": "open"}, "closed_at": {"$gte": now() - timedelta(days=7)}, "by": {"$ne": None}}},
+        {"$group": {"_id": {"by": "$by", "t": {"$concat": ["$kind", ":", "$target_id"]}, "c": "$closed_at"}, "first": {"$min": "$created_at"}, "action": {"$first": "$action"}}},
+        {"$group": {"_id": "$_id.by", "reviews": {"$sum": 1}, "ms": {"$avg": {"$subtract": ["$_id.c", "$first"]}},
+                    "removed": {"$sum": {"$cond": [{"$in": ["$action", ["remove", "ban"]]}, 1, 0]}}}},
+        {"$sort": {"reviews": -1}}]).to_list(50)
+    us = {u["user_id"]: u async for u in db.users.find({"user_id": {"$in": [r["_id"] for r in rows]}}, {"_id": 0, "user_id": 1, "username": 1, "name": 1})}
+    return [{"user_id": r["_id"], "username": us.get(r["_id"], {}).get("username") or us.get(r["_id"], {}).get("name") or "admin",
+             "reviews": r["reviews"], "removed": r["removed"], "avg_hours": round((r["ms"] or 0) / 3600000, 1)} for r in rows]
+
+
+class CoinRestoreIn(BaseModel):
+    transactions: list[dict] = []  # [{transaction_id, product_id, purchase_date}] from the store SDK
+
+
+@api.post("/wallet/restore")
+async def wallet_restore(body: CoinRestoreIn, user=Depends(current_user)):
+    """Missing coins? Recheck the phone's recent store purchases. Coins are only added for purchases the store's
+    signed webhook already confirmed; anything else goes to the team to check (never credited on the app's word)."""
+    credited = coins = already = 0
+    pending = []
+    for t in body.transactions[:50]:
+        txn, pid = str(t.get("transaction_id") or "")[:120], str(t.get("product_id") or "")
+        pack = PACK_MAP.get(pid)
+        if not txn or not pack:
+            continue
+        o = await db.orders.find_one({"order_id": f"rc_{txn}"}, {"_id": 0})
+        if o and o.get("credited"):
+            already += 1
+            continue
+        if o and o["user_id"] == user["user_id"]:
+            await credit_order(o)
+            credited, coins = credited + 1, coins + o["coins"]
+            continue
+        um = await db.iap_unmatched.find_one_and_delete({"txn": txn, "product_id": pid})
+        if um:
+            o = {"order_id": f"rc_{txn}", "user_id": user["user_id"], "pack_id": pack["id"], "coins": pack["coins"] + pack["bonus"], "usd": pack["usd"],
+                 "status": "pending", "credited": False, "created_at": now(), "provider": "app store" if um.get("store") == "APP_STORE" else "google play",
+                 "rc_event_id": um.get("rc_event_id"), "environment": um.get("environment"), "restored": True}
+            try:
+                await db.orders.insert_one(dict(o))
+            except DuplicateKeyError:
+                continue
+            await credit_order(o)
+            credited, coins = credited + 1, coins + o["coins"]
+            continue
+        if not o:
+            await db.coin_claims.update_one({"txn": txn}, {"$setOnInsert": {"txn": txn, "user_id": user["user_id"], "product_id": pid,
+                                            "purchase_date": str(t.get("purchase_date") or "")[:40], "status": "open", "created_at": now()}}, upsert=True)
+            pending.append(pid)
+    return {"credited": credited, "coins": coins, "already": already, "pending": len(pending)}
+
+
+@api.get("/admin/coin-claims")
+async def admin_coin_claims(user=Depends(admin_only)):
+    cs = await db.coin_claims.find({"status": "open"}, {"_id": 0}).sort("created_at", -1).limit(100).to_list(100)
+    us = {u["user_id"]: u.get("username") async for u in db.users.find({"user_id": {"$in": [c["user_id"] for c in cs]}}, {"_id": 0, "user_id": 1, "username": 1})}
+    return [{**c, "created_at": iso(c["created_at"]), "username": us.get(c["user_id"], "deleted"), "coins": (lambda p: p["coins"] + p["bonus"] if p else 0)(PACK_MAP.get(c["product_id"]))} for c in cs]
+
+
+@api.post("/admin/coin-claims/{txn}/{action}")
+async def admin_coin_claim_action(txn: str, action: str, user=Depends(admin_only)):
+    """approve (after checking the transaction in the RevenueCat dashboard) or reject."""
+    c = await db.coin_claims.find_one({"txn": txn, "status": "open"}, {"_id": 0})
+    if not c or action not in ("approve", "reject"):
+        raise HTTPException(404, "Claim not found")
+    await db.coin_claims.update_one({"txn": txn}, {"$set": {"status": action + "d", "by": user["user_id"], "closed_at": now()}})
+    if action == "approve" and (pack := PACK_MAP.get(c["product_id"])):
+        o = {"order_id": f"rc_{txn}", "user_id": c["user_id"], "pack_id": pack["id"], "coins": pack["coins"] + pack["bonus"], "usd": pack["usd"],
+             "status": "pending", "credited": False, "created_at": now(), "provider": "store (manual check)", "approved_by": user["user_id"]}
+        try:
+            await db.orders.insert_one(dict(o))
+        except DuplicateKeyError:
+            return {"ok": True, "already": True}
+        await credit_order(o)
+    return {"ok": True}
+
+
 REVIEW_OVERDUE_HOURS = 24  # second-look requests older than this are flagged for admins
 
 
@@ -4954,7 +5040,8 @@ async def admin_report_action(rid: str, action: str, user=Depends(admin_only)):
                 await db.posts.delete_one({"post_id": tid})
                 await db.comments.delete_many({"post_id": tid})
         elif k == "comment":
-            if (await db.comments.delete_one({"comment_id": tid})).deleted_count:
+            c = await db.comments.find_one({"comment_id": tid}, {"_id": 0, "auto_hidden": 1})
+            if (await db.comments.delete_one({"comment_id": tid})).deleted_count and not (c or {}).get("auto_hidden"):  # already uncounted if hidden
                 await db.posts.update_one({"post_id": r.get("post_id"), "comment_count": {"$gt": 0}}, {"$inc": {"comment_count": -1}})
         elif k == "stream_chat":
             await db.stream_chat.update_one({"id": tid}, {"$set": {"hidden": True}})
@@ -4969,7 +5056,8 @@ async def admin_report_action(rid: str, action: str, user=Depends(admin_only)):
         if k == "post":
             await db.posts.update_one({"post_id": tid}, {"$unset": {"auto_hidden": "", "review_requested": ""}})
         elif k == "comment":
-            await db.comments.update_one({"comment_id": tid}, {"$unset": {"auto_hidden": ""}})
+            if (await db.comments.update_one({"comment_id": tid, "auto_hidden": True}, {"$unset": {"auto_hidden": ""}})).modified_count:
+                await db.posts.update_one({"post_id": r.get("post_id")}, {"$inc": {"comment_count": 1}})
         elif k == "stream_chat":
             await db.stream_chat.update_one({"id": tid, "auto_hidden": True}, {"$set": {"hidden": False}, "$unset": {"auto_hidden": ""}})
     reporters = await db.reports.distinct("reporter_id", {"kind": k, "target_id": tid, "status": "open"})

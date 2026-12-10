@@ -7,7 +7,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { api, BASE } from "@/src/api";
 import { CashOutCard } from "@/src/components/CashOutCard";
-import { iapAvailable, iapBuy, iapPrices } from "@/src/iap";
+import { iapAvailable, iapBuy, iapPrices, iapRecentPurchases } from "@/src/iap";
 import { AdminWalletCard } from "@/src/components/AdminWalletCard";
 import { useAuth } from "@/src/auth";
 import { Coin } from "@/src/components/gifts";
@@ -32,6 +32,19 @@ export default function WalletScreen() {
   const { user } = useAuth();
   useEffect(() => { if (user?.is_minor) router.replace("/"); }, [user, router]);
   const w = useQuery({ queryKey: ["wallet"], queryFn: () => api<Wallet>("/wallet") });
+  const [restoring, setRestoring] = useState(false);
+  const restoreCoins = async () => {
+    setRestoring(true);
+    try {
+      const transactions = await iapRecentPurchases();
+      const r = await api<{ credited: number; coins: number; already: number; pending: number }>("/wallet/restore", { method: "POST", body: { transactions } });
+      qc.invalidateQueries({ queryKey: ["wallet"] });
+      toast(r.coins ? `Found it! ${r.coins.toLocaleString()} coins added 🪙` : r.pending ? "We've sent your purchase to our team to check — we'll add the coins once it's confirmed." : "All your store purchases are already in your wallet.");
+    } catch (e: any) {
+      toast(e.message);
+    }
+    setRestoring(false);
+  };
   const cat = useQuery({ queryKey: ["catalog-full"], queryFn: () => api<{ packs: Pack[]; terms: string }>("/gifts/catalog") });
   const [agree, setAgree] = useState(false);
   const prov = useQuery({ queryKey: ["pay-providers"], queryFn: () => api<{ paypal: boolean; razorpay: boolean; inr_per_usd: number }>("/payments/providers") });
@@ -163,6 +176,11 @@ export default function WalletScreen() {
           <Text style={s.termsText}><Text style={s.bold}>All sales are final. </Text>{cat.data?.terms.replace("All sales are final. ", "")}</Text>
         </Pressable>
         <Text style={s.payNote}>{method === "store" ? `Paid through your ${Platform.OS === "ios" ? "Apple" : "Google Play"} account.` : method === "paypal" ? "Secure checkout by PayPal." : method === "razorpay" ? "Secure checkout by Razorpay. Pay with UPI, cards or netbanking in ₹." : "Secure checkout by Stripe. Pay with card or Cash App Pay."}</Text>
+        {iap && (
+          <Pressable testID="missing-coins-button" disabled={restoring} onPress={restoreCoins} style={{ minHeight: 44, justifyContent: "center" }}>
+            <Text style={[s.payNote, { fontWeight: "800", textDecorationLine: "underline" }]}>{restoring ? "Checking your store purchases…" : "Missing coins? Recheck my purchases"}</Text>
+          </Pressable>
+        )}
         </>}
 
         {user?.role === "admin" && <AdminWalletCard />}

@@ -58,6 +58,16 @@ export async function iapPrices(ids: string[]): Promise<Record<string, string>> 
   } catch { return {}; }
 }
 
+// Missing coins? Ask the store for this account's recent one-time purchases so the server can recheck them.
+export async function iapRecentPurchases(): Promise<{ transaction_id: string; product_id: string; purchase_date: string }[]> {
+  const P = sdk();
+  if (!P || !configured) throw new Error("Store purchases aren't available on this device");
+  const info = await P.restorePurchases();
+  return (info?.nonSubscriptionTransactions ?? []).map((t: any) => ({
+    transaction_id: t.transactionIdentifier, product_id: t.productIdentifier, purchase_date: t.purchaseDate,
+  }));
+}
+
 // Returns true if the store charged the user; coins are added by the server webhook.
 export async function iapBuy(id: string): Promise<boolean> {
   const P = sdk();
