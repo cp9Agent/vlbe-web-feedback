@@ -158,3 +158,4 @@ Feed with photos + 1:1 chat + profiles/follow, AIM-style chat-first, photo-first
 - Google Play billing: Android wallet shows only Google Play (RevenueCat); Card/PayPal/UPI hidden on Android. Needs EXPO_PUBLIC_RC_ANDROID_KEY + RC_WEBHOOK_AUTH (+ RC_WEBHOOK_HMAC_SECRET) and Play products coins_100/550/1200/6500.
 - Report content: POST /api/reports (post, comment, stream_chat, message, user, stream; 8 reasons); admin Reports tab (GET /api/admin/reports, POST /api/admin/reports/{id}/dismiss|remove|ban). Entry points: post flag, comment flag, long-press DM, live chat name sheet, profile.
 - Hidden "coming soon": YouTube tab only when configured; GIF search hidden when GIPHY not set.
+- Report Updates: GET /api/me/reports (peek=true doesn't mark seen; unseen count); Settings › Safety › My reports (app/my-reports.tsx) shows status/outcome and NEW badges.

@@ -54,6 +54,7 @@ export default function Settings() {
   const [mode, setMode] = useState<string>("system");
   const qc = useQueryClient();
   const blocks = useQuery({ queryKey: ["blocks"], queryFn: () => api<{ user: User; chat: boolean; call: boolean }[]>("/blocks") });
+  const reportsPeek = useQuery({ queryKey: ["my-reports-peek"], queryFn: () => api<{ unseen: number }>("/me/reports?peek=true") });
   const unblock = async (uid: string) => {
     try {
       await api(`/blocks/${uid}`, { method: "DELETE" });
@@ -214,6 +215,17 @@ export default function Settings() {
           <Icon name="chevron-forward" size={18} color={colors.muted} />
         </Pressable>
 
+        <Text style={s.section}>Safety</Text>
+        <Pressable testID="open-my-reports" style={[s.card, s.linkRow]} onPress={() => router.push("/my-reports" as any)}>
+          <Icon name="flag-outline" size={20} color={colors.onSurface} />
+          <View style={{ flex: 1 }}>
+            <Text style={[s.rowText, { color: colors.onSurface, fontWeight: "700" }]}>My reports</Text>
+            <Text testID="my-reports-unseen" style={s.small}>{reportsPeek.data?.unseen ? `${reportsPeek.data.unseen} new update${reportsPeek.data.unseen === 1 ? "" : "s"}` : "See what happened with things you reported"}</Text>
+          </View>
+          {!!reportsPeek.data?.unseen && <View style={[s.dot, { backgroundColor: colors.success }]} />}
+          <Icon name="chevron-forward" size={18} color={colors.muted} />
+        </Pressable>
+
         <Text style={s.section}>Blocked</Text>
         <View testID="blocked-list" style={s.card}>
           {(blocks.data ?? []).length === 0 && <Text style={s.rowText}>You haven't blocked anyone.</Text>}
@@ -286,6 +298,7 @@ const useStyles = makeStyles((c) => ({
   danger: { flexDirection: "row", gap: spacing.sm, alignItems: "center", justifyContent: "center", height: 50, borderRadius: radius.pill, borderWidth: 1, borderColor: c.error },
   dangerText: { fontFamily: font, fontWeight: "700", fontSize: 15, color: c.error },
   small: { fontFamily: font, fontSize: 12, color: c.muted, lineHeight: 17 },
+  dot: { width: 10, height: 10, borderRadius: 5 },
   backdrop: { flex: 1, backgroundColor: c.scrim },
   sheetWrap: { position: "absolute", left: 0, right: 0, bottom: 0 },
   sheet: { backgroundColor: c.surface, borderTopLeftRadius: radius.lg, borderTopRightRadius: radius.lg, padding: spacing.xl, gap: spacing.md },

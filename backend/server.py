@@ -4795,6 +4795,32 @@ async def report_content(body: ReportIn, user=Depends(current_user)):
     return {"ok": True}
 
 
+REPORT_OUTCOMES = {"open": "Under review", "dismissed": "Reviewed — we didn't find a rule break",
+                   "remove": "Reviewed — the content was removed", "ban": "Reviewed — the content was removed and the account was restricted"}
+KIND_LABELS = {"post": "Post", "comment": "Comment", "stream_chat": "Live chat message", "message": "Message", "user": "Profile", "stream": "Live"}
+
+
+@api.get("/me/reports")
+async def my_reports(peek: bool = False, user=Depends(current_user)):
+    """Your reports and what the VlBΞ team did. peek=true doesn't mark updates as seen."""
+    rs = await db.reports.find({"reporter_id": user["user_id"]}, {"_id": 0}).sort("created_at", -1).limit(50).to_list(50)
+    seen = user.get("reports_seen_at")
+    if seen and seen.tzinfo is None:
+        seen = seen.replace(tzinfo=timezone.utc)
+    def closed(r):
+        c = r.get("closed_at")
+        return c.replace(tzinfo=timezone.utc) if c and c.tzinfo is None else c
+    unseen = sum(1 for r in rs if r["status"] != "open" and closed(r) and (not seen or closed(r) > seen))
+    if not peek and unseen:
+        await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"reports_seen_at": now()}})
+    items = [{"id": r["id"], "kind": r["kind"], "kind_label": KIND_LABELS.get(r["kind"], r["kind"]), "reason_label": REPORT_REASONS.get(r["reason"], r["reason"]),
+              "snippet": (r.get("text") or "")[:120], "status": r["status"],
+              "outcome": REPORT_OUTCOMES["open" if r["status"] == "open" else "dismissed" if r["status"] == "dismissed" else r.get("action", "remove")],
+              "created_at": iso(r["created_at"]), "closed_at": iso(closed(r)) if closed(r) else None,
+              "new": bool(r["status"] != "open" and closed(r) and (not seen or closed(r) > seen))} for r in rs]
+    return {"unseen": unseen, "items": items}
+
+
 @api.get("/admin/reports")
 async def admin_reports(status: str = "open", user=Depends(admin_only)):
     rs = await db.reports.find({"status": status}, {"_id": 0}).sort("created_at", -1).limit(100).to_list(100)
