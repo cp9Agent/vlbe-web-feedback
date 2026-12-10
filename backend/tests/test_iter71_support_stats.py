@@ -69,7 +69,7 @@ class TestSupportStatsAccess:
         d = stats(lr.json()["token"])
         assert set(d) == {"mine", "team"}
         for k in ("mine", "team"):
-            assert set(d[k]) == {"avg_minutes", "count"}
+            assert set(d[k]) == {"avg_minutes", "count", "up", "down"}  # iter72 added up/down
             assert isinstance(d[k]["count"], int)
             assert d[k]["avg_minutes"] is None or isinstance(d[k]["avg_minutes"], (int, float))
         assert d["team"]["count"] >= d["mine"]["count"]
@@ -78,7 +78,7 @@ class TestSupportStatsAccess:
 class TestSupportStatsMath:
     def test_new_admin_starts_empty(self, ctx):
         d = stats(ctx["adm"]["token"])
-        assert d["mine"] == {"avg_minutes": None, "count": 0}
+        assert d["mine"] == {"avg_minutes": None, "count": 0, "up": 0, "down": 0}
 
     def test_unsolicited_reply_not_counted(self, ctx):
         adm, u2 = ctx["adm"], ctx["u2"]

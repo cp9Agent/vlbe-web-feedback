@@ -176,3 +176,4 @@ Feed with photos + 1:1 chat + profiles/follow, AIM-style chat-first, photo-first
 - Iter71: /admin/support/stats (mine/team avg reply this week) card in Support tab; '/word' filters saved replies; send disabled for '/...'; needs_reply ignores auto notices.
 - Iter72: Reply Goal Alerts (waiting_since; rows >1h red with 'Waiting Xh'), Reply Ratings (POST /api/messages/rate/{id} up/down/null on admin replies; 'rateable' flag in /messages/{admin}; thumbs in stats & thread).
 - Apple key validated: APPLE_PRIVATE_KEY (body 200 chars, no BEGIN lines; code re-wraps) + KEY_ID + TEAM_ID build client secret; Apple /auth/revoke returned 200 (client auth accepted).
+- CORS now allows https://(www.)vibelive.vip so a separate VlBΞ website project can use this backend (accounts/data). Website itself must be a new Emergent web app job; custom domain is connected there.

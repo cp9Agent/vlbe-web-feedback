@@ -5264,6 +5264,13 @@ async def admin_support(user=Depends(admin_only)):
             first = await db.messages.find_one(fq, {"_id": 0, "created_at": 1}, sort=[("created_at", 1)])
             since = iso(first["created_at"]) if first else iso(r["at"])
         out.append({"user": public_user(us[r["_id"]]), "last_text": r["text"], "last_at": iso(r["at"]), "needs_reply": needs, "waiting_since": since})
+    # Low Rating Follow-Up: their latest admin answer got 👎, so another admin should step in (cleared by any new admin reply)
+    if out:
+        latest = {x["_id"]: x["rating"] async for x in db.messages.aggregate([
+            {"$match": {"sender_id": {"$in": aids}, "recipient_id": {"$in": [o["user"]["user_id"] for o in out]}, "kind": {"$nin": list(AUTO_KINDS)}}},
+            {"$sort": {"created_at": -1}}, {"$group": {"_id": "$recipient_id", "rating": {"$first": "$rating"}}}])}
+        for o in out:
+            o["low_rated"] = latest.get(o["user"]["user_id"]) == "down"
     return out
 
 
@@ -7165,7 +7172,7 @@ async def translate_content(body: ContentTrIn, user=Depends(current_user)):
 app.include_router(api)
 # Only VlBΞ's own web pages may call the API from a browser (the phone apps don't send an Origin, so they're unaffected).
 app.add_middleware(CORSMiddleware, allow_credentials=False, allow_methods=["*"], allow_headers=["*"],
-                   allow_origin_regex=r"https://([a-z0-9-]+\.)*(emergent\.host|emergentagent\.com|emergent\.sh|exp\.direct)|http://(localhost|127\.0\.0\.1)(:\d+)?")
+                   allow_origin_regex=r"https://([a-z0-9-]+\.)*(emergent\.host|emergentagent\.com|emergent\.sh|exp\.direct|vibelive\.vip)|http://(localhost|127\.0\.0\.1)(:\d+)?")  # vibelive.vip: the planned VlBΞ website
 
 
 @app.on_event("shutdown")

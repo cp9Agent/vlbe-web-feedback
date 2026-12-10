@@ -6,13 +6,13 @@ import { api, User } from "@/src/api";
 import { Avatar, Button, toast } from "@/src/components/ui";
 import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 
-type Row = { user: User; last_text: string; last_at: string; needs_reply: boolean; waiting_since?: string | null };
+type Row = { user: User; last_text: string; last_at: string; needs_reply: boolean; waiting_since?: string | null; low_rated?: boolean };
 type Msg = { message_id: string; from_staff: boolean; text: string; created_at: string; rating?: "up" | "down" | null };
 
 const HOUR = 3600000;
 const waitedLabel = (since: string) => {
   const m = Math.max(0, (Date.now() - new Date(since).getTime()) / 60000);
-  return m < 60 ? `${Math.round(m)} min` : m < 1440 ? `${Math.floor(m / 60)}h ${Math.round(m % 60)}m` : `${Math.floor(m / 1440)}d`;
+  return m < 60 ? `${Math.round(m)} min` : m < 1440 ? `${Math.floor(m / 60)}h ${Math.floor(m % 60)}m` : `${Math.floor(m / 1440)}d`;
 };
 
 // Admin › Support: every reply people send to "VlBΞ Admin", whichever admin account they wrote to.
@@ -73,11 +73,16 @@ export function SupportInbox({ bottom }: { bottom: number }) {
         const overdue = item.needs_reply && !!item.waiting_since && Date.now() - new Date(item.waiting_since).getTime() > HOUR;
         return (
         <Pressable testID={`support-row-${item.user.user_id}`} onPress={() => setOpen(item.user)}
-          style={[s.row, item.needs_reply && { borderColor: colors.error }, overdue && { backgroundColor: colors.error }]}>
+          style={[s.row, item.needs_reply && { borderColor: colors.error }, item.low_rated && { borderColor: colors.warning, borderWidth: 3 }, overdue && { backgroundColor: colors.error }]}>
           <Avatar uri={item.user.avatar} name={item.user.name} size={40} />
           <View style={{ flex: 1 }}>
             <Text style={[s.name, overdue && s.onError]}>@{item.user.username}{item.needs_reply ? "  · needs reply" : ""}</Text>
             {overdue && <Text testID={`support-overdue-${item.user.user_id}`} style={[s.name, s.onError]}>⏰ Waiting {waitedLabel(item.waiting_since!)}</Text>}
+            {item.low_rated && (
+              <View testID={`support-lowrated-${item.user.user_id}`} style={s.lowTag}>
+                <Text style={s.lowTagText}>👎 Last answer wasn&apos;t helpful — another admin can step in</Text>
+              </View>
+            )}
             <Text numberOfLines={2} style={[s.muted, overdue && s.onError]}>{item.last_text}</Text>
           </View>
         </Pressable>
@@ -179,6 +184,8 @@ const useStyles = makeStyles((c) => ({
   chipAdd: { width: "auto", borderStyle: "dashed" },
   chipText: { fontFamily: font, fontSize: 12, fontWeight: "700", color: c.onSurface },
   onError: { color: "#FFFFFF" },
+  lowTag: { alignSelf: "flex-start", marginVertical: 2, paddingHorizontal: spacing.sm, paddingVertical: 2, borderRadius: radius.sm, backgroundColor: c.surface, borderWidth: 1, borderColor: c.onSurface },
+  lowTagText: { fontFamily: font, fontSize: 11, fontWeight: "800", color: c.onSurface },
   hint: { fontFamily: font, fontSize: 12, fontWeight: "700", color: c.muted },
   stats: { flexDirection: "row", gap: spacing.md, borderWidth: 2, borderColor: c.onSurface, borderRadius: radius.md, padding: spacing.md, backgroundColor: c.surfaceSecondary },
   statNum: { fontFamily: font, fontSize: 22, fontWeight: "900", color: c.onSurface },

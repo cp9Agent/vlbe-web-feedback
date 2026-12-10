@@ -1,0 +1,49 @@
+{
+  "summary": "Iteration 72: tested Reply Goal Alerts (waiting_since and red overdue rows), Reply Ratings (thumbs up/down) and Low Rating Follow-Up (low_rated flag), on the backend and on the frontend (web, 390x844). Backend: 43 passed, 1 skipped, 0 failed. That covers the main agent's 15 iter72 tests, 9 new T1 edge tests, and the iter70 and iter71 regression tests. Two iter71 tests asserted the old stats shape, so I updated them for the new up/down fields. Frontend: every requested flow works. Admin Support tab: the overdue row is red (rgb 185,28,28) with white text and 'Waiting 1h 36m'. sam's row shows the support-lowrated tag with a 3px warning border (rgb 180,83,9). The stats card shows 👍 0 👎 2 for mine and team. sam's thread shows support-rating-msg_078ade5fb991 '👎 Not helpful'. A UI reply clears both the overdue state and low_rated. As sam: only the real admin answer shows rate buttons, and the 3 automatic Safety notices show none. Buttons are 44x44. Each tap toggles the highlight and the 'Thanks for the feedback!' label, tapping again clears it, and the rating survives a reload. One caveat: leo's seeded overdue message is no longer overdue. An admin answered it with 'stats test answer' at 04:13 UTC before this run, so I checked the red row with my own TEST user (95 min) instead.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/messages/rate/{id}", "issue": "Admins are not blocked explicitly. It works only because messages from an admin to another admin are not expected. Could add 'if user.role == admin: 404' to match the rule that admins never get rateable."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "SupportInbox waitedLabel", "issue": "Math.round(m % 60) can show '1h 60m' (e.g. at 119.6 min). Use Math.floor for the minutes. Reference: /app/frontend/src/components/SupportInbox.tsx:15", "testID": "support-overdue-<uid>", "priority": "LOW"},
+      {"component": "Support row with both flags", "issue": "When a row is low_rated and also needs a reply or is overdue, the error borderColor style comes after the warning border and overrides it. The amber 'low rated' border disappears and only the tag remains. Reference: SupportInbox.tsx:76", "testID": "support-row-<uid>", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Admin Support thread", "issues": ["When the thread first opens, it shows the top messages (old Safety notices) and has not scrolled to the latest admin reply or rating tag. scrollToEnd on onContentSizeChange did not show the end in the 2s screenshot. Seen on sam's long thread.", "Overdue rows are not moved to the top. The list is still sorted by last message, so a red row can sit below rows that are already answered."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iter72_support_overdue_ratings.py",
+    "/app/backend/tests/test_iter72_extra_t1.py",
+    "/app/backend/tests/test_iter71_support_stats.py",
+    "/app/backend/tests/test_iter70_saved_replies_support_badge.py",
+    "/app/test_reports/pytest/pytest_iter72.xml"
+  ],
+  "action_items": [
+    "LOW: waitedLabel: use Math.floor(m % 60) so the label can't show '60m'.",
+    "LOW: When a row is both low_rated and needs a reply, keep a visible low-rated cue. For example, apply the warning border after the error border, or give the tag a warning background.",
+    "LOW (optional): Sort overdue or low_rated rows first in the Support list.",
+    "Data: the main agent's earlier UI setup left a TEST user behind, user_97bc6c43e6c2 (test_ui72_498bbf68@example.com), and it shows as a red row in the real admin's Support inbox. Run ui_setup_iter72.py cleanup for that id.",
+    "Data: leo's seeded overdue message was answered at 04:13 UTC ('stats test answer'), so leo no longer shows as overdue. Re-seed it if a demo needs it."
+  ],
+  "critical_code_review_comments": [
+    "admin_support runs one find_one per waiting row to get waiting_since (N+1, up to 100 rows). This is fine at the current scale, but a single aggregation would scale better.",
+    "chat/[id].tsx rate() updates the screen right away (optimistic), but the 2.5s poll can briefly overwrite it if a request was already in flight. Consider cancelQueries(['msgs', id]) before setQueryData.",
+    "Ratings stats count by rated_at this week, so a rating changed from up to down moves the count. This matches the spec."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iter71_support_stats.py (shape assertions now include up/down)",
+    "/app/backend/tests/test_iter72_extra_t1.py (new)"
+  ],
+  "success_rate": {"backend": "100% (43/43, 1 data-dependent skip)", "frontend": "100% of requested flows"},
+  "seed_data_creation": "I created a TEST user (user_09a8ec77f8c7) with a 95-min-old message and a down-rated admin answer, then removed it (3 msgs, 1 user). The pytest fixtures create and delete their own TEST users. sam's message msg_078ade5fb991 was toggled during the UI test and set back to 'down'. Logging in as sam in the UI meant tapping Continue on the language screen (English US), which saved sam's language_set flag.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Admin password is in the process env ADMIN_PASSWORD (not in backend/.env). The frontend env key is EXPO_PUBLIC_BACKEND_URL. Admin id is user_e7c3e6ea87ef, sam is user_ee66035a8b0c, leo is user_372b1f5ac9bb. sam's down-rated admin reply is msg_078ade5fb991. Admin UI: /admin, then tap admin-tab-support. sam's chat: /chat/user_e7c3e6ea87ef. ui_setup_iter72.py setup gives a TEST user who has waited 95 min. pytest.ini adds -n (xdist), so don't pass -p no:xdist.",
+  "rca_of_issue": ""
+}
