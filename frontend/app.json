@@ -17,7 +17,8 @@
         "NSContactsUsageDescription": "Find friends from your contacts on VYBΞ",
         "NSCalendarsUsageDescription": "Add upcoming lives to your calendar",
         "NSCalendarsFullAccessUsageDescription": "Add upcoming lives to your calendar"
-      }
+      },
+      "usesAppleSignIn": true
     },
     "android": {
       "adaptiveIcon": {
@@ -76,7 +77,8 @@
       "@config-plugins/react-native-webrtc",
       "expo-asset",
       "expo-sharing",
-      "expo-localization"
+      "expo-localization",
+      "expo-apple-authentication"
     ],
     "experiments": {
       "typedRoutes": true

@@ -11,6 +11,7 @@ import { useRouter } from "expo-router";
 
 import { useAuth } from "@/src/auth";
 import { AGE_RULES, BirthdayField } from "@/src/components/Birthday";
+import { AppleSignInButton } from "@/src/components/AppleSignIn";
 import { Button, Icon } from "@/src/components/ui";
 import { font, graffiti, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 
@@ -77,6 +78,7 @@ export default function Login() {
         <Button testID="auth-submit-button" title={mode === "login" ? "Log in" : "Create account"} loading={busy} onPress={submit} />
         <View style={s.orRow}><View style={s.line} /><Text style={s.or}>or</Text><View style={s.line} /></View>
         {mode === "login" && <Text testID="forgot-password-link" style={s.toggleLink} onPress={() => router.push("/forgot" as any)}>Forgot password?</Text>}
+        <AppleSignInButton />
         <Button testID="google-login-button" title="Continue with Google" variant="secondary" icon="logo-google" onPress={googleLogin} />
       </Animated.View>
 

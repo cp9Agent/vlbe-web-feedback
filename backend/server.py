@@ -86,7 +86,8 @@ def get_object(path: str):
 
 INDEXES: dict[str, list[IndexModel]] = {
     "users": [IndexModel([("email", ASCENDING)], name="email", unique=True),
-              IndexModel([("user_id", ASCENDING)], name="user_id", unique=True)],
+              IndexModel([("user_id", ASCENDING)], name="user_id", unique=True),
+              IndexModel([("apple_sub", ASCENDING)], name="apple_sub", unique=True, partialFilterExpression={"apple_sub": {"$type": "string"}})],
     "user_sessions": [IndexModel([("session_token", ASCENDING)], name="token", unique=True),
                       IndexModel([("expires_at", ASCENDING)], name="ttl", expireAfterSeconds=0)],
     "follows": [IndexModel([("follower_id", ASCENDING), ("following_id", ASCENDING)], name="pair", unique=True),
@@ -583,6 +584,48 @@ async def google_session(body: SessionIn):
     await db.user_sessions.update_one({"session_token": token}, {"$set": {
         "session_token": token, "user_id": user["user_id"], "expires_at": now() + timedelta(days=7), "created_at": now()}}, upsert=True)
     return {"token": token, "user": await me(await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0}))}
+
+_apple_jwks = jwt.PyJWKClient("https://appleid.apple.com/auth/keys", cache_keys=True)
+
+
+class AppleIn(BaseModel):
+    identity_token: str
+    name: Optional[str] = None
+    email: Optional[str] = None
+
+
+@api.post("/auth/apple")
+async def apple_login(body: AppleIn):
+    """Sign in with Apple (iPhone): verify Apple's identity token, then issue VlBΞ's own login token."""
+    auds = [a.strip() for a in os.environ.get("APPLE_AUDIENCES", "").split(",") if a.strip()]
+    try:
+        key = (await asyncio.to_thread(_apple_jwks.get_signing_key_from_jwt, body.identity_token)).key
+        claims = jwt.decode(body.identity_token, key, algorithms=["RS256"], audience=auds, issuer="https://appleid.apple.com")
+    except Exception as e:
+        logger.warning("apple sign-in rejected: %s", type(e).__name__)
+        raise HTTPException(401, "Apple sign-in couldn't be verified")
+    sub = claims["sub"]
+    email = (claims.get("email") or body.email or "").lower().strip() or None
+    user = await db.users.find_one({"apple_sub": sub}, {"_id": 0})
+    if not user and email and claims.get("email_verified") in (True, "true"):
+        user = await db.users.find_one({"email": email}, {"_id": 0})  # same person who signed up with email/Google
+        if user:
+            await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"apple_sub": sub}})
+    if user and (IS_PROD and (user.get("email") or "").endswith(DEMO_DOMAIN) or user.get("deleted_at")):
+        raise HTTPException(401, "This account can't sign in")
+    if not user:
+        name = (body.name or "").strip()[:60] or (email.split("@")[0] if email else "VlBΞ friend")
+        base = (email.split("@")[0] if email and "privaterelay" not in email else name.replace(" ", "").lower()) or "vibe"
+        user = {"user_id": new_id("user"), "email": email or f"{sub[:16]}@apple.private", "apple_sub": sub, "name": name,
+                "username": await unique_username(base), "avatar": None, "bio": "", "away_message": "", "last_seen": now(),
+                "created_at": now(), "phone_required": True}
+        await db.users.insert_one(dict(user))
+        user.pop("_id", None)
+    elif body.name and not user.get("name"):
+        await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"name": body.name.strip()[:60]}})
+    return {"token": issue_token(user["user_id"], user.get("token_version", 0)), "user": await me(await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0}))}
+
+
 
 
 @api.get("/auth/me")
