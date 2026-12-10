@@ -2678,6 +2678,8 @@ async def reminder_loop():
             await award_weekly_trophies()
         with suppress(Exception):
             await send_support_overdue_alerts()
+        with suppress(Exception):
+            await check_livekit_health()
 
 
 async def award_weekly_trophies():
@@ -2920,7 +2922,7 @@ async def deliver_join_alerts(host: dict, st: dict, users: list):
 async def my_join_alerts(user=Depends(current_user)):
     rows = await db.live_alerts.find({"user_id": user["user_id"], "seen": {"$ne": True}, "$or": [
         {"created_at": {"$gte": now() - timedelta(minutes=30)}},
-        {"kind": {"$in": ["shoutout", "nudge", "gamer_match", "game_night", "support_overdue"]}, "created_at": {"$gte": now() - timedelta(hours=12)}}]},
+        {"kind": {"$in": ["shoutout", "nudge", "gamer_match", "game_night", "support_overdue", "livekit_down", "livekit_ok"]}, "created_at": {"$gte": now() - timedelta(hours=12)}}]},
                                      {"_id": 0}).sort("created_at", -1).limit(5).to_list(5)
     live = set(await db.streams.distinct("stream_id", {"stream_id": {"$in": [r["stream_id"] for r in rows if r.get("stream_id")]}, "is_live": True}))
     upcoming = {x["schedule_id"]: x async for x in db.scheduled_lives.find(
@@ -2929,7 +2931,7 @@ async def my_join_alerts(user=Depends(current_user)):
     return [{"alert_id": r["alert_id"], "kind": r.get("kind", "join"), "stream_id": r.get("stream_id"), "title": r["title"], "host": hosts.get(r["host_id"]),
              "starts_at": iso(upcoming[r["schedule_id"]]["starts_at"]) if r.get("kind") == "reminder" else iso(r["starts_at"]) if r.get("starts_at") else None, "post_id": r.get("post_id"),
              "tag": r.get("tag"), "created_at": iso(r["created_at"])}
-            for r in rows if r["host_id"] in hosts and (r.get("stream_id") in live or r.get("schedule_id") in upcoming or r.get("kind") in ("shoutout", "nudge", "gamer_match", "game_night", "support_overdue"))]
+            for r in rows if r["host_id"] in hosts and (r.get("stream_id") in live or r.get("schedule_id") in upcoming or r.get("kind") in ("shoutout", "nudge", "gamer_match", "game_night", "support_overdue", "livekit_down", "livekit_ok"))]
 
 
 @api.post("/me/join-alerts/{aid}/seen")
@@ -5746,9 +5748,8 @@ async def startup():
 REVIEWER_EMAIL = "appreview@vibelive.vip"
 
 
-@api.get("/admin/livekit-status")
-async def livekit_status(user=Depends(admin_only)):
-    """Live Connection Check: are the LiveKit keys in this environment real, and does LiveKit accept them?"""
+async def livekit_check() -> dict:
+    """Ask LiveKit itself whether this environment's keys work."""
     cfg = livekit_cfg()
     if not cfg:
         return {"ready": False, "configured": False, "message": "LiveKit keys are missing or not in the right format (wss:// address and a key starting with API)."}
@@ -5762,6 +5763,36 @@ async def livekit_status(user=Depends(admin_only)):
         return {"ready": False, "configured": True, "message": "LiveKit rejected these keys or couldn't be reached. Check the address, key and secret match one LiveKit key."}
     finally:
         await a.aclose()
+
+
+@api.get("/admin/livekit-status")
+async def livekit_status(user=Depends(admin_only)):
+    """Live Connection Check: are the LiveKit keys in this environment real, and does LiveKit accept them?"""
+    return await livekit_check()
+
+
+LIVEKIT_HEALTH_EVERY = timedelta(minutes=10)
+_lk_health = {"at": None}
+
+
+async def check_livekit_health():
+    """Live Health Alert: every 10 min check LiveKit; message every admin in the app when live video stops (2 failed checks in a row) and when it recovers."""
+    t = now()
+    if _lk_health["at"] and t - _lk_health["at"] < LIVEKIT_HEALTH_EVERY:
+        return
+    _lk_health["at"] = t
+    r = await livekit_check()
+    st = await db.system_state.find_one({"key": "livekit_health"}, {"_id": 0}) or {"status": "unknown", "fails": 0}
+    fails = 0 if r["ready"] else st.get("fails", 0) + 1
+    status = "ok" if r["ready"] else ("down" if fails >= 2 else st.get("status", "unknown"))
+    await db.system_state.update_one({"key": "livekit_health"}, {"$set": {"status": status, "fails": fails, "checked_at": t, "message": r["message"]}}, upsert=True)
+    if status == st.get("status") or (status == "ok" and st.get("status") != "down") or status == "unknown":
+        return
+    kind = "livekit_down" if status == "down" else "livekit_ok"
+    aids = await staff_admin_ids()
+    await db.live_alerts.update_many({"kind": {"$in": ["livekit_down", "livekit_ok"]}, "seen": {"$ne": True}}, {"$set": {"seen": True}})
+    await db.live_alerts.insert_many([{"alert_id": new_id("la"), "kind": kind, "user_id": a, "host_id": a, "stream_id": None,
+                                       "title": r["message"][:120], "created_at": t} for a in aids])
 
 
 @api.get("/admin/reviewer-account")
