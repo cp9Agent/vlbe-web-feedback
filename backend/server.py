@@ -5174,7 +5174,8 @@ async def support_waiting_count() -> int:
                                                                     {"$group": {"_id": "$sender_id", "at": {"$max": "$created_at"}}}])}
     if not ins:
         return 0
-    outs = {r["_id"]: r["at"] async for r in db.messages.aggregate([{"$match": {"sender_id": {"$in": aids}, "recipient_id": {"$in": list(ins)}}},
+    outs = {r["_id"]: r["at"] async for r in db.messages.aggregate([{"$match": {"sender_id": {"$in": aids}, "recipient_id": {"$in": list(ins)},
+                                                                                "kind": {"$nin": ["post_hidden", "report_update"]}}},
                                                                      {"$group": {"_id": "$recipient_id", "at": {"$max": "$created_at"}}}])}
     return sum(1 for u, at in ins.items() if u not in outs or _aware(at) > _aware(outs[u]))
 
@@ -5208,6 +5209,43 @@ async def admin_support_thread(uid: str, user=Depends(admin_only)):
 
 class SupportReplyIn(BaseModel):
     text: str
+
+
+DEFAULT_SAVED_REPLIES = [
+    "Thanks for reaching out! We're looking into this and will get back to you shortly.",
+    "Sorry about that! Please try closing and reopening the app, then let us know if it still happens.",
+    "Your missing coins have been checked. Open Wallet › Missing coins? to see the update.",
+    "Thanks for the report. Our team has reviewed it and taken action where needed.",
+    "You can manage blocking and reporting anytime in Settings › Safety Center.",
+]
+
+
+@api.get("/admin/saved-replies")
+async def saved_replies(user=Depends(admin_only)):
+    if not await db.saved_replies.find_one({}):
+        await db.saved_replies.insert_many([{"reply_id": new_id("sr"), "text": t, "deleted": False, "created_by": "system", "created_at": now()} for t in DEFAULT_SAVED_REPLIES])
+    rows = await db.saved_replies.find({"deleted": {"$ne": True}}, {"_id": 0}).sort("created_at", 1).to_list(100)
+    return [{"reply_id": r["reply_id"], "text": r["text"]} for r in rows]
+
+
+@api.post("/admin/saved-replies")
+async def add_saved_reply(body: SupportReplyIn, user=Depends(admin_only)):
+    text = body.text.strip()[:500]
+    if not text:
+        raise HTTPException(400, "Write the reply first")
+    if await db.saved_replies.find_one({"text": text, "deleted": {"$ne": True}}):
+        raise HTTPException(400, "That reply is already saved")
+    r = {"reply_id": new_id("sr"), "text": text, "deleted": False, "created_by": user["user_id"], "created_at": now()}
+    await db.saved_replies.insert_one(r)
+    return {"reply_id": r["reply_id"], "text": text}
+
+
+@api.delete("/admin/saved-replies/{reply_id}")
+async def remove_saved_reply(reply_id: str, user=Depends(admin_only)):
+    res = await db.saved_replies.update_one({"reply_id": reply_id}, {"$set": {"deleted": True, "deleted_by": user["user_id"], "deleted_at": now()}})
+    if not res.matched_count:
+        raise HTTPException(404, "Saved reply not found")
+    return {"ok": True}
 
 
 @api.post("/admin/support/{uid}")

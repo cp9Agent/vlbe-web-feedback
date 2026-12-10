@@ -172,3 +172,4 @@ Feed with photos + 1:1 chat + profiles/follow, AIM-style chat-first, photo-first
 - Iteration 70: Admin support badge (me.support_waiting for admins; red count on Settings › Admin control). Google/Apple "Turn off" for not-linked methods (sets *_unlinked, blocks that sign-in even with same email). Apple Key ID / .p8 still invalid (Team ID ok).
 - Android build fix: expo-build-properties extraProguardRules keep/dontwarn livekit.org.webrtc/jni_zero (R8 missing class). content_translations TTL index removed (no auto-deletes).
 - Admin support badge auto-refreshes every 60s on Settings (react-query refetchInterval on /auth/me). Apple private key accepted on one line (re-wrapped to PEM); saved value still 10 chars.
+- Iter70: saved replies (/api/admin/saved-replies, shared, soft delete, no duplicates) as chips in Support thread; Profile tab badge (useSupportWaiting, 60s refresh, clears on send); automatic Safety/report messages don't count as replies.

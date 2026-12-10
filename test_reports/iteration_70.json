@@ -1,0 +1,42 @@
+{
+  "summary": "Iteration 70: Tested Support Saved Replies and the Support Badge, backend and frontend (web, 390x844). Backend: 10/10 pytest passed. Saved-replies GET/POST/DELETE work: admin-only (403 for others), 400 on empty text, text trimmed and cut to 500 chars, soft delete (deleted flag and deleted_by), 404 for an unknown id, and all admins share the same list. support_waiting on /auth/me is an int for admins and missing for non-admins. It goes up once per waiting user (a second message from the same user doesn't count twice), drops after POST /admin/support/{uid}, and goes back up when the user follows up. Frontend: the admin's Profile tab shows a red '1' on all 5 tabs. Settings > Admin control shows admin-support-badge '1'. The Support thread shows the 5 default chips. Tapping a chip fills support-reply-input. Typing shows '+ Save this reply', and saving shows the 'Saved for next time' toast and adds the chip at the end. Long-press opens the web confirm and removes the chip after OK. Sending clears the input and the 'needs reply' flag. The Profile tab badge cleared about 53s after sending (60s refetch). maya (non-admin) sees no badge and no Admin control button. Main defect: the saved-reply chip row is squashed to about 22px tall, so chips (48px) are cut in half and the lower half can't be tapped.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/admin/saved-replies", "issue": "No check for duplicates. Saving text that matches an existing saved reply creates a copy. The UI makes this easy because '+ Save this reply' shows right after you tap an existing chip."},
+      {"endpoint": "POST /api/admin/support/{uid}", "issue": "An unknown uid returns 400 'Write a reply first' instead of 404 (existing behaviour, already covered by the iter68 test)."},
+      {"endpoint": "GET /api/admin/saved-replies", "issue": "Seeding with find_one-then-insert_many can race: two admins opening it at the same moment on an empty collection would seed the defaults twice. Low risk."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "SupportInbox SavedReplies horizontal ScrollView", "issue": "The chip row's ScrollView shrinks to about 22px while each chip is 48px tall (measured: ScrollView height 21.9, chip height 48). The reply input sits on the lower half of the chips. Chip text is cut after one line, and tapping the centre of a chip misses it (elementFromPoint at the chip centre returns no chip). Only the top ~20px can be tapped, which is below the 44px minimum. Fix: style={{ flexGrow: 0, flexShrink: 0 }} on the ScrollView, plus style={{ flex: 1 }} on the support-thread FlatList. Reference: /app/frontend/src/components/SupportInbox.tsx:107", "testID": "saved-reply-<id>", "priority": "HIGH"}
+    ],
+    "integration_issues": [
+      {"flow": "Send support reply -> badge clears", "issue": "send() refetches the thread and the list but never invalidates the ['support-waiting'] query. The Profile tab badge and the Settings admin-support-badge stay on '1' until the next 60s refetch (seen clearing about 53s after send). Settings still showed the badge right after going back. Add queryClient.invalidateQueries({queryKey: ['support-waiting']}) in send(). Reference: SupportInbox.tsx:20-28", "affected_testIDs": ["tab-profile", "admin-support-badge", "support-reply-send"]}
+    ],
+    "design_issues": [
+      {"screen": "Admin > Support thread", "issues": ["The support-thread FlatList opens at the top (oldest messages), so the user's latest waiting message and the reply just sent aren't visible without scrolling. Use scrollToEnd on content size change, or an inverted list.", "'+ Save this reply' still shows when the reply box exactly matches an existing saved chip (right after tapping one). Hide it when the text matches an existing reply."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter70_saved_replies_support_badge.py", "/app/test_reports/pytest/pytest_iter70.xml"],
+  "action_items": [
+    "HIGH: Fix the squashed saved-reply chip row in SupportInbox.tsx: add flexShrink: 0 to the horizontal ScrollView style and flex: 1 to the support-thread FlatList, so chips show at full 48px height and can be tapped anywhere.",
+    "In SupportInbox send(), invalidate the ['support-waiting'] react-query key so the Profile tab badge and Settings badge clear right away instead of after up to 60s.",
+    "Optional: auto-scroll the support thread to the newest message; hide '+ Save this reply' when the text matches an existing saved reply (or dedupe on the backend).",
+    "Update /app/memory/test_credentials.md: admin password 8643543188 now returns 401. The real password is the ADMIN_PASSWORD env secret, and only that one works."
+  ],
+  "critical_code_review_comments": [
+    "support_waiting_count and the admin_support needs_reply logic treat any staff-sent message (including automatic Safety/report-update DMs) as a reply. An automatic safety DM sent after a user's question clears the badge without a human answer.",
+    "support_waiting_count doesn't filter to existing users, but /admin/support does (rows only if the user exists). Self-deletion removes messages, so this is fine today, but a user hard-deleted another way could leave a badge that never clears and has no row in the inbox.",
+    "On web, useSupportWaiting fetches the whole /auth/me every 60s per mounted hook (tabs layout + settings). This is acceptable, but a lightweight /admin/support/count endpoint would be cheaper."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter70_saved_replies_support_badge.py (new)"],
+  "success_rate": {"backend": "100% (10/10)", "frontend": "90% - all flows work; chip-row layout bug (half-height, part not tappable) and delayed badge clear"},
+  "seed_data_creation": "pytest created temporary TEST_ users, one of them a temp admin, plus their messages and saved replies, and deleted them by id. The UI test created the saved reply sr_0249e2c15b3b and removed it (soft-deleted via the UI, then hard-deleted by id). Changes to existing data, as the review asked: sent one support reply 'TEST_ Hi maya, we checked your coins (iteration 70 test)' from admin @arelmasin to maya, which cleared the seeded waiting message. Clicking 'Continue' on the language screen during admin login set language_set on the admin account.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Admin login: aremasin@gmail.com with password os.environ['ADMIN_PASSWORD'] (the documented 8643543188 returns 401). Maya's uid is user_0c8bc5e6bf38, and her support row is support-row-user_0c8bc5e6bf38. On web, long-press needs a mouse down/up hold of at least ~1.5s. The admin account may show a 'Chat safely' modal on the Interactions tab ('Got it'). To create a waiting state, POST /api/messages/{admin_uid} as a user. Real admin support_waiting is now 0.",
+  "rca_of_issue": "Squashed chips: the horizontal ScrollView sits in a column flex container with the support-thread FlatList, which can grow without limit. RN-web ScrollView has flexShrink 1 by default and flexGrow:0 alone doesn't stop it shrinking, so the long thread pushes the chip row down to ~22px. Reproduce: Admin > Support > open @maya (long thread) and measure [data-testid^=saved-reply-sr] parent height. Fix: flexShrink:0 on the chip ScrollView and flex:1 on the FlatList."
+}

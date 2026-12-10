@@ -4,6 +4,7 @@ import { NativeTabs } from "expo-router/native-tabs";
 import { Platform } from "react-native";
 
 import { tr, useLang } from "@/src/i18n";
+import { useSupportWaiting } from "@/src/supportBadge";
 import { usesNativeTabs } from "@/src/navigation";
 import { font, useTheme } from "@/src/theme";
 
@@ -18,6 +19,8 @@ const TABS = [
 export default function TabsLayout() {
   const { colors } = useTheme();
   useLang(); // re-render tab labels when the app language changes
+  const waiting = useSupportWaiting();
+  const badge = (name: string) => (name === "profile" && waiting > 0 ? (waiting > 99 ? "99+" : String(waiting)) : undefined);
   if (usesNativeTabs) {
     return (
       <NativeTabs>
@@ -25,6 +28,7 @@ export default function TabsLayout() {
           <NativeTabs.Trigger key={t.name} name={t.name}>
             <NativeTabs.Trigger.Icon sf={t.sf as any} />
             <NativeTabs.Trigger.Label>{tr(t.label)}</NativeTabs.Trigger.Label>
+            <NativeTabs.Trigger.Badge hidden={!badge(t.name)}>{badge(t.name)}</NativeTabs.Trigger.Badge>
           </NativeTabs.Trigger>
         ))}
       </NativeTabs>
@@ -46,6 +50,8 @@ export default function TabsLayout() {
         <Tabs.Screen key={t.name} name={t.name} options={{
           title: tr(t.label),
           tabBarButtonTestID: `tab-${t.name}`,
+          tabBarBadge: badge(t.name),
+          tabBarBadgeStyle: { backgroundColor: colors.error, color: "#FFFFFF", fontFamily: font, fontWeight: "900", fontSize: 10 },
           tabBarIcon: ({ color, focused, size }) => <Ionicons name={(focused ? t.icon : `${t.icon}-outline`) as any} size={size} color={color} />,
         }} />
       ))}

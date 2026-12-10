@@ -7,6 +7,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { api, authHeader, BASE, clearToken, User } from "@/src/api";
 import { useAuth } from "@/src/auth";
+import { useSupportWaiting } from "@/src/supportBadge";
 import { NotifySettings } from "@/src/components/Notify";
 import { PalettePicker, WallpaperPicker } from "@/src/components/Appearance";
 import { Avatar, Button, Header, Icon, IconButton, toast } from "@/src/components/ui";
@@ -43,14 +44,7 @@ export default function Settings() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { logout, user, refresh } = useAuth();
-  // admin support badge: recheck who is waiting for a reply every minute while Settings is open
-  const supportQ = useQuery({
-    queryKey: ["support-waiting"],
-    queryFn: () => api<any>("/auth/me"),
-    enabled: user?.role === "admin",
-    refetchInterval: 60000,
-  });
-  const supportWaiting: number = supportQ.data?.support_waiting ?? (user as any)?.support_waiting ?? 0;
+  const supportWaiting = useSupportWaiting();
   const setPref = async (k: string, v: boolean) => {
     try {
       await api("/me", { method: "PATCH", body: { [k]: v } });
