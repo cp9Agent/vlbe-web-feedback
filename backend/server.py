@@ -6,6 +6,7 @@ import os
 import logging
 import uuid
 import re
+import html
 import base64
 import json
 import unicodedata
@@ -4479,9 +4480,17 @@ async def credit_order(o: dict, extra: Optional[dict] = None) -> bool:
     await ledger(o["user_id"], "purchase", o["coins"], o["order_id"], {"usd": o["usd"]})
     u = await db.users.find_one({"user_id": o["user_id"]}, {"_id": 0, "email": 1, "name": 1})
     price = f"₹{o['inr_paise'] // 100:,}" if o.get("provider") == "razorpay" else f"${o['usd']:.2f}"
-    bg(ig.send_email((u or {}).get("email"), "Your VlBΞ coins receipt", ig.email_shell("Thanks for your purchase!",
-        f"<p><b>{o['coins']:,} coins</b> were added to your wallet.</p><p>Paid: {price} via {o.get('provider', 'stripe').capitalize()}<br>"
-        f"Order: {o['order_id']}<br>Date: {now().strftime('%b %d, %Y')}</p><p style='font-size:12px'>All sales are final.</p>")))
+    method = RECEIPT_METHOD.get(o.get("provider") or "", "Card")
+    receipt_no = re.sub(r"^(rc_|ord_|claim_)", "", o["order_id"])[-12:].upper()
+    store_note = "<p style='font-size:12px'>Refunds for App Store / Google Play purchases are handled by Apple or Google.</p>" if method in ("App Store", "Google Play", "Store") else "<p style='font-size:12px'>All sales are final.</p>"
+    bg(ig.send_email((u or {}).get("email"), f"Your VlBΞ receipt #{receipt_no}", ig.email_shell("Thanks for your purchase!",
+        f"<p>Hi {html.escape((u or {}).get('name') or 'there')}, <b>{o['coins']:,} coins</b> were added to your wallet.</p>"
+        f"<table style='font-size:14px;border-collapse:collapse'>"
+        f"<tr><td style='padding:2px 12px 2px 0;color:#777'>Receipt</td><td><b>#{receipt_no}</b></td></tr>"
+        f"<tr><td style='padding:2px 12px 2px 0;color:#777'>Coin pack</td><td>{o['coins']:,} coins</td></tr>"
+        f"<tr><td style='padding:2px 12px 2px 0;color:#777'>Paid</td><td>{price} via {method}</td></tr>"
+        f"<tr><td style='padding:2px 12px 2px 0;color:#777'>Date</td><td>{now().strftime('%b %d, %Y %H:%M UTC')}</td></tr></table>"
+        f"<p>You can see all your receipts any time in Profile › Wallet › Receipts.</p>{store_note}")))
     return True
 
 
