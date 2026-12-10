@@ -580,6 +580,8 @@ async def google_session(body: SessionIn):
         user.pop("_id", None)
         bg(ig.send_email(email, "Welcome to VlBΞ!", ig.email_shell(f"Hey {h(user['name'])}, you're in! 🎉",
             "<p>Follow friends, go live, send gifts and make your page your own. See you on VlBΞ!</p>")))
+    if not user.get("google_linked"):
+        await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"google_linked": True}})
     token = data["session_token"]
     await db.user_sessions.update_one({"session_token": token}, {"$set": {
         "session_token": token, "user_id": user["user_id"], "expires_at": now() + timedelta(days=7), "created_at": now()}}, upsert=True)
@@ -640,6 +642,8 @@ async def me(user=Depends(current_user)):
             "email_digest": bool(user.get("email_digest")), "sms_alerts": bool(user.get("sms_alerts")),
             "shared_scheme": user.get("shared_scheme") or None, "shared_scheme_uses": user.get("shared_scheme_uses", 0),
             "safety_checkin_seen": bool(user.get("safety_checkin_seen")),
+            "logins": {"email": bool(user.get("password_hash")), "apple": bool(user.get("apple_sub")),
+                       "google": bool(user.get("google_linked")) or not (user.get("password_hash") or user.get("apple_sub"))},
             "gifted_schemes": [{"id": g["id"], "from_name": g.get("from_name", "")} for g in user.get("gifted_schemes") or []],
             "scheme_crown": crowned(user),
             "language": user.get("language") or "English (US)", "language_set": bool(user.get("language_set")),
@@ -5002,7 +5006,14 @@ async def admin_coin_claim_action(txn: str, action: str, user=Depends(admin_only
     if not c or action not in ("approve", "reject"):
         raise HTTPException(404, "Claim not found")
     await db.coin_claims.update_one({"txn": txn}, {"$set": {"status": action + "d", "by": user["user_id"], "closed_at": now()}})
-    if action == "approve" and (pack := PACK_MAP.get(c["product_id"])):
+    pack = PACK_MAP.get(c["product_id"])
+    n = (pack["coins"] + pack["bonus"]) if pack else 0
+    text = (f"🪙 VlBΞ Support: good news — we confirmed your store purchase and added {n:,} coins to your wallet." if action == "approve"
+            else "🪙 VlBΞ Support: we checked your missing-coins request but couldn't find a matching paid purchase in the store, so no coins were added. "
+                 "If you were charged, reply here with your store receipt and we'll look again.")
+    await db.messages.insert_one({"message_id": new_id("msg"), "conv_id": conv_id(user["user_id"], c["user_id"]), "sender_id": user["user_id"],
+                                  "recipient_id": c["user_id"], "kind": "report_update", "text": text, "created_at": now()})
+    if action == "approve" and pack:
         o = {"order_id": f"rc_{txn}", "user_id": c["user_id"], "pack_id": pack["id"], "coins": pack["coins"] + pack["bonus"], "usd": pack["usd"],
              "status": "pending", "credited": False, "created_at": now(), "provider": "store (manual check)", "approved_by": user["user_id"]}
         try:

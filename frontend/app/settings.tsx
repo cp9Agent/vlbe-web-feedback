@@ -262,6 +262,20 @@ export default function Settings() {
         </View>
 
         <Text style={s.section}>Account</Text>
+        <View testID="linked-logins" style={[s.card, { gap: spacing.sm }]}>
+          <Text style={[s.rowText, { color: colors.onSurface, fontWeight: "700" }]}>Sign-in methods</Text>
+          {([["email", "Email & password", "mail-outline"], ["google", "Google", "logo-google"], ["apple", "Apple", "logo-apple"]] as const).map(([k, label, icon]) => {
+            const on = !!(user as any)?.logins?.[k];
+            return (
+              <View key={k} testID={`linked-login-${k}`} style={{ flexDirection: "row", alignItems: "center", gap: spacing.md, minHeight: 36 }}>
+                <Icon name={icon} size={18} color={colors.onSurface} />
+                <Text style={[s.rowText, { flex: 1, color: colors.onSurface }]}>{label}</Text>
+                <Text style={[s.small, { color: on ? colors.success : colors.muted, fontWeight: "800" }]}>{on ? "✓ Linked" : "Not linked"}</Text>
+              </View>
+            );
+          })}
+          <Text style={s.small}>Sign in with any linked method to reach this same account. Google or Apple link automatically when they use the same verified email.</Text>
+        </View>
         {user?.role === "admin" && <Button testID="open-admin-button" title="Admin control" icon="shield-half-outline" onPress={() => router.push("/admin" as any)} />}
         {user?.role === "admin" && <Button testID="open-brand-preview" title="App icon & splash preview" icon="image-outline" variant="secondary" onPress={() => router.push("/brand-preview" as any)} />}
         <Button testID="logout-button" title="Log out" variant="secondary" icon="log-out-outline" onPress={logout} />
