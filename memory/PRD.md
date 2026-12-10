@@ -159,3 +159,4 @@ Feed with photos + 1:1 chat + profiles/follow, AIM-style chat-first, photo-first
 - Report content: POST /api/reports (post, comment, stream_chat, message, user, stream; 8 reasons); admin Reports tab (GET /api/admin/reports, POST /api/admin/reports/{id}/dismiss|remove|ban). Entry points: post flag, comment flag, long-press DM, live chat name sheet, profile.
 - Hidden "coming soon": YouTube tab only when configured; GIF search hidden when GIPHY not set.
 - Report Updates: GET /api/me/reports (peek=true doesn't mark seen; unseen count); Settings › Safety › My reports (app/my-reports.tsx) shows status/outcome and NEW badges.
+- Report Alerts: admin action on a report DMs every reporter (messages.kind=report_update). Safety center page (app/safety.tsx) linked from Settings › Safety. Repeat offenders: admin Reports flags owners reported by ≥3 different people in 90 days (sorted first, red border).

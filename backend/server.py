@@ -4798,6 +4798,7 @@ async def report_content(body: ReportIn, user=Depends(current_user)):
 REPORT_OUTCOMES = {"open": "Under review", "dismissed": "Reviewed — we didn't find a rule break",
                    "remove": "Reviewed — the content was removed", "ban": "Reviewed — the content was removed and the account was restricted"}
 KIND_LABELS = {"post": "Post", "comment": "Comment", "stream_chat": "Live chat message", "message": "Message", "user": "Profile", "stream": "Live"}
+REPEAT_REPORTERS = 3  # different people reporting one account → flagged in the admin Reports tab
 
 
 @api.get("/me/reports")
@@ -4827,9 +4828,15 @@ async def admin_reports(status: str = "open", user=Depends(admin_only)):
     ids = list({r["owner_id"] for r in rs} | {r["reporter_id"] for r in rs})
     us = {u["user_id"]: u async for u in db.users.find({"user_id": {"$in": ids}}, {"_id": 0, "user_id": 1, "username": 1, "name": 1, "email": 1})}
     counts = {c["_id"]: c["n"] async for c in db.reports.aggregate([{"$match": {"status": "open"}}, {"$group": {"_id": {"$concat": ["$kind", ":", "$target_id"]}, "n": {"$sum": 1}}}])}
-    return [{**{k: v for k, v in r.items() if k != "reporter_id"}, "created_at": iso(r["created_at"]), "reason_label": REPORT_REASONS.get(r["reason"], r["reason"]),
-             "owner": {"user_id": r["owner_id"], "username": us.get(r["owner_id"], {}).get("username", "deleted")},
-             "reporter": us.get(r["reporter_id"], {}).get("username", "deleted"), "reports": counts.get(f"{r['kind']}:{r['target_id']}", 1)} for r in rs]
+    # Repeat offenders: how many different people have reported this account (any report, last 90 days)
+    people = {c["_id"]: len(c["r"]) async for c in db.reports.aggregate([{"$match": {"owner_id": {"$in": ids}, "created_at": {"$gte": now() - timedelta(days=90)}}},
+                                                                          {"$group": {"_id": "$owner_id", "r": {"$addToSet": "$reporter_id"}}}])}
+    out = [{**{k: v for k, v in r.items() if k != "reporter_id"}, "created_at": iso(r["created_at"]), "reason_label": REPORT_REASONS.get(r["reason"], r["reason"]),
+            "owner": {"user_id": r["owner_id"], "username": us.get(r["owner_id"], {}).get("username", "deleted")},
+            "reporter": us.get(r["reporter_id"], {}).get("username", "deleted"), "reports": counts.get(f"{r['kind']}:{r['target_id']}", 1),
+            "owner_reporters": people.get(r["owner_id"], 1), "repeat": people.get(r["owner_id"], 1) >= REPEAT_REPORTERS} for r in rs]
+    out.sort(key=lambda r: not r["repeat"])  # flagged accounts first
+    return out
 
 
 @api.post("/admin/reports/{rid}/{action}")
@@ -4861,7 +4868,16 @@ async def admin_report_action(rid: str, action: str, user=Depends(admin_only)):
         elif k == "user" and action == "remove":
             await db.users.update_one({"user_id": tid}, {"$set": {"bio": "", "avatar": None}})
     status = "dismissed" if action == "dismiss" else "actioned"
+    reporters = await db.reports.distinct("reporter_id", {"kind": k, "target_id": tid, "status": "open"})
     await db.reports.update_many({"kind": k, "target_id": tid, "status": "open"}, {"$set": {"status": status, "action": action, "by": user["user_id"], "closed_at": now()}})
+    # Report alerts: a short in-app message to everyone who reported it
+    outcome = REPORT_OUTCOMES["dismissed" if action == "dismiss" else action].replace("Reviewed — ", "")
+    outcome = outcome[0].upper() + outcome[1:]
+    for rid_ in reporters:
+        if rid_ != user["user_id"]:
+            await db.messages.insert_one({"message_id": new_id("msg"), "conv_id": conv_id(user["user_id"], rid_), "sender_id": user["user_id"], "recipient_id": rid_,
+                                          "kind": "report_update", "text": f"🛡️ VlBΞ Safety: we reviewed your report about a {KIND_LABELS.get(k, k).lower()}. {outcome}. Thanks for helping keep VlBΞ safe — see Settings › My reports.",
+                                          "created_at": now()})
     return {"ok": True, "status": status}
 
 

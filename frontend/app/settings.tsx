@@ -216,6 +216,14 @@ export default function Settings() {
         </Pressable>
 
         <Text style={s.section}>Safety</Text>
+        <Pressable testID="open-safety-center" style={[s.card, s.linkRow]} onPress={() => router.push("/safety" as any)}>
+          <Icon name="shield-checkmark-outline" size={20} color={colors.onSurface} />
+          <View style={{ flex: 1 }}>
+            <Text style={[s.rowText, { color: colors.onSurface, fontWeight: "700" }]}>Safety center</Text>
+            <Text style={s.small}>Tips, blocking help and how reports work</Text>
+          </View>
+          <Icon name="chevron-forward" size={18} color={colors.muted} />
+        </Pressable>
         <Pressable testID="open-my-reports" style={[s.card, s.linkRow]} onPress={() => router.push("/my-reports" as any)}>
           <Icon name="flag-outline" size={20} color={colors.onSurface} />
           <View style={{ flex: 1 }}>

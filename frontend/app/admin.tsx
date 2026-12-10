@@ -183,7 +183,8 @@ export default function Admin() {
           ListHeaderComponent={<Text style={s.muted}>Reports from users about posts, comments, live chat, messages, profiles and lives. "Remove" takes the content down; "Ban" also bans whoever posted it.</Text>}
           ListEmptyComponent={<Text style={s.muted}>No open reports.</Text>}
           renderItem={({ item }) => (
-            <View testID={`admin-report-${item.id}`} style={{ gap: 6, borderWidth: 2, borderColor: colors.onSurface, padding: spacing.md }}>
+            <View testID={`admin-report-${item.id}`} style={{ gap: 6, borderWidth: item.repeat ? 3 : 2, borderColor: item.repeat ? colors.error : colors.onSurface, padding: spacing.md }}>
+              {item.repeat && <Text testID={`admin-report-repeat-${item.id}`} style={[s.name, { color: colors.error }]}>⚠️ Repeat offender · @{item.owner.username} reported by {item.owner_reporters} different people</Text>}
               <Text style={s.name}>{item.reason_label} · {({ post: "Post", comment: "Comment", stream_chat: "Live chat", message: "Message", user: "Profile", stream: "Live" } as any)[item.kind]}{item.reports > 1 ? ` · ${item.reports} reports` : ""}</Text>
               <Text style={s.muted}>@{item.owner.username} · reported by @{item.reporter}</Text>
               {!!item.text && <Text testID={`admin-report-text-${item.id}`} style={s.name} numberOfLines={4}>“{item.text}”</Text>}
