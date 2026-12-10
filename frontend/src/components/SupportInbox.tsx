@@ -6,14 +6,20 @@ import { api, User } from "@/src/api";
 import { Avatar, Button, toast } from "@/src/components/ui";
 import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 
-type Row = { user: User; last_text: string; last_at: string; needs_reply: boolean };
-type Msg = { message_id: string; from_staff: boolean; text: string; created_at: string };
+type Row = { user: User; last_text: string; last_at: string; needs_reply: boolean; waiting_since?: string | null };
+type Msg = { message_id: string; from_staff: boolean; text: string; created_at: string; rating?: "up" | "down" | null };
+
+const HOUR = 3600000;
+const waitedLabel = (since: string) => {
+  const m = Math.max(0, (Date.now() - new Date(since).getTime()) / 60000);
+  return m < 60 ? `${Math.round(m)} min` : m < 1440 ? `${Math.floor(m / 60)}h ${Math.round(m % 60)}m` : `${Math.floor(m / 1440)}d`;
+};
 
 // Admin › Support: every reply people send to "VlBΞ Admin", whichever admin account they wrote to.
 export function SupportInbox({ bottom }: { bottom: number }) {
   const s = useStyles();
   const { colors } = useTheme();
-  const list = useQuery({ queryKey: ["admin-support"], queryFn: () => api<Row[]>("/admin/support") });
+  const list = useQuery({ queryKey: ["admin-support"], queryFn: () => api<Row[]>("/admin/support"), refetchInterval: 60000 });
   const [open, setOpen] = useState<User | null>(null);
   const thread = useQuery({ queryKey: ["admin-support", open?.user_id], queryFn: () => api<Msg[]>(`/admin/support/${open!.user_id}`), enabled: !!open });
   const [text, setText] = useState("");
@@ -41,6 +47,9 @@ export function SupportInbox({ bottom }: { bottom: number }) {
           renderItem={({ item }) => (
             <View style={[s.bubble, item.from_staff ? { alignSelf: "flex-end", backgroundColor: colors.accent1 } : { alignSelf: "flex-start" }]}>
               <Text style={[s.text, item.from_staff && { color: colors.onAccent }]}>{item.text}</Text>
+              {item.from_staff && !!item.rating && (
+                <Text testID={`support-rating-${item.message_id}`} style={[s.muted, { color: colors.onAccent }]}>{item.rating === "up" ? "👍 Helpful" : "👎 Not helpful"}</Text>
+              )}
             </View>
           )} />
         <SavedReplies current={text} onPick={setText} />
@@ -59,15 +68,21 @@ export function SupportInbox({ bottom }: { bottom: number }) {
       contentContainerStyle={{ padding: spacing.lg, gap: spacing.md, paddingBottom: bottom + spacing.xl }}
       ListHeaderComponent={<ReplyTimes />}
       ListEmptyComponent={<Text style={s.muted}>No replies to VlBΞ Admin yet.</Text>}
-      renderItem={({ item }) => (
-        <Pressable testID={`support-row-${item.user.user_id}`} onPress={() => setOpen(item.user)} style={[s.row, item.needs_reply && { borderColor: colors.error }]}>
+      renderItem={({ item }) => {
+        // Reply Goal Alerts: anyone waiting over an hour is shown in red
+        const overdue = item.needs_reply && !!item.waiting_since && Date.now() - new Date(item.waiting_since).getTime() > HOUR;
+        return (
+        <Pressable testID={`support-row-${item.user.user_id}`} onPress={() => setOpen(item.user)}
+          style={[s.row, item.needs_reply && { borderColor: colors.error }, overdue && { backgroundColor: colors.error }]}>
           <Avatar uri={item.user.avatar} name={item.user.name} size={40} />
           <View style={{ flex: 1 }}>
-            <Text style={s.name}>@{item.user.username}{item.needs_reply ? "  · needs reply" : ""}</Text>
-            <Text numberOfLines={2} style={s.muted}>{item.last_text}</Text>
+            <Text style={[s.name, overdue && s.onError]}>@{item.user.username}{item.needs_reply ? "  · needs reply" : ""}</Text>
+            {overdue && <Text testID={`support-overdue-${item.user.user_id}`} style={[s.name, s.onError]}>⏰ Waiting {waitedLabel(item.waiting_since!)}</Text>}
+            <Text numberOfLines={2} style={[s.muted, overdue && s.onError]}>{item.last_text}</Text>
           </View>
         </Pressable>
-      )}
+        );
+      }}
     />
   );
 }
@@ -131,7 +146,8 @@ function SavedReplies({ current, onPick }: { current: string; onPick: (t: string
   );
 }
 
-type Stats = { mine: { avg_minutes: number | null; count: number }; team: { avg_minutes: number | null; count: number } };
+type StatRow = { avg_minutes: number | null; count: number; up: number; down: number };
+type Stats = { mine: StatRow; team: StatRow };
 const fmtMins = (m: number | null) => (m === null ? "—" : m < 60 ? `${Math.max(1, Math.round(m))} min` : `${(m / 60).toFixed(1)} h`);
 
 // Support Response Times: this week's average time from a person's message to an admin's reply.
@@ -146,11 +162,13 @@ function ReplyTimes() {
         <Text style={s.muted}>Your avg reply · this week</Text>
         <Text testID="support-stats-mine" style={s.statNum}>{fmtMins(q.data.mine.avg_minutes)}</Text>
         <Text style={s.muted}>{q.data.mine.count} repl{q.data.mine.count === 1 ? "y" : "ies"}</Text>
+        <Text testID="support-ratings-mine" style={s.muted}>👍 {q.data.mine.up}  👎 {q.data.mine.down}</Text>
       </View>
       <View style={{ flex: 1 }}>
         <Text style={s.muted}>Team avg · this week</Text>
         <Text testID="support-stats-team" style={s.statNum}>{fmtMins(q.data.team.avg_minutes)}</Text>
         <Text style={s.muted}>{q.data.team.count} repl{q.data.team.count === 1 ? "y" : "ies"}</Text>
+        <Text testID="support-ratings-team" style={s.muted}>👍 {q.data.team.up}  👎 {q.data.team.down}</Text>
       </View>
     </View>
   );
@@ -160,6 +178,7 @@ const useStyles = makeStyles((c) => ({
   chip: { width: 180, minHeight: 48, justifyContent: "center", borderWidth: 2, borderColor: c.onSurface, borderRadius: radius.md, paddingHorizontal: spacing.sm, paddingVertical: spacing.xs, backgroundColor: c.surfaceSecondary },
   chipAdd: { width: "auto", borderStyle: "dashed" },
   chipText: { fontFamily: font, fontSize: 12, fontWeight: "700", color: c.onSurface },
+  onError: { color: "#FFFFFF" },
   hint: { fontFamily: font, fontSize: 12, fontWeight: "700", color: c.muted },
   stats: { flexDirection: "row", gap: spacing.md, borderWidth: 2, borderColor: c.onSurface, borderRadius: radius.md, padding: spacing.md, backgroundColor: c.surfaceSecondary },
   statNum: { fontFamily: font, fontSize: 22, fontWeight: "900", color: c.onSurface },

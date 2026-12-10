@@ -157,6 +157,7 @@ export type Stream = {
   viewers: number; started_at: string; host: User;
 };
 export type Message = { message_id: string; sender_id: string; text: string; created_at: string; kind?: "clip_react" | "clip_reply";
+  rateable?: boolean; rating?: "up" | "down" | null;
   clip?: { post_id: string; media_type: string; image: string; thumb?: string | null; caption: string; title?: string | null } | null };
 export type Gift = { id: string; name: string; icon: string; coins: number; tier: number; color: string; color2?: string; anim?: string };
 export type GiftEvent = {

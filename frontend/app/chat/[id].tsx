@@ -45,6 +45,17 @@ export default function Chat() {
     }
   };
 
+  // Reply Ratings: thumbs up/down on answers from VlBΞ Admin (tap again to clear)
+  const rate = async (messageId: string, rating: "up" | "down" | null) => {
+    qc.setQueryData<Message[]>(["msgs", id], (old) => old?.map((m) => (m.message_id === messageId ? { ...m, rating } : m)));
+    try {
+      await api(`/messages/rate/${messageId}`, { method: "POST", body: { rating } });
+    } catch (e: any) {
+      toast(e.message);
+      msgs.refetch();
+    }
+  };
+
   const call = async (kind: "audio" | "video") => {
     if (st && !st.i_follow) return toast(`Follow ${other.data?.name ?? "them"} to call them`);
     try {
@@ -129,6 +140,18 @@ export default function Chat() {
                     )}
                   </View>
                 )}
+                {!mine && item.rateable && (
+                  <View testID={`dm-rate-${item.message_id}`} style={s.rateRow}>
+                    <Text style={s.rateLabel}>{item.rating ? "Thanks for the feedback!" : "Was this helpful?"}</Text>
+                    {(["up", "down"] as const).map((r) => (
+                      <Pressable key={r} testID={`dm-rate-${r}-${item.message_id}`} accessibilityLabel={r === "up" ? "Helpful" : "Not helpful"}
+                        onPress={() => rate(item.message_id, item.rating === r ? null : r)}
+                        style={[s.rateBtn, item.rating === r && { backgroundColor: colors.accent1, borderColor: colors.accent1 }]}>
+                        <Text style={s.rateEmoji}>{r === "up" ? "👍" : "👎"}</Text>
+                      </Pressable>
+                    ))}
+                  </View>
+                )}
               </Pressable>
             );
           }}
@@ -173,6 +196,10 @@ const useStyles = makeStyles((c) => ({
   msg: { fontFamily: font, fontSize: 15, color: c.onSurface, lineHeight: 20 },
   clipReply: { minHeight: 44, borderRadius: radius.pill, paddingHorizontal: spacing.md, alignItems: "center", justifyContent: "center", backgroundColor: c.accent1 },
   clipReplyText: { fontFamily: font, fontWeight: "800", fontSize: 13, color: c.onAccent },
+  rateRow: { flexDirection: "row", alignItems: "center", gap: spacing.xs, marginTop: spacing.xs },
+  rateLabel: { flex: 1, fontFamily: font, fontSize: 12, fontWeight: "700", color: c.muted },
+  rateBtn: { width: 44, height: 44, borderRadius: 22, borderWidth: 1, borderColor: c.border, alignItems: "center", justifyContent: "center", backgroundColor: c.surface },
+  rateEmoji: { fontSize: 18 },
   inputBar: { flexDirection: "row", alignItems: "flex-end", gap: spacing.sm, paddingHorizontal: spacing.md, paddingTop: spacing.sm, borderTopWidth: 0.5, borderTopColor: c.border, backgroundColor: c.surface },
   input: { flex: 1, minHeight: 44, maxHeight: 120, borderRadius: 22, backgroundColor: c.surfaceTertiary, paddingHorizontal: spacing.lg, paddingTop: 12, paddingBottom: 12, fontFamily: font, fontSize: 15, color: c.onSurface },
   send: { width: 44, height: 44, borderRadius: 22, backgroundColor: c.brandPrimary, alignItems: "center", justifyContent: "center" },

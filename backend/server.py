@@ -2186,7 +2186,8 @@ def conv_id(a, b):
 
 def msg_out(m):
     return {"message_id": m["message_id"], "sender_id": m["sender_id"], "text": m["text"], "created_at": iso(m["created_at"]),
-            **({"kind": m["kind"], "clip": m.get("clip")} if m.get("kind") in ("clip_react", "clip_reply") else {})}
+            **({"kind": m["kind"], "clip": m.get("clip")} if m.get("kind") in ("clip_react", "clip_reply") else {}),
+            **({"rating": m["rating"]} if m.get("rating") else {})}
 
 
 @api.get("/conversations")
@@ -2261,7 +2262,30 @@ async def get_messages(other_id: str, after: Optional[str] = None, user=Depends(
     if after:
         q["created_at"] = {"$gt": datetime.fromisoformat(after)}
     ms = await db.messages.find(q, {"_id": 0}).sort("created_at", 1).limit(300).to_list(300)
-    return [msg_out(m) for m in ms]
+    out = [msg_out(m) for m in ms]
+    if user.get("role") != "admin" and other_id in await staff_admin_ids():  # Reply Ratings: people can rate VlBΞ Admin answers
+        for o, m in zip(out, ms):
+            if m["sender_id"] == other_id and m.get("kind") not in AUTO_KINDS:
+                o["rateable"] = True
+    return out
+
+
+AUTO_KINDS = ("post_hidden", "report_update")
+
+
+class RateIn(BaseModel):
+    rating: Optional[str] = None  # "up", "down" or None to clear
+
+
+@api.post("/messages/rate/{message_id}")
+async def rate_support_reply(message_id: str, body: RateIn, user=Depends(current_user)):
+    if body.rating not in ("up", "down", None):
+        raise HTTPException(400, "Rating must be up or down")
+    m = await db.messages.find_one({"message_id": message_id, "recipient_id": user["user_id"]}, {"_id": 0})
+    if not m or m.get("kind") in AUTO_KINDS or m["sender_id"] not in await staff_admin_ids():
+        raise HTTPException(404, "Only VlBΞ Admin replies sent to you can be rated")
+    await db.messages.update_one({"message_id": message_id}, {"$set": {"rating": body.rating, "rated_at": now()}})
+    return {"ok": True, "rating": body.rating}
 
 
 @api.post("/messages/{other_id}")
@@ -5206,7 +5230,13 @@ async def admin_support_stats(user=Depends(admin_only)):
 
     def summary(rows):
         return {"avg_minutes": round(sum(w for _, w in rows) / len(rows), 1) if rows else None, "count": len(rows)}
-    return {"mine": summary([w for w in waits if w[0] == user["user_id"]]), "team": summary(waits)}
+    ratings = {"mine": {"up": 0, "down": 0}, "team": {"up": 0, "down": 0}}
+    async for m in db.messages.find({"sender_id": {"$in": list(aids)}, "rating": {"$in": ["up", "down"]}, "rated_at": {"$gte": week}},
+                                    {"_id": 0, "sender_id": 1, "rating": 1}):
+        ratings["team"][m["rating"]] += 1
+        if m["sender_id"] == user["user_id"]:
+            ratings["mine"][m["rating"]] += 1
+    return {"mine": {**summary([w for w in waits if w[0] == user["user_id"]]), **ratings["mine"]}, "team": {**summary(waits), **ratings["team"]}}
 
 
 @api.get("/admin/support")
@@ -5221,8 +5251,20 @@ async def admin_support(user=Depends(admin_only)):
                                                                                      "kind": {"$nin": ["post_hidden", "report_update"]}}},
                                                                          {"$group": {"_id": "$recipient_id", "at": {"$max": "$created_at"}}}])}
     us = {u["user_id"]: u async for u in db.users.find({"user_id": {"$in": [r["_id"] for r in rows]}}, {"_id": 0})}
-    return [{"user": public_user(us[r["_id"]]), "last_text": r["text"], "last_at": iso(r["at"]),
-             "needs_reply": _aware(r["at"]) > _aware(last_staff[r["_id"]]) if r["_id"] in last_staff else True} for r in rows if r["_id"] in us]
+    out = []
+    for r in rows:
+        if r["_id"] not in us:
+            continue
+        needs = _aware(r["at"]) > _aware(last_staff[r["_id"]]) if r["_id"] in last_staff else True
+        since = None
+        if needs:  # Reply Goal Alerts: when their oldest unanswered message arrived
+            fq = {"sender_id": r["_id"], "recipient_id": {"$in": aids}}
+            if r["_id"] in last_staff:
+                fq["created_at"] = {"$gt": last_staff[r["_id"]]}
+            first = await db.messages.find_one(fq, {"_id": 0, "created_at": 1}, sort=[("created_at", 1)])
+            since = iso(first["created_at"]) if first else iso(r["at"])
+        out.append({"user": public_user(us[r["_id"]]), "last_text": r["text"], "last_at": iso(r["at"]), "needs_reply": needs, "waiting_since": since})
+    return out
 
 
 @api.get("/admin/support/{uid}")
@@ -5230,7 +5272,8 @@ async def admin_support_thread(uid: str, user=Depends(admin_only)):
     aids = await staff_admin_ids()
     ms = await db.messages.find({"$or": [{"sender_id": uid, "recipient_id": {"$in": aids}}, {"recipient_id": uid, "sender_id": {"$in": aids}}]},
                                 {"_id": 0}).sort("created_at", -1).limit(100).to_list(100)
-    return [{"message_id": m["message_id"], "from_staff": m["sender_id"] in aids, "text": m.get("text", ""), "created_at": iso(m["created_at"])} for m in reversed(ms)]
+    return [{"message_id": m["message_id"], "from_staff": m["sender_id"] in aids, "text": m.get("text", ""), "created_at": iso(m["created_at"]),
+             "rating": m.get("rating")} for m in reversed(ms)]
 
 
 class SupportReplyIn(BaseModel):

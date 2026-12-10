@@ -174,3 +174,4 @@ Feed with photos + 1:1 chat + profiles/follow, AIM-style chat-first, photo-first
 - Admin support badge auto-refreshes every 60s on Settings (react-query refetchInterval on /auth/me). Apple private key accepted on one line (re-wrapped to PEM); saved value still 10 chars.
 - Iter70: saved replies (/api/admin/saved-replies, shared, soft delete, no duplicates) as chips in Support thread; Profile tab badge (useSupportWaiting, 60s refresh, clears on send); automatic Safety/report messages don't count as replies.
 - Iter71: /admin/support/stats (mine/team avg reply this week) card in Support tab; '/word' filters saved replies; send disabled for '/...'; needs_reply ignores auto notices.
+- Iter72: Reply Goal Alerts (waiting_since; rows >1h red with 'Waiting Xh'), Reply Ratings (POST /api/messages/rate/{id} up/down/null on admin replies; 'rateable' flag in /messages/{admin}; thumbs in stats & thread).
