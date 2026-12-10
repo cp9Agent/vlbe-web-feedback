@@ -3,7 +3,7 @@ import * as WebBrowser from "expo-web-browser";
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { Platform } from "react-native";
 
-import { iapLogin } from "@/src/iap";
+import { iapLogin, iapLogout } from "@/src/iap";
 import { api, clearToken, loadToken, saveToken, setUnauthorizedHandler, User } from "@/src/api";
 
 WebBrowser.maybeCompleteAuthSession();
@@ -102,6 +102,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
   const logout = async () => {
     await clearToken();
+    iapLogout();
     setUser(null);
   };
 
