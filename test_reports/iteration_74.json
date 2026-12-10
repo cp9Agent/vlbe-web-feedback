@@ -1,0 +1,35 @@
+{
+  "summary": "Iteration 74: tested the Live Connection Check and the Reviewer Demo Account on the backend and on the frontend (web, 390x844). Backend: 5/5 pytest passed. GET /api/admin/livekit-status returns {ready:false, configured:false, message} as expected with the invalid preview keys, 403 for non-admins and 401/403 without auth. POST /api/admin/reviewer-account creates or resets appreview@vibelive.vip with a random password. The old password stops working (401) and old tokens are revoked through token_version. The account is adult (is_minor false, no birthday gate) and has exactly 3 posts and 1 upcoming scheduled live, with no duplicates after several resets. GET returns {email, exists:true, posts:3}. As the reviewer, feed, explore/schedule, explore/vybe and streams all return 200. Frontend: Settings > Admin control > Setup tab (also /admin?tab=Setup) shows the '⚠️ Live video not ready' card with its message, and Check again works. The reviewer card shows the email, 'Account ready · 3 sample posts' and Reset password. Tapping it shows reviewer-creds with the password, and Copy login shows the 'Copied' toast. Logging in as the reviewer in the UI goes through the language gate to the home feed (posts visible). The profile shows '3 posts' and an 'Upcoming lives' card with 'Sample live: Q&A with the VlBΞ team'. Two minor code issues were found (see action items). No deprecated Expo packages in the files tested.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/admin/reviewer-account", "issue": "The sample upcoming live does not refresh once it goes stale. The check is find_one({user_id, status:'upcoming'}) with no starts_at filter. The live is created at now+2 days and nothing ever moves a past scheduled live out of 'upcoming'. The listings (/users/{uid}/scheduled-lives) only show starts_at >= now-2h. So about 2 days after creation the reviewer's profile has no upcoming live, and pressing 'Reset password' will NOT create a new one, because the stale doc still matches. Apple reviews often happen days later. Reference: /app/backend/server.py:5794"},
+      {"endpoint": "POST /api/admin/reviewer-account", "issue": "The new account is inserted with 'safety_checkin_done': True, but the app reads 'safety_checkin_seen' (server.py:697, SafetyCheckIn.tsx:23). The flag does nothing, so the reviewer still sees the one-time 'Chat safely' modal on the Interactions tab. Reference: /app/backend/server.py:5787"},
+      {"endpoint": "POST /api/admin/reviewer-account", "issue": "A reset does not clear db.login_attempts for REVIEWER_EMAIL. If a reviewer is locked out after 5 wrong tries (15 minutes), the admin's reset won't unlock them. Also, if the reviewer deletes some posts, a reset does not add them back up to 3: it only seeds posts when the account has 0."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Admin control tabs", "issues": ["On a 390px screen the 'Setup' tab is off-screen (x=458) in the horizontal tab strip, so it is hard to find without scrolling sideways. Minor, since /admin?tab=Setup works."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter74_admin_setup.py", "/app/test_reports/pytest/pytest_iter74.xml"],
+  "action_items": [
+    "server.py:5794: only skip creating the sample live when there is an upcoming one in the future, e.g. find_one({user_id: uid, status: 'upcoming', starts_at: {'$gte': now()}}). Optionally set old reviewer 'upcoming' docs to 'cancelled' first so they don't pile up.",
+    "server.py:5787: rename 'safety_checkin_done' to 'safety_checkin_seen'. Also consider setting language_set/tutorial so reviewers skip the onboarding gates. On reset, $set these too, plus birthdate/reviewer, so older accounts get them.",
+    "On reviewer reset, also run db.login_attempts.delete_one({'email': REVIEWER_EMAIL}). Optionally add posts back up to 3 when there are fewer."
+  ],
+  "critical_code_review_comments": [
+    "livekit_status correctly closes the LiveKitAPI client in finally and has a 10s timeout. Good.",
+    "The reviewer password (token_urlsafe(9), 12 chars) can contain look-alike characters such as I/l and '-'/'_'. Copy login solves this, but a hand-typed password may fail."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter74_admin_setup.py"],
+  "success_rate": {"backend": "100%", "frontend": "100%"},
+  "seed_data_creation": "No new records were created. The reviewer account was reset 3 times (2 in pytest, 1 in the UI). The main agent's earlier reviewer password no longer works. Current preview reviewer password: 5Zynb_IK7kBe (also in /tmp/revpw.txt).",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "ADMIN_PASSWORD is only in the env of the uvicorn worker process (pid 85690 this run; loop over `pgrep -f uvicorn` and grep /proc/<pid>/environ). The Setup tab testID is admin-tab-setup (scroll it into view first). Run pytest with EXPO_PUBLIC_BACKEND_URL and ADMIN_PASSWORD exported. Each run of test_iter74 resets the reviewer password. Do not delete the reviewer account."
+}

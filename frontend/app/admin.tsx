@@ -7,6 +7,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { api, imgSrc, Stream, User } from "@/src/api";
 import { SupportInbox } from "@/src/components/SupportInbox";
+import { AdminSetup } from "@/src/components/AdminSetup";
 import { useAuth } from "@/src/auth";
 import { AdminWalletCard } from "@/src/components/AdminWalletCard";
 import { OwnerEarningsCard } from "@/src/components/OwnerEarningsCard";
@@ -15,7 +16,7 @@ import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 
 type AdminUser = User & { suspended: boolean; suspended_reason?: string | null; coins: number; diamonds_balance: number };
 type Payout = { payout_id: string; username?: string; diamonds: number; usd: number; platform_fee_usd: number; destination: string; status: string };
-const TABS = ["Users", "Reports", "Support", "Live", "Payouts", "Age", "Appeals"] as const;
+const TABS = ["Users", "Setup", "Reports", "Support", "Live", "Payouts", "Age", "Appeals"] as const;
 type Appeal = { user: User; banned: boolean; text: string; count: number; created_at: string };
 
 const confirm = (msg: string, go: () => void) => {
@@ -152,6 +153,7 @@ export default function Admin() {
         />
       )}
       {tab === "Support" && <SupportInbox bottom={insets.bottom} />}
+      {tab === "Setup" && <AdminSetup bottom={insets.bottom} />}
       {tab === "Appeals" && (
         <FlatList
           testID="admin-appeals-list"

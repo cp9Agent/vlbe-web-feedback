@@ -5742,6 +5742,64 @@ async def startup():
     logger.info("Seeded demo data")
 
 
+# ---------------- Admin setup: LiveKit check + App Store reviewer login ----------------
+REVIEWER_EMAIL = "appreview@vibelive.vip"
+
+
+@api.get("/admin/livekit-status")
+async def livekit_status(user=Depends(admin_only)):
+    """Live Connection Check: are the LiveKit keys in this environment real, and does LiveKit accept them?"""
+    cfg = livekit_cfg()
+    if not cfg:
+        return {"ready": False, "configured": False, "message": "LiveKit keys are missing or not in the right format (wss:// address and a key starting with API)."}
+    from livekit import api as lk
+    a = lk.LiveKitAPI(cfg[2].replace("wss://", "https://"), cfg[0], cfg[1])
+    try:
+        rooms = await asyncio.wait_for(a.room.list_rooms(lk.ListRoomsRequest()), timeout=10)
+        return {"ready": True, "configured": True, "rooms": len(rooms.rooms), "message": "Live video ready — LiveKit accepted your keys."}
+    except Exception as e:
+        logger.warning("livekit check failed: %s", e)
+        return {"ready": False, "configured": True, "message": "LiveKit rejected these keys or couldn't be reached. Check the address, key and secret match one LiveKit key."}
+    finally:
+        await a.aclose()
+
+
+@api.get("/admin/reviewer-account")
+async def reviewer_account(user=Depends(admin_only)):
+    u = await db.users.find_one({"email": REVIEWER_EMAIL}, {"_id": 0, "user_id": 1, "created_at": 1})
+    return {"email": REVIEWER_EMAIL, "exists": bool(u), "posts": await db.posts.count_documents({"user_id": u["user_id"]}) if u else 0}
+
+
+@api.post("/admin/reviewer-account")
+async def make_reviewer_account(user=Depends(admin_only)):
+    """Reviewer Demo Account: creates (or resets the password of) a ready-to-use adult login for Apple's reviewers,
+    with sample posts and an upcoming live. The new password is shown once, only to the admin who asked."""
+    password = pysecrets.token_urlsafe(9)
+    u = await db.users.find_one({"email": REVIEWER_EMAIL})
+    if u:
+        await db.users.update_one({"email": REVIEWER_EMAIL}, {"$set": {"password_hash": pwd.hash(password)}, "$inc": {"token_version": 1}})
+        uid = u["user_id"]
+    else:
+        uid = new_id("user")
+        await db.users.insert_one({"user_id": uid, "email": REVIEWER_EMAIL, "name": "App Review", "username": f"appreview_{uuid.uuid4().hex[:4]}",
+                                   "password_hash": pwd.hash(password), "avatar": f"{U}photo-1535713875002-d1d0cf377fde?w=200&q=80",
+                                   "bio": "Demo account for App Store review", "away_message": "", "birthdate": "1990-01-01", "reviewer": True,
+                                   "safety_checkin_seen": True, "language": "English (US)", "language_set": True, "live_tutorial_done": True, "last_seen": now(), "created_at": now()})
+    await db.login_attempts.delete_one({"email": REVIEWER_EMAIL})  # clear any wrong-password lockout
+    await db.users.update_one({"user_id": uid}, {"$set": {"safety_checkin_seen": True, "language_set": True, "live_tutorial_done": True}})
+    if await db.posts.count_documents({"user_id": uid}) < 3:
+        for j, (img, cap) in enumerate([("photo-1511512578047-dfb367046420", "Game night with the squad 🎮"),
+                                        ("photo-1493225457124-a3eb161ffa5f", "Sound check before tonight's live 🎤"),
+                                        ("photo-1470225620780-dba8ba36b745", "Weekend vibes on VlBΞ ✨")]):
+            await db.posts.insert_one({"post_id": new_id("post"), "user_id": uid, "image": f"{U}{img}?w=1080&q=80", "caption": cap,
+                                       "likes": [], "comment_count": 0, "created_at": now() - timedelta(hours=j * 5)})
+    if not await db.scheduled_lives.find_one({"user_id": uid, "status": "upcoming", "starts_at": {"$gte": now()}}):
+        await db.scheduled_lives.update_many({"user_id": uid, "status": "upcoming", "starts_at": {"$lt": now()}}, {"$set": {"status": "expired"}})
+        await db.scheduled_lives.insert_one({"schedule_id": new_id("sch"), "user_id": uid, "title": "Sample live: Q&A with the VlBΞ team", "category": "Just Chatting",
+                                            "starts_at": now() + timedelta(days=2), "status": "upcoming", "created_at": now()})
+    return {"email": REVIEWER_EMAIL, "password": password}
+
+
 # ---------------- Privacy: media tokens, sharing choices, export, delete ----------------
 @api.get("/auth/media-token")
 async def media_token(user=Depends(current_user)):
