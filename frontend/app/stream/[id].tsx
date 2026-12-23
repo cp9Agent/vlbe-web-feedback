@@ -5,7 +5,7 @@ import { manipulateAsync, SaveFormat } from "expo-image-manipulator";
 import { LinearGradient } from "expo-linear-gradient";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
-import { Alert, FlatList, Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Alert, FlatList, Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -21,6 +21,8 @@ import { UT } from "@/src/i18n/patch";
 import { COIN, GiftLayer, GiftSheet, GoalBar, RankTrophy, TopGifters } from "@/src/components/gifts";
 import { LiveLikes } from "@/src/components/LiveLikes";
 import { LiveRoom } from "@/src/components/LiveRoom";
+import { StreamHealth } from "@/src/components/StreamHealth";
+import type { StreamStats } from "@/src/videoQuality";
 import { SubscribeButton } from "@/src/components/Subscriptions";
 import { Avatar, Icon, IconButton, Loading, pickImage, toast } from "@/src/components/ui";
 import { nameTextStyle } from "@/src/components/NameText";
@@ -114,6 +116,7 @@ export default function StreamScreen() {
   const [hostMedia, setHostMedia] = useState<"connecting" | "connected" | "unavailable">(Platform.OS === "web" ? "unavailable" : "connecting");
   const [viewerMedia, setViewerMedia] = useState<"connecting" | "connected" | "unavailable">("connecting");
   const [viewerTry, setViewerTry] = useState(0);
+  const [health, setHealth] = useState<StreamStats | null>(null);
   const lkHost = !!(isHost && isLive && (st as any)?.media_ready && hostMedia !== "unavailable");
   // First live: tutorial then 3-2-1. Every live after that starts right away.
   const [started, setStarted] = useState(false);
@@ -395,7 +398,7 @@ export default function StreamScreen() {
       {/* Green screen: with a wallpaper on, the server cuts the streamer out of each frame and places them over it */}
       <View style={StyleSheet.absoluteFill}>
       {broadcasting && lkHost ? (
-        <LiveRoom roomType="stream" id={id} video cameraOff={!!lv?.paused} muted={!!lv?.host_muted} screenShare={sharing} hostId={user?.user_id} front={facing === "front"} style={s.video} onStatus={setHostMedia} />
+        <LiveRoom roomType="stream" id={id} video cameraOff={!!lv?.paused} muted={!!lv?.host_muted} screenShare={sharing} hostId={user?.user_id} front={facing === "front"} style={s.video} onStatus={setHostMedia} onStats={setHealth} />
       ) : broadcasting ? (
         <View testID="host-camera-view" style={s.video}>
           <CameraView ref={camRef} style={{ flex: 1 }} facing={facing} onCameraReady={() => setCamReady(true)} animateShutter={false} />
@@ -582,6 +585,11 @@ export default function StreamScreen() {
             : <Text style={s.chatText}>★ Chat is for subscribers only right now.</Text>}
         </View>
       )}
+      {isLive === false ? (
+        <View testID="stream-ended-bar" style={[s.bar, { paddingBottom: insets.bottom + spacing.sm, justifyContent: "center" }]}>
+          <Text style={s.chatText}>This live has ended</Text>
+        </View>
+      ) : (
       <View style={[s.bar, { paddingBottom: insets.bottom + spacing.sm }]}>
         <TextInput testID="stream-chat-input" style={s.input} placeholder={lv?.subs_only_chat && !isHost ? "★ Subscribers-only chat" : "Send a message"} placeholderTextColor="rgba(255,255,255,0.6)" value={text} onChangeText={setText} onSubmitEditing={send} editable={!!isLive} />
         {!isHost && isLive && quick && (
@@ -607,6 +615,17 @@ export default function StreamScreen() {
         )}
         <Pressable testID="stream-chat-send" onPress={send} style={s.send}><Icon name="send" size={18} color={WHITE} /></Pressable>
       </View>
+      )}
+      {isHost && isLive && hostMedia === "connected" && (
+        <StreamHealth stats={health} startedAt={(lv as any)?.started_at} viewers={lv?.viewers ?? (st as any)?.viewers} top={insets.top + 64} />
+      )}
+      {isLive && !isHost && !lv?.paused && ((lv as any)?.host_reconnecting ?? (st as any)?.host_reconnecting) && (
+        <View testID="host-reconnecting-banner" style={[s.video, s.paused]} pointerEvents="none">
+          <ActivityIndicator color={WHITE} size="large" />
+          <Text style={s.pausedTitle}>Reconnecting…</Text>
+          <Text style={s.pausedSub}>The streamer&apos;s connection dropped for a moment. Hang tight, the live will pick up right where it left off.</Text>
+        </View>
+      )}
       {isLive && !isHost && !lv?.paused && !currentFrame && ((st as any)?.media_trouble || ((st as any)?.media_ready && viewerMedia === "unavailable")) && (
         <View testID="live-trouble-banner" style={[s.video, s.paused]} pointerEvents="none">
           <Icon name="videocam-off" size={48} color={WHITE} />

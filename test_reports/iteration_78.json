@@ -1,0 +1,44 @@
+{
+  "summary": "Tested the new post types, Vibe Check, comment threads and reactions, and Vibe XP. Backend: 18/18 pytest passed (tests/test_iter78_interactive_xp.py). Covered: all validation rules (poll/quiz 2-4 options, this_or_that exactly 2, quiz answer required and in range, countdown must be a future date and a valid date, unknown kind, empty question, no image and no interactive block); a poll with no photo; hot_take options forced to Agree/Disagree; the author sees counts while other viewers get counts=null and answer=null until they vote; a vote returns counts, a second vote returns 409, a bad choice returns 400, a quiz vote reveals the answer, voting on a countdown returns 400; Vibe set/change/clear plus invalid mood returns 400; a reply to a reply attaches to the top comment, an unknown parent returns 404; comment reactions toggle, show up in GET with my_reactions, and an invalid emoji returns 400. XP exact math on fresh TEST_ users: 4 posts pay 3x10 plus the 'create' challenge 25; self like/comment/vote pay 0; like/unlike/relike pays the author 1 once; 2 comments on the same post pay the commenter 2 once and the author 2 once; a vote on someone else's poll pays 1; /me/xp shows 58 XP, level 2 Spark, 3 challenges and today caps; the leaderboard excludes the other age group both ways. Regression for a photo post, like and a GIF comment passed. Frontend (390x844): new post builder works for poll (add option), quiz (Share stays disabled until an answer is picked), countdown (days/hours) and hot take (no option inputs). All post without a photo (image=''). PostCard voting shows vote-pct and quiz ✅/❌, the countdown ticks every second, Vibe Check set/change/clear works, posts without a photo have no empty frame, the reply bar works and replies show indented, the reaction picker and chip toggle work, and the profile vibe-level-card opens /rewards (rewards-level, 3 challenges, 6 earn rows, 6 badges, leaderboard). Feed photo posts still render and likes toggle. No console errors. All TEST data and XP were cleaned up.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "sweep_streams / POST /api/streams/{sid}/end", "issue": "Live XP (15 for 5+ minutes) is only given when the host taps End. Lives ended by the sweep (app_closed, paused_timeout) never pay out, even after a long live (server.py ~3402-3408 vs 3563)."},
+      {"endpoint": "award_xp", "issue": "The daily cap is checked with count_documents and then insert_one, which is not atomic. Many awards at the same moment for different refs can go slightly over the cap. The unique index (user_id, action, ref) correctly stops the same thing paying twice."},
+      {"endpoint": "GET /api/xp/leaderboard", "issue": "$limit 100 runs before the age-group/hidden filter, so if more than 100 people from the other group earn XP, eligible people can be left out. Banned accounts are not excluded either."},
+      {"endpoint": "POST /api/posts/{pid}/vote", "issue": "choice=true (a JSON boolean) is accepted as option 1, because isinstance(True, int) is True. Cosmetic."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "post/[id].tsx stats line", "issue": "After you send a comment or reply on the post detail screen, the post card still shows the old comment count ('1 comment' after a 2nd comment). send() only invalidates ['feed'], not the post query.", "testID": "post-likes-{pid}", "priority": "low"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "PostCard VibeCheck", "issues": ["At 390px wide the 'Vibe check' label wraps onto 2 lines ('Vibe / check') because 6 buttons of 36px plus the gaps squeeze the flex:1 label. Consider a shorter label, or put the label above the buttons."]},
+      {"screen": "post/new type chips", "issues": ["The post-type-* chips are 40px tall, under the 44pt touch target (no hitSlop)."]},
+      {"screen": "rewards badges", "issues": ["Locked badges use opacity 0.35 on muted text, so the 'Level N' labels have low contrast."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter78_interactive_xp.py", "/app/backend/tests/ui_prep_iter78.py", "/app/test_reports/pytest/iter78.xml"],
+  "action_items": [
+    "(Optional) Give live XP when a stream that ran 5+ minutes is ended by sweep_streams too, using the same award_xp(uid, 'live', sid); it is idempotent thanks to the unique index.",
+    "(Optional) In post/[id].tsx send(), also invalidate the post query so the comment count updates.",
+    "(Optional) Fix the 'Vibe check' label wrapping at 390px, and make the post-type chips at least 44px tall or add hitSlop.",
+    "(Optional) Leaderboard: filter hidden/banned users inside the aggregation ($match user_id $nin) before $limit."
+  ],
+  "critical_code_review_comments": [
+    "XP idempotency comes from the unique index xp_events(user_id, action, ref), and award_xp suppresses the DuplicateKeyError. Verified it works.",
+    "Votes are atomic: update_one is filtered on interactive.votes.{uid} not existing. Verified a second vote returns 409.",
+    "server.py is 7584 lines, far over the 700-line guideline (this was already the case).",
+    "InteractiveBlock: on a 409 the optimistic vote rolls back to my_vote=null instead of reloading the server state. Minor."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter78_interactive_xp.py", "/app/backend/tests/ui_prep_iter78.py"],
+  "success_rate": {"backend": "100% (18/18)", "frontend": "100% of requested flows"},
+  "seed_data_creation": "None kept. The pytest run creates TEST_ users and posts and deletes them by id. ui_prep_iter78.py creates leo TEST_ poll/quiz/countdown posts and a comment, and `cleanup` removes them and restores the demo users' vibe_xp and xp_events from a snapshot. One got_like XP event minted for a non-demo author (user_36627d048e55) by a UI like/unlike test was removed manually and their counter restored.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run `python /app/backend/tests/ui_prep_iter78.py` before UI tests; it writes /tmp/iter78_ui.json with poll/quiz/cd/cid. Run `... cleanup` afterwards; it also removes posts whose caption or interactive.question starts with TEST_UI78. Liking a non-demo user's post in the UI gives that author XP that unliking does not take back, so clean xp_events up by ref. The browser runtime can read /app/memory/test_credentials.md for the demo password.",
+  "rca_of_issue": ""
+}

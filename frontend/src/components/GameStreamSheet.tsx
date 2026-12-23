@@ -32,12 +32,10 @@ export function GameStreamSheet({ sid, visible, onClose, sharing, onToggleShare,
       <View testID="game-stream-sheet" style={[s.sheet, { paddingBottom: insets.bottom + spacing.lg }]}>
         <ScrollView contentContainerStyle={{ gap: spacing.md }}>
           <Text style={s.title}>Stream your game or screen</Text>
-          <Pressable testID="screen-share-toggle" disabled={!canShare} onPress={onToggleShare} style={[s.btn, sharing && { backgroundColor: "#B4475B" }, !canShare && { opacity: 0.5 }]}>
+          {canShare && <Pressable testID="screen-share-toggle" onPress={onToggleShare} style={[s.btn, sharing && { backgroundColor: "#B4475B" }, !canShare && { opacity: 0.5 }]}>
             <Icon name={sharing ? "stop-circle" : "phone-portrait-outline"} size={18} color={sharing ? WHITE : "#000000"} />
             <Text style={[s.btnText, sharing && { color: WHITE }]}>{sharing ? "Stop sharing my screen" : "Share my screen"}</Text>
-          </Pressable>
-          {!mediaReady && <Text style={s.note}>Screen sharing and game streaming turn on once live video (LiveKit) is set up.</Text>}
-          {mediaReady && Platform.OS === "ios" && <Text style={s.note}>On iPhone/iPad, screen sharing needs the full VlBΞ app build; use the stream link below or VlBΞ in a browser on your Mac or PC.</Text>}
+          </Pressable>}
 
           <Text style={s.h}>OBS, any camera, capture card or Remote Play</Text>
           <Text style={s.note}>Connect OBS Studio (free), Streamlabs or your capture software: Settings › Stream › Service "Custom", then paste the link and key below. Any camera works this way — webcams, DSLR/mirrorless or action cameras through a capture card. On VlBΞ in a browser (Mac/PC) you can also pick any connected camera in your browser's camera setting. Plug your PS5/PS4/Xbox into a capture card, or open PS Remote Play / the Xbox app on your PC and capture that window. Paste the link and key below into the software and press Start streaming.</Text>
@@ -52,8 +50,8 @@ export function GameStreamSheet({ sid, visible, onClose, sharing, onToggleShare,
               <Text style={s.btnText}>Get my stream link</Text>
             </Pressable>
           )}
-          <Text style={s.h}>Meta smart glasses</Text>
-          <Text style={s.note}>Meta Ray-Ban glasses can only livestream straight to Instagram and Facebook today. To show their view on VlBΞ, open the Meta AI app's camera view on an Android phone and tap Share my screen above.</Text>
+          {canShare && <><Text style={s.h}>Meta smart glasses</Text>
+          <Text style={s.note}>Meta Ray-Ban glasses can only livestream straight to Instagram and Facebook today. To show their view on VlBΞ, open the Meta AI app's camera view on an Android phone and tap Share my screen above.</Text></>}
           <Text style={s.h}>Discord</Text>
           <Text style={s.note}>Connect a Discord channel in Settings › Connect Discord, and VlBΞ posts there every time you go live.</Text>
           <Text style={s.h}>Console tips</Text>

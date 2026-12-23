@@ -9,6 +9,7 @@ import Animated, { useAnimatedStyle, useSharedValue, withSequence, withSpring, w
 import { api, imgSrc, Post, shareUrl } from "@/src/api";
 import { shareLink } from "@/src/share";
 import { useAuth } from "@/src/auth";
+import { InteractiveBlock, VibeCheck } from "@/src/components/Interactive";
 import { PostVideo, SourceBadge } from "@/src/components/Media";
 import { Pop } from "@/src/components/Pop";
 import { Avatar, Icon, timeAgo, toast } from "@/src/components/ui";
@@ -133,7 +134,7 @@ export function PostCard({ post, onDeleted }: { post: Post; onDeleted?: () => vo
           </View>
           <View style={[s.timeChip, { backgroundColor: tint }]}><Text style={s.time}>{timeAgo(post.created_at)}</Text></View>
         </Pressable>
-        <View style={s.frame}>
+        {!!post.image && <View style={s.frame}>
           {video ? <PostVideo testID={`post-video-${post.post_id}`} path={post.image} style={s.image} /> : (
             <Pressable testID={`post-image-${post.post_id}`} onPress={onImagePress}>
               {post.live?.frames?.length ? <ClipFrames frames={post.live.frames} style={s.image} testID={`post-clip-${post.post_id}`} />
@@ -144,7 +145,8 @@ export function PostCard({ post, onDeleted }: { post: Post; onDeleted?: () => vo
             </Pressable>
           )}
           {!!post.source && <View style={s.srcTag}><SourceBadge source={post.source} testID={`post-source-${post.post_id}`} /></View>}
-        </View>
+        </View>}
+        {!!post.interactive && <InteractiveBlock post={post} />}
         {post.live?.clip ? (
           <Pressable testID={`post-clipped-by-${post.post_id}`} style={[s.liveStrip, { backgroundColor: colors.accent5 }]}
             onPress={() => (post.live?.clipped_by?.auto || !post.live?.clipped_by ? router.push(`/replay/${post.post_id}` as any) : router.push(`/user/${post.live.clipped_by.user_id}` as any))}>
@@ -171,6 +173,7 @@ export function PostCard({ post, onDeleted }: { post: Post; onDeleted?: () => vo
           </View>
         )}
         {!!post.caption && <TranslatableText testID={`post-caption-${post.post_id}`} text={post.caption} style={s.caption} />}
+        <VibeCheck post={post} />
         {!!post.topic && <View testID={`post-topic-${post.post_id}`} style={s.topic}><Text style={s.topicText}>#{post.topic}</Text></View>}
         <View style={s.panel}>
           <Block id={`post-like-${post.post_id}`} icon={liked ? "heart" : "heart-outline"} label={`${count}`} on={liked} bg={colors.accent3} onPress={() => toggle()} />

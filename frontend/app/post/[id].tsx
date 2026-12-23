@@ -35,6 +35,27 @@ export default function PostDetail() {
   const [sort, setSort] = useState<"best" | "new">("best");
   const comments = useQuery({ queryKey: ["comments", id, sort], queryFn: () => api<Comment[]>(`/posts/${id}/comments?sort=${sort}`), refetchInterval: 8000 });
   const opts = post.data?.comment_opts ?? { comments: true, photo: true, gif: true, voice: true };
+  const [replyTo, setReplyTo] = useState<Comment | null>(null);
+  const [rxOpen, setRxOpen] = useState<string | null>(null);
+  // Threads: each reply sits right under its parent comment.
+  const all = comments.data ?? [];
+  const ids = new Set(all.map((c) => c.comment_id));
+  const thread = all.filter((c) => !c.parent_id || !ids.has(c.parent_id)).flatMap((c) => [c, ...all.filter((r) => r.parent_id === c.comment_id).sort((a, b) => a.created_at.localeCompare(b.created_at))]);
+  const react = async (c: Comment, e: string) => {
+    setRxOpen(null);
+    const key = ["comments", id, sort];
+    const mine = (c.my_reactions ?? []).includes(e);
+    const patch = (x: Comment) => x.comment_id !== c.comment_id ? x : { ...x, my_reactions: mine ? (x.my_reactions ?? []).filter((m) => m !== e) : [...(x.my_reactions ?? []), e],
+      reactions: { ...(x.reactions ?? {}), [e]: Math.max(0, ((x.reactions ?? {})[e] ?? 0) + (mine ? -1 : 1)) } };
+    qc.setQueryData<Comment[]>(key, (o) => o?.map(patch)); // optimistic
+    try {
+      const r = await api<{ reactions: Record<string, number>; my_reactions: string[] }>(`/comments/${c.comment_id}/react`, { method: "POST", body: { emoji: e } });
+      qc.setQueryData<Comment[]>(key, (o) => o?.map((x) => (x.comment_id === c.comment_id ? { ...x, ...r } : x)));
+    } catch (err: any) {
+      qc.invalidateQueries({ queryKey: ["comments", id] });
+      toast(err.message);
+    }
+  };
 
   const attachPhoto = async () => {
     const r = await pickImage();
@@ -47,7 +68,7 @@ export default function PostDetail() {
     if (!t && !att) return;
     setSending(true);
     try {
-      const body: any = { text: t };
+      const body: any = { text: t, parent_id: replyTo?.comment_id ?? null };
       if (att?.kind === "photo") body.image = await uploadImage(att.asset);
       if (att?.kind === "gif") body.gif = att.url;
       if (att?.kind === "gifLocal") body.gif = await uploadImage({ ...att.asset, mimeType: "image/gif", fileName: att.asset.fileName ?? "clip.gif" });
@@ -55,9 +76,11 @@ export default function PostDetail() {
       const c = await api<Comment>(`/posts/${id}/comments`, { method: "POST", body });
       setText("");
       setAtt(null);
+      setReplyTo(null);
       qc.setQueryData<Comment[]>(["comments", id, sort], (o) => (sort === "new" ? [...(o ?? []), c] : [c, ...(o ?? [])]));
       if (c.audio) setTimeout(() => qc.invalidateQueries({ queryKey: ["comments", id] }), 6000); // transcript arrives shortly
       qc.invalidateQueries({ queryKey: ["feed"] });
+      qc.invalidateQueries({ queryKey: ["post", id] });
     } catch (e: any) {
       toast(e.message);
     }
@@ -79,7 +102,7 @@ export default function PostDetail() {
       {post.isLoading ? <Loading /> : (
         <FlatList
           testID="comments-list"
-          data={comments.data ?? []}
+          data={thread}
           keyExtractor={(c) => c.comment_id}
           ListHeaderComponent={post.data ? (
             <View>
@@ -98,7 +121,7 @@ export default function PostDetail() {
           contentContainerStyle={{ paddingBottom: spacing.lg }}
           ListEmptyComponent={<Text style={s.none}>{opts.comments ? "No comments yet. Start the conversation." : "Comments are turned off for this post."}</Text>}
           renderItem={({ item }) => (
-            <View testID={`comment-${item.comment_id}`} style={s.comment}>
+            <View testID={`comment-${item.comment_id}`} style={[s.comment, !!item.parent_id && ids.has(item.parent_id) && s.reply]}>
               <Pressable onPress={() => router.push(`/user/${item.author.user_id}` as any)}>
                 <Avatar uri={item.author.avatar} name={item.author.name} size={32} />
               </Pressable>
@@ -109,7 +132,30 @@ export default function PostDetail() {
                 {!!item.gif && <Image testID={`comment-gif-${item.comment_id}`} source={imgSrc(item.gif)} style={s.cImg} contentFit="cover" autoplay />}
                 {!!item.audio && <VoiceBubble testID={`comment-voice-${item.comment_id}`} src={item.audio} ms={item.audio_ms} />}
                 {!!item.transcript && <Text testID={`comment-transcript-${item.comment_id}`} style={s.transcript}>“{item.transcript}”</Text>}
-                <Text style={s.time}>{timeAgo(item.created_at)}</Text>
+                <View style={s.actions}>
+                  <Text style={s.time}>{timeAgo(item.created_at)}</Text>
+                  {opts.comments && (
+                    <Pressable testID={`comment-reply-${item.comment_id}`} hitSlop={10} onPress={() => setReplyTo(item)}>
+                      <Text style={s.act}>Reply</Text>
+                    </Pressable>
+                  )}
+                  {Object.entries(item.reactions ?? {}).filter(([, n]) => n > 0).map(([e, n]) => (
+                    <Pressable key={e} testID={`comment-rx-${item.comment_id}-${e}`} hitSlop={6} onPress={() => react(item, e)}
+                      style={[s.rx, (item.my_reactions ?? []).includes(e) && { borderColor: colors.brandPrimary, backgroundColor: colors.brandTertiary }]}>
+                      <Text style={s.rxText}>{e} {n}</Text>
+                    </Pressable>
+                  ))}
+                  <Pressable testID={`comment-react-${item.comment_id}`} accessibilityLabel="Add a reaction" hitSlop={10} onPress={() => setRxOpen(rxOpen === item.comment_id ? null : item.comment_id)}>
+                    <Icon name="happy-outline" size={18} color={colors.muted} />
+                  </Pressable>
+                </View>
+                {rxOpen === item.comment_id && (
+                  <View testID={`comment-rx-picker-${item.comment_id}`} style={s.rxPick}>
+                    {["❤️", "😂", "🔥", "😮", "👏", "💯"].map((e) => (
+                      <Pressable key={e} testID={`comment-rx-pick-${item.comment_id}-${e}`} onPress={() => react(item, e)} style={s.rxBtn}><Text style={{ fontSize: 22 }}>{e}</Text></Pressable>
+                    ))}
+                  </View>
+                )}
               </View>
               {item.author.user_id !== user?.user_id && (
                 <Pressable testID={`comment-report-${item.comment_id}`} hitSlop={12} onPress={() => setReport({ kind: "comment", id: item.comment_id, label: "this comment" })} style={{ padding: 4 }}>
@@ -124,6 +170,12 @@ export default function PostDetail() {
       {opts.comments && (
         <View style={[s.barWrap, { paddingBottom: insets.bottom + spacing.sm }]}>
           {preview}
+          {!!replyTo && (
+            <View testID="replying-to" style={s.preview}>
+              <Text style={s.pHint} numberOfLines={1}>↪ Replying to @{replyTo.author.username}</Text>
+              <IconButton testID="cancel-reply" name="close-circle" onPress={() => setReplyTo(null)} />
+            </View>
+          )}
           <View style={s.bar}>
             {opts.photo && (
               <Pressable testID="comment-attach-photo" onPress={attachPhoto} hitSlop={8} style={s.tool}>
@@ -163,7 +215,14 @@ const useStyles = makeStyles((c) => ({
   sortRow: { flexDirection: "row", gap: spacing.sm, paddingHorizontal: spacing.lg, marginBottom: spacing.sm },
   sortChip: { minHeight: 36, paddingHorizontal: spacing.md, justifyContent: "center", borderWidth: 2, borderColor: c.onSurface, borderRadius: 18 },
   sortText: { fontFamily: font, fontWeight: "800", fontSize: 12, color: c.onSurface },
-  time: { fontFamily: font, fontSize: 12, color: c.muted, marginTop: 2 },
+  time: { fontFamily: font, fontSize: 12, color: c.muted },
+  reply: { paddingLeft: spacing.lg + 40 },
+  actions: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: spacing.md, marginTop: 4, minHeight: 28 },
+  act: { fontFamily: font, fontWeight: "800", fontSize: 12, color: c.onSurfaceSecondary },
+  rx: { borderWidth: 1, borderColor: c.border, borderRadius: 12, paddingHorizontal: 8, minHeight: 26, justifyContent: "center" },
+  rxText: { fontFamily: font, fontSize: 12, color: c.onSurface },
+  rxPick: { flexDirection: "row", gap: 4, marginTop: 6, padding: 4, borderRadius: 24, backgroundColor: c.surfaceSecondary, alignSelf: "flex-start" },
+  rxBtn: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
   barWrap: { borderTopWidth: 0.5, borderTopColor: c.border, backgroundColor: c.surface, paddingTop: spacing.sm },
   bar: { flexDirection: "row", alignItems: "center", gap: 2, paddingHorizontal: spacing.md },
   tool: { padding: 6, minWidth: 36, alignItems: "center" },

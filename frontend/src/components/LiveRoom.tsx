@@ -1,10 +1,13 @@
 import { useEffect } from "react";
 import { StyleProp, ViewStyle } from "react-native";
 
+import type { StreamStats } from "@/src/videoQuality";
+
 export type LiveRoomProps = {
   roomType: "call" | "stream"; id: string; video: boolean; muted?: boolean; cameraOff?: boolean; front?: boolean;
   screenShare?: boolean; hostId?: string;
   style?: StyleProp<ViewStyle>; onStatus?: (s: "connecting" | "connected" | "unavailable") => void;
+  onStats?: (s: StreamStats) => void; // publisher only: live connection health for the streamer dashboard
 };
 
 // Fallback (overridden by LiveRoom.web.tsx and LiveRoom.native.tsx).

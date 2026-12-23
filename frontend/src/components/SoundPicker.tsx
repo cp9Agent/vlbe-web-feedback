@@ -18,7 +18,7 @@ const TABS: { id: Tab; label: string }[] = [{ id: "mine", label: "My sounds" }, 
 const MAX_REC_MS = 30_000;
 
 export function useMySounds() {
-  return useQuery({ queryKey: ["my-sounds"], queryFn: () => api<{ sounds: SoundRef[]; builtins: SoundRef[] }>("/sounds/mine") });
+  return useQuery({ queryKey: ["my-sounds"], queryFn: () => api<{ sounds: SoundRef[]; builtins: SoundRef[]; sfx_ready?: boolean }>("/sounds/mine") });
 }
 
 // Instagram-style audio picker: search sound effects or songs, preview, then use. Upload or record your own too.
@@ -58,7 +58,7 @@ export function SoundPicker({ visible, title, onClose, onPick, canReset }: {
     playSound(ref);
   };
   const choose = (id: string | null) => { stopSounds(); onPick(id); };
-  const useHit = async (h: Hit) => {
+  const pickHit = async (h: Hit) => {
     setBusy(h.ext_id);
     try {
       const snd = await api<SoundRef>("/sounds/pick", { method: "POST", body: { source: h.source, ext_id: h.ext_id } });
@@ -96,7 +96,7 @@ export function SoundPicker({ visible, title, onClose, onPick, canReset }: {
           <Pressable testID="sound-picker-close" hitSlop={8} style={s.close} onPress={() => { stopSounds(); onClose(); }}><Icon name="close" size={22} color={colors.onSurface} /></Pressable>
         </View>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0, flexShrink: 0 }} contentContainerStyle={s.tabs}>
-          {TABS.map((t) => (
+          {TABS.filter((t) => t.id !== "sounds" || mine.data?.sfx_ready).map((t) => (
             <Pressable key={t.id} testID={`sound-tab-${t.id}`} onPress={() => setTab(t.id)} style={[s.tab, tab === t.id && s.tabOn]}>
               <Text style={[s.tabText, tab === t.id && { color: colors.onBrandPrimary }]}>{t.label}</Text>
             </Pressable>
@@ -120,7 +120,7 @@ export function SoundPicker({ visible, title, onClose, onPick, canReset }: {
             {searching ? <ActivityIndicator style={{ marginTop: spacing.xl }} color={colors.onSurface} /> : (
               <FlatList data={hits} keyExtractor={(h) => `${h.source}-${h.ext_id}`} contentContainerStyle={{ paddingBottom: spacing.xl }}
                 ListEmptyComponent={<Text style={s.empty}>{err || "Search for a sound to preview it."}</Text>}
-                renderItem={({ item }) => row(item.ext_id, { sound_id: item.ext_id, title: item.title, artist: item.artist, url: item.preview_url, duration: item.duration }, () => useHit(item), undefined, item.cover)} />
+                renderItem={({ item }) => row(item.ext_id, { sound_id: item.ext_id, title: item.title, artist: item.artist, url: item.preview_url, duration: item.duration }, () => pickHit(item), undefined, item.cover)} />
             )}
           </>
         )}

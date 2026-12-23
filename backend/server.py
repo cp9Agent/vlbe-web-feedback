@@ -121,6 +121,8 @@ INDEXES: dict[str, list[IndexModel]] = {
     "scheme_votes": [IndexModel([("month", ASCENDING), ("voter_id", ASCENDING)], name="month_voter", unique=True), IndexModel([("month", ASCENDING), ("owner_id", ASCENDING)], name="month_owner")],
     "scheme_winners": [IndexModel([("month", ASCENDING)], name="month", unique=True)],
     "reports": [IndexModel([("id", ASCENDING)], name="id", unique=True), IndexModel([("status", ASCENDING), ("created_at", DESCENDING)], name="status_time")],
+    "xp_events": [IndexModel([("user_id", ASCENDING), ("action", ASCENDING), ("ref", ASCENDING)], name="once", unique=True),
+                  IndexModel([("user_id", ASCENDING), ("day", ASCENDING)], name="user_day"), IndexModel([("week", ASCENDING)], name="week")],
     "tribe_trophies": [IndexModel([("week", ASCENDING), ("tag", ASCENDING)], name="week_tag", unique=True), IndexModel([("tag", ASCENDING), ("week", DESCENDING)], name="tag_week")],
     "tribe_events": [IndexModel([("event_id", ASCENDING)], name="event_id", unique=True), IndexModel([("tag", ASCENDING), ("starts_at", ASCENDING)], name="tag_time")],
     "tribe_messages": [IndexModel([("tag", ASCENDING), ("created_at", DESCENDING)], name="tag_time")],
@@ -723,6 +725,15 @@ async def delete_account(user=Depends(current_user)):
     uid = user["user_id"]
     if user.get("apple_refresh_token"):  # Apple 5.1.1(v): revoke Sign in with Apple on deletion
         await apple_revoke(user["apple_refresh_token"])
+    if user.get("game_ingress") and livekit_cfg():  # free the streamer's reusable game-stream link
+        with suppress(Exception):
+            from livekit import api as lk
+            cfg = livekit_cfg()
+            a = lk.LiveKitAPI(cfg[2].replace("wss://", "https://"), cfg[0], cfg[1])
+            try:
+                await a.ingress.delete_ingress(lk.DeleteIngressRequest(ingress_id=user["game_ingress"]["id"]))
+            finally:
+                await a.aclose()
     pids = [p["post_id"] async for p in db.posts.find({"user_id": uid}, {"post_id": 1})]
     sids = [s["stream_id"] async for s in db.streams.find({"user_id": uid}, {"stream_id": 1})]
     await db.comments.delete_many({"$or": [{"user_id": uid}, {"post_id": {"$in": pids}}]})
@@ -1374,9 +1385,18 @@ async def toggle_follow(uid: str, user=Depends(current_user)):
 
 
 # ---------------- Posts ----------------
+class InteractiveIn(BaseModel):
+    kind: str  # poll | this_or_that | hot_take | quiz | countdown
+    question: str = ""
+    options: List[str] = []
+    answer: Optional[int] = None  # quiz: index of the right option (hidden until you answer)
+    ends_at: Optional[str] = None  # countdown target (ISO)
+
+
 class PostIn(BaseModel):
-    image: str
+    image: str = ""
     caption: str = ""
+    interactive: Optional[InteractiveIn] = None
     media_type: str = "image"   # image | video
     source: Optional[str] = None  # instagram | facebook when brought over from those apps
 
@@ -1392,7 +1412,7 @@ async def hydrate_posts(posts: list, me_id: str) -> list:
              "media_type": p.get("media_type", "image"), "source": p.get("source"), "repost_count": p.get("repost_count", 0),
              "repost_of": ({"post_id": p["repost_of"], "author": users.get(p.get("repost_author_id"))} if p.get("repost_of") else None),
              "reposted": me_id in p.get("reposters", []), "kind": p.get("kind", "video" if p.get("media_type") == "video" else "post"),
-             "live": p.get("live"), "topic": p.get("topic"),
+             "live": p.get("live"), "topic": p.get("topic"), "interactive": interactive_out(p, me_id), "vibe": vibe_out(p, me_id),
              "like_count": len(p.get("likes", [])), "liked": me_id in p.get("likes", []),
              "comment_count": p.get("comment_count", 0), "author": users.get(p["user_id"]),
              **({"auto_hidden": True, "review_requested": bool(p.get("review_requested")), "review_eta_hours": eta} if p.get("auto_hidden") and p["user_id"] == me_id else {})} for p in posts]
@@ -1408,12 +1428,82 @@ async def insert_post(user: dict, image: str, caption: str, media_type: str = "i
     return p
 
 
+INTERACTIVE_KINDS = ("poll", "this_or_that", "hot_take", "quiz", "countdown")
+
+
+def clean_interactive(i: InteractiveIn) -> dict:
+    """Validate an interactive post block (polls, this-or-that, hot takes, quizzes, countdowns)."""
+    if i.kind not in INTERACTIVE_KINDS:
+        raise HTTPException(400, "Unknown post type")
+    q = i.question.strip()[:200]
+    opts = [o.strip()[:80] for o in i.options if o.strip()]
+    if i.kind == "hot_take":
+        opts = ["Agree", "Disagree"]
+    if i.kind in ("poll", "quiz") and not 2 <= len(opts) <= 4:
+        raise HTTPException(400, "Add 2 to 4 options")
+    if i.kind == "this_or_that" and len(opts) != 2:
+        raise HTTPException(400, "Add exactly 2 choices")
+    if not q:
+        raise HTTPException(400, "Add a question or title")
+    out = {"kind": i.kind, "question": q, "options": opts if i.kind != "countdown" else [], "votes": {}}
+    if i.kind == "quiz":
+        if i.answer is None or not 0 <= i.answer < len(opts):
+            raise HTTPException(400, "Pick the right answer")
+        out["answer"] = i.answer
+    if i.kind == "countdown":
+        try:
+            t = datetime.fromisoformat((i.ends_at or "").replace("Z", "+00:00"))
+        except ValueError:
+            raise HTTPException(400, "Pick a date and time")
+        if _aware(t) <= now():
+            raise HTTPException(400, "Pick a time in the future")
+        out["ends_at"] = _aware(t)
+    return out
+
+
+def interactive_out(p: dict, me_id: str) -> Optional[dict]:
+    it = p.get("interactive")
+    if not it:
+        return None
+    votes = it.get("votes", {})
+    mine = votes.get(me_id)
+    counts = [0] * len(it.get("options", []))
+    for v in votes.values():
+        if 0 <= v < len(counts):
+            counts[v] += 1
+    show = mine is not None or p["user_id"] == me_id
+    return {"kind": it["kind"], "question": it["question"], "options": it.get("options", []), "my_vote": mine, "total": len(votes),
+            "counts": counts if show else None, "answer": it.get("answer") if (it["kind"] == "quiz" and show) else None,
+            "ends_at": iso(it["ends_at"]) if it.get("ends_at") else None}
+
+
+@api.post("/posts/{pid}/vote")
+async def vote_post(pid: str, body: dict, user=Depends(current_user)):
+    """Vote / answer on an interactive post. One vote per person; quizzes reveal the answer after you choose."""
+    choice = body.get("choice")
+    p = await db.posts.find_one({"post_id": pid, "interactive": {"$exists": True}}, {"_id": 0})
+    if not p or not await can_see(user, p["user_id"]):
+        raise HTTPException(404, "Post not found")
+    if not isinstance(choice, int) or isinstance(choice, bool) or not 0 <= choice < len(p["interactive"].get("options", [])):
+        raise HTTPException(400, "Pick one of the options")
+    r = await db.posts.update_one({"post_id": pid, f"interactive.votes.{user['user_id']}": {"$exists": False}},
+                                  {"$set": {f"interactive.votes.{user['user_id']}": choice}})
+    if not r.modified_count:
+        raise HTTPException(409, "You already voted")
+    if p["user_id"] != user["user_id"]:
+        bg(award_xp(user["user_id"], "vote", pid))
+    p = await db.posts.find_one({"post_id": pid}, {"_id": 0})
+    return interactive_out(p, user["user_id"])
+
+
 @api.post("/posts")
 async def create_post(body: PostIn, user=Depends(current_user)):
-    if not body.image:
+    inter = clean_interactive(body.interactive) if body.interactive else None
+    if not body.image and not inter:
         raise HTTPException(400, "Image is required")
-    await check_text(user, body.caption, where="post")
-    p = await insert_post(user, body.image, body.caption, body.media_type, body.source)
+    await check_text(user, f"{body.caption}\n{inter['question'] if inter else ''}\n{' '.join(inter['options']) if inter else ''}", where="post")
+    p = await insert_post(user, body.image, body.caption, body.media_type, body.source, {"interactive": inter} if inter else None)
+    bg(award_xp(user["user_id"], "post", p["post_id"]))
     if body.caption.strip():
         bg(tag_post(p["post_id"], body.caption))
     return (await hydrate_posts([p], user["user_id"]))[0]
@@ -1906,6 +1996,8 @@ async def like(pid: str, user=Depends(current_user)):
         raise HTTPException(404, "Post not found")
     liked = user["user_id"] in p.get("likes", [])
     await db.posts.update_one({"post_id": pid}, {"$pull" if liked else "$addToSet": {"likes": user["user_id"]}})
+    if not liked and p["user_id"] != user["user_id"]:
+        bg(award_xp(p["user_id"], "got_like", f"{pid}:{user['user_id']}"))
     return {"liked": not liked, "like_count": len(p.get("likes", [])) + (-1 if liked else 1)}
 
 
@@ -1925,7 +2017,7 @@ async def comments(pid: str, sort: str = Query("best", pattern="^(best|new)$"), 
     for c in cs:
         if c["user_id"] not in users or (users[c["user_id"]].get("ghost") and user.get("role") != "admin"):
             continue
-        o = comment_out(c, users.get(c["user_id"]))
+        o = comment_out(c, users.get(c["user_id"]), user["user_id"])
         # viewer's own "what I see" preferences strip those media types
         for kind, field in (("photo", "image"), ("gif", "gif"), ("voice", "audio")):
             if user.get(f"hide_{kind}_comments") and o.get(field):
@@ -1935,10 +2027,63 @@ async def comments(pid: str, sort: str = Query("best", pattern="^(best|new)$"), 
     return out
 
 
-def comment_out(c: dict, author) -> dict:
+COMMENT_REACTIONS = ("❤️", "😂", "🔥", "😮", "👏", "💯")
+
+
+def comment_out(c: dict, author, me_id: Optional[str] = None) -> dict:
+    rx = c.get("reactions") or {}
     return {"comment_id": c["comment_id"], "text": c.get("text", ""), "image": c.get("image"), "gif": c.get("gif"),
             "audio": c.get("audio"), "audio_ms": c.get("audio_ms"), "transcript": c.get("transcript"), "best": (c.get("quality") or 0) >= 2.75,
+            "parent_id": c.get("parent_id"), "reactions": {e: len(u) for e, u in rx.items() if u},
+            "my_reactions": [e for e, u in rx.items() if me_id and me_id in u],
             "created_at": iso(c["created_at"]), "author": author}
+
+
+@api.post("/comments/{cid}/react")
+async def react_comment(cid: str, body: dict, user=Depends(current_user)):
+    """Toggle one of several emoji reactions on a comment (people can add more than one)."""
+    e = body.get("emoji")
+    if e not in COMMENT_REACTIONS:
+        raise HTTPException(400, "Pick one of the reactions")
+    c = await db.comments.find_one({"comment_id": cid}, {"_id": 0, "post_id": 1, "reactions": 1})
+    post = c and await db.posts.find_one({"post_id": c["post_id"]}, {"_id": 0, "user_id": 1})
+    if not post or not await can_see(user, post["user_id"]):
+        raise HTTPException(404, "Comment not found")
+    on = user["user_id"] in ((c.get("reactions") or {}).get(e) or [])
+    await db.comments.update_one({"comment_id": cid}, {"$pull" if on else "$addToSet": {f"reactions.{e}": user["user_id"]}})
+    c = await db.comments.find_one({"comment_id": cid}, {"_id": 0})
+    o = comment_out(c, None, user["user_id"])
+    return {"reactions": o["reactions"], "my_reactions": o["my_reactions"]}
+
+
+VIBES = ("🔥", "😂", "😍", "😮", "😢", "😡")
+
+
+def vibe_out(p: dict, me_id: str) -> dict:
+    v = p.get("vibes") or {}
+    counts = {e: 0 for e in VIBES}
+    for m in v.values():
+        if m in counts:
+            counts[m] += 1
+    return {"counts": counts, "total": len(v), "mine": v.get(me_id)}
+
+
+@api.post("/posts/{pid}/vibe")
+async def vibe_check(pid: str, body: dict, user=Depends(current_user)):
+    """Vibe Check: one mood per person per post (tap again to change or the same one to clear); the meter shows how the community feels."""
+    m = body.get("mood")
+    p = await db.posts.find_one({"post_id": pid}, {"_id": 0, "user_id": 1, "vibes": 1})
+    if not p or not await can_see(user, p["user_id"]):
+        raise HTTPException(404, "Post not found")
+    if m not in VIBES:
+        raise HTTPException(400, "Pick one of the moods")
+    key = f"vibes.{user['user_id']}"
+    if (p.get("vibes") or {}).get(user["user_id"]) == m:
+        await db.posts.update_one({"post_id": pid}, {"$unset": {key: ""}})
+    else:
+        await db.posts.update_one({"post_id": pid}, {"$set": {key: m}})
+    p = await db.posts.find_one({"post_id": pid}, {"_id": 0, "vibes": 1})
+    return vibe_out(p, user["user_id"])
 
 
 class CommentIn(BaseModel):
@@ -1947,6 +2092,7 @@ class CommentIn(BaseModel):
     gif: Optional[str] = None
     audio: Optional[str] = None
     audio_ms: Optional[int] = None
+    parent_id: Optional[str] = None  # reply to another comment (threads are one level deep)
 
 
 GIF_HOST_RE = re.compile(r"^https://(media\d?|i)\.giphy\.com/")
@@ -1971,12 +2117,21 @@ async def add_comment(pid: str, body: CommentIn, user=Depends(current_user)):
         if getattr(body, field) and owner.get(key) is False:
             raise HTTPException(403, f"{label} comments are turned off for this post")
     await check_text(user, body.text, where="comment")
-    c = {"comment_id": new_id("cmt"), "post_id": pid, "user_id": user["user_id"], "text": body.text.strip()[:500], "image": body.image,
+    parent = None
+    if body.parent_id:
+        par = await db.comments.find_one({"comment_id": body.parent_id, "post_id": pid}, {"_id": 0, "comment_id": 1, "parent_id": 1})
+        if not par:
+            raise HTTPException(404, "That comment is gone")
+        parent = par.get("parent_id") or par["comment_id"]
+    c = {"comment_id": new_id("cmt"), "post_id": pid, "user_id": user["user_id"], "parent_id": parent, "text": body.text.strip()[:500], "image": body.image,
          "gif": body.gif, "audio": body.audio, "audio_ms": max(0, min(body.audio_ms or 0, 120_000)) if body.audio else None, "created_at": now()}
     await db.comments.insert_one(dict(c))
     await db.posts.update_one({"post_id": pid}, {"$inc": {"comment_count": 1}})
     bg(review_comment(c["comment_id"]))
-    return comment_out(c, public_user(user))
+    if post["user_id"] != user["user_id"] and (len(c["text"]) >= 3 or c["image"] or c["gif"] or c["audio"]):
+        bg(award_xp(user["user_id"], "comment", pid))  # once per post you comment on
+        bg(award_xp(post["user_id"], "got_comment", f"{pid}:{user['user_id']}"))
+    return comment_out(c, public_user(user), user["user_id"])
 
 
 # ---------------- GIFs (GIPHY) ----------------
@@ -2055,129 +2210,7 @@ async def share_media(pid: str):
 
 # ---------------- Instagram / Facebook linking (Meta Graph API) ----------------
 import secrets as pysecrets
-from urllib.parse import urlencode
 
-META_V = "v21.0"
-META_GRAPH = f"https://graph.facebook.com/{META_V}"
-META_SCOPES = "public_profile,pages_show_list,instagram_basic,pages_read_engagement,user_photos"
-
-
-def meta_cfg():
-    aid, sec = os.environ.get("META_APP_ID", "").strip(), os.environ.get("META_APP_SECRET", "").strip()
-    return (aid, sec) if aid and sec else None
-
-
-def meta_redirect(req: Request) -> str:
-    return f"{public_base(req)}/api/meta/callback"
-
-
-@api.get("/meta/status")
-async def meta_status(user=Depends(current_user)):
-    c = await db.meta_connections.find_one({"user_id": user["user_id"]}, {"_id": 0, "token": 0})
-    return {"configured": bool(meta_cfg()), "connected": bool(c), "instagram": bool(c and c.get("ig_id")),
-            "facebook": bool(c), "name": (c or {}).get("fb_name"), "ig_username": (c or {}).get("ig_username")}
-
-
-@api.post("/meta/start")
-async def meta_start(request: Request, user=Depends(current_user)):
-    cfg = meta_cfg()
-    if not cfg:
-        raise HTTPException(503, "Instagram/Facebook linking isn't set up yet. Pick media from your phone for now.")
-    state = pysecrets.token_urlsafe(32)
-    await db.oauth_states.insert_one({"_id": state, "user_id": user["user_id"], "expires_at": now() + timedelta(minutes=10)})
-    q = urlencode({"client_id": cfg[0], "redirect_uri": meta_redirect(request), "response_type": "code", "state": state, "scope": META_SCOPES})
-    return {"url": f"https://www.facebook.com/{META_V}/dialog/oauth?{q}"}
-
-
-def _done_page(msg: str):
-    return Response(f"<html><body style='font-family:sans-serif;text-align:center;padding:60px;background:#000;color:#fff'><h2>{h(msg)}</h2>"
-                    "<p>You can close this window and return to VlBΞ.</p><script>setTimeout(()=>window.close(),1500)</script></body></html>", media_type="text/html")
-
-
-@api.get("/meta/callback")
-async def meta_callback(request: Request, code: str = "", state: str = "", error: str = ""):
-    cfg = meta_cfg()
-    if error or not code or not state or not cfg:
-        return _done_page("Connection cancelled")
-    row = await db.oauth_states.find_one_and_delete({"_id": state})
-    exp = (row or {}).get("expires_at")
-    if not row or (exp.replace(tzinfo=timezone.utc) if exp.tzinfo is None else exp) < now():
-        return _done_page("That link expired. Please try again.")
-    try:
-        async with httpx.AsyncClient(timeout=20) as hc:
-            t = await hc.get(f"{META_GRAPH}/oauth/access_token", params={"client_id": cfg[0], "client_secret": cfg[1], "redirect_uri": meta_redirect(request), "code": code})
-            t.raise_for_status()
-            token = t.json()["access_token"]
-            lt = await hc.get(f"{META_GRAPH}/oauth/access_token", params={"grant_type": "fb_exchange_token", "client_id": cfg[0], "client_secret": cfg[1], "fb_exchange_token": token})
-            token = lt.json().get("access_token", token) if lt.status_code == 200 else token
-            me_r = (await hc.get(f"{META_GRAPH}/me", params={"fields": "id,name", "access_token": token})).json()
-            pages = (await hc.get(f"{META_GRAPH}/me/accounts", params={"fields": "id,name,instagram_business_account{id,username}", "access_token": token})).json().get("data", [])
-    except Exception as e:
-        logger.error("meta callback failed: %s", type(e).__name__)
-        return _done_page("Couldn't connect right now. Please try again.")
-    page = next((p for p in pages if p.get("instagram_business_account")), None)
-    ig = (page or {}).get("instagram_business_account") or {}
-    await db.meta_connections.update_one({"user_id": row["user_id"]}, {"$set": {
-        "user_id": row["user_id"], "token": token, "fb_id": me_r.get("id"), "fb_name": me_r.get("name"),
-        "ig_id": ig.get("id"), "ig_username": ig.get("username"), "updated_at": now()}}, upsert=True)
-    return _done_page("Connected to VlBΞ!")
-
-
-@api.get("/meta/media")
-async def meta_media(user=Depends(current_user)):
-    c = await db.meta_connections.find_one({"user_id": user["user_id"]}, {"_id": 0})
-    if not c:
-        raise HTTPException(409, "Connect Instagram or Facebook first")
-    items = []
-    async with httpx.AsyncClient(timeout=20) as hc:
-        if c.get("ig_id"):
-            r = await hc.get(f"{META_GRAPH}/{c['ig_id']}/media", params={"fields": "id,caption,media_type,media_product_type,media_url,thumbnail_url,timestamp",
-                                                                       "limit": 50, "access_token": c["token"]})
-            for m in r.json().get("data", []) if r.status_code == 200 else []:
-                if m.get("media_url") and m.get("media_type") in ("IMAGE", "VIDEO", "CAROUSEL_ALBUM"):
-                    items.append({"remote_id": m["id"], "source": "instagram", "media_type": "video" if m["media_type"] == "VIDEO" else "image",
-                                  "is_reel": m.get("media_product_type") == "REELS", "url": m["media_url"],
-                                  "thumb": m.get("thumbnail_url") or m["media_url"], "caption": m.get("caption", "")})
-        r = await hc.get(f"{META_GRAPH}/me/photos", params={"type": "uploaded", "fields": "id,name,images", "limit": 50, "access_token": c["token"]})
-        for m in r.json().get("data", []) if r.status_code == 200 else []:
-            if m.get("images"):
-                items.append({"remote_id": m["id"], "source": "facebook", "media_type": "image", "is_reel": False,
-                              "url": m["images"][0]["source"], "thumb": m["images"][-1]["source"], "caption": m.get("name", "")})
-    done = {d["remote_id"] async for d in db.posts.find({"user_id": user["user_id"], "remote_id": {"$in": [i["remote_id"] for i in items]}}, {"remote_id": 1})}
-    return [{**i, "imported": i["remote_id"] in done} for i in items]
-
-
-class MetaImportIn(BaseModel):
-    remote_ids: list[str]
-
-
-@api.post("/meta/import")
-async def meta_import(body: MetaImportIn, user=Depends(current_user)):
-    wanted = set(body.remote_ids[:20])
-    items = [i for i in await meta_media(user) if i["remote_id"] in wanted and not i["imported"]]
-    made = 0
-    async with httpx.AsyncClient(timeout=120, follow_redirects=True) as hc:
-        for i in items:
-            try:
-                r = await hc.get(i["url"])
-                r.raise_for_status()
-            except Exception:
-                continue
-            ctype = r.headers.get("content-type", "video/mp4" if i["media_type"] == "video" else "image/jpeg").split(";")[0]
-            ext = "mp4" if i["media_type"] == "video" else "jpg"
-            path = f"{APP_NAME}/uploads/{user['user_id']}/{uuid.uuid4().hex}.{ext}"
-            res = await run_in_threadpool(put_object, path, r.content, ctype)
-            await db.files.insert_one({"storage_path": res["path"], "owner_id": user["user_id"], "content_type": ctype, "created_at": now(), "is_deleted": False})
-            await check_text(user, i["caption"], where="import")
-            await insert_post(user, res["path"], i["caption"], i["media_type"], i["source"], {"remote_id": i["remote_id"]})
-            made += 1
-    return {"imported": made}
-
-
-@api.delete("/meta/connection")
-async def meta_disconnect(user=Depends(current_user)):
-    await db.meta_connections.delete_many({"user_id": user["user_id"]})
-    return {"connected": False}
 
 
 # ---------------- Chat ----------------
@@ -2681,6 +2714,8 @@ async def reminder_loop():
             await send_support_overdue_alerts()
         with suppress(Exception):
             await check_livekit_health()
+        with suppress(Exception):
+            await sweep_streams()
 
 
 async def award_weekly_trophies():
@@ -3353,16 +3388,54 @@ class StreamIn(BaseModel):
     filter: Optional[str] = None
 
 
+HOST_RECOVERY_SECS = 60
+
+
+def host_reconnecting(s: dict) -> bool:
+    """Viewers see 'Reconnecting…' once the host's 5s heartbeat has been missing for 15s (until the 60s window ends the live)."""
+    return bool(s.get("is_live") and not s.get("paused") and s.get("last_heartbeat") and _aware(s["last_heartbeat"]) < now() - timedelta(seconds=15))  # a host whose network drops gets this long to come back before the live ends
+
+
 async def sweep_streams():
-    """End streams whose host app closed: no heartbeat for 30s while live, or paused for over 5 minutes."""
+    """End streams whose host app closed: no heartbeat for 60s while live (SmartStream recovery window), or paused for over 5 minutes."""
     await apply_nudity_bans()
-    await db.streams.update_many({"is_live": True, "paused": {"$ne": True}, "last_heartbeat": {"$lt": now() - timedelta(seconds=30)}},
+    gone = [x async for x in db.streams.find({"is_live": True, "paused": {"$ne": True}, "last_heartbeat": {"$lt": now() - timedelta(seconds=HOST_RECOVERY_SECS)}},
+                                              {"_id": 0, "stream_id": 1, "user_id": 1, "created_at": 1})]
+    for x in gone:  # long lives that ended because the app closed still earn their Vibe XP
+        if x.get("created_at") and now() - _aware(x["created_at"]) >= timedelta(minutes=5):
+            bg(award_xp(x["user_id"], "live", x["stream_id"]))
+    await db.streams.update_many({"is_live": True, "paused": {"$ne": True}, "last_heartbeat": {"$lt": now() - timedelta(seconds=HOST_RECOVERY_SECS)}},
                                  {"$set": {"is_live": False, "ended_reason": "app_closed", "ended_at": now()}})
     await db.streams.update_many({"is_live": True, "paused": True, "paused_reason": {"$nin": ["nudity_warning", "background", "away"]}, "paused_at": {"$lt": now() - timedelta(minutes=5)}},
                                  {"$set": {"is_live": False, "ended_reason": "paused_timeout", "ended_at": now()}})
     # in the background / on another screen the app is still open; a phone that kills the app stops answering for good
     await db.streams.update_many({"is_live": True, "paused": True, "paused_reason": {"$in": ["background", "away"]}, "last_heartbeat": {"$lt": now() - timedelta(minutes=30)}},
                                  {"$set": {"is_live": False, "ended_reason": "paused_timeout", "ended_at": now()}})
+
+
+PROBE_BYTES = os.urandom(400_000)
+
+
+@api.get("/net/ping")
+async def net_ping():
+    return {"ok": True}
+
+
+@api.get("/net/probe")
+async def net_probe(user=Depends(current_user)):
+    """Pre-live connection test: a fixed 400 KB download the app times to estimate bandwidth."""
+    return Response(PROBE_BYTES, media_type="application/octet-stream", headers={"Cache-Control": "no-store"})
+
+
+@api.post("/net/probe")
+async def net_probe_up(request: Request, user=Depends(current_user)):
+    """Pre-live connection test: the app uploads ~300 KB and times it to estimate upload speed."""
+    n = 0
+    async for chunk in request.stream():
+        n += len(chunk)
+        if n > 2_000_000:
+            raise HTTPException(413, "Too big")
+    return {"bytes": n}
 
 
 @api.post("/streams/{sid}/heartbeat")
@@ -3407,7 +3480,8 @@ async def stream_out(s, users=None):
     host = (users or {}).get(s["user_id"]) or public_user(await db.users.find_one({"user_id": s["user_id"]}, {"_id": 0}))
     return {"stream_id": s["stream_id"], "title": s["title"], "category": s.get("category", ""), "cover": s.get("cover"),
             "is_live": s["is_live"], "viewers": await db.stream_viewers.count_documents({"stream_id": s["stream_id"], "last_seen": {"$gte": now() - timedelta(seconds=25)}}) if s["is_live"] else s.get("viewers", 0), "started_at": iso(s["created_at"]), "host": host,
-            "has_video": bool(s.get("frame_seq")), "media_ready": bool(livekit_cfg()), "media_trouble": await live_video_trouble(), "gift_total": s.get("gift_total", 0), "paused": bool(s.get("paused"))}
+            "has_video": bool(s.get("frame_seq")), "media_ready": bool(livekit_cfg()), "media_trouble": await live_video_trouble(), "gift_total": s.get("gift_total", 0), "paused": bool(s.get("paused")),
+            "host_reconnecting": host_reconnecting(s)}
 
 
 @api.get("/streams")
@@ -3487,9 +3561,12 @@ async def leave_stream(sid: str, user=Depends(current_user)):
 
 @api.post("/streams/{sid}/end")
 async def end_stream(sid: str, user=Depends(current_user)):
+    st = await db.streams.find_one({"stream_id": sid, "user_id": user["user_id"]}, {"_id": 0, "created_at": 1, "is_live": 1})
     r = await db.streams.update_one({"stream_id": sid, "user_id": user["user_id"]}, {"$set": {"is_live": False, "ended_at": now()}})
     if not r.matched_count:
         raise HTTPException(404, "Stream not found")
+    if st and st.get("is_live") and st.get("created_at") and now() - _aware(st["created_at"]) >= timedelta(minutes=5):
+        bg(award_xp(user["user_id"], "live", sid))
     await db.calls.update_many({"stream_id": sid, "status": "ringing"}, {"$set": {"status": "missed", "ended_at": now()}})
     await db.calls.update_many({"stream_id": sid, "status": "accepted"}, {"$set": {"status": "ended", "ended_at": now()}})
     return {"ok": True}
@@ -4751,6 +4828,8 @@ async def stream_live(sid: str, request: Request, since: Optional[str] = None, u
         "is_live": s["is_live"], "viewers": await db.stream_viewers.count_documents({"stream_id": sid, "last_seen": {"$gte": now() - timedelta(seconds=25)}}) if s["is_live"] else s.get("viewers", 0),
         "frame_seq": s.get("frame_seq", 0), "gift_total": s.get("gift_total", 0), "host_muted": bool(s.get("host_muted")), "ingress": bool(s.get("ingress_id")),
         "gift_sound": s.get("gift_sound", True), "gift_anim": s.get("gift_anim", True), "subs_only_chat": s.get("subs_only_chat", False), "likes": s.get("likes", 0), "filter": s.get("filter", "none"), "wallpaper": s.get("wallpaper"), "paused": bool(s.get("paused")), "paused_reason": s.get("paused_reason"),
+        "host_reconnecting": host_reconnecting(s),
+        "started_at": iso(s["created_at"]) if s.get("created_at") else None,
         "goal": {"title": s["goal_title"], "target": s["goal_target"], "progress": s.get("goal_progress", 0)} if s.get("goal_target") else None,
         "chat": [{"id": c["id"], "user_id": None if c.get("name") == "VlBΞ Team" else c.get("user_id"), "name": c["name"], "text": c["text"], "sub": c.get("sub", False), "ns": c.get("ns"), "fam": c.get("fam"), "fb": c.get("fb"), "fav": c.get("fav"), "tier": c.get("tier"), "gift": c.get("gift"), "sec": c.get("sec", False), "kind": c.get("kind"), "created_at": iso(c["created_at"])} for c in reversed(cs)],
         **(await guest_state(s, user, role)),
@@ -5970,15 +6049,33 @@ async def stream_ingress(sid: str, user=Depends(adult_user)):
         raise HTTPException(503, "Game streaming needs live video set up (LiveKit keys)")
     from livekit import api as lk
     a = lk.LiveKitAPI(cfg[2].replace("wss://", "https://"), cfg[0], cfg[1])
+    ident, pname = f"{user['user_id']}_game", f"{user.get('username') or 'streamer'} (game)"
+    gi = (await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0, "game_ingress": 1}) or {}).get("game_ingress")
+    info = None
     try:
-        info = await a.ingress.create_ingress(lk.CreateIngressRequest(
-            input_type=lk.IngressInput.RTMP_INPUT, name=f"game_{sid}", room_name=f"stream_{sid}",
-            participant_identity=f"{user['user_id']}_game", participant_name=f"{user.get('username') or 'streamer'} (game)", enable_transcoding=False))
+        if gi:  # one reusable link per streamer (LiveKit limits how many ingresses an account may keep)
+            with suppress(Exception):
+                info = await a.ingress.update_ingress(lk.UpdateIngressRequest(ingress_id=gi["id"], name=f"game_{sid}", room_name=f"stream_{sid}",
+                                                                              participant_identity=ident, participant_name=pname))
+        if not info:
+            req = lk.CreateIngressRequest(input_type=lk.IngressInput.RTMP_INPUT, name=f"game_{sid}", room_name=f"stream_{sid}",
+                                          participant_identity=ident, participant_name=pname, enable_transcoding=True)
+            try:
+                info = await a.ingress.create_ingress(req)
+            except Exception:
+                # free up links nobody owns any more, then try once more
+                keep = {u["game_ingress"]["id"] async for u in db.users.find({"game_ingress.id": {"$exists": True}}, {"_id": 0, "game_ingress": 1})}
+                for x in (await a.ingress.list_ingress(lk.ListIngressRequest())).items:
+                    if x.ingress_id not in keep:
+                        with suppress(Exception):
+                            await a.ingress.delete_ingress(lk.DeleteIngressRequest(ingress_id=x.ingress_id))
+                info = await a.ingress.create_ingress(req)
     except Exception as e:
         logger.warning("ingress failed: %s", e)
         raise HTTPException(502, "Couldn't create a game stream link right now")
     finally:
         await a.aclose()
+    await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"game_ingress": {"id": info.ingress_id, "url": info.url, "key": info.stream_key}}})
     await db.streams.update_one({"stream_id": sid}, {"$set": {"ingress_id": info.ingress_id, "ingress_url": info.url, "ingress_key": info.stream_key}})
     return {"url": info.url, "stream_key": info.stream_key}
 
@@ -6237,6 +6334,26 @@ async def resolve_sound(owner_id: str, ref: Optional[str]) -> Optional[dict]:
     return await sound_out(sd) if sd else None
 
 
+_sfx = {"at": None, "ok": False}
+
+
+async def sfx_ready() -> bool:
+    """Sound effects search shows only while the Freesound key really works (checked at most hourly)."""
+    key = os.environ.get("FREESOUND_API_KEY")
+    if not key:
+        return False
+    if _sfx["at"] and now() - _sfx["at"] < timedelta(hours=1):
+        return _sfx["ok"]
+    _sfx["at"] = now()
+    try:
+        async with httpx.AsyncClient(timeout=8) as c:
+            r = await c.get("https://freesound.org/apiv2/search/", headers={"Authorization": f"Token {key}"}, params={"query": "clap", "page_size": 1})
+        _sfx["ok"] = r.status_code == 200
+    except Exception:
+        _sfx["ok"] = False
+    return _sfx["ok"]
+
+
 @api.get("/sounds/search")
 async def sound_search(q: str = Query(min_length=1, max_length=100), kind: str = "sounds", user=Depends(adult_user)):
     """Instagram-style audio search: free sound effects (Freesound) or 30-second song previews (Deezer)."""
@@ -6345,7 +6462,7 @@ async def sound_upload(file: UploadFile = File(...), title: str = Form("My sound
 async def my_sounds(user=Depends(adult_user)):
     sds = await db.user_sounds.find({"user_id": user["user_id"], "is_deleted": {"$ne": True}}, {"_id": 0}).sort("created_at", -1).to_list(100)
     outs = await asyncio.gather(*(sound_out(s) for s in sds))
-    return {"sounds": [o for o in outs if o], "builtins": [{"sound_id": f"builtin:{k}", "title": v, "builtin": k} for k, v in BUILTIN_SOUNDS.items()]}
+    return {"sounds": [o for o in outs if o], "sfx_ready": await sfx_ready(), "builtins": [{"sound_id": f"builtin:{k}", "title": v, "builtin": k} for k, v in BUILTIN_SOUNDS.items()]}
 
 
 @api.delete("/sounds/{snd}")
@@ -6783,12 +6900,6 @@ async def gamer_clip_reply(body: ClipReplyIn, user=Depends(current_user)):
          "text": "🎬 Replied with my clip — your turn!", "post_id": clip["post_id"], "created_at": now()}
     await db.messages.insert_one(dict(m))
     return msg_out(m)
-
-
-@api.post("/gamer/unmatch/{uid}")
-async def gamer_unmatch(uid: str, user=Depends(current_user)):
-    await db.gamer_swipes.update_one({"from_id": user["user_id"], "to_id": uid}, {"$set": {"like": False, "created_at": now()}}, upsert=True)
-    return {"ok": True}
 
 
 @api.post("/gamer/reset-passes")
@@ -7367,6 +7478,101 @@ async def translate_content(body: ContentTrIn, user=Depends(current_user)):
     with suppress(DuplicateKeyError):
         await db.content_translations.insert_one({"key": key, "out": out, "created_at": now()})
     return {"text": out, "lang": lang}
+
+
+# ---------------- Vibe XP: levels 1–100, ranks, badges, weekly challenges ----------------
+# Rewards meaningful participation only: every action has a small daily cap, the same thing never pays twice,
+# your own likes/comments on your own posts earn nothing, and there are no streaks to keep up.
+XP_RULES = {  # action: (xp, daily cap)
+    "post": (10, 3), "comment": (2, 15), "vote": (1, 20), "live": (15, 2),
+    "got_like": (1, 40), "got_comment": (2, 20), "challenge": (25, 3),
+}
+RANKS = [(100, "Legend"), (75, "Icon"), (50, "Nova"), (25, "Pulse"), (10, "Glow"), (1, "Spark")]
+BADGE_LEVELS = {5: "Rising Vibe", 10: "Glow Up", 25: "Pulse Maker", 50: "Nova Star", 75: "Icon Status", 100: "VlBΞ Legend"}
+WEEKLY_CHALLENGES = [
+    {"id": "create", "title": "Share 2 posts", "action": "post", "goal": 2},
+    {"id": "voice", "title": "Vote on 5 polls or quizzes", "action": "vote", "goal": 5},
+    {"id": "talk", "title": "Leave 5 comments", "action": "comment", "goal": 5},
+]
+
+
+def xp_for_level(n: int) -> int:
+    return int(40 * (n - 1) ** 1.6)
+
+
+def level_of(xp: int) -> int:
+    n = 1
+    while n < 100 and xp >= xp_for_level(n + 1):
+        n += 1
+    return n
+
+
+def week_key(t=None) -> str:
+    y, w, _ = (t or now()).isocalendar()
+    return f"{y}-W{w:02d}"
+
+
+async def award_xp(uid: str, action: str, ref: str):
+    """Give XP once per (action, ref), within the action's daily cap. Never raises."""
+    with suppress(Exception):
+        pts, cap = XP_RULES[action]
+        day = now().date().isoformat()
+        if await db.xp_events.count_documents({"user_id": uid, "action": action, "day": day}) >= cap:
+            return
+        await db.xp_events.insert_one({"user_id": uid, "action": action, "ref": ref, "day": day, "week": week_key(), "xp": pts, "created_at": now()})
+        await db.users.update_one({"user_id": uid}, {"$inc": {"vibe_xp": pts}})
+        if action != "challenge":
+            await check_challenges(uid)
+
+
+async def check_challenges(uid: str):
+    wk = week_key()
+    for ch in WEEKLY_CHALLENGES:
+        n = await db.xp_events.count_documents({"user_id": uid, "action": ch["action"], "week": wk})
+        if n >= ch["goal"]:
+            await award_xp(uid, "challenge", f"{wk}:{ch['id']}")
+
+
+def rank_of(level: int) -> str:
+    return next(r for lv, r in RANKS if level >= lv)
+
+
+async def xp_summary(u: dict) -> dict:
+    xp = int(u.get("vibe_xp", 0))
+    lvl = level_of(xp)
+    cur, nxt = xp_for_level(lvl), xp_for_level(min(100, lvl + 1))
+    return {"xp": xp, "level": lvl, "rank": rank_of(lvl), "level_start": cur, "next_level_at": nxt if lvl < 100 else None,
+            "progress": 1.0 if lvl >= 100 else round((xp - cur) / max(1, nxt - cur), 3),
+            "badges": [{"level": k, "name": v} for k, v in BADGE_LEVELS.items() if lvl >= k]}
+
+
+@api.get("/me/xp")
+async def my_xp(user=Depends(current_user)):
+    u = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0}) or user
+    wk, day = week_key(), now().date().isoformat()
+    today = {a: 0 for a in XP_RULES}
+    async for e in db.xp_events.find({"user_id": user["user_id"], "day": day}, {"_id": 0, "action": 1}):
+        today[e["action"]] += 1
+    chs = []
+    for ch in WEEKLY_CHALLENGES:
+        n = await db.xp_events.count_documents({"user_id": user["user_id"], "action": ch["action"], "week": wk})
+        done = bool(await db.xp_events.find_one({"user_id": user["user_id"], "action": "challenge", "ref": f"{wk}:{ch['id']}"}, {"_id": 1}))
+        chs.append({"id": ch["id"], "title": ch["title"], "progress": min(n, ch["goal"]), "goal": ch["goal"], "done": done, "reward": XP_RULES["challenge"][0]})
+    week_xp = sum([e["xp"] async for e in db.xp_events.find({"user_id": user["user_id"], "week": wk}, {"_id": 0, "xp": 1})])
+    return {**(await xp_summary(u)), "week_xp": week_xp, "challenges": chs,
+            "today": [{"action": a, "done": today[a], "cap": XP_RULES[a][1], "xp": XP_RULES[a][0]} for a in XP_RULES if a != "challenge"]}
+
+
+@api.get("/xp/leaderboard")
+async def xp_leaderboard(user=Depends(current_user)):
+    """This week's top 20 by Vibe XP (only people in your own age group; resets every Monday)."""
+    hid = set(await hidden_for(user))
+    rows = await db.xp_events.aggregate([{"$match": {"week": week_key()}}, {"$group": {"_id": "$user_id", "xp": {"$sum": "$xp"}}},
+                                         {"$match": {"_id": {"$nin": list(hid)}}}, {"$sort": {"xp": -1}}, {"$limit": 40}]).to_list(40)
+    users = {u["user_id"]: u async for u in db.users.find({"user_id": {"$in": [r["_id"] for r in rows]}}, {"_id": 0}) if not ban_message(u)}
+    rows = [r for r in rows if r["_id"] in users][:20]
+    return [{"user": public_user(users[r["_id"]]), "week_xp": r["xp"], "level": level_of(int(users[r["_id"]].get("vibe_xp", 0)))}
+            for r in rows if r["_id"] in users]
 
 
 app.include_router(api)

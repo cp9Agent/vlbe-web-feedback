@@ -66,27 +66,29 @@ export function NotifySettings() {
   };
   return (
     <View testID="notify-settings" style={{ gap: spacing.md }}>
+      {n.email_ready && <>
       <View style={s.row}>
         <View style={{ flex: 1 }}>
           <Text style={s.rowTitle}>Weekly activity email</Text>
-          <Text style={s.small}>{n.email_ready ? "New followers, comments and lives from your week" : "Email isn't set up yet"}</Text>
+          <Text style={s.small}>New followers, comments and lives from your week</Text>
         </View>
-        <Switch testID="email-digest-switch" value={n.email_digest} disabled={!n.email_ready} onValueChange={(v) => set({ email_digest: v })} />
+        <Switch testID="email-digest-switch" value={n.email_digest} onValueChange={(v) => set({ email_digest: v })} />
       </View>
       <View style={s.row}>
         <View style={{ flex: 1 }}>
           <Text style={s.rowTitle}>Email me when a streamer invites me to their live</Text>
-          <Text style={s.small}>{n.email_ready ? "At most one email per streamer per hour" : "Email isn't set up yet"}</Text>
+          <Text style={s.small}>At most one email per streamer per hour</Text>
         </View>
-        <Switch testID="email-live-alerts-switch" value={n.email_live_alerts} disabled={!n.email_ready} onValueChange={(v) => set({ email_live_alerts: v })} />
+        <Switch testID="email-live-alerts-switch" value={n.email_live_alerts} onValueChange={(v) => set({ email_live_alerts: v })} />
       </View>
-      <View style={s.row}>
+      </>}
+      {n.sms_ready && (n.verify_ready || n.phone_verified) && <View style={s.row}>
         <View style={{ flex: 1 }}>
           <Text style={s.rowTitle}>Text me when people I follow go live</Text>
-          <Text style={s.small}>{!n.sms_ready ? "Text alerts aren't set up yet" : n.phone_verified ? `Texts go to ${n.phone}` : "Verify your phone first"}</Text>
+          <Text style={s.small}>{n.phone_verified ? `Texts go to ${n.phone}` : "Verify your phone first"}</Text>
         </View>
-        <Switch testID="sms-alerts-switch" value={n.sms_alerts} disabled={!n.sms_ready || !n.phone_verified} onValueChange={(v) => set({ sms_alerts: v })} />
-      </View>
+        <Switch testID="sms-alerts-switch" value={n.sms_alerts} disabled={!n.phone_verified} onValueChange={(v) => set({ sms_alerts: v })} />
+      </View>}
       {n.verify_ready && !verifying && (
         <Button testID="verify-phone-button" title={n.phone_verified ? "Change phone number" : "Verify phone number"} variant="secondary" icon="call-outline" onPress={() => setVerifying(true)} />
       )}

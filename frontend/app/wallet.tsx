@@ -152,13 +152,12 @@ export default function WalletScreen() {
           {pending && <Text testID="payment-pending" style={s.pending}>Confirming your payment…</Text>}
         </View>
 
-        <Text style={s.section}>Get coins</Text>
-        {!canBuy && <Text testID="play-billing-unavailable" style={s.payNote}>{Platform.OS === "ios" ? "Coin packs are bought through the App Store on iPhone. App Store purchases aren't available on this version of the app." : "Coin packs are bought through Google Play on Android. Google Play purchases aren't available on this version of the app."}</Text>}
+        {canBuy && <Text style={s.section}>Get coins</Text>}
         {canBuy && <>
         <View style={s.methods} testID="pay-methods">
-          {methods.map((m) => (
-            <Pressable key={m.id} testID={`pay-method-${m.id}`} onPress={() => (m.on ? setMethod(m.id) : toast(`${m.label} isn't set up yet`))}
-              style={[s.method, method === m.id && { backgroundColor: colors.brandPrimary }, !m.on && { opacity: 0.45 }]}>
+          {methods.filter((m) => m.on).map((m) => (
+            <Pressable key={m.id} testID={`pay-method-${m.id}`} onPress={() => setMethod(m.id)}
+              style={[s.method, method === m.id && { backgroundColor: colors.brandPrimary }]}>
               <Text style={[s.methodText, method === m.id && { color: colors.onBrandPrimary }]}>{m.label}</Text>
             </Pressable>
           ))}

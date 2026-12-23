@@ -183,3 +183,16 @@ Feed with photos + 1:1 chat + profiles/follow, AIM-style chat-first, photo-first
 - Contacts permission text now says VlBΞ. LiveKit keys still invalid (url not wss, key not API...).
 - Admin › Setup tab: GET /api/admin/livekit-status (format + real LiveKit list_rooms call), GET/POST /api/admin/reviewer-account (appreview@vibelive.vip, random password shown once to admin, 3 sample posts + upcoming live).
 - Iter74 fixes: reviewer reset clears lockout, marks safety/language/tutorial done, re-creates sample live if past, tops up posts. Setup tab moved 2nd.
+
+## Dec 2026 — App Store 2.5.19 compliance pass
+- Removed: /brand-preview dev screen, Meta (Instagram/Facebook) OAuth linking (never configured), /gamer/unmatch dead route.
+- Hidden-when-unavailable: unconfigured payment methods, email/SMS notify rows, iOS screen share, sound-effects tab (Freesound key invalid), ended-live chat bar.
+- Fixed LiveKit game-stream ingress (transcoding + per-user reuse + cleanup on deletion).
+- Review notes: /app/memory/APP_REVIEW_NOTES.md; report: /app/memory/COMPLIANCE_2_5_19.md.
+- Roadmap chosen by user (in order): compliance ✅ → steadier lives (SmartStream) → new post types & comments → rewards/levels; then pro camera effects via a paid provider; gifts: improve current animations + real 3D models later.
+
+## Dec 2026 — SmartStream, interactive posts, Vibe XP
+- SmartStream: modes auto/ultra/hd/balanced/saver/audio (src/videoQuality.ts), auto audio-only fallback with hysteresis (src/smartStream.ts), host health pill (StreamHealth.tsx), pre-live ConnectionTest (/api/net/ping|probe), 60s host recovery window + viewer "Reconnecting…" (host_reconnecting).
+- Interactive posts: poll, this_or_that, hot_take, quiz, countdown (POST /posts interactive, POST /posts/{pid}/vote); Vibe Check meter (POST /posts/{pid}/vibe); comment replies (parent_id) + emoji reactions (POST /comments/{cid}/react).
+- Vibe XP: levels 1–100, ranks, badges, 3 weekly challenges, daily caps, no streaks (GET /me/xp, /xp/leaderboard, /rewards screen, profile VibeLevelCard). xp_events collection unique (user, action, ref).
+- Remaining roadmap: Vibe Versus/Remix/Cypher, comment games, studio/AI editing, Living Posts/Canvas/Universe/Quest, premium cosmetics & monetization, pro camera effects (paid SDK, e.g. Banuba — needs licence + native build), 3D gift models (needs GLB assets), creator analytics.

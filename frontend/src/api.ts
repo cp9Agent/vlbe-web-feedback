@@ -146,10 +146,16 @@ export type Post = {
   topic?: string | null; repost_count?: number; repost_of?: { post_id: string; author?: User | null } | null; reposted?: boolean; kind?: "post" | "video" | "live";
   live?: { stream_id: string; title: string; category?: string; peak_viewers: number; gift_total: number; likes: number; minutes: number; clip?: boolean; frames?: string[]; clipped_by?: { user_id: string; username: string; auto?: boolean; reason?: string | null } } | null;
   comment_opts?: { comments: boolean; photo: boolean; gif: boolean; voice: boolean };
+  interactive?: Interactive | null;
+  vibe?: { counts: Record<string, number>; total: number; mine?: string | null };
+};
+export type Interactive = {
+  kind: "poll" | "this_or_that" | "hot_take" | "quiz" | "countdown"; question: string; options: string[];
+  my_vote?: number | null; total: number; counts?: number[] | null; answer?: number | null; ends_at?: string | null;
 };
 export type Comment = {
   comment_id: string; text: string; image?: string | null; gif?: string | null; audio?: string | null; audio_ms?: number | null; transcript?: string | null; best?: boolean;
-  created_at: string; author: User;
+  created_at: string; author: User; parent_id?: string | null; reactions?: Record<string, number>; my_reactions?: string[];
 };
 export const shareUrl = (pid: string) => `${BASE}/api/p/${pid}`;
 export type Stream = {

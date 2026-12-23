@@ -210,7 +210,7 @@ export default function Settings() {
           </Pressable>
         )}
 
-        <Text style={s.section}>Live & call video quality</Text>
+        <Text style={s.section}>Live streaming quality</Text>
         <View style={s.card}><VideoQualityPicker /></View>
 
         <Text style={s.section}>Data sharing</Text>
@@ -318,7 +318,6 @@ export default function Settings() {
             )}
           </View>
         )}
-        {user?.role === "admin" && <Button testID="open-brand-preview" title="App icon & splash preview" icon="image-outline" variant="secondary" onPress={() => router.push("/brand-preview" as any)} />}
         <Button testID="logout-button" title="Log out" variant="secondary" icon="log-out-outline" onPress={logout} />
         <Pressable testID="delete-profile-button" onPress={() => { setTyped(""); setConfirm(true); }} style={s.danger}>
           <Icon name="trash-outline" size={18} color={colors.error} />

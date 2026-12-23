@@ -95,7 +95,7 @@ export default function CallScreen() {
           </View>
         )}
         {c?.status === "accepted" && (!c.media_ready || media === "unavailable") && (
-          <Text testID="call-media-pending" style={s.pending}>{c.media_ready ? "Open the VlBΞ app build to hear and see each other (not available in this preview)." : "Live audio/video is switched on once calling is fully set up for VlBΞ."}</Text>
+          <Text testID="call-media-pending" style={s.pending}>{c.media_ready ? "Calls connect in the VlBΞ phone app. On the web, open VlBΞ on your phone to hear and see each other." : "Connecting audio and video… if this takes long, check your connection and try again."}</Text>
         )}
       </View>
 

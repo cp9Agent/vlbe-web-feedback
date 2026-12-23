@@ -1,31 +1,35 @@
-# VlBΞ — App Review Notes (paste into App Store Connect › App Review Information › Notes)
+# VlBΞ: Multistream — App Review Notes
+(Paste the "NOTES FOR APP REVIEW" section into App Store Connect › App Review Information › Notes.)
 
-Sign-in: use the demo account in the Sign-in Information fields (created from Admin › Setup in the published app). It is an adult account with sample posts and an upcoming live, and skips onboarding pop-ups. Sign in with Apple and Google are also available.
+## NOTES FOR APP REVIEW
 
-WHAT THE APP DOES
-VlBΞ is a social livestreaming app. Users post photos/text, follow creators, chat, and watch or host live video streams. Tap the Live tab to see live and upcoming streams; tap Go Live to host one (camera and microphone are requested only at that moment).
+DEMO ACCOUNT
+Use the Sign-in Information fields (email appreview@vibelive.vip). It's an adult (18+) account with sample posts and an upcoming live, and it skips the welcome pop-ups. Sign in with Apple and Google sign-in also work. You need two devices or accounts to test calls, guest boxes and messages between people. Contact us at the support email in the listing for a second demo login.
 
-COINS (IN-APP PURCHASE)
-Coins are a consumable virtual currency bought only through Apple In-App Purchase on iOS:
-- coins_100 — 100 coins — $0.99
-- coins_550 — 550 coins (500 + 50 bonus) — $4.99
-- coins_1200 — 1,200 coins (1,000 + 200 bonus) — $9.99
-- coins_6500 — 6,500 coins (5,000 + 1,500 bonus) — $49.99
-Buy them in Profile › Wallet. Coins are used to send virtual gifts during lives and to pay for creator subscriptions (30 days of creator perks, priced in coins). No external payment links or other payment methods are shown in the iOS app. Coins have no cash value and cannot be transferred out.
+WHAT THE APP IS
+VlBΞ is a social livestreaming app. You can post, chat, call, go live, join other people's lives as a guest, and send virtual gifts. Every feature listed below is live in this build. The app has no hidden, unfinished or remotely switched-on features.
 
-CREATOR EARNINGS
-Creators receive "diamonds" when viewers send them gifts. Adult creators (18+) can request a payout of diamonds to their own PayPal/Cash App/UPI account; this is creator compensation for content, similar to tipping on other live platforms, and payouts are reviewed manually by our team.
+STEP-BY-STEP TESTING
+1. Home tab: scroll the feed (For you / Following). Like, comment (text, GIF, picture or voice note) and repost. Tap + to make a post with a photo, video or text. AI caption and AI art buttons write captions or make pictures.
+2. Explore tab: see trending posts, the "This week" schedule of upcoming lives, and the YouTube trending tab. Open Tribes (hashtag communities with group chat and game nights) and Gamer Match (make a gamer card, then swipe to match with other players).
+3. Live tab: open any live to watch it, chat, react, send a gift, ask to join as a guest, or clip a moment. Tap Go Live to host one, after giving it a title and category. Camera and microphone access are asked for only at this point. While live you can flip the camera, use filters, set a gift goal, make chat subscribers-only, play sound-board pads, invite guests (up to 5 guest boxes) and pause. When the live ends you can post it to your page as a replay.
+4. Buddies tab (chats): message anyone. Their first message arrives as a request, which you accept or decline. Audio and video calls work with people you follow; the first call from someone needs your approval. Group chats are available in Tribes.
+5. Profile tab: edit your profile and page (theme, banner, theme song, Top 8 friends, colour schemes). Also here: Wallet, Subscriptions, Alerts, Settings and the AI Buddy (a labelled AI chat assistant, not a real person).
+6. Wallet: buy coins with Apple In-App Purchase. There are 4 consumable packs: coins_100 ($0.99), coins_550 ($4.99), coins_1200 ($9.99) and coins_6500 ($49.99). Receipts lists every purchase. Coins are spent on gifts during lives and on monthly creator subscriptions (priced in coins). The iOS app shows no other payment methods or outside payment links. Coins have no cash value.
+7. Creator earnings: gifts a creator receives become "diamonds". Adult creators (18+) can ask to cash out diamonds to their own PayPal, Cash App or UPI account. VlBΞ keeps a 10% fee, and our team checks every cash-out by hand before paying it. This is creator payment for their content, like tips on other live apps.
+8. Settings: language, appearance, notifications (email and text alerts), blocked accounts, privacy and data sharing, linked sign-in methods, downloading your data, and Delete profile (type DELETE to confirm). For Sign in with Apple accounts, deleting the profile also revokes the Apple sign-in.
+9. Contacts (optional): find friends who are already on VlBΞ. Contacts are compared with VlBΞ accounts and are never stored.
+10. Bring over posts (Settings › Bring over posts): pick photos or videos you saved from Instagram or Facebook on your phone and post them to VlBΞ.
 
 SAFETY & MODERATION
-- Age: every user gives a birthday. Minors and adults are kept in separate groups and cannot see or message each other. Users can report someone who seems to be in the wrong age group.
-- Reporting: every post, live, chat message and profile has a Report option. Reports go to our moderation queue (reviewed by staff, normally within 24 hours), and the reporter is updated on the result in My Reports.
-- Blocking: users can block anyone from their profile; blocked users can't contact or see them.
-- Automatic filtering: uploaded images and sounds are automatically checked; unsafe content is hidden immediately pending human review. Live chat messages can be removed by hosts and moderators.
-- Enforcement: offending accounts are restricted or banned; banned users can only contact support to appeal.
-- Support: the in-app Feedback screen sends messages straight to our team, who reply in an in-app chat. The Privacy Policy is linked in Settings.
+- Age: everyone enters a birthday, and the app is for ages 13 and up. Teens (13–17) and adults are kept apart: they can't see or contact each other. Teens can't go live, buy coins, send gifts or join guest boxes.
+- Every post, comment, live, message and profile has Report. Anyone can be blocked from their profile, and blocked people can't contact you. Reports go to a moderation queue reviewed by staff, and the person who reported sees the result in My Reports.
+- Automatic checks: uploaded images, sounds and live video frames are checked by AI for nudity, hate, threats and child safety. Unsafe content is hidden or the live is paused, then a person reviews it. Banned users can only send an appeal.
+- Hosts can mute or remove viewers and appoint security (moderators) in their own lives.
+- Support: the 💡 Feedback button at the top of the Home tab sends a message to our team, who reply in an in-app chat. The Privacy Policy is in Settings.
 
-ACCOUNT DELETION
-Settings › Delete profile (type DELETE to confirm) permanently removes the account and data. For Sign in with Apple accounts, the Apple authorization is revoked at the same time.
+ADMIN FEATURES (staff only)
+VlBΞ staff accounts have an "Admin control" screen for reports, user bans and appeals, support replies, live monitoring, cash-out review, age reports and service checks. These accounts are set by the server. A normal user can't open the screen or turn it on, and every admin action is checked on the server.
 
 PERMISSIONS
-Camera/microphone: going live and video calls. Photos: posting pictures. Contacts (optional): finding friends. Calendar (optional): saving reminders for upcoming lives. All are requested only when the related feature is used and the app keeps working if declined.
+Camera and microphone: going live, calls and voice/video comments. Photos: posting and backgrounds. Contacts (optional): finding friends. Calendar (optional): adding upcoming lives to your calendar. Each one is asked for only when you use that feature, and the app keeps working if you say no.

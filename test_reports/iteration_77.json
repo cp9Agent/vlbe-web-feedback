@@ -1,0 +1,52 @@
+{
+  "summary": "Vibe SmartStream tested. Backend: 11/11 pytest pass (net ping/probe, 413 cap, 60s recovery sweep 40s stays/70s ends/paused stays, host_reconnecting + started_at on /live and /streams, full go-live/chat/gift/end regression). Frontend (390x844 web): all 6 Settings quality options work, a tap survives reload, and a stored legacy 'best' shows as Auto. The Connection test works (Upload/Download/Ping + 'Recommended: Ultra HD'); 'Use Ultra HD' saves 'ultra' and the label adds '(selected)'. A 401 on the first run shows the error message. Viewer 'Reconnecting…' banner appears when the host's heartbeat is 20s old and goes away when it recovers. Two-browser regression passed: go live, viewer join, chat seen by both, rose gift (gift_total=1), end, viewer sees stream-ended. One bug: if a re-test fails after a good test, the old numbers stay on screen and no error shows. The health pill cannot be tested on web: by design the web host never uses LiveKit. No deprecated Expo packages found.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/streams/{sid}/live & stream_out", "issue": "The host_reconnecting expression is copied in two places (server.py:3326 and :4670). Move it into one helper. server.py is 7333 lines (an existing problem)."},
+      {"endpoint": "sweep_streams", "issue": "Only runs when GET /api/streams is called. If nobody lists streams, a dropped host's live is not ended after 60s (existing design; viewers keep seeing 'Reconnecting…')."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "ConnectionTest", "issue": "If a re-test fails after a successful test (verified by forcing a 401 on /api/net/probe), the old Upload/Download/Ping numbers and 'Recommended' stay on screen and the error message is hidden. Cause: run() never clears res, and the error text only renders when res is null. Reference: /app/frontend/src/components/ConnectionTest.tsx:37,55,67-78", "testID": "connection-test-result", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [
+      {"flow": "Host health dashboard on web", "issue": "stream-health-pill never shows on web. hostMedia starts as 'unavailable' on web, so the host uses camera-frame upload and not LiveKit (app/stream/[id].tsx:116,120,619). This is by design, so the pill and stream-health-panel could only be code-reviewed. They need a check on a native dev build.", "affected_testIDs": ["stream-health-pill", "stream-health-panel"]}
+    ],
+    "design_issues": [
+      {"screen": "Settings › Live streaming quality", "issues": ["The selected option uses borderWidth 2 and the others use 1, so the selected card's content shifts by 1px. Use a constant borderWidth 2 with a transparent colour, or an outline."]},
+      {"screen": "Go Live › Connection test", "issues": ["Results looked inconsistent: Upload 23.5 Mbps but Download 0.9 Mbps in the headless browser, which still recommended Ultra HD. Upload is measured from a single 300 KB POST minus ping, with Math.max(1, ums - pingMs). When the upload time is close to the ping time this blows up into a huge Mbps and over-recommends Ultra HD. Use a bigger or repeated payload, don't subtract the full ping, or cap the result."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iter77_smartstream.py",
+    "/app/backend/tests/ui_prep_iter77.py",
+    "/app/backend/tests/ui_db_iter77.py",
+    "/app/test_reports/pytest/iter77.xml"
+  ],
+  "action_items": [
+    "ConnectionTest.tsx: call setRes(null) at the start of run() (or in the catch), or show err even when res exists, so a failed re-test shows the error and not old numbers.",
+    "ConnectionTest.tsx: make the upload estimate sturdier: bigger payload or 2 samples, no full-ping subtraction, sane cap. Optionally take min(up, down) into account before recommending Ultra HD.",
+    "Optional: move the host_reconnecting computation in server.py into one helper (DRY).",
+    "Verify stream-health-pill / stream-health-panel and the Auto→audio-only fallback on a native dev build (LiveKit); this can't be checked on web."
+  ],
+  "critical_code_review_comments": [
+    "ConnectionTest error rendering is tied to res being null (see ui_bugs).",
+    "smartStream.autoGuard: hysteresis logic is correct (20s poor → audio-only, 30s good → back). 'unknown' quality leaves both timers unchanged, which is fine.",
+    "LiveRoom.native/web: the stats intervals are wrapped in try/catch, guard() runs on both the event path and the interval path, and listeners and intervals are cleaned up on unmount. Looks fine.",
+    "The web host's /streams/{sid}/frame upload also refreshes last_heartbeat (server.py:3978). To simulate a drop on web you must block both /heartbeat and /frame."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iter77_smartstream.py (new)",
+    "/app/backend/tests/ui_prep_iter77.py (new)",
+    "/app/backend/tests/ui_db_iter77.py (new)"
+  ],
+  "success_rate": {"backend": "100% (11/11)", "frontend": "86% (6/7 testable flows; health pill not testable on web)"},
+  "seed_data_creation": "Only TEST_ users and TEST_ streams, created per test and deleted by id through DELETE /api/me afterwards. The TEST viewer got 50 coins via Mongo for the gift test. No live streams are left and no demo data was changed.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "The web host never uses LiveKit, so stream-health-pill can't appear on web. To simulate a host drop for the viewer 'Reconnecting…' banner: page.route-abort the host's '**/heartbeat**' AND '**/frame**', then run `python /app/backend/tests/ui_db_iter77.py <sid> 20` to move last_heartbeat back 20s. The browser_automation runtime has no pymongo, so call that helper with subprocess. ui_prep_iter77.py creates TEST host/viewer accounts in /tmp/iter77_users.json, and its `cleanup` argument ends their lives and deletes them. Screenshots must use .jpeg (quality is not allowed with .png).",
+  "rca_of_issue": "ConnectionTest stale result: run() calls setErr('') and setUsed(false) but leaves res in place. In the catch only err is set, and the JSX renders `res ? <result/> : <Text>{err || hint}</Text>`, so with an old res the error never renders. Repro: tap Test my connection (success), make /api/net/probe return 401, tap Test again: the old numbers stay. Fix: setRes(null) at the start of run() or in the catch."
+}
