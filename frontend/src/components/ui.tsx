@@ -69,7 +69,7 @@ export function Header({ title, left, right, large, titleStyle }: { title: strin
     <View style={[s.header, { paddingTop: insets.top + spacing.xs }]}>
       {left}
       {large && title === "VlBΞ"
-        ? <BrandName style={[s.headerLarge, { flex: 1, marginLeft: left ? spacing.xs : spacing.lg }]} />
+        ? <View style={{ flex: 1, marginLeft: left ? spacing.xs : spacing.lg }}><BrandName testID="header-brand" style={s.headerLarge} /></View>
         : <Text testID="header-title" numberOfLines={1} style={[large ? s.headerLarge : s.headerTitle, { flex: 1, marginLeft: left ? spacing.xs : spacing.lg }, titleStyle]}>{title}</Text>}
       <View style={s.row}>{right}</View>
     </View>

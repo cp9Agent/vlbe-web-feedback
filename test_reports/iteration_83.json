@@ -1,0 +1,47 @@
+{
+  "summary": "Tested Battle Rematch, Top Battle Supporters (backend + 2-host UI flow) and the new gold logo (launch intro, login GoldLogo light/dark, header-brand, assets). Backend: 9/10 pass. Rematch rules work: host-only, ended-only, a time window, both lives must be live, 409 on duplicates, 404 for viewers, and the new battle is pending with challenger=requester and rematch_of set. Supporters return the top 3 per side, the MVP flag, and only gifts made during the battle. FAILED: when both hosts tap Rematch at the same moment, two pending battles are created. Battle UI: everything passes. Hosts see battle-rematch, it switches to battle-waiting, the other host sees battle-invite with '🔁 @maya wants a rematch!', Accept starts a 3:00 battle, the supporters rows and the battle-mvp crown render, and end-stream-button is not covered. Logo: the intro appears on first open, auto-dismisses after ~2.4s, the skip tap works, it does not come back on a same-day reload, and the app is usable afterwards. No console errors. BUT on web the intro's logo never shows (only particles, then a dim corner), and in dark mode the GoldLogo glow renders as a 2140x1211 blurred blob behind the login form. Cause in both: an Animated.Image with StyleSheet.absoluteFill renders at the image's natural size (2048x1159) on RN-web. Assets: icon, adaptive-icon, splash, favicon and the brand PNGs/SVGs exist and match the original VIBΞ shape in gold. No deprecated Expo packages found.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/battles/{bid}/rematch", "issue": "Race condition. If both hosts request a rematch at once, both get 200 and two pending battles with rematch_of=bid are created, one with each host as challenger. Both hosts see the result banner at the same moment, so this is a realistic case. The DuplicateKeyError catch never fires because the only unique index is battle_id. Fix: claim the old battle atomically first, e.g. update_one({battle_id: bid, rematch_id: {$exists: false}}, {$set: {rematch_id: new}}) and continue only if modified_count == 1. A partial unique index per stream on pending/live would also work. Reproduce with test_08 in tests/test_battle_rematch_supporters_iter83.py.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "POST /api/calls/{cid}/{action}", "issue": "server.py:2668-2687 has a copy-pasted 'rematch' branch inside call_action. It uses an undefined variable `b`, so POST /calls/{valid_cid}/rematch raises NameError and returns 500. Remove this block; the real one is in battle_action at line 5201."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "LaunchIntro (web)", "issue": "The logo never appears during the intro. The molten and glass Animated.Image elements use StyleSheet.absoluteFill and render at 2048x1159 inside the 280x158 overflow:hidden box (measured), so only the transparent top-left corner is visible. Users see particles, a dim rectangle, then the app. Fix: give both images explicit {width: lw, height: lh} instead of absoluteFill. Reference: src/components/LaunchIntro.tsx:93-94", "testID": "launch-intro", "priority": "HIGH"},
+      {"component": "GoldLogo glow (dark mode, web)", "issue": "The glow Animated.Image (absoluteFill + blur(14px)) renders at 2140x1211 px, which puts a huge blurred gold blob behind the subtitle and inputs on the dark login screen. Fix: style it {position:'absolute', left:0, top:0, width, height: h}. Reference: src/components/GoldLogo.tsx:109", "testID": "login-gold-logo", "priority": "MEDIUM"},
+      {"component": "LaunchIntro sound cleanup", "issue": "The effect cleanup only clears the 2.6s timeout. If the intro is skipped or unmounts early, the player is never removed and the chime keeps playing after the skip. Call pl?.remove() (or pause) in the cleanup. Reference: src/components/LaunchIntro.tsx:62-67", "testID": "launch-intro-skip", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Tabs header (light mode)", "issues": ["header-brand uses pale beige-gold logo-light.png on a white header. It is legible but low contrast; consider a darker or more saturated light variant, or a thin dark outline, for small sizes."]},
+      {"screen": "Logo assets / performance", "issues": ["logo-dark.png and logo-light.png are 1.3-1.4 MB at 2048px and are used even for the 77px header and the loader. On web's first visit the intro plays before they download. Ship 1x/2x/3x or ~1024px WebP versions and preload them with Asset.loadAsync before starting the intro."]},
+      {"screen": "Live (host)", "issues": ["The LIVE pill says '1 coins' (pluralization).", "The top gifter is shown twice: in the pane's top-left badge and again in the new supporters row."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_battle_rematch_supporters_iter83.py", "/app/backend/tests/ui_prep_iter83.py", "/app/test_reports/pytest/pytest_iter83.xml", "/app/test_reports/assets_montage_iter83.jpg"],
+  "action_items": [
+    "Make battle rematch creation atomic so simultaneous Rematch taps create only one pending battle (server.py battle_action 'rematch').",
+    "Delete the stray rematch branch in call_action (server.py:2668-2687); it references an undefined `b`.",
+    "LaunchIntro: replace StyleSheet.absoluteFill on the molten and glass Animated.Image with explicit width/height so the logo shows on web.",
+    "GoldLogo: give the dark-mode glow image explicit width/height (it currently renders 2140x1211 on web).",
+    "LaunchIntro: remove or pause the audio player in the effect cleanup.",
+    "Optimise the logo PNG sizes (1.4 MB each) and preload them before the intro; consider a higher-contrast light header logo."
+  ],
+  "critical_code_review_comments": [
+    "LaunchIntro 'day' uses new Date().toISOString() (UTC), so 'first open of each day' resets at UTC midnight, not local midnight.",
+    "The launch_intro_day key is written before the intro is shown; fine, but if the app is killed in the first second the intro won't replay that day (acceptable).",
+    "GoldLogo creates ~6 animated layers per instance; it is used only on login, which is OK. Pausing via useLogoQuiet in stream/[id] and call/[id] is wired correctly.",
+    "logo-loader exists in the Gate (user===undefined), but boot was too fast to catch it in the browser; not verified visually."
+  ],
+  "updated_files": ["/app/backend/tests/test_battle_rematch_supporters_iter83.py", "/app/backend/tests/ui_prep_iter83.py"],
+  "success_rate": {"backend": "90% (9/10)", "frontend": "~85% (battle UI 100%; logo intro and dark glow render wrong on web)"},
+  "seed_data_creation": "Created TEST_I83 and TEST_UI83 lives for maya and leo (all ended), a few battles (all ended or cancelled) and 2 DB-inserted stream_gifts docs (TEST_gift_i83_*, deleted). Spent 3 roses from ava and 1 from sam. battle_wins set to maya=1, sam=2, leo=1 as requested (leo was already 2 before my run). Leftover battles from before my run (bt_7531175accf3 live, bt_26b1b2ba7ae1 pending, created 23:08, streams not live) were left untouched.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Use ui_prep_iter83.py start (background heartbeats) | battle (challenge+accept+ava rose) | state | end (ends lives, sets wins maya=1,sam=2,leo=1). The battle result banner only stays up for 20s (BATTLE_RESULT_SECS), so open the host page first and click battle-end in the UI, then battle-rematch. Use a second context via page.context.browser.new_context() for the other host. Set localStorage launch_intro_day=JSON.stringify(today) to suppress the intro, or remove it to retrigger. Pre-existing stale battles bt_7531175accf3 and bt_26b1b2ba7ae1 exist in the DB.",
+  "rca_of_issue": "Intro and glow: on react-native-web, an <Image> with StyleSheet.absoluteFill and no width/height is laid out at its natural pixel size (2048x1159), not stretched to the parent. The measured bounding rects confirm this. Race: rematch checks active_battle() and then inserts, with no unique constraint between the two steps, so two concurrent requests both pass the check."
+}

@@ -18,7 +18,8 @@
         "NSCalendarsUsageDescription": "Add upcoming lives to your calendar",
         "NSCalendarsFullAccessUsageDescription": "Add upcoming lives to your calendar",
         "CFBundleDisplayName": "VlBΞ",
-        "ITSAppUsesNonExemptEncryption": false
+        "ITSAppUsesNonExemptEncryption": false,
+        "NSMotionUsageDescription": "Make the VlBΞ logo shimmer as you tilt"
       },
       "usesAppleSignIn": true,
       "config": {
@@ -122,6 +123,12 @@
           "android": {
             "extraProguardRules": "-keep class livekit.org.webrtc.** { *; }\n-keep class livekit.org.jni_zero.** { *; }\n-dontwarn livekit.org.jni_zero.**\n-dontwarn livekit.org.webrtc.**"
           }
+        }
+      ],
+      [
+        "expo-sensors",
+        {
+          "motionPermission": "Make the VlBΞ logo shimmer as you tilt"
         }
       ]
     ],

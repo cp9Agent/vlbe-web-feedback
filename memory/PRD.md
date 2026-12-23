@@ -208,3 +208,8 @@ Feed with photos + 1:1 chat + profiles/follow, AIM-style chat-first, photo-first
 - Live battles: host ⚔️ button -> pick another live streamer + 3/5/10 min; target accepts in-live (60s invite). Side-by-side panes (opponent LiveKit room as secondary), shared vote bar: viewer taps (batched, 300 cap, 0.4s rate) + gifted coins = points. Guests in each live are teammates (shown on panes, can't vote). Winner team gets users.battle_wins. API: /streams/{sid}/battle/opponents, POST /streams/{sid}/battle, /battles/{bid}/tap, /battles/{bid}/{accept|decline|cancel|end}; `battle` in /streams/{sid}/live.
 - Weekly comment-game leaderboard /games (GET /api/games/leaderboard): 5/win, 1/👑, 2/song guessed; resets Monday UTC. Last week's #1 gets 🏆 Game Champ pill on profile (game_champs collection).
 - Native: side-by-side opponent video needs real-device check (two LiveKit rooms at once).
+
+## Dec 2026 — Liquid-gold logo, launch intro, battle rematch + supporters
+- Logo traced from original icon (assets/brand/original-icon.png) by scripts/brand/build_logo.py → SVG marks (vibe-mark*.svg), logo-dark/light/mask/static PNGs, icon/adaptive/splash/favicon.
+- GoldLogo (login hero): flowing gold, gyro (expo-sensors)/touch/cursor parallax, sweep, pulse, tap ripple; brandMotion pauses when unfocused/backgrounded/live/call/reduce-motion/low-power (expo-battery). BrandName = static logo image for headers. LogoLoader on app boot. LaunchIntro: first open per day, 1.5s + fade, tap to skip, stereo chime (respects silent switch).
+- Battles: /battles/{bid}/rematch (either host, within ~60s of end) + supporters (top 3 gifters per side, MVP crown) in battle payload.

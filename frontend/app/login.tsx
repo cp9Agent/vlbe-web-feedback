@@ -1,4 +1,4 @@
-import { BrandName } from "@/src/components/BrandName";
+import { GoldLogo } from "@/src/components/GoldLogo";
 import { LanguagePicker } from "@/src/components/LanguagePicker";
 import { deviceLanguage, setLanguage, useLang } from "@/src/i18n";
 import { useState } from "react";
@@ -13,7 +13,7 @@ import { useAuth } from "@/src/auth";
 import { AGE_RULES, BirthdayField } from "@/src/components/Birthday";
 import { AppleSignInButton } from "@/src/components/AppleSignIn";
 import { Button, Icon } from "@/src/components/ui";
-import { font, graffiti, makeStyles, radius, spacing, useTheme } from "@/src/theme";
+import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 
 export default function Login() {
   const s = useStyles();
@@ -51,8 +51,7 @@ export default function Login() {
     <LanguagePicker visible={langOpen} value={lang} onClose={() => setLangOpen(false)} onPick={(l) => { setLanguage(l); setLangOpen(false); }} />
     <KeyboardAwareScrollView bottomOffset={24} style={s.root} contentContainerStyle={[s.content, { paddingTop: insets.top + spacing.xxl, paddingBottom: insets.bottom + spacing.xl }]} keyboardShouldPersistTaps="handled">
       <Animated.View entering={FadeInDown.duration(500)} style={s.brand}>
-        <View style={s.logo}><Icon name="chatbubbles" size={30} color={colors.onBrandPrimary} /></View>
-        <BrandName style={s.graffiti} />
+        <GoldLogo testID="login-gold-logo" width={240} style={s.goldLogo} />
         <Text style={s.subtitle}>Chat. Share. Go live. Your buddies, all in one place.</Text>
       </Animated.View>
 
@@ -94,11 +93,10 @@ export default function Login() {
 }
 
 const useStyles = makeStyles((c) => ({
-  graffiti: { fontFamily: graffiti, fontSize: 56, color: c.logo, textShadowColor: c.onSurface, textShadowOffset: { width: 4, height: 4 }, textShadowRadius: 1, transform: [{ rotate: "-4deg" }], marginVertical: spacing.sm },
   root: { flex: 1, backgroundColor: c.surface },
   content: { flexGrow: 1, paddingHorizontal: spacing.xl, justifyContent: "center" },
   brand: { marginBottom: spacing.xxl },
-  logo: { width: 60, height: 60, borderRadius: radius.lg, backgroundColor: c.brandPrimary, alignItems: "center", justifyContent: "center", marginBottom: spacing.lg },
+  goldLogo: { marginVertical: spacing.md, alignSelf: "flex-start" },
   title: { fontFamily: font, fontWeight: "800", fontSize: 34, color: c.onSurface, letterSpacing: -1 },
   subtitle: { fontFamily: font, fontSize: 16, color: c.muted, marginTop: spacing.sm, lineHeight: 22 },
   form: { gap: spacing.md },

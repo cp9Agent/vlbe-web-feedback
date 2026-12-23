@@ -1,3 +1,4 @@
+import { useLogoQuiet } from "@/src/brandMotion";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CameraView, useCameraPermissions } from "expo-camera";
 import { Image } from "expo-image";
@@ -49,6 +50,7 @@ const CHAT_COLORS = ["#8DBB78", "#D77593", "#5FAAC2", "#E2B957", "#E08D5E", "#A9
 const WHITE = "#FFFFFF"; // overlay text on video stays white in both themes
 
 export default function StreamScreen() {
+  useLogoQuiet(); // logo animations pause while a live/call is open
   const { id } = useLocalSearchParams<{ id: string }>();
   const s = useStyles();
   const router = useRouter();
@@ -460,7 +462,7 @@ export default function StreamScreen() {
           </Pressable>
         )}
         <View style={s.cat}><Text numberOfLines={1} style={s.catText}>{st?.category}</Text></View>
-        {!!lv?.gift_total && <View style={s.cat}><Text testID="stream-gift-total" style={[s.catText, { color: COIN }]}>{lv.gift_total.toLocaleString()} coins</Text></View>}
+        {!!lv?.gift_total && <View style={s.cat}><Text testID="stream-gift-total" style={[s.catText, { color: COIN }]}>{lv.gift_total.toLocaleString()} coin{lv.gift_total === 1 ? "" : "s"}</Text></View>}
       </View>
       {isHost && isLive && (
         <View style={s.hostCtrls} onLayout={(e) => setCtrlBottom(e.nativeEvent.layout.y + e.nativeEvent.layout.height)}>

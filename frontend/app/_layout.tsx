@@ -20,7 +20,9 @@ import { JoinAlertWatcher } from "@/src/components/JoinAlertWatcher";
 import { LiveDock } from "@/src/components/LiveDock";
 import { BannedGate } from "@/src/components/BannedGate";
 import { ErrorBoundary } from "@/src/components/error-boundary";
-import { Button, Loading, ToastHost } from "@/src/components/ui";
+import { Button, ToastHost } from "@/src/components/ui";
+import { LogoLoader } from "@/src/components/GoldLogo";
+import { LaunchIntro } from "@/src/components/LaunchIntro";
 import { queryClient } from "@/src/query-client";
 import { font, setColorScheme, setGiftedSchemes, useTheme } from "@/src/theme";
 import { storage } from "@/src/utils/storage";
@@ -40,7 +42,7 @@ function Gate() {
   useEffect(() => {
     if (user?.language_set && user.language && user.language !== getLang()) setLanguage(user.language);
   }, [user?.language_set, user?.language]);
-  if (user === undefined) return <View style={{ flex: 1, backgroundColor: colors.surface }}><Loading /></View>;
+  if (user === undefined) return <View style={{ flex: 1, backgroundColor: colors.surface }}><LogoLoader /></View>;
   if (user?.needs_birthday) return <BirthdayGate />;
   if (user?.needs_phone) return <PhoneGate />;
   if (user && !user.language_set) return <LanguageGate />;
@@ -104,6 +106,7 @@ function Gate() {
   );
 }
 
+
 export default function RootLayout() {
   const [loaded] = useFonts({
     PJS: require("../assets/fonts/PJS.ttf"), Graffiti: require("../assets/fonts/Graffiti.ttf"),
@@ -116,7 +119,7 @@ export default function RootLayout() {
       <ErrorBoundary>
         <QueryClientProvider client={queryClient}>
           <KeyboardProvider>
-            <AuthProvider>{loaded ? <Gate /> : null}</AuthProvider>
+            <AuthProvider>{loaded ? <Gate /> : null}{loaded && <LaunchIntro />}</AuthProvider>
           </KeyboardProvider>
         </QueryClientProvider>
       </ErrorBoundary>

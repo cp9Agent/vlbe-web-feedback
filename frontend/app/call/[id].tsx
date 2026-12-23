@@ -1,3 +1,4 @@
+import { useLogoQuiet } from "@/src/brandMotion";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CameraView, useCameraPermissions, useMicrophonePermissions } from "expo-camera";
 import { useLocalSearchParams, useRouter } from "expo-router";
@@ -16,6 +17,7 @@ const fmt = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).p
 const DONE: Record<string, string> = { declined: "Call declined", ended: "Call ended", missed: "No answer" };
 
 export default function CallScreen() {
+  useLogoQuiet(); // logo animations pause while a live/call is open
   const { id } = useLocalSearchParams<{ id: string }>();
   const s = useStyles();
   const { colors } = useTheme();

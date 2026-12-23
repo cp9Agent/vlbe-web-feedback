@@ -4969,6 +4969,7 @@ async def stream_live(sid: str, request: Request, since: Optional[str] = None, u
 # Viewers on either live fill their side's bar with taps; every gifted coin also adds a point.
 BATTLE_MINUTES = (3, 5, 10)
 BATTLE_INVITE_SECS = 60
+BATTLE_RESULT_SECS = 20  # result banner (with Rematch) stays up this long
 BATTLE_TAP_CAP = 300  # taps per viewer per battle
 _battle_tap_at: dict = {}
 
@@ -5009,7 +5010,7 @@ async def finish_battle(b: dict, reason: str = "time") -> dict:
 
 
 async def battle_for_stream(sid: str, user: dict) -> Optional[dict]:
-    b = await db.battles.find_one({"stream_ids": sid, "$or": [{"status": {"$in": ["pending", "live"]}}, {"status": "ended", "ended_at": {"$gte": now() - timedelta(seconds=12)}}]},
+    b = await db.battles.find_one({"stream_ids": sid, "$or": [{"status": {"$in": ["pending", "live"]}}, {"status": "ended", "ended_at": {"$gte": now() - timedelta(seconds=BATTLE_RESULT_SECS)}}]},
                                   {"_id": 0}, sort=[("created_at", -1)])
     if not b:
         return None
@@ -5028,7 +5029,9 @@ async def battle_for_stream(sid: str, user: dict) -> Optional[dict]:
     me = user["user_id"]
     in_battle = any(me in t for t in teams)
     sc = b.get("score") or [0, 0]
-    return {"battle_id": b["battle_id"], "status": b["status"], "minutes": b["minutes"],
+    sup = await battle_supporters(b) if b["status"] != "pending" else [[], []]
+    return {"battle_id": b["battle_id"], "status": b["status"], "minutes": b["minutes"], "supporters": sup,
+            "i_host": me in (b["challenger_id"], b["target_id"]), "rematch_of": b.get("rematch_of"),
             "ends_at": iso(b["ends_at"]) if b.get("ends_at") else None, "expires_at": iso(b["expires_at"]) if b["status"] == "pending" else None,
             "my_side": b["stream_ids"].index(sid), "winner": b.get("winner"),
             "sides": [{"stream_id": i, "host": public_user(us[t[0]]) if t and t[0] in us else None,
@@ -5037,6 +5040,26 @@ async def battle_for_stream(sid: str, user: dict) -> Optional[dict]:
             "i_challenged": b["challenger_id"] == me, "i_am_invited": b["target_id"] == me and b["status"] == "pending",
             "can_tap": b["status"] == "live" and not in_battle and not user.get("ghost"), "my_taps": (b.get("tappers") or {}).get(me, 0),
             "in_battle": in_battle}
+
+
+async def battle_supporters(b: dict) -> list:
+    """Top 3 gifters per side during this battle; the overall #1 is the battle MVP 👑."""
+    rng = {"$gte": b.get("started_at") or b["created_at"]}
+    if b.get("ended_at"):
+        rng["$lte"] = b["ended_at"]
+    rows = await db.stream_gifts.aggregate([
+        {"$match": {"stream_id": {"$in": b["stream_ids"]}, "created_at": rng, "test": {"$ne": True}}},
+        {"$group": {"_id": {"s": "$stream_id", "u": "$sender_id"}, "coins": {"$sum": "$coins"}, "last": {"$max": "$created_at"}}},
+        {"$sort": {"coins": -1, "last": 1}}]).to_list(200)
+    us = {u["user_id"]: u async for u in db.users.find({"user_id": {"$in": list({r["_id"]["u"] for r in rows})}}, {"_id": 0})}
+    mvp = next((r["_id"]["u"] for r in rows if r["_id"]["u"] in us), None)
+    out = [[], []]
+    for r in rows:
+        i = b["stream_ids"].index(r["_id"]["s"])
+        u = us.get(r["_id"]["u"])
+        if u and len(out[i]) < 3:
+            out[i].append({"user": public_user(u), "coins": r["coins"], "mvp": r["_id"]["u"] == mvp})
+    return out
 
 
 async def battle_gift_points(sid: str, coins: int):
@@ -5155,6 +5178,27 @@ async def battle_action(bid: str, action: str, user=Depends(current_user)):
         r = await db.battles.update_one({"battle_id": bid, "status": "pending"}, {"$set": {"status": "declined" if action == "decline" else "cancelled"}})
         if not r.modified_count:
             raise HTTPException(409, "This challenge was already answered")
+    elif action == "rematch":
+        # Either streamer can ask for an instant rematch from the result banner; the other side gets Accept / Decline.
+        if b["status"] != "ended" or _aware(b["ended_at"]) < now() - timedelta(seconds=BATTLE_RESULT_SECS + 40):
+            raise HTTPException(409, "Rematches are available right after a battle ends")
+        if await db.streams.count_documents({"stream_id": {"$in": b["stream_ids"]}, "is_live": True}) < 2:
+            raise HTTPException(409, "The other streamer isn't live anymore")
+        if any([await active_battle(i) for i in b["stream_ids"]]):
+            raise HTTPException(409, "A rematch is already waiting")
+        me_i = 0 if user["user_id"] == b["challenger_id"] else 1
+        other = b["target_id"] if me_i == 0 else b["challenger_id"]
+        nb = {"battle_id": new_id("bt"), "stream_ids": [b["stream_ids"][me_i], b["stream_ids"][1 - me_i]], "challenger_id": user["user_id"], "target_id": other,
+              "minutes": b["minutes"], "status": "pending", "score": [0, 0], "taps": [0, 0], "gift_points": [0, 0], "tappers": {}, "rematch_of": bid,
+              "created_at": now(), "expires_at": now() + timedelta(seconds=BATTLE_INVITE_SECS)}
+        # Claim the finished battle first so two simultaneous Rematch taps can only create one rematch.
+        claim = await db.battles.update_one({"battle_id": bid, "rematch_id": {"$exists": False}}, {"$set": {"rematch_id": nb["battle_id"]}})
+        if not claim.modified_count:
+            raise HTTPException(409, "A rematch is already waiting")
+        await db.battles.insert_one(dict(nb))
+        for sid in b["stream_ids"]:
+            await db.stream_chat.insert_one({"id": new_id("sc"), "stream_id": sid, "user_id": None, "name": "VlBΞ Team", "kind": "battle",
+                                             "text": f"🔁 @{user.get('username') or user['name']} wants a rematch!", "created_at": now()})
     elif action == "end":
         if b["status"] != "live":
             raise HTTPException(409, "This battle isn't running")

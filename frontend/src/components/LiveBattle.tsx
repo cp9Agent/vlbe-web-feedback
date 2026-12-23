@@ -21,7 +21,9 @@ type Side = { stream_id: string; host: User | null; team: User[]; score: number;
 export type Battle = {
   battle_id: string; status: "pending" | "live" | "ended"; minutes: number; ends_at: string | null; expires_at: string | null;
   my_side: number; winner: number | null; sides: Side[]; i_challenged: boolean; i_am_invited: boolean; can_tap: boolean; my_taps: number; in_battle: boolean;
+  i_host: boolean; rematch_of: string | null; supporters: Supporter[][];
 };
+type Supporter = { user: User; coins: number; mvp: boolean };
 type Opp = { stream_id: string; title: string; host: User; guests: number; battle_wins: number };
 
 function useSecondsLeft(iso: string | null) {
@@ -81,7 +83,7 @@ export function BattleOverlay({ battle, top, isHost, mediaReady, onChange }: { b
     if (battle.i_am_invited) {
       return (
         <View testID="battle-invite" style={[s.card, { top }]}>
-          <Text style={s.cardTitle}>⚔️ {handle(right.host)} wants a {battle.minutes}-minute team battle</Text>
+          <Text style={s.cardTitle}>{battle.rematch_of ? `🔁 ${handle(right.host)} wants a rematch!` : `⚔️ ${handle(right.host)} wants a ${battle.minutes}-minute team battle`}</Text>
           <Text style={s.cardSub}>Your guests join your team. Viewers on both lives tap the bar and send gifts to vote. {secs}s to answer.</Text>
           <View style={s.row}>
             <Pressable testID="battle-decline" disabled={busy} style={[s.btn, { backgroundColor: "rgba(255,255,255,0.18)" }]} onPress={() => act("decline")}><Text style={s.btnText}>Decline</Text></Pressable>
@@ -129,8 +131,19 @@ export function BattleOverlay({ battle, top, isHost, mediaReady, onChange }: { b
         <View style={[s.seg, { flex: 1, backgroundColor: BLUE, alignItems: "flex-end" }]}><Text testID="battle-score-right" style={s.score}>{rScore.toLocaleString()}</Text></View>
         <View style={s.clock} pointerEvents="none"><Text testID="battle-clock" style={s.clockText}>{ended ? "END" : `⚔️ ${clock(secs)}`}</Text></View>
       </View>
+      <View style={s.supRow} pointerEvents="none">
+        <Supporters list={battle.supporters?.[battle.my_side] ?? []} color={PINK} testID="battle-supporters-left" />
+        <Supporters list={battle.supporters?.[1 - battle.my_side] ?? []} color={BLUE} testID="battle-supporters-right" />
+      </View>
       {ended ? (
-        <ResultBanner text={winSide ? `🏆 Team ${handle(winSide.host)} wins!` : "🤝 It's a tie!"} />
+        <View style={{ gap: spacing.sm, alignItems: "center" }}>
+          <ResultBanner text={winSide ? `🏆 Team ${handle(winSide.host)} wins!` : "🤝 It's a tie!"} />
+          {battle.i_host && (
+            <Pressable testID="battle-rematch" disabled={busy} style={[s.smallBtn, { backgroundColor: PINK, marginLeft: 0 }]} onPress={() => act("rematch")}>
+              {busy ? <ActivityIndicator color={WHITE} /> : <Text style={s.btnText}>🔁 Rematch</Text>}
+            </Pressable>
+          )}
+        </View>
       ) : battle.can_tap && isCapped ? (
         <Text testID="battle-taps-used" style={[s.hint, { alignSelf: "center" }]}>All your taps are in · send a gift to add more points</Text>
       ) : battle.can_tap ? (
@@ -144,6 +157,23 @@ export function BattleOverlay({ battle, top, isHost, mediaReady, onChange }: { b
           <Pressable testID="battle-end" disabled={busy} style={[s.smallBtn]} onPress={() => act("end")}><Text style={s.btnText}>End battle</Text></Pressable>
         </View>
       ) : battle.in_battle ? <Text style={s.hint}>You&apos;re on a team · your viewers vote for you</Text> : null}
+    </View>
+  );
+}
+
+// Top 3 gifters for a side during this battle; the battle's biggest gifter wears the 👑 MVP crown.
+function Supporters({ list, color, testID }: { list: Supporter[]; color: string; testID: string }) {
+  return (
+    <View testID={testID} style={[s.sup, { borderColor: color }]}>
+      {list.length === 0 ? <Text style={s.supEmpty}>Send a gift to support</Text> : list.map((x, k) => (
+        <View key={x.user.user_id} testID={`${testID}-${k}`} style={s.supItem}>
+          <View>
+            <Avatar uri={x.user.avatar} name={x.user.name} size={26} />
+            {x.mvp && <Text testID="battle-mvp" style={s.crown}>👑</Text>}
+          </View>
+          <Text style={s.supCoins}>{x.coins >= 1000 ? `${(x.coins / 1000).toFixed(1)}k` : x.coins}</Text>
+        </View>
+      ))}
     </View>
   );
 }
@@ -278,6 +308,12 @@ const s = StyleSheet.create({
   cardSub: { color: "rgba(255,255,255,0.75)", fontFamily: font, fontSize: 13, lineHeight: 18 },
   result: { alignSelf: "center", backgroundColor: "rgba(0,0,0,0.75)", borderRadius: radius.pill, borderWidth: 2, borderColor: GOLD, paddingHorizontal: spacing.xl, paddingVertical: spacing.sm },
   resultText: { color: GOLD, fontFamily: font, fontWeight: "900", fontSize: 18 },
+  supRow: { flexDirection: "row", gap: 4, marginHorizontal: spacing.sm },
+  sup: { flex: 1, flexDirection: "row", alignItems: "center", gap: 6, minHeight: 40, paddingHorizontal: 6, borderRadius: radius.md, borderWidth: 1.5, backgroundColor: GLASS },
+  supItem: { flexDirection: "row", alignItems: "center", gap: 2 },
+  supCoins: { color: GOLD, fontFamily: font, fontWeight: "900", fontSize: 11 },
+  supEmpty: { color: "rgba(255,255,255,0.7)", fontFamily: font, fontSize: 11 },
+  crown: { position: "absolute", top: -11, left: 5, fontSize: 13 },
   dim: { flex: 1, backgroundColor: "rgba(0,0,0,0.5)" },
   sheet: { backgroundColor: SHEET, borderTopLeftRadius: radius.lg, borderTopRightRadius: radius.lg, padding: spacing.lg, gap: spacing.md },
   sheetTitle: { color: WHITE, fontFamily: font, fontWeight: "900", fontSize: 18 },
