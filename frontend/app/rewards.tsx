@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useRouter } from "expo-router";
-import { RefreshControl, ScrollView, Text, View } from "react-native";
+import { Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { api, User } from "@/src/api";
@@ -34,6 +34,15 @@ export default function Rewards() {
             <View style={s.track}><View style={[s.fill, { width: `${Math.round(x.progress * 100)}%`, backgroundColor: colors.brandPrimary }]} /></View>
             <Text style={s.sub}>{x.next_level_at ? `${(x.next_level_at - x.xp).toLocaleString()} XP to level ${x.level + 1}` : "You reached the top level!"} · {x.week_xp} XP this week</Text>
           </View>
+
+          <Pressable testID="open-game-leaderboard" style={[s.hero, s.row]} onPress={() => router.push("/games" as any)}>
+            <Text style={s.emoji}>🏆</Text>
+            <View style={{ flex: 1 }}>
+              <Text style={s.label}>Comment game leaderboard</Text>
+              <Text style={s.sub}>Win Caption This, Wrong Answers Only and Guess the Song to earn the Game Champ badge</Text>
+            </View>
+            <IconButton name="chevron-forward" onPress={() => router.push("/games" as any)} />
+          </Pressable>
 
           <Text style={s.h}>Weekly challenges</Text>
           {x.challenges.map((c) => (

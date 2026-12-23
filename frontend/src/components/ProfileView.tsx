@@ -137,6 +137,17 @@ export function ProfileView({ uid, bottomPad = 0 }: { uid: string; bottomPad?: n
       <TopSupporters uid={uid} name={p.name} />
       {!me?.is_minor && p.is_me && <CashOutCard />}
       {!!(p as any).scheme_crown && <Text testID="profile-scheme-crown" style={s.levelSub}>👑 Scheme of the month winner</Text>}
+      {!!(p as any).game_champ && (
+        <Pressable testID="profile-game-champ" onPress={() => router.push("/games" as any)}
+          style={{ minHeight: 44, flexDirection: "row", alignItems: "center", gap: 8, alignSelf: "flex-start", paddingHorizontal: 14, borderRadius: 22, borderWidth: 2, borderColor: colors.accent4, backgroundColor: colors.surfaceSecondary }}>
+          <Text style={{ fontSize: 18 }}>🏆</Text>
+          <View style={{ flexShrink: 1 }}>
+            <Text style={{ fontFamily: font, fontWeight: "900", fontSize: 14, color: colors.onSurface }}>Game Champ</Text>
+            <Text style={{ fontFamily: font, fontSize: 12, color: colors.muted }}>Top comment-game player last week</Text>
+          </View>
+        </Pressable>
+      )}
+      {!!(p as any).battle_wins && <Text testID="profile-battle-wins" style={s.levelSub}>⚔️ {(p as any).battle_wins} live battle win{(p as any).battle_wins === 1 ? "" : "s"}</Text>}
       {!p.is_me && !!(p as any).shared_scheme && <SharedSchemeButton uid={uid} name={p.name} scheme={(p as any).shared_scheme} />}
       {me?.is_minor ? null : p.is_me ? <SubscriptionSetup info={p as any} uid={uid} /> : <SubscribeButton info={p as any} uid={uid} name={p.name} />}
       {!p.is_me && me?.role !== "admin" && <BlockSheet user={p} visible={blockOpen} onClose={() => setBlockOpen(false)} />}

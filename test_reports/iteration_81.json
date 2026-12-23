@@ -1,0 +1,43 @@
+{
+  "summary": "Iteration 81: retest of the iteration 80 battle fixes plus a quick regression. Backend: 22 of 22 pass (16 in the iter80 suite, 6 new in iter81). Fixed: (2) the challenged host now gets 403 on /cancel, and the challenger's cancel works. (3) The tap cap holds under load: 48 concurrent tap requests starting from 291 used taps ended at exactly 300, with one 200 and the rest 429. In the UI, 25 fast taps all reached the server (25/25). After the cap the client sends no more tap requests and the cap toast appears once. (4) Logged out, /safety, /my-reports, /tribe/TEST and /games all redirect to /login. (5) Minute chips are 44px tall. The /games screen says '1 game win' and '1 win'. The Game Champ badge is a bordered pill, 44px tall, and opens /games. Back on a directly opened /games goes to '/'. Regression passed: challenge through the UI, accept, viewer taps, host End battle, result banner ('Team @maya wins', clock END), overlay gone after about 12s. During a live battle, End live, soundboard, filters and mute all respond to taps. STILL FAILING: (1a) while the challenge is pending, the battle-waiting card (top = insets.top+230) covers end-stream-button: the element at the button's center is battle-waiting. (1b) During the live battle, End is tappable but hidden: the panes start at y=230 and draw over 30 of its 44px, so only a red sliver shows and the 'End' label can't be seen. This happens because, without the camera, the 'Turn on camera' button is wide and pushes End onto a third row (y 216-260). (5) BattleSheet still shows '1 wins'.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/battles/{bid}/tap", "issue": "n = min(n, CAP - have) uses the 'have' value read before the rate-limit check. The atomic $not/$gt filter keeps the cap safe, but if the count is stale a request can get a 'used all your taps' 429 while the viewer still has a few taps left. Rare edge case."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "BattleOverlay pending card (battle-waiting)", "issue": "The card's top is insets.top+230 (LiveBattle.tsx:94, stream/[id].tsx:531). End is on the third control row at y=216-260 when the camera isn't granted, so the card covers it: elementFromPoint at End's center returns battle-waiting. The host can't end the live while a challenge is pending.", "testID": "end-stream-button", "priority": "HIGH"},
+      {"component": "BattleOverlay live panes", "issue": "During a live battle the panes start at y=230 and draw over the bottom 30px of the End button (y 216-260). The tap still works because the panes have pointerEvents none, but the 'End' label is hidden and only a red sliver shows. Measure the host control rows (onLayout) and place the overlay and card below the last row instead of using a fixed 230.", "testID": "end-stream-button", "priority": "HIGH"},
+      {"component": "BattleSheet opponent row", "issue": "Still shows '1 wins' (LiveBattle.tsx:238, `${item.battle_wins} wins`). Seen in the UI as 'TEST_UI battle Leo · 1 wins'.", "testID": "battle-opp-<uid>", "priority": "LOW"},
+      {"component": "BattleOverlay optimistic bump after cap", "issue": "When the cap 429 arrives, pending is reset but the bump isn't, so the UI showed 6 on the right while the server had 5. It stays wrong until the server score changes again. Call setBump([0,0]) when capped.", "testID": "battle-score-right", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Profile (Game Champ badge)", "issues": ["At 390px wide, the title 'Game Champ' wraps to two lines and the subtitle 'top comment-game player last week' also wraps. The pill is crowded and fills the full 358px width. Put the subtitle on its own line, or add numberOfLines/flexShrink."]},
+      {"screen": "Live (viewer, after cap)", "issues": ["After the cap, each extra tap shows the cap toast again (the timer restarts) and the Tap buttons still look active. Consider dimming or disabling the tap buttons once capped."]},
+      {"screen": "Live (host, soundboard open in battle)", "issues": ["With the soundboard open, the battle-start chat bubble overlaps the 'Viewers tap the bar…' hint row."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_battles_iter81.py", "/app/backend/tests/test_battles_leaderboard_iter80.py", "/app/test_reports/pytest/pytest_iter81.xml"],
+  "action_items": [
+    "HIGH: Keep the battle-waiting/invite card and the live battle overlay from overlapping end-stream-button. Measure the host control rows with onLayout and set the overlay top to the bottom of the last row plus a gap, instead of the fixed insets.top+230. This matters when 'Turn on camera' is wide and End wraps to a third row (stream/[id].tsx:531).",
+    "LOW: LiveBattle.tsx:238: use the singular form, `${n} win${n === 1 ? '' : 's'}`.",
+    "LOW: Reset the optimistic bump when the cap is reached (LiveBattle.tsx:63).",
+    "LOW: Fix the Game Champ pill text wrapping on 390px screens (ProfileView.tsx:141-146)."
+  ],
+  "critical_code_review_comments": [
+    "Tap cap filter `tappers.uid: {$not: {$gt: CAP-n}}` is atomic and correct. Verified with concurrent requests.",
+    "The tap rate limiter _battle_tap_at is in-memory and per process. It's fine with 1 worker, it resets on restart, and it never prunes old entries, so it slowly grows in memory.",
+    "server.py is about 8000 lines and should be split into modules."
+  ],
+  "updated_files": ["/app/backend/tests/test_battles_iter81.py"],
+  "success_rate": {"backend": "100% (22/22)", "frontend": "about 85% (End button still overlapped by the pending card and visually hidden during the battle; '1 wins' in BattleSheet)"},
+  "seed_data_creation": "Temporary TEST_ lives for maya and leo, all ended afterwards. The Game Champ setup was torn down (champ_setup_iter80.py teardown) and the backend restarted. The test runs added battle_wins (maya +2, sam +3); these were restored to maya=1 and sam=2.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run `pytest -n 0 tests/test_battles_iter81.py tests/test_battles_leaderboard_iter80.py`. The iter80 suite adds battle_wins (maya +1, sam +2 per run), so restore them afterwards. iter81 ends its battle on a tie, so no wins change. For the UI, `python tests/ui_prep_iter80.py start &` writes tokens to /tmp/iter80_lives.json. To check End coverage, use elementFromPoint at the center of end-stream-button while battle-waiting is shown (the challenge is sent from the battle sheet). The browser automation environment has no pymongo; use a bash helper for DB tweaks.",
+  "rca_of_issue": "Host controls wrap into 3 rows on a 390px web screen without the camera, because host-enable-camera is a wide button. That puts End at y=216-260. The overlay and card top is hard-coded to insets.top+230, so it overlaps End. pointerEvents none on the panes makes End tappable during the live battle, but the pending card (s.card, zIndex 35) does capture touches."
+}

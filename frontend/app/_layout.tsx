@@ -56,6 +56,7 @@ function Gate() {
           <Stack.Screen name="edit-profile" options={{ presentation: "modal" }} />
           <Stack.Screen name="wallet" />
           <Stack.Screen name="rewards" />
+          <Stack.Screen name="games" />
           <Stack.Screen name="settings" />
           <Stack.Screen name="stream/[id]" options={{ animation: "fade" }} />
           <Stack.Screen name="call/[id]" options={{ animation: "fade", gestureEnabled: false }} />
@@ -74,6 +75,9 @@ function Gate() {
           <Stack.Screen name="alerts" />
           <Stack.Screen name="contacts" />
           <Stack.Screen name="replay/[id]" options={{ animation: "fade" }} />
+          <Stack.Screen name="safety" />
+          <Stack.Screen name="my-reports" />
+          <Stack.Screen name="tribe/[tag]" />
         </Stack.Protected>
         <Stack.Protected guard={!user}>
           <Stack.Screen name="login" />

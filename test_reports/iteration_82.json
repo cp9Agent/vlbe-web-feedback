@@ -1,0 +1,29 @@
+{
+  "summary": "Iteration 82: frontend retest of the 4 open items from iteration 81, on a 390x844 viewport, all run in the UI. All 4 pass. (1) HIGH, End button: tested both without camera permission ('Turn on camera' is wide, so End sits on a third row at y=216-260) and with camera granted (End on the second row at y=164-208). In both cases the battle-waiting card and the live battle-overlay start 8px below End (268 and 216). elementFromPoint at End's center, top and bottom all return end-stream-button, and the 'End' label is fully visible. A real click on End (no force) while a challenge was pending ended the live and went to '/'; the pending battle became 'expired'. Opening and closing the soundboard during a battle does not move the overlay. (2) The BattleSheet row now reads 'TEST_UI82 Leo · 1 win'. (3) Tap cap: ava's taps were set to 290, then she tapped 16 times quickly. The server returned 200, 200, 200 (my_taps 292, 299, 300) and then one 429; no tap requests were sent after that. The optimistic score showed 15 and then settled to 10, matching the server. The cap toast appeared exactly once (checked with a MutationObserver over 11s). battle-tap-left and battle-tap-right were replaced by battle-taps-used ('All your taps are in · send a gift to add more points'). (4) The Game Champ pill is 273x44. 'Game Champ' and 'Top comment-game player last week' are stacked, one line each, and tapping the pill opens /games. game_champ was injected by intercepting the route, because no one is champ in the current data. New minor issue: if the viewer reopens the live after reaching the cap, the tap buttons come back, because isCapped is local state and is not set from battle.my_taps.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "BattleOverlay cap state on re-entry", "issue": "After ava reached 300 taps, reloading /stream/{id} shows battle-tap-left and battle-tap-right again instead of battle-taps-used. isCapped/capped.current start as false and ignore battle.my_taps (LiveBattle.tsx:52-53). The next tap gets a 429 and shows the toast, so it is handled, but the buttons look active. Start isCapped as battle.my_taps >= 300, or have the server send taps_left.", "testID": "battle-taps-used", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Live (host, soundboard open during a battle)", "issues": ["Still there from iteration 81: the 'Battle on!' system chat bubble overlaps the 'Viewers tap the bar…' hint and End battle row when the soundboard is open (screenshot i82_live_board)."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/ui_prep_iter82.py"],
+  "action_items": [
+    "LOW: LiveBattle.tsx:52-53: start capped/isCapped from battle.my_taps >= 300 (and update it when the battle prop changes), so a viewer who reopens the live after reaching the cap sees battle-taps-used instead of active tap buttons.",
+    "LOW (carried over): with the soundboard open during a battle, the chat bubble overlaps the battle hint and End battle row."
+  ],
+  "critical_code_review_comments": [
+    "stream/[id].tsx:466: ctrlBottom uses onLayout y+height relative to the root View. That is correct today because hostCtrls is a direct child of s.root, but it will break if hostCtrls is ever wrapped in another container.",
+    "stream/[id].tsx:532: the viewer still uses a fixed insets.top+100. That is fine for viewers, who have no host controls row."
+  ],
+  "updated_files": ["/app/backend/tests/ui_prep_iter82.py (new test helper only)"],
+  "success_rate": {"backend": "N/A (frontend-only retest)", "frontend": "100% of the 4 requested items (1 new LOW issue)"},
+  "seed_data_creation": "Created 2 TEST_UI82 lives (maya, leo) and battles bt_e027a466eeed (ended; maya won 10-0) and bt_622cfc5a6310 (expired). Both lives were ended. battle_wins restored to maya=1, leo=1, sam=2, ava unset; leo was already 1 when testing started. The live-tutorial-done POST was intercepted, so maya's live_tutorial_done flag was not changed.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Use ui_prep_iter82.py start|challenge|accept|cancel|cap N|state|end. Host UI: put auth_token in localStorage as JSON.stringify(token) and open /stream/{sid}. To test with the camera granted, call page.context.grant_permissions(['camera','microphone']); getUserMedia works in the tool's Chromium. Skip the LiveTutorial with live-tutorial-skip, and intercept /api/me/live-tutorial-done so the flag isn't saved. Game champ is cached in memory (_champ_checked), so inject game_champ by intercepting GET /api/users/{uid} instead of editing the DB."
+}

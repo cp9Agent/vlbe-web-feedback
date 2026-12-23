@@ -11,7 +11,7 @@ import base64
 import json
 import unicodedata
 import hashlib
-from collections import defaultdict, deque
+from collections import Counter, defaultdict, deque
 from contextlib import suppress
 from pathlib import Path
 from datetime import datetime, timezone, timedelta
@@ -127,6 +127,8 @@ INDEXES: dict[str, list[IndexModel]] = {
     "tribe_events": [IndexModel([("event_id", ASCENDING)], name="event_id", unique=True), IndexModel([("tag", ASCENDING), ("starts_at", ASCENDING)], name="tag_time")],
     "tribe_messages": [IndexModel([("tag", ASCENDING), ("created_at", DESCENDING)], name="tag_time")],
     "tribe_members": [IndexModel([("tag", ASCENDING), ("user_id", ASCENDING)], name="pair", unique=True), IndexModel([("user_id", ASCENDING)], name="user")],
+    "battles": [IndexModel([("battle_id", ASCENDING)], name="battle_id", unique=True), IndexModel([("stream_ids", ASCENDING), ("status", ASCENDING)], name="stream_status")],
+    "game_champs": [IndexModel([("week", ASCENDING)], name="week", unique=True)],
 }
 
 
@@ -1250,7 +1252,8 @@ async def get_user(uid: str, family_of: Optional[str] = None, user=Depends(curre
             "is_me": uid == user["user_id"], **(await streamer_info(u)),
             # earnings balance is private: only you (or an admin) see it
             "diamonds": u.get("diamonds_balance", 0) if (uid == user["user_id"] or user.get("role") == "admin") and u.get("email") != OWNER_EMAIL else None,
-            **(await sub_info(u, user["user_id"])), "scheme_crown": crowned(u),
+            **(await sub_info(u, user["user_id"])), "scheme_crown": crowned(u), "game_champ": await is_game_champ(u),
+            "battle_wins": u.get("battle_wins", 0),
             "headline": u.get("headline", ""), "mood": u.get("mood", ""), "about_me": u.get("about_me", ""), "want_to_meet": u.get("want_to_meet", ""),
             "profile_theme": u.get("profile_theme", "midnight"), "song": u.get("song"), "banner": u.get("banner") or None,
             "page_style": u.get("style") or {}, "family_name": u.get("family_name") or "",
@@ -4807,6 +4810,7 @@ async def send_gift(sid: str, body: GiftIn, user=Depends(adult_user)):
     asyncio.create_task(hype_check(s, gift=True, uid=user["user_id"]))
     if not test:
         await db.streams.update_one({"stream_id": sid}, {"$inc": {"gift_total": g["coins"], "goal_progress": g["coins"]}})
+        await battle_gift_points(sid, g["coins"])
         await ledger(user["user_id"], "gift_sent", -g["coins"], ev["id"], {"gift_id": g["id"], "stream_id": sid})
         await ledger(s["user_id"], "gift_received", g["coins"], ev["id"], {"gift_id": g["id"], "stream_id": sid, "from": user["user_id"]})
     bal = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0, "coins": 1})
@@ -4955,8 +4959,209 @@ async def stream_live(sid: str, request: Request, since: Optional[str] = None, u
         "offstream_call": bool(s.get("call_offstream")),
         **({"host_call_id": (s.get("call_offstream") or {}).get("call_id")} if role == "host" else {}),
         "top_gifters": [{"user_id": t["_id"], "name": t["name"], "avatar": t["avatar"], "coins": t["coins"]} for t in top],
+        "battle": await battle_for_stream(sid, user),
         "server_time": iso(now().replace(tzinfo=None)),
     }
+
+
+# ---------- Live Versus Battles ----------
+# Two live streamers (and the guests in their boxes, as teammates) battle side by side.
+# Viewers on either live fill their side's bar with taps; every gifted coin also adds a point.
+BATTLE_MINUTES = (3, 5, 10)
+BATTLE_INVITE_SECS = 60
+BATTLE_TAP_CAP = 300  # taps per viewer per battle
+_battle_tap_at: dict = {}
+
+
+class BattleIn(BaseModel):
+    stream_id: str  # the other streamer's live
+    minutes: int = 5
+
+
+class BattleTapIn(BaseModel):
+    side: int
+    taps: int = 1  # the app batches quick taps (max 10 per request)
+
+
+def team_ids(s: dict) -> list:
+    return [s["user_id"]] + [g["user_id"] for g in s.get("guests") or []]
+
+
+async def finish_battle(b: dict, reason: str = "time") -> dict:
+    """End a battle once (time up, a streamer ended it, or a live stopped) and credit the winning team."""
+    ss = {s["stream_id"]: s async for s in db.streams.find({"stream_id": {"$in": b["stream_ids"]}}, {"_id": 0, "stream_id": 1, "user_id": 1, "guests": 1})}
+    sc = b.get("score") or [0, 0]
+    winner = -1 if sc[0] == sc[1] else (0 if sc[0] > sc[1] else 1)
+    teams = [team_ids(ss[i]) if i in ss else [] for i in b["stream_ids"]]
+    r = await db.battles.find_one_and_update({"battle_id": b["battle_id"], "status": "live"},
+                                             {"$set": {"status": "ended", "winner": winner, "ended_at": now(), "ended_reason": reason, "teams": teams}},
+                                             projection={"_id": 0}, return_document=True)
+    if not r:
+        return await db.battles.find_one({"battle_id": b["battle_id"]}, {"_id": 0})
+    if winner >= 0 and teams[winner]:
+        await db.users.update_many({"user_id": {"$in": teams[winner]}}, {"$inc": {"battle_wins": 1}})
+    names = [(ss.get(i) or {}).get("user_id") for i in b["stream_ids"]]
+    us = {u["user_id"]: u.get("username") or u["name"] async for u in db.users.find({"user_id": {"$in": [n for n in names if n]}}, {"_id": 0, "user_id": 1, "username": 1, "name": 1})}
+    text = "⚔️ Battle ended in a tie!" if winner < 0 else f"⚔️ Team @{us.get(names[winner], 'streamer')} wins the battle {max(sc):,} to {min(sc):,}!"
+    for sid in b["stream_ids"]:
+        await db.stream_chat.insert_one({"id": new_id("sc"), "stream_id": sid, "user_id": None, "name": "VlBΞ Team", "kind": "battle", "text": text, "created_at": now()})
+    return r
+
+
+async def battle_for_stream(sid: str, user: dict) -> Optional[dict]:
+    b = await db.battles.find_one({"stream_ids": sid, "$or": [{"status": {"$in": ["pending", "live"]}}, {"status": "ended", "ended_at": {"$gte": now() - timedelta(seconds=12)}}]},
+                                  {"_id": 0}, sort=[("created_at", -1)])
+    if not b:
+        return None
+    if b["status"] == "pending" and _aware(b["expires_at"]) <= now():
+        await db.battles.update_one({"battle_id": b["battle_id"], "status": "pending"}, {"$set": {"status": "expired"}})
+        return None
+    ss = {s["stream_id"]: s async for s in db.streams.find({"stream_id": {"$in": b["stream_ids"]}}, {"_id": 0})}
+    if b["status"] == "live" and (_aware(b["ends_at"]) <= now() or any(not (ss.get(i) or {}).get("is_live") for i in b["stream_ids"])):
+        b = await finish_battle(b, "time" if _aware(b["ends_at"]) <= now() else "live_ended")
+    if b["status"] == "pending" and any(not (ss.get(i) or {}).get("is_live") for i in b["stream_ids"]):
+        await db.battles.update_one({"battle_id": b["battle_id"], "status": "pending"}, {"$set": {"status": "expired"}})
+        return None
+    teams = b.get("teams") if b["status"] == "ended" else None
+    teams = teams or [team_ids(ss[i]) if i in ss else [] for i in b["stream_ids"]]
+    us = {u["user_id"]: u async for u in db.users.find({"user_id": {"$in": [x for t in teams for x in t]}}, {"_id": 0})}
+    me = user["user_id"]
+    in_battle = any(me in t for t in teams)
+    sc = b.get("score") or [0, 0]
+    return {"battle_id": b["battle_id"], "status": b["status"], "minutes": b["minutes"],
+            "ends_at": iso(b["ends_at"]) if b.get("ends_at") else None, "expires_at": iso(b["expires_at"]) if b["status"] == "pending" else None,
+            "my_side": b["stream_ids"].index(sid), "winner": b.get("winner"),
+            "sides": [{"stream_id": i, "host": public_user(us[t[0]]) if t and t[0] in us else None,
+                       "team": [public_user(us[x]) for x in t[1:] if x in us], "score": sc[n], "taps": (b.get("taps") or [0, 0])[n], "gift_points": (b.get("gift_points") or [0, 0])[n]}
+                      for n, (i, t) in enumerate(zip(b["stream_ids"], teams))],
+            "i_challenged": b["challenger_id"] == me, "i_am_invited": b["target_id"] == me and b["status"] == "pending",
+            "can_tap": b["status"] == "live" and not in_battle and not user.get("ghost"), "my_taps": (b.get("tappers") or {}).get(me, 0),
+            "in_battle": in_battle}
+
+
+async def battle_gift_points(sid: str, coins: int):
+    """Gifts during a live battle count for the streamer's side (1 coin = 1 point)."""
+    b = await db.battles.find_one({"stream_ids": sid, "status": "live", "ends_at": {"$gt": now()}}, {"_id": 0, "battle_id": 1, "stream_ids": 1})
+    if b:
+        i = b["stream_ids"].index(sid)
+        await db.battles.update_one({"battle_id": b["battle_id"], "status": "live"}, {"$inc": {f"score.{i}": coins, f"gift_points.{i}": coins}})
+
+
+async def my_live_or_403(sid: str, user: dict) -> dict:
+    s = await db.streams.find_one({"stream_id": sid, "user_id": user["user_id"], "is_live": True}, {"_id": 0})
+    if not s:
+        raise HTTPException(403, "Only the streamer can start a battle from their live")
+    return s
+
+
+async def active_battle(sid: str) -> Optional[dict]:
+    return await db.battles.find_one({"stream_ids": sid, "$or": [{"status": "live", "ends_at": {"$gt": now()}}, {"status": "pending", "expires_at": {"$gt": now()}}]}, {"_id": 0})
+
+
+@api.get("/streams/{sid}/battle/opponents")
+async def battle_opponents(sid: str, user=Depends(current_user)):
+    """Other streamers live right now that you can challenge (not already in a battle)."""
+    await my_live_or_403(sid, user)
+    await sweep_streams()
+    hidden = await hidden_for(user)
+    busy = set(await db.battles.distinct("stream_ids", {"$or": [{"status": "live", "ends_at": {"$gt": now()}}, {"status": "pending", "expires_at": {"$gt": now()}}]}))
+    ss = await db.streams.find({"is_live": True, "user_id": {"$nin": hidden + [user["user_id"]]}, "stream_id": {"$nin": list(busy)}}, {"_id": 0}).sort("viewers", -1).limit(30).to_list(30)
+    us = {u["user_id"]: u async for u in db.users.find({"user_id": {"$in": [s["user_id"] for s in ss]}}, {"_id": 0})}
+    out = []
+    for s in ss:
+        u = us.get(s["user_id"])
+        if u and not u.get("ghost") and not u.get("is_minor") and await can_see(u, user["user_id"]):
+            out.append({"stream_id": s["stream_id"], "title": s["title"], "host": public_user(u), "guests": len(s.get("guests") or []), "battle_wins": u.get("battle_wins", 0)})
+    return out
+
+
+@api.post("/streams/{sid}/battle")
+async def battle_challenge(sid: str, body: BattleIn, user=Depends(adult_user)):
+    s = await my_live_or_403(sid, user)
+    if body.minutes not in BATTLE_MINUTES:
+        raise HTTPException(400, "Pick 3, 5 or 10 minutes")
+    o = await db.streams.find_one({"stream_id": body.stream_id, "is_live": True}, {"_id": 0})
+    if not o or o["user_id"] == user["user_id"]:
+        raise HTTPException(404, "That streamer isn't live anymore")
+    ou = await db.users.find_one({"user_id": o["user_id"]}, {"_id": 0})
+    if not ou or ou.get("is_minor") or not await can_see(user, o["user_id"]) or not await can_see(ou, user["user_id"]):
+        raise HTTPException(404, "That streamer isn't live anymore")
+    if await active_battle(sid) or await active_battle(o["stream_id"]):
+        raise HTTPException(409, "One of you is already in a battle")
+    b = {"battle_id": new_id("bt"), "stream_ids": [s["stream_id"], o["stream_id"]], "challenger_id": user["user_id"], "target_id": o["user_id"],
+         "minutes": body.minutes, "status": "pending", "score": [0, 0], "taps": [0, 0], "gift_points": [0, 0], "tappers": {},
+         "created_at": now(), "expires_at": now() + timedelta(seconds=BATTLE_INVITE_SECS)}
+    await db.battles.insert_one(dict(b))
+    await db.stream_chat.insert_one({"id": new_id("sc"), "stream_id": o["stream_id"], "user_id": None, "name": "VlBΞ Team", "kind": "battle",
+                                     "text": f"⚔️ @{user.get('username') or user['name']} challenged this live to a {body.minutes}-minute team battle!", "created_at": now()})
+    return await battle_for_stream(sid, user)
+
+
+@api.post("/battles/{bid}/tap")
+async def battle_tap(bid: str, body: BattleTapIn, user=Depends(current_user)):
+    """Viewers fill a side's vote bar. Battling teams can't tap; each viewer has a tap budget per battle."""
+    if body.side not in (0, 1):
+        raise HTTPException(400, "Pick a side")
+    n = max(1, min(int(body.taps or 1), 10))
+    b = await db.battles.find_one({"battle_id": bid, "status": "live", "ends_at": {"$gt": now()}}, {"_id": 0, "stream_ids": 1, "tappers": 1})
+    if not b:
+        raise HTTPException(409, "This battle isn't running")
+    ss = await db.streams.find({"stream_id": {"$in": b["stream_ids"]}}, {"_id": 0, "user_id": 1, "guests": 1, "kicked": 1}).to_list(2)
+    if any(user["user_id"] in team_ids(s) for s in ss):
+        raise HTTPException(403, "Teams in the battle can't vote")
+    if any(user["user_id"] in (s.get("kicked") or []) for s in ss) or user.get("ghost"):
+        raise HTTPException(403, "You can't vote in this battle")
+    k = (bid, user["user_id"])
+    t = time.time()
+    if t - _battle_tap_at.get(k, 0) < 0.4:
+        raise HTTPException(429, "Easy! Keep tapping, we'll count them together.")
+    _battle_tap_at[k] = t
+    have = (b.get("tappers") or {}).get(user["user_id"], 0)
+    n = min(n, BATTLE_TAP_CAP - have)
+    if n <= 0:
+        raise HTTPException(429, "You've used all your taps for this battle. Gifts still count!")
+    r = await db.battles.update_one({"battle_id": bid, "status": "live", f"tappers.{user['user_id']}": {"$not": {"$gt": BATTLE_TAP_CAP - n}}},
+                                    {"$inc": {f"score.{body.side}": n, f"taps.{body.side}": n, f"tappers.{user['user_id']}": n}})
+    if not r.modified_count:
+        raise HTTPException(429, "You've used all your taps for this battle. Gifts still count!")
+    sc = (await db.battles.find_one({"battle_id": bid}, {"_id": 0, "score": 1}))["score"]
+    return {"score": sc, "my_taps": have + n, "left": BATTLE_TAP_CAP - have - n}
+
+
+@api.post("/battles/{bid}/{action}")
+async def battle_action(bid: str, action: str, user=Depends(current_user)):
+    b = await db.battles.find_one({"battle_id": bid}, {"_id": 0})
+    if not b or user["user_id"] not in (b["challenger_id"], b["target_id"]):
+        raise HTTPException(404, "Battle not found")
+    mine = b["stream_ids"][0 if user["user_id"] == b["challenger_id"] else 1]
+    if action == "accept":
+        if user["user_id"] != b["target_id"]:
+            raise HTTPException(403, "Only the challenged streamer can accept")
+        live = await db.streams.count_documents({"stream_id": {"$in": b["stream_ids"]}, "is_live": True})
+        if live < 2:
+            raise HTTPException(409, "The other streamer isn't live anymore")
+        r = await db.battles.update_one({"battle_id": bid, "status": "pending", "expires_at": {"$gt": now()}},
+                                        {"$set": {"status": "live", "started_at": now(), "ends_at": now() + timedelta(minutes=b["minutes"])}})
+        if not r.modified_count:
+            raise HTTPException(409, "This challenge expired")
+        for sid in b["stream_ids"]:
+            await db.stream_chat.insert_one({"id": new_id("sc"), "stream_id": sid, "user_id": None, "name": "VlBΞ Team", "kind": "battle",
+                                             "text": f"⚔️ Battle on! {b['minutes']} minutes. Tap your side's bar and send gifts to win.", "created_at": now()})
+    elif action in ("decline", "cancel"):
+        if action == "decline" and user["user_id"] != b["target_id"]:
+            raise HTTPException(403, "Only the challenged streamer can decline")
+        if action == "cancel" and user["user_id"] != b["challenger_id"]:
+            raise HTTPException(403, "Only the streamer who sent the challenge can cancel it")
+        r = await db.battles.update_one({"battle_id": bid, "status": "pending"}, {"$set": {"status": "declined" if action == "decline" else "cancelled"}})
+        if not r.modified_count:
+            raise HTTPException(409, "This challenge was already answered")
+    elif action == "end":
+        if b["status"] != "live":
+            raise HTTPException(409, "This battle isn't running")
+        await finish_battle(b, "ended_early")
+    else:
+        raise HTTPException(400, "Unknown action")
+    return await battle_for_stream(mine, user)
 
 
 # ---------- Explore ----------
@@ -7384,6 +7589,97 @@ async def crown_last_month() -> Optional[dict]:
         await db.users.update_one({"user_id": uid}, {"$inc": {"coins": SCHEME_PRIZE_COINS}, "$set": {"scheme_crown": pm}})
         await ledger(uid, "scheme_contest_prize", SCHEME_PRIZE_COINS, f"scc_{pm}", {"month": pm})
     return w
+
+
+# ---------- Comment game leaderboard (weekly, Monday 00:00 UTC) ----------
+# Points: 5 for each game you win (most 👑 votes on a post), 1 per 👑 vote your entries get, 2 per song you guess right.
+GAME_WIN_PTS, GAME_CROWN_PTS, GAME_SOLVE_PTS = 5, 1, 2
+_champ_checked: dict = {}
+
+
+def week_start(d: Optional[datetime] = None) -> datetime:
+    d = d or now()
+    return (d - timedelta(days=d.weekday())).replace(hour=0, minute=0, second=0, microsecond=0)
+
+
+def week_label(d: datetime) -> str:
+    y, w, _ = d.isocalendar()
+    return f"{y}-W{w:02d}"
+
+
+async def game_scores(start: datetime, end: datetime) -> list:
+    """Each player's comment-game points for game posts made in [start, end), best first."""
+    ps = await db.posts.find({"interactive.kind": {"$in": list(GAME_KINDS)}, "created_at": {"$gte": start, "$lt": end}, "auto_hidden": {"$ne": True}},
+                             {"_id": 0, "post_id": 1, "user_id": 1, "interactive.game_votes": 1, "interactive.solved": 1}).to_list(5000)
+    cids = list({c for p in ps for c in ((p.get("interactive") or {}).get("game_votes") or {}).values()})
+    authors = {c["comment_id"]: c["user_id"] async for c in db.comments.find({"comment_id": {"$in": cids}, "hidden": {"$ne": True}}, {"_id": 0, "comment_id": 1, "user_id": 1})}
+    rows: dict = defaultdict(lambda: {"wins": 0, "crowns": 0, "solves": 0})
+    for p in ps:
+        it = p.get("interactive") or {}
+        cnt = Counter(c for c in (it.get("game_votes") or {}).values() if c in authors)
+        for cid, n in cnt.items():
+            rows[authors[cid]]["crowns"] += n
+        if cnt:
+            best = max(cnt.values())
+            tops = [c for c, n in cnt.items() if n == best]
+            if len(tops) == 1:  # a tie for the top spot means no winner on that post
+                rows[authors[tops[0]]]["wins"] += 1
+        for uid in it.get("solved") or []:
+            if uid != p["user_id"]:
+                rows[uid]["solves"] += 1
+    out = [{"user_id": u, **r, "points": r["wins"] * GAME_WIN_PTS + r["crowns"] * GAME_CROWN_PTS + r["solves"] * GAME_SOLVE_PTS} for u, r in rows.items()]
+    return sorted([r for r in out if r["points"] > 0], key=lambda r: (-r["points"], -r["wins"], -r["crowns"]))
+
+
+async def crown_last_week() -> Optional[dict]:
+    """Award last week's top comment-game player the 🏆 Game Champ badge (once)."""
+    ws = week_start() - timedelta(days=7)
+    wk = week_label(ws)
+    if _champ_checked.get(wk):
+        return _champ_checked[wk]
+    c = await db.game_champs.find_one({"week": wk}, {"_id": 0})
+    if not c:
+        win = None
+        for r in await game_scores(ws, ws + timedelta(days=7)):
+            if await db.users.find_one({"user_id": r["user_id"], "suspended": {"$ne": True}, "ghost": {"$ne": True}}, {"_id": 1}):
+                win = r
+                break
+        c = {"week": wk, "user_id": win["user_id"] if win else None, "points": win["points"] if win else 0, "wins": win["wins"] if win else 0, "created_at": now()}
+        try:
+            await db.game_champs.insert_one(dict(c))
+            if win:
+                await db.users.update_one({"user_id": win["user_id"]}, {"$set": {"game_champ_week": wk}, "$inc": {"game_champ_count": 1}})
+        except DuplicateKeyError:
+            c = await db.game_champs.find_one({"week": wk}, {"_id": 0})
+    c.pop("_id", None)
+    _champ_checked.clear()
+    _champ_checked[wk] = c
+    return c
+
+
+async def is_game_champ(u: dict) -> bool:
+    """Wears 🏆 Game Champ for the week after topping the comment-game leaderboard."""
+    c = await crown_last_week()
+    return bool(c and c.get("user_id") == u.get("user_id"))
+
+
+@api.get("/games/leaderboard")
+async def games_leaderboard(user=Depends(current_user)):
+    champ = await crown_last_week()
+    ws = week_start()
+    hidden = set(await hidden_for(user))
+    rows = [r for r in await game_scores(ws, ws + timedelta(days=7)) if r["user_id"] not in hidden]
+    us = {u["user_id"]: u async for u in db.users.find({"user_id": {"$in": [r["user_id"] for r in rows[:50]] + ([champ["user_id"]] if champ and champ.get("user_id") else [])},
+                                                        "ghost": {"$ne": True}, "suspended": {"$ne": True}}, {"_id": 0})}
+    rows = [r for r in rows if r["user_id"] in us or r["user_id"] == user["user_id"]]
+    mine = next(({**r, "rank": i + 1} for i, r in enumerate(rows) if r["user_id"] == user["user_id"]), None)
+    top = [{"rank": i + 1, "user": public_user(us[r["user_id"]]), **{k: r[k] for k in ("points", "wins", "crowns", "solves")}}
+           for i, r in enumerate(rows[:50]) if r["user_id"] in us]
+    ch = None
+    if champ and champ.get("user_id") in us and champ["user_id"] not in hidden:
+        ch = {"user": public_user(us[champ["user_id"]]), "points": champ["points"], "wins": champ["wins"], "week": champ["week"]}
+    return {"week_start": iso(ws), "resets_at": iso(ws + timedelta(days=7)), "rows": top, "me": mine and {k: mine[k] for k in ("rank", "points", "wins", "crowns", "solves")},
+            "champion": ch, "points": {"win": GAME_WIN_PTS, "crown": GAME_CROWN_PTS, "solve": GAME_SOLVE_PTS}}
 
 
 @api.get("/schemes/contest")

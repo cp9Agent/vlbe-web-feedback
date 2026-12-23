@@ -21,6 +21,7 @@ import { UT } from "@/src/i18n/patch";
 import { COIN, GiftLayer, GiftSheet, GoalBar, RankTrophy, TopGifters } from "@/src/components/gifts";
 import { LiveLikes } from "@/src/components/LiveLikes";
 import { LiveRoom } from "@/src/components/LiveRoom";
+import { BattleOverlay, BattleSheet } from "@/src/components/LiveBattle";
 import { StreamHealth } from "@/src/components/StreamHealth";
 import type { StreamStats } from "@/src/videoQuality";
 import { SubscribeButton } from "@/src/components/Subscriptions";
@@ -123,6 +124,8 @@ export default function StreamScreen() {
   const ready = started || !!user?.live_tutorial_done;
   const broadcasting = isHost && isLive && cam?.granted && ready;
   const [gameOpen, setGameOpen] = useState(false);
+  const [battleOpen, setBattleOpen] = useState(false);
+  const [ctrlBottom, setCtrlBottom] = useState(0); // where the host controls end, so the battle overlay never covers End
   const [sharing, setSharing] = useState(false);
   const toggleMute = async () => {
     try { await api(`/streams/${id}/mute-self`, { method: "POST", body: { muted: !lv?.host_muted } }); live.refetch(); toast(lv?.host_muted ? "You're unmuted" : "You're muted"); } catch (e: any) { toast(e.message); }
@@ -460,7 +463,7 @@ export default function StreamScreen() {
         {!!lv?.gift_total && <View style={s.cat}><Text testID="stream-gift-total" style={[s.catText, { color: COIN }]}>{lv.gift_total.toLocaleString()} coins</Text></View>}
       </View>
       {isHost && isLive && (
-        <View style={s.hostCtrls}>
+        <View style={s.hostCtrls} onLayout={(e) => setCtrlBottom(e.nativeEvent.layout.y + e.nativeEvent.layout.height)}>
           {cam?.granted ? (
             <Pressable testID="host-flip-camera" style={s.ctrl} onPress={() => setFacing(facing === "front" ? "back" : "front")}>
               <Icon name="camera-reverse-outline" size={20} color={WHITE} />
@@ -475,6 +478,9 @@ export default function StreamScreen() {
           </Pressable>
           <Pressable testID="host-mute-toggle" style={[s.ctrl, lv?.host_muted && s.ctrlOn]} onPress={toggleMute}>
             <Icon name={lv?.host_muted ? "mic-off" : "mic"} size={20} color={lv?.host_muted ? COIN : WHITE} />
+          </Pressable>
+          <Pressable testID="host-battle-button" style={[s.ctrl, !!lv?.battle && s.ctrlOn]} onPress={() => (lv?.battle ? toast("You're already in a battle") : setBattleOpen(true))}>
+            <Text style={{ fontSize: 18 }}>⚔️</Text>
           </Pressable>
           <Pressable testID="host-game-stream-button" style={[s.ctrl, sharing && s.ctrlOn]} onPress={() => setGameOpen(true)}>
             <Icon name="game-controller" size={20} color={sharing ? COIN : WHITE} />
@@ -522,6 +528,10 @@ export default function StreamScreen() {
           <GoldRibbon size={20} /><Text style={s.shoutText}>Security has entered · {shoutout}</Text>
         </View>
       )}
+      {isLive && !!lv?.battle && (
+        <BattleOverlay battle={lv.battle} top={isHost && ctrlBottom ? ctrlBottom + spacing.sm : insets.top + (isHost ? 230 : 100)} isHost={isHost} mediaReady={!!(st as any)?.media_ready} onChange={() => live.refetch()} />
+      )}
+      {isHost && <BattleSheet sid={id} visible={battleOpen} onClose={() => setBattleOpen(false)} onSent={() => live.refetch()} />}
       {isHost && <FollowersSheet sid={id} visible={followersOpen} onClose={() => setFollowersOpen(false)} />}
       {!!lv?.offstream_call && (
         <View testID="offstream-call-banner" style={[s.shout, { top: insets.top + 160 }]}>

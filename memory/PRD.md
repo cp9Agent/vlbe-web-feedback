@@ -203,3 +203,8 @@ Feed with photos + 1:1 chat + profiles/follow, AIM-style chat-first, photo-first
 - Comment games: caption_this, wrong_answers, guess_song (secret revealed to solvers; 👑 one vote per user via /posts/{pid}/game-pick).
 - Gifts: GPU particle Sparks, haptics, Reduce Motion, priority queue (tier first, combos merged, max 6).
 - Not done: live (stream) battles for Versus; real 3D gift models.
+
+## Dec 2026 — Live Versus Battles + Game Leaderboard (iter 80-82)
+- Live battles: host ⚔️ button -> pick another live streamer + 3/5/10 min; target accepts in-live (60s invite). Side-by-side panes (opponent LiveKit room as secondary), shared vote bar: viewer taps (batched, 300 cap, 0.4s rate) + gifted coins = points. Guests in each live are teammates (shown on panes, can't vote). Winner team gets users.battle_wins. API: /streams/{sid}/battle/opponents, POST /streams/{sid}/battle, /battles/{bid}/tap, /battles/{bid}/{accept|decline|cancel|end}; `battle` in /streams/{sid}/live.
+- Weekly comment-game leaderboard /games (GET /api/games/leaderboard): 5/win, 1/👑, 2/song guessed; resets Monday UTC. Last week's #1 gets 🏆 Game Champ pill on profile (game_champs collection).
+- Native: side-by-side opponent video needs real-device check (two LiveKit rooms at once).

@@ -1,0 +1,55 @@
+{
+  "summary": "Iteration 80: tested Live Versus Battles and the weekly comment-game leaderboard with Game Champ badge, on both backend and frontend. Backend: 15 of 16 pytest tests pass. Working: opponents list (host only), challenge validation, pending/accept/decline/cancel, 60s expiry, the battle object in /live, tap rules (only viewers can tap, max 10 per request, 0.4s rate limit returns 429, 300-tap cap), gifts adding coin points to a side, the battle ending on time / when a live ends / when a host ends it, battle_wins credited to host and guests (no double credit), leaderboard scoring (5 per win, ties give no win, 1 per crown vote, 2 per guess-song solve, the post owner's own solve not counted), and the champion award (game_champs, users.game_champ_week, /users game_champ true). One failure: the challenged host can also call /cancel. Frontend (390x844): every listed testID was found and worked: host-battle-button, battle-sheet, battle-minutes, battle-challenge, battle-waiting/cancel, battle-invite/accept, battle-overlay, opponent pane avatar fallback, vote bar and scores, clock, viewer taps (optimistic bump matched the server 6/1), battle-end, battle-result, /games screen, rewards link, profile-game-champ, profile-battle-wins. Found and fixed: logged-out users opening the root URL landed on /games showing 'Not authenticated' because games was missing from Stack.Protected. Open HIGH issue: during a battle the host's opponent pane covers the End live, soundboard and filters buttons. No deprecated packages (expo-av, expo-barcode-scanner, expo-background-fetch) seen in the files reviewed.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/battles/{bid}/cancel", "issue": "The target host can cancel too (returns 200, status becomes cancelled). The spec says only the challenger cancels. battle_action only checks the role for decline; add `if action == 'cancel' and user['user_id'] != b['challenger_id']: raise 403`. server.py:5147-5150"},
+      {"endpoint": "POST /api/battles/{bid}/tap", "issue": "The tap cap is checked by reading and then doing a separate $inc, and the rate limiter lives in process memory. With several workers or parallel requests a viewer can go past 300. Put the cap in the update filter, e.g. {'$or': [{f'tappers.{uid}': {'$exists': False}}, {f'tappers.{uid}': {'$lte': 300 - n}}]}"},
+      {"endpoint": "POST /api/battles/{bid}/end", "issue": "If the timer has already run out but no lazy finish has happened yet, a host 'end' saves ended_reason='ended_early' instead of 'time'. Cosmetic."},
+      {"endpoint": "GET /api/games/leaderboard", "issue": "game_scores() loads up to 5000 posts plus their comments on every request, with no cache. Fine now, but needs caching or aggregation as usage grows."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "BattleOverlay (host view) in stream/[id].tsx:531", "issue": "During a live battle on the host screen, the overlay starts at insets.top+160 and covers the second row of host controls and the End button. elementFromPoint shows end-stream-button, host-soundboard-button and host-filters-button BLOCKED by battle-opponent-pane, so the host cannot end their live while battling. The battle-waiting card (also at top 160) covers the End button too. Fix: measure the controls height and place the overlay below it (onLayout), or set pointerEvents='box-none' on the opponent pane and lower its zIndex.", "testID": "end-stream-button", "priority": "HIGH"},
+      {"component": "_layout.tsx Stack.Protected", "issue": "FIXED by T1: 'games' was not registered in the protected stack, so a logged-out user opening '/' landed on /games showing 'Not authenticated' instead of the login screen. Added <Stack.Screen name='games' />. Verified: '/' and '/games' while logged out now redirect to /login, and logged-in /games works. Other routes are also missing from the protected list (safety, my-reports, tribe/[tag]); register them too.", "testID": "games-leaderboard-list", "priority": "HIGH"},
+      {"component": "games.tsx back button", "issue": "When /games is opened directly (no history), router.back() does nothing. Use a fallback: router.canGoBack() ? router.back() : router.replace('/rewards').", "testID": "back-button", "priority": "LOW"}
+    ],
+    "integration_issues": [
+      {"flow": "Battle taps", "issue": "LiveBattle.tsx:56-59 subtracts pending taps before the request. On a 429 ('Easy…') those taps are lost silently and the optimistic bar jumps back. After the 300-tap cap, every 500ms tick fires a toast ('You've used all your taps'), which spams the user. Stop sending and show the toast once when left==0.", "affected_testIDs": ["battle-tap-left", "battle-tap-right"]}
+    ],
+    "design_issues": [
+      {"screen": "BattleSheet", "issues": ["battle-minutes-3/5/10 chips are 40px tall, below the 44px minimum (s.chip minHeight 40).", "Opponent subtitle reads '· 1 wins'; handle the singular."]},
+      {"screen": "Games leaderboard", "issues": ["Row subtitle reads '1 wins · 2 👑'; handle the singular."]},
+      {"screen": "Profile", "issues": ["The profile-game-champ badge is a small muted text line in the same style as the 'Report this account' links, so it is easy to miss. Show it as a styled chip or badge like the streamer level pill."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_battles_leaderboard_iter80.py",
+    "/app/backend/tests/champ_setup_iter80.py",
+    "/app/backend/tests/ui_prep_iter80.py",
+    "/app/test_reports/pytest/pytest_iter80.xml"
+  ],
+  "action_items": [
+    "HIGH: Move the host's battle overlay and battle-waiting card below the host control rows, or make them not block touches, so End live, soundboard and filters stay tappable during a battle (stream/[id].tsx:531, LiveBattle.tsx s.wrap/s.card).",
+    "Register the remaining unguarded routes (safety, my-reports, tribe/[tag]) in the Stack.Protected list in _layout.tsx. T1 already added 'games'.",
+    "Allow only the challenger to /cancel a battle (server.py:5147).",
+    "Make the tap cap atomic in the $inc filter.",
+    "Fix tap batching: don't lose taps on 429; show the cap toast only once.",
+    "Battle minutes chips: minHeight 44. Fix '1 wins' plurals in the BattleSheet and games rows.",
+    "Make the Game Champ badge on the profile more visible."
+  ],
+  "critical_code_review_comments": [
+    "battle_for_stream runs 2-3 extra Mongo queries on every /live poll per viewer. Acceptable now; consider projecting only needed user fields.",
+    "finish_battle takes the team snapshot at end time, so guests kicked before the end get no win credit and late joiners do. Probably intended; document it.",
+    "Feed hydration (hydrate_posts/interactive_out) raises KeyError when posts lack image/repost_of/question. Only test-inserted docs triggered it (fixed in the test data), but the code is fragile with partial docs."
+  ],
+  "updated_files": ["/app/frontend/app/_layout.tsx (added games to Stack.Protected)"],
+  "success_rate": {"backend": "94% (15/16)", "frontend": "95% (all listed flows work; 1 HIGH overlay-blocking bug on the host view)"},
+  "seed_data_creation": "Temporary data only: TEST_ lives for maya/leo/ava/sam (all ended), battles on those lives (ended), TEST game posts/comments (deleted), the last-week game_champs W51 doc (restored to the original user_id=None), and ava's game_champ fields (unset). Demo users' battle_wins were restored to their pre-test values (leo=1, the others unset). Ava's language gate was passed in the UI (language_set True). Ended TEST_ streams, battles and battle chat messages remain as history.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run `pytest -n 0 tests/test_battles_leaderboard_iter80.py`. test_target_cancel_should_be_denied should pass once cancel is restricted to the challenger. To check the Game Champ badge: `python tests/champ_setup_iter80.py setup`, restart the backend (cache _champ_checked), run `check`, then `teardown` and restart again. For the UI: `python tests/ui_prep_iter80.py start &` keeps maya (with sam as guest) and leo live using heartbeats and writes tokens to /tmp/iter80_lives.json; inject tokens with localStorage auth_token=JSON.stringify(token). Remember to restore demo users' battle_wins afterwards.",
+  "rca_of_issue": "Host buttons blocked: BattleOverlay is absolutely positioned at top=insets.top+160 (host) with zIndex 30. The host control area is about 150px tall (2 rows) plus the End button at y≈216, so the 230px panes cover them. The opponent pane does not set pointerEvents='none', so it captures the taps. Logged-out landing on /games: Expo Router's Stack.Protected sends unauthenticated users to the first accessible route. The new games.tsx was not listed under a guard, so it became that route ahead of /login."
+}

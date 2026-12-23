@@ -22,7 +22,7 @@ function loadKit() {
   return kit;
 }
 
-export function LiveRoom({ roomType, id, video, muted, cameraOff, front = true, screenShare, hostId, style, onStatus, onStats }: LiveRoomProps) {
+export function LiveRoom({ roomType, id, video, muted, cameraOff, front = true, screenShare, hostId, style, onStatus, onStats, secondary }: LiveRoomProps) {
   const [auth, setAuth] = useState<{ server_url: string; token: string; publish: boolean } | null>(null);
   const [quality, setQuality] = useState<VideoQuality | null>(null);
   useEffect(() => { loadVideoQuality().then(setQuality); }, []);
@@ -32,6 +32,10 @@ export function LiveRoom({ roomType, id, video, muted, cameraOff, front = true, 
     if (!k) return onStatus?.("unavailable");
     let alive = true;
     onStatus?.("connecting");
+    api<{ server_url: string; token: string; publish: boolean }>("/livekit/token", { method: "POST", body: { room_type: roomType, id } })
+      .then((a) => alive && setAuth(a))
+      .catch(() => alive && onStatus?.("unavailable"));
+    if (secondary) return () => { alive = false; };
     setLiveAudio(true);
     (async () => {
       // Voice-chat audio mode turns on the phone's echo cancellation + noise suppression,
@@ -47,9 +51,6 @@ export function LiveRoom({ roomType, id, video, muted, cameraOff, front = true, 
       } catch {}
       k.AudioSession.startAudioSession().catch(() => {});
     })();
-    api<{ server_url: string; token: string; publish: boolean }>("/livekit/token", { method: "POST", body: { room_type: roomType, id } })
-      .then((a) => alive && setAuth(a))
-      .catch(() => alive && onStatus?.("unavailable"));
     return () => { alive = false; setLiveAudio(false); k.AudioSession.stopAudioSession().catch(() => {}); };
   }, [roomType, id]); // eslint-disable-line react-hooks/exhaustive-deps
 

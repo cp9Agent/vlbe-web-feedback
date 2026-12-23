@@ -6,6 +6,7 @@ import type { StreamStats } from "@/src/videoQuality";
 export type LiveRoomProps = {
   roomType: "call" | "stream"; id: string; video: boolean; muted?: boolean; cameraOff?: boolean; front?: boolean;
   screenShare?: boolean; hostId?: string;
+  secondary?: boolean; // a second room shown next to the main one (live battles): leaves the phone's audio session to the main room
   style?: StyleProp<ViewStyle>; onStatus?: (s: "connecting" | "connected" | "unavailable") => void;
   onStats?: (s: StreamStats) => void; // publisher only: live connection health for the streamer dashboard
 };
