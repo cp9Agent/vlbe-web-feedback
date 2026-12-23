@@ -40,7 +40,16 @@ export default function PostDetail() {
   // Threads: each reply sits right under its parent comment.
   const all = comments.data ?? [];
   const ids = new Set(all.map((c) => c.comment_id));
-  const thread = all.filter((c) => !c.parent_id || !ids.has(c.parent_id)).flatMap((c) => [c, ...all.filter((r) => r.parent_id === c.comment_id).sort((a, b) => a.created_at.localeCompare(b.created_at))]);
+  const ranked = ["caption_this", "wrong_answers"].includes(post.data?.interactive?.kind ?? "") ? [...all].sort((a, b) => (b.game_votes ?? 0) - (a.game_votes ?? 0)) : all;
+  const thread = ranked.filter((c) => !c.parent_id || !ids.has(c.parent_id)).flatMap((c) => [c, ...ranked.filter((r) => r.parent_id === c.comment_id).sort((a, b) => a.created_at.localeCompare(b.created_at))]);
+  const game = ["caption_this", "wrong_answers", "guess_song"].includes(post.data?.interactive?.kind ?? "");
+  const pick = async (c: Comment) => {
+    try {
+      await api(`/posts/${id}/game-pick`, { method: "POST", body: { comment_id: c.comment_id } });
+      qc.invalidateQueries({ queryKey: ["comments", id] });
+      qc.invalidateQueries({ queryKey: ["post", id] });
+    } catch (e: any) { toast(e.message); }
+  };
   const react = async (c: Comment, e: string) => {
     setRxOpen(null);
     const key = ["comments", id, sort];
@@ -145,6 +154,13 @@ export default function PostDetail() {
                       <Text style={s.rxText}>{e} {n}</Text>
                     </Pressable>
                   ))}
+                  {item.correct && <Text testID={`comment-correct-${item.comment_id}`} style={s.act}>✅ Correct</Text>}
+                  {game && (
+                    <Pressable testID={`comment-crown-${item.comment_id}`} accessibilityLabel="Vote best entry" hitSlop={12} onPress={() => pick(item)}
+                      style={[s.rx, item.my_pick && { borderColor: colors.brandPrimary, backgroundColor: colors.brandTertiary }]}>
+                      <Text style={s.rxText}>👑 {item.game_votes ?? 0}</Text>
+                    </Pressable>
+                  )}
                   <Pressable testID={`comment-react-${item.comment_id}`} accessibilityLabel="Add a reaction" hitSlop={10} onPress={() => setRxOpen(rxOpen === item.comment_id ? null : item.comment_id)}>
                     <Icon name="happy-outline" size={18} color={colors.muted} />
                   </Pressable>

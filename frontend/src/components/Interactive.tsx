@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import * as Haptics from "expo-haptics";
 
@@ -6,7 +6,13 @@ import { api, Interactive, Post } from "@/src/api";
 import { toast } from "@/src/components/ui";
 import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 
-const TITLE: Record<Interactive["kind"], string> = { poll: "📊 POLL", this_or_that: "⚡ THIS OR THAT", hot_take: "🌶️ HOT TAKE", quiz: "🧠 QUIZ", countdown: "⏳ COUNTDOWN" };
+const TITLE: Record<Interactive["kind"], string> = { poll: "📊 POLL", this_or_that: "⚡ THIS OR THAT", hot_take: "🌶️ HOT TAKE", quiz: "🧠 QUIZ", countdown: "⏳ COUNTDOWN",
+  versus: "⚔️ VIBE VERSUS", caption_this: "📸 CAPTION THIS", wrong_answers: "🙃 WRONG ANSWERS ONLY", guess_song: "🎵 GUESS THE SONG" };
+const GAME_HINT: Record<string, string> = {
+  caption_this: "Comment your funniest caption · tap 👑 on the best one",
+  wrong_answers: "Only wrong answers allowed · tap 👑 on the best one",
+  guess_song: "Comment your guess — get it right and the answer unlocks for you",
+};
 
 function left(ends: string) {
   const ms = new Date(ends).getTime() - Date.now();
@@ -21,13 +27,14 @@ export function InteractiveBlock({ post }: { post: Post }) {
   const { colors } = useTheme();
   const [it, setIt] = useState<Interactive>(post.interactive!);
   const [busy, setBusy] = useState(false);
+  const refreshed = useRef(false);
   const [, tick] = useState(0);
   useEffect(() => { setIt(post.interactive!); }, [post.interactive]);
   useEffect(() => {
-    if (it.kind !== "countdown") return;
+    if (it.kind !== "countdown" && !(it.kind === "versus" && it.status === "open")) return;
     const t = setInterval(() => tick((n) => n + 1), 1000);
     return () => clearInterval(t);
-  }, [it.kind]);
+  }, [it.kind, it.status]);
   const vote = async (i: number) => {
     if (busy || it.my_vote != null) return;
     setBusy(true);
@@ -51,6 +58,60 @@ export function InteractiveBlock({ post }: { post: Post }) {
         <Text style={s.q}>{it.question}</Text>
         <Text testID={`countdown-${id}`} style={s.count}>{t ?? "🎉 It's here!"}</Text>
         {!!it.ends_at && <Text style={s.meta}>{new Date(it.ends_at).toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</Text>}
+      </View>
+    );
+  }
+  if (it.kind in GAME_HINT) {
+    return (
+      <View testID={`interactive-${id}`} style={s.box}>
+        <Text style={s.kind}>{TITLE[it.kind]}</Text>
+        <Text style={s.q}>{it.question}</Text>
+        <Text style={s.meta}>{GAME_HINT[it.kind]}</Text>
+        {it.kind === "guess_song" && (
+          <Text testID={`game-song-${id}`} style={s.optText}>{it.secret ? `🎶 Answer: ${it.secret}` : "🔒 Answer hidden"} · {it.solved ?? 0} solved</Text>
+        )}
+        <Text style={s.meta}>{it.entries_voted ?? 0} 👑 votes cast</Text>
+      </View>
+    );
+  }
+  if (it.kind === "versus") {
+    const answer = async (a: "accept" | "decline") => {
+      try { setIt(await api<Interactive>(`/posts/${post.post_id}/versus/${a}`, { method: "POST" })); } catch (e: any) { toast(e.message); }
+    };
+    const t = it.ends_at && it.status === "open" ? left(it.ends_at) : null;
+    if (it.status === "open" && it.ends_at && !t && !refreshed.current) { // time ran out while watching: refresh once to get the final result
+      refreshed.current = true;
+      setTimeout(() => api<Post>(`/posts/${post.post_id}`).then((p) => p.interactive && setIt(p.interactive)).catch(() => {}), 1500);
+    }
+    return (
+      <View testID={`interactive-${id}`} style={s.box}>
+        <Text style={s.kind}>{TITLE.versus}</Text>
+        <Text style={s.q}>{it.question}</Text>
+        {it.status === "pending" && (it.i_am_opponent ? (
+          <View style={{ flexDirection: "row", gap: spacing.sm }}>
+            <Pressable testID={`versus-accept-${id}`} onPress={() => answer("accept")} style={[s.opt, { flex: 1, borderColor: colors.brandPrimary }]}><Text style={s.optText}>⚔️ Accept battle</Text></Pressable>
+            <Pressable testID={`versus-decline-${id}`} onPress={() => answer("decline")} style={[s.opt, { flex: 1 }]}><Text style={s.optText}>Decline</Text></Pressable>
+          </View>
+        ) : <Text testID={`versus-waiting-${id}`} style={s.meta}>Waiting for @{it.opponent} to accept the battle…</Text>)}
+        {it.status === "declined" && <Text style={s.meta}>@{it.opponent} declined this battle.</Text>}
+        {(it.status === "open" || it.status === "ended") && (
+          <View style={{ flexDirection: "row", gap: spacing.sm }}>
+            {it.options.map((o, i) => {
+              const n = it.counts?.[i] ?? 0;
+              const pct = it.total ? Math.round((n / it.total) * 100) : 0;
+              const win = it.status === "ended" && it.winner === i;
+              return (
+                <Pressable key={i} testID={`vote-${id}-${i}`} disabled={it.my_vote != null || it.status === "ended"} onPress={() => vote(i)}
+                  style={[s.vs, it.my_vote === i && { borderColor: colors.brandPrimary }, win && { borderColor: colors.success }]}>
+                  {it.counts != null && <View style={[s.bar, { width: `${pct}%`, backgroundColor: win ? colors.success : colors.brandPrimary, opacity: 0.3 }]} />}
+                  <Text style={s.optText} numberOfLines={1}>{win ? "👑 " : ""}{o}</Text>
+                  {it.counts != null && <Text testID={`vote-pct-${id}-${i}`} style={s.pct}>{pct}%</Text>}
+                </Pressable>
+              );
+            })}
+          </View>
+        )}
+        <Text style={s.meta}>{it.status === "ended" ? (it.winner == null ? `It's a tie! · ${it.total} votes` : `${it.options[it.winner]} wins · ${it.total} ${it.total === 1 ? "vote" : "votes"}`) : it.status === "open" ? `${it.total} ${it.total === 1 ? "vote" : "votes"} · ${t ?? ""} left${it.my_vote == null ? " · tap to vote" : ""}` : ""}</Text>
       </View>
     );
   }
@@ -91,6 +152,7 @@ const useStyles = makeStyles((c) => ({
   optText: { flex: 1, fontFamily: font, fontWeight: "700", fontSize: 15, color: c.onSurface },
   pct: { fontFamily: font, fontWeight: "800", fontSize: 14, color: c.onSurface },
   meta: { fontFamily: font, fontSize: 12, color: c.muted },
+  vs: { flex: 1, minHeight: 64, borderRadius: radius.md, borderWidth: 2, borderColor: c.border, overflow: "hidden", alignItems: "center", justifyContent: "center", gap: 2, padding: spacing.sm },
   count: { fontFamily: font, fontWeight: "900", fontSize: 28, color: c.onSurface, fontVariant: ["tabular-nums"] },
 }));
 

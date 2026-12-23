@@ -196,3 +196,10 @@ Feed with photos + 1:1 chat + profiles/follow, AIM-style chat-first, photo-first
 - Interactive posts: poll, this_or_that, hot_take, quiz, countdown (POST /posts interactive, POST /posts/{pid}/vote); Vibe Check meter (POST /posts/{pid}/vibe); comment replies (parent_id) + emoji reactions (POST /comments/{cid}/react).
 - Vibe XP: levels 1–100, ranks, badges, 3 weekly challenges, daily caps, no streaks (GET /me/xp, /xp/leaderboard, /rewards screen, profile VibeLevelCard). xp_events collection unique (user, action, ref).
 - Remaining roadmap: Vibe Versus/Remix/Cypher, comment games, studio/AI editing, Living Posts/Canvas/Universe/Quest, premium cosmetics & monetization, pro camera effects (paid SDK, e.g. Banuba — needs licence + native build), 3D gift models (needs GLB assets), creator analytics.
+
+## Dec 2026 — Vibe Versus, comment games, gift FX, gold brand
+- BrandName: holographic gold (MaskedView+LinearGradient shimmer on native; CSS gradient text on web; static with Reduce Motion).
+- Vibe Versus post kind (opponent consent accept/decline, 24h vote, winner; creators can't vote; alerts kind "versus").
+- Comment games: caption_this, wrong_answers, guess_song (secret revealed to solvers; 👑 one vote per user via /posts/{pid}/game-pick).
+- Gifts: GPU particle Sparks, haptics, Reduce Motion, priority queue (tier first, combos merged, max 6).
+- Not done: live (stream) battles for Versus; real 3D gift models.

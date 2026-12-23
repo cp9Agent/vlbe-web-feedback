@@ -1,7 +1,8 @@
 import { Ionicons } from "@react-native-vector-icons/ionicons";
 import { useEffect, useRef, useState } from "react";
 import { LinearGradient } from "expo-linear-gradient";
-import { Dimensions, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import * as Haptics from "expo-haptics";
+import { AccessibilityInfo, Dimensions, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { Image } from "expo-image";
 import Animated, { Easing, FadeOut, interpolate, SlideInLeft, useAnimatedStyle, useSharedValue, withRepeat, withTiming, ZoomIn } from "react-native-reanimated";
@@ -208,8 +209,39 @@ function Ring({ p, d, color }: { p: any; d: number; color: string }) {
 
 const TIER_TITLE = ["", "NICE!", "EPIC!", "LEGENDARY!"];
 
+// Respect "Reduce Motion": fewer particles and no screen shake.
+let reduceMotion = false;
+AccessibilityInfo.isReduceMotionEnabled().then((r) => { reduceMotion = r; }).catch(() => {});
+AccessibilityInfo.addEventListener?.("reduceMotionChanged", (r) => { reduceMotion = r; });
+
+// GPU-driven particle burst: every spark rides one shared progress value (no per-frame JS work).
+function Spark({ p, i, n, colors }: { p: any; i: number; n: number; colors: string[] }) {
+  const ang = (i / n) * Math.PI * 2 + rnd(i, 1) * 0.6;
+  const dist = 90 + rnd(i, 2) * Math.min(SW, SH) * 0.45;
+  const size = 4 + rnd(i, 3) * 9;
+  const d = 0.12 + rnd(i, 4) * 0.12;
+  const color = colors[i % colors.length];
+  const st = useAnimatedStyle(() => {
+    const t = Math.min(1, Math.max(0, (p.value - d) / 0.55));
+    const e = 1 - (1 - t) * (1 - t);
+    return { opacity: p.value < d ? 0 : interpolate(t, [0, 0.1, 0.7, 1], [0, 1, 0.8, 0]),
+      transform: [{ translateX: Math.cos(ang) * dist * e }, { translateY: Math.sin(ang) * dist * e + t * t * 60 }, { scale: interpolate(t, [0, 0.2, 1], [0.3, 1.2, 0.4]) }] };
+  });
+  return <Animated.View pointerEvents="none" style={[{ position: "absolute", width: size, height: size, borderRadius: size / 2, backgroundColor: color,
+    shadowColor: color, shadowOpacity: 1, shadowRadius: 6, shadowOffset: { width: 0, height: 0 } }, st]} />;
+}
+
+function Sparks({ p, gift }: { p: any; gift: Gift }) {
+  const n = reduceMotion ? 8 : gift.tier >= 3 ? 36 : gift.tier === 2 ? 24 : 14;
+  const colors = [gift.color, gift.color2 ?? COIN, COIN, WHITE];
+  return <>{Array.from({ length: n }, (_, i) => <Spark key={i} p={p} i={i} n={n} colors={colors} />)}</>;
+}
+
 function BigGift({ ev, gift, onDone, sound }: { ev: GiftEvent; gift: Gift; onDone: () => void; sound: boolean }) {
-  useEffect(() => { if (sound) playGiftSound(gift); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (sound) playGiftSound(gift);
+    if (gift.tier >= 2) Haptics.impactAsync(gift.tier >= 3 ? Haptics.ImpactFeedbackStyle.Heavy : Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const s = useStyles();
   const p = useSharedValue(0);
   const { flyers, core } = choreo(gift);
@@ -224,7 +256,7 @@ function BigGift({ ev, gift, onDone, sound }: { ev: GiftEvent; gift: Gift; onDon
   }, [p, dur]);
   const shake = useAnimatedStyle(() => {
     const v = p.value;
-    const amp = gift.tier >= 2 && v > 0.15 && v < 0.35 ? (0.35 - v) * 60 * (gift.tier >= 3 ? 1.6 : 1) : 0;
+    const amp = !reduceMotion && gift.tier >= 2 && v > 0.15 && v < 0.35 ? (0.35 - v) * 60 * (gift.tier >= 3 ? 1.6 : 1) : 0;
     return { transform: [{ translateX: Math.sin(v * 220) * amp }, { translateY: Math.cos(v * 180) * amp * 0.6 }] };
   });
   const flash = useAnimatedStyle(() => ({ opacity: gift.tier >= 2 ? interpolate(p.value, [0, 0.16, 0.22, 0.4], [0, 0, 0.55, 0]) : 0 }));
@@ -255,6 +287,7 @@ function BigGift({ ev, gift, onDone, sound }: { ev: GiftEvent; gift: Gift; onDon
       <Ring p={p} d={0.26} color={gift.color2 ?? COIN} />
       {gift.tier >= 2 && <Ring p={p} d={0.5} color={gift.color} />}
       {gift.tier >= 3 && <Ring p={p} d={0.34} color={COIN} />}
+      <Sparks p={p} gift={gift} />
       {flyers.map((f, i) => <Flyer key={i} p={p} f={f} gift={gift} />)}
       {core !== "none" && (
         <Animated.View style={[s.bigCore, center, { shadowColor: gift.color }]}>
@@ -300,7 +333,18 @@ export function GiftLayer({ events, gifts, ready, sound = true, animate = true, 
       return next;
     });
     const bigs = fresh.filter((e) => (map[e.gift_id]?.tier ?? 1) >= 1);
-    if (bigs.length && animate) setBig((q) => [...q, ...bigs].slice(-4));
+    if (bigs.length && animate) setBig((q) => {
+      const [playing, ...rest] = q;
+      const tier = (e: GiftEvent) => map[e.gift_id]?.tier ?? 1;
+      const merged: GiftEvent[] = rest.map((x) => ({ ...x }));
+      for (const e of bigs) {
+        const same = merged.find((x) => x.sender_id === e.sender_id && x.gift_id === e.gift_id);
+        if (same) same.combo = Math.max(same.combo ?? 1, e.combo ?? 1, (same.combo ?? 1) + 1);
+        else merged.push(e);
+      }
+      merged.sort((a, b) => tier(b) - tier(a)); // stable: premium gifts jump the line, same tier keeps arrival order
+      return [...(playing ? [playing] : []), ...merged].slice(0, 6);
+    });
     else if (bigs.length && sound) playGiftSound(map[bigs[bigs.length - 1].gift_id]);
     const withNote = [...fresh].reverse().find((e) => e.note);
     if (withNote) setNote(withNote);

@@ -1,0 +1,51 @@
+{
+  "summary": "Iteration 79 tested Vibe Versus, comment games, the gift queue and the BrandName gradient (backend + Expo web UI at 390x844). Backend: 10 of 11 new tests pass (test_iter79_versus_games.py) and the iter78 regression suite passes 18/18. UI: the composer chips and inputs work, as do the versus vote, percentages and ended/winner display, Caption This 👑 voting with sort and the own-entry toast, and Guess the Song (answer hidden, '✅ Guessed it!', unlock after a correct guess, solved count). The gift queue works: Rocket(t3) > Superstar(t2) > Rose x3 combo > Big Love, gift-fullscreen has pointer-events none, and chat sent during the animation was delivered. CRITICAL: the challenged opponent never sees the Accept/Decline buttons, because i_am_opponent is false while the battle is pending. Also found: the backend accepts versus votes after the battle ends, and the BrandName shows plain BLACK text on web (no gold gradient). Deprecated packages detected: none (expo-audio is used, not expo-av).",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "GET /api/posts/{pid} (interactive_out, versus)", "issue": "i_am_opponent = (opponent_id == me_id), but opponent_id is only set by /versus/accept. While the battle is pending, the named opponent gets i_am_opponent=false, so the UI shows 'Waiting for @leo to accept…' to leo himself with no accept/decline buttons. Nobody can accept a battle from the app. Fix: store inter['opponent_id']=opp['user_id'] in create_post (server.py ~1584), or compare the username. Reference: /app/backend/server.py:1502", "priority": "CRITICAL"}
+    ],
+    "minor": [
+      {"endpoint": "POST /api/posts/{pid}/vote (versus)", "issue": "Votes are still accepted after ends_at (status 'ended'), which can flip the winner after the result is shown. The test vote returned 200 with status 'ended'. Add a check that rejects versus votes when status != 'open' or ends_at <= now. Reference: server.py:1558-1574"},
+      {"endpoint": "POST /api/posts/{pid}/versus/{action}", "issue": "The status check and the update are not atomic (find, then update_one with no status=='pending' filter). Two parallel accept/decline calls could both succeed. Put interactive.status:'pending' in the update filter."},
+      {"endpoint": "POST /api/posts/{pid}/vote (versus)", "issue": "Both competing creators can vote for themselves (leo voted @leo and it counted). Consider blocking the author and the opponent from voting in their own battle."},
+      {"endpoint": "POST /api/posts/{pid}/versus/decline", "issue": "The author gets no alert when the battle is declined (only accept sends a notification)."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "BrandName (web)", "issue": "On Expo web, @react-native-masked-view/masked-view renders only the maskElement, so 'VlBΞ' shows as plain black (#000) text on the login screen and the Home header: no gold gradient and no shimmer. The DOM shows only the black Text and no LinearGradient. It is not blank, and aria-label 'VlBΞ' is present. Add a Platform.OS==='web' fallback, e.g. a CSS linear-gradient backgroundImage with backgroundClip:'text' and color 'transparent', or at least a gold colour. Reference: /app/frontend/src/components/BrandName.tsx:35", "testID": "n/a (aria-label VlBΞ)", "priority": "HIGH"},
+      {"component": "Versus accept/decline", "issue": "versus-accept/decline buttons never render for the opponent (backend i_am_opponent bug above). After simulating the fix in the DB, the accept button works and the post switches to open with @maya/@leo and a 24h timer.", "testID": "versus-accept-{pid}", "priority": "CRITICAL"},
+      {"component": "InteractiveBlock versus timer", "issue": "The 'Xh Ym left' text only re-renders for kind 'countdown' (the tick interval is limited to countdown), so the versus timer is frozen. The block also never flips to ended on the client while the page stays open. Reference: Interactive.tsx:32-36,80", "testID": "interactive-{pid}", "priority": "LOW"},
+      {"component": "JoinAlertWatcher versus banner", "issue": "The versus banner repeats the same text twice: the title line '⚔️ {title}' plus the sub line '{title}'. Hide the sub line for kind 'versus'. Reference: JoinAlertWatcher.tsx:50,54", "testID": "join-alert-banner", "priority": "LOW"}
+    ],
+    "integration_issues": [
+      {"flow": "Versus alert overlays screens", "issue": "Versus alerts don't auto-dismiss (only gamer_match and shoutout do). The banner stays over the top of every screen: on /post/new it covered the post-type chips and intercepted taps until it was dismissed. It also stays for 12h if the user doesn't tap it, and it isn't marked seen when the battle is accepted from the post itself.", "affected_testIDs": ["join-alert-banner", "post-type-guess_song"]}
+    ],
+    "design_issues": [
+      {"screen": "Post detail (games)", "issues": ["The comment-crown button is 44x26 plus hitSlop 8 (about 42px effective), just under the 44pt minimum touch target.", "The versus/poll meta text says '1 votes'; it should be singular for 1."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter79_versus_games.py", "/app/backend/tests/ui_prep_iter79.py", "/app/backend/tests/ui_prep_iter79_gifts.py", "/app/test_reports/pytest/pytest_iter79.xml"],
+  "action_items": [
+    "CRITICAL: set the versus opponent_id at creation (create_post) so i_am_opponent is true for the challenged creator while the battle is pending (server.py:1502/1584). Then verify that versus-accept/decline render for leo.",
+    "Reject votes on versus posts unless status=='open' and now < ends_at (vote_post).",
+    "Make versus accept/decline atomic: filter the update on interactive.status=='pending'.",
+    "Add a web fallback in BrandName.tsx (MaskedView does not mask on web), e.g. a CSS gradient text clip or a solid gold colour.",
+    "Make the versus timer tick and switch to the ended state on the client; remove the duplicate title in the versus alert banner; auto-dismiss or reposition the versus alert so it doesn't block headers/chips.",
+    "Optional: stop the two creators voting in their own battle; notify the author on decline; make the crown touch target 44pt."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 7,693 lines; it should be split into routers (posts/interactive, streams/gifts, xp).",
+    "game_pick and versus_answer accept raw dict bodies, not Pydantic models.",
+    "Gift queue logic (gifts.tsx:336-347) reviewed and works: the currently playing gift is kept, the rest are merged by sender+gift into a combo, sorted by tier (stable), capped at 6. The full-screen gift and the note pin use pointerEvents='none'.",
+    "Guess-the-song secret is exposed only through interactive_out and the comments list. The react and translate endpoints don't leak hidden guess text."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter79_versus_games.py", "/app/backend/tests/ui_prep_iter79.py", "/app/backend/tests/ui_prep_iter79_gifts.py"],
+  "success_rate": {"backend": "91% (10/11 new) + 18/18 iter78 regression", "frontend": "~80% (versus accept blocked by backend bug; brand gradient missing on web; everything else passed)"},
+  "seed_data_creation": "Temporary TEST_ users, TEST_UI79 posts, comments, alerts and a TEST_ live stream (gifts and transactions) were created, then deleted by id. Demo vibe_xp was restored to the sum of xp_events. A challenge xp_event (2026-W52:create) triggered for maya by the test posts was also removed, and maya's vibe_xp was reset to 0 (the sum).",
+  "retest_needed": true,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Run test_iter79_versus_games.py; test_vote_and_end_winner_and_tie should pass after the vote-after-end fix, and the assertion getp(lt,pid)['i_am_opponent'] is False in test_demo_maya_vs_leo_alert must be flipped to True after the opponent_id fix. ui_prep_iter79.py creates the UI data (cleanup arg). For gifts, ui_prep_iter79_gifts.py creates a TEST host and viewer; the host must send /streams/{sid}/heartbeat every ~8s or the stream auto-ends. Weekly 'challenge' xp_events (ref '<week>:<id>') are not removed by post-ref cleanup, so delete them manually. New registered users and ava get a language screen (language_set false).",
+  "rca_of_issue": "Versus accept missing: create_post stores only interactive.opponent (username). interactive_out computes i_am_opponent from interactive.opponent_id, which versus_answer writes only on accept. So the flag is always false while pending, and the UI falls into the waiting branch. Reproduced in the UI as leo on post_64c0446c8e17; setting opponent_id in the DB made the accept buttons appear, and accept then worked."
+}

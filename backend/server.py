@@ -1391,6 +1391,8 @@ class InteractiveIn(BaseModel):
     options: List[str] = []
     answer: Optional[int] = None  # quiz: index of the right option (hidden until you answer)
     ends_at: Optional[str] = None  # countdown target (ISO)
+    opponent: Optional[str] = None  # versus: the other creator's username (they must accept)
+    secret: Optional[str] = None  # guess the song: the right answer (never shown until you guess it)
 
 
 class PostIn(BaseModel):
@@ -1428,7 +1430,12 @@ async def insert_post(user: dict, image: str, caption: str, media_type: str = "i
     return p
 
 
-INTERACTIVE_KINDS = ("poll", "this_or_that", "hot_take", "quiz", "countdown")
+INTERACTIVE_KINDS = ("poll", "this_or_that", "hot_take", "quiz", "countdown", "versus", "caption_this", "wrong_answers", "guess_song")
+GAME_KINDS = ("caption_this", "wrong_answers", "guess_song")
+
+
+def norm_guess(t: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", unicodedata.normalize("NFKD", t or "").lower())
 
 
 def clean_interactive(i: InteractiveIn) -> dict:
@@ -1439,18 +1446,32 @@ def clean_interactive(i: InteractiveIn) -> dict:
     opts = [o.strip()[:80] for o in i.options if o.strip()]
     if i.kind == "hot_take":
         opts = ["Agree", "Disagree"]
+    if i.kind in GAME_KINDS:
+        opts = []
     if i.kind in ("poll", "quiz") and not 2 <= len(opts) <= 4:
         raise HTTPException(400, "Add 2 to 4 options")
+    if i.kind == "guess_song" and len(norm_guess(i.secret or "")) < 2:
+        raise HTTPException(400, "Add the song's name (only people who guess it see it)")
+    if i.kind == "versus":
+        opts = []
+        if not (i.opponent or "").strip():
+            raise HTTPException(400, "Pick who you're facing")
     if i.kind == "this_or_that" and len(opts) != 2:
         raise HTTPException(400, "Add exactly 2 choices")
     if not q:
         raise HTTPException(400, "Add a question or title")
     out = {"kind": i.kind, "question": q, "options": opts if i.kind != "countdown" else [], "votes": {}}
+    if i.kind == "guess_song":
+        out["secret"] = i.secret.strip()[:120]
+    if i.kind == "versus":
+        out["opponent"] = i.opponent.strip().lstrip("@").lower()[:40]
+        out["status"] = "pending"  # becomes "open" once the other creator agrees
+        out["ends_at"] = now() + timedelta(hours=24)
     if i.kind == "quiz":
         if i.answer is None or not 0 <= i.answer < len(opts):
             raise HTTPException(400, "Pick the right answer")
         out["answer"] = i.answer
-    if i.kind == "countdown":
+    if i.kind == "countdown":  # noqa
         try:
             t = datetime.fromisoformat((i.ends_at or "").replace("Z", "+00:00"))
         except ValueError:
@@ -1472,9 +1493,72 @@ def interactive_out(p: dict, me_id: str) -> Optional[dict]:
         if 0 <= v < len(counts):
             counts[v] += 1
     show = mine is not None or p["user_id"] == me_id
-    return {"kind": it["kind"], "question": it["question"], "options": it.get("options", []), "my_vote": mine, "total": len(votes),
-            "counts": counts if show else None, "answer": it.get("answer") if (it["kind"] == "quiz" and show) else None,
-            "ends_at": iso(it["ends_at"]) if it.get("ends_at") else None}
+    out = {"kind": it["kind"], "question": it["question"], "options": it.get("options", []), "my_vote": mine, "total": len(votes),
+           "counts": counts if show else None, "answer": it.get("answer") if (it["kind"] == "quiz" and show) else None,
+           "ends_at": iso(it["ends_at"]) if it.get("ends_at") else None}
+    if it["kind"] == "versus":
+        ended = it.get("status") == "open" and it.get("ends_at") and _aware(it["ends_at"]) <= now()
+        out.update({"status": "ended" if ended else it.get("status"), "opponent": it.get("opponent"), "opponent_user": it.get("opponent_user"),
+                    "counts": counts if (show or ended) else None, "i_am_opponent": it.get("opponent_id") == me_id,
+                    "winner": (None if not ended or counts[0] == counts[1] else (0 if counts[0] > counts[1] else 1)) if counts else None})
+    if it["kind"] in GAME_KINDS:
+        gv = it.get("game_votes") or {}
+        solved = it.get("solved") or []
+        out.update({"entries_voted": len(gv), "my_pick": gv.get(me_id), "solved": len(solved), "i_solved": me_id in solved,
+                    "secret": it.get("secret") if it["kind"] == "guess_song" and (me_id in solved or p["user_id"] == me_id) else None})
+    return out
+
+
+async def notify(uid: str, kind: str, actor: dict, post_id: str, text: str):
+    """In-app alert (shown by the app's alert watcher) that opens the post."""
+    await db.live_alerts.insert_one({"alert_id": new_id("la"), "kind": kind, "user_id": uid, "host_id": actor["user_id"], "stream_id": None,
+                                     "post_id": post_id, "title": text[:140], "created_at": now()})
+
+
+@api.post("/posts/{pid}/versus/{action}")
+async def versus_answer(pid: str, action: str, user=Depends(current_user)):
+    """Vibe Versus consent: the challenged creator accepts (voting opens for 24h) or declines."""
+    p = await db.posts.find_one({"post_id": pid, "interactive.kind": "versus"}, {"_id": 0})
+    if not p or p["interactive"].get("opponent") != (user.get("username") or "").lower():
+        raise HTTPException(404, "Battle not found")
+    if p["interactive"].get("status") != "pending":
+        raise HTTPException(409, "This battle was already answered")
+    if action not in ("accept", "decline"):
+        raise HTTPException(400, "Accept or decline")
+    pend = {"post_id": pid, "interactive.status": "pending"}
+    if action == "decline":
+        r = await db.posts.update_one(pend, {"$set": {"interactive.status": "declined"}})
+        if not r.modified_count:
+            raise HTTPException(409, "This battle was already answered")
+        bg(notify(p["user_id"], "versus", user, post_id=pid, text=f"@{user.get('username')} declined your Vibe Versus"))
+    else:
+        a = await db.users.find_one({"user_id": p["user_id"]}, {"_id": 0})
+        r = await db.posts.update_one(pend, {"$set": {"interactive.status": "open", "interactive.opponent_id": user["user_id"], "interactive.ends_at": now() + timedelta(hours=24),
+                                                              "interactive.opponent_user": public_user(user), "interactive.options": [f"@{a.get('username')}", f"@{user.get('username')}"]}})
+        if not r.modified_count:
+            raise HTTPException(409, "This battle was already answered")
+        bg(notify(p["user_id"], "versus", user, post_id=pid, text=f"@{user.get('username')} accepted your Vibe Versus — voting is open for 24 hours!"))
+    p = await db.posts.find_one({"post_id": pid}, {"_id": 0})
+    return interactive_out(p, user["user_id"])
+
+
+@api.post("/posts/{pid}/game-pick")
+async def game_pick(pid: str, body: dict, user=Depends(current_user)):
+    """Comment games: everyone gets one 👑 vote for the best comment (tap another to move it; not your own)."""
+    p = await db.posts.find_one({"post_id": pid, "interactive.kind": {"$in": list(GAME_KINDS)}}, {"_id": 0, "user_id": 1, "interactive": 1})
+    if not p or not await can_see(user, p["user_id"]):
+        raise HTTPException(404, "Game not found")
+    c = await db.comments.find_one({"comment_id": body.get("comment_id"), "post_id": pid}, {"_id": 0, "user_id": 1})
+    if not c:
+        raise HTTPException(404, "That comment is gone")
+    if c["user_id"] == user["user_id"]:
+        raise HTTPException(400, "You can't vote for your own entry")
+    key = f"interactive.game_votes.{user['user_id']}"
+    if (p["interactive"].get("game_votes") or {}).get(user["user_id"]) == body["comment_id"]:
+        await db.posts.update_one({"post_id": pid}, {"$unset": {key: ""}})
+    else:
+        await db.posts.update_one({"post_id": pid}, {"$set": {key: body["comment_id"]}})
+    return {"ok": True}
 
 
 @api.post("/posts/{pid}/vote")
@@ -1484,6 +1568,12 @@ async def vote_post(pid: str, body: dict, user=Depends(current_user)):
     p = await db.posts.find_one({"post_id": pid, "interactive": {"$exists": True}}, {"_id": 0})
     if not p or not await can_see(user, p["user_id"]):
         raise HTTPException(404, "Post not found")
+    it = p["interactive"]
+    if it.get("kind") == "versus":
+        if it.get("status") != "open" or (it.get("ends_at") and _aware(it["ends_at"]) <= now()):
+            raise HTTPException(400, "Voting isn't open for this battle")
+        if user["user_id"] in (p["user_id"], it.get("opponent_id")):
+            raise HTTPException(400, "Creators in the battle can't vote")
     if not isinstance(choice, int) or isinstance(choice, bool) or not 0 <= choice < len(p["interactive"].get("options", [])):
         raise HTTPException(400, "Pick one of the options")
     r = await db.posts.update_one({"post_id": pid, f"interactive.votes.{user['user_id']}": {"$exists": False}},
@@ -1499,11 +1589,19 @@ async def vote_post(pid: str, body: dict, user=Depends(current_user)):
 @api.post("/posts")
 async def create_post(body: PostIn, user=Depends(current_user)):
     inter = clean_interactive(body.interactive) if body.interactive else None
+    if inter and inter["kind"] == "versus":
+        opp = await db.users.find_one({"username": {"$regex": f"^{re.escape(inter['opponent'])}$", "$options": "i"}}, {"_id": 0})
+        if not opp or opp["user_id"] == user["user_id"] or not await can_see(user, opp["user_id"]):
+            raise HTTPException(404, "Couldn't find that creator")
+        inter["opponent"] = (opp.get("username") or "").lower()
+        inter["opponent_id"] = opp["user_id"]
     if not body.image and not inter:
         raise HTTPException(400, "Image is required")
     await check_text(user, f"{body.caption}\n{inter['question'] if inter else ''}\n{' '.join(inter['options']) if inter else ''}", where="post")
     p = await insert_post(user, body.image, body.caption, body.media_type, body.source, {"interactive": inter} if inter else None)
     bg(award_xp(user["user_id"], "post", p["post_id"]))
+    if inter and inter["kind"] == "versus":
+        bg(notify(opp["user_id"], "versus", user, post_id=p["post_id"], text=f"@{user.get('username')} challenged you to a Vibe Versus: {inter['question']}"))
     if body.caption.strip():
         bg(tag_post(p["post_id"], body.caption))
     return (await hydrate_posts([p], user["user_id"]))[0]
@@ -2024,6 +2122,21 @@ async def comments(pid: str, sort: str = Query("best", pattern="^(best|new)$"), 
                 o[field] = None
         if o["text"] or o["image"] or o["gif"] or o["audio"]:
             out.append(o)
+    post = await db.posts.find_one({"post_id": pid, "interactive.kind": {"$in": list(GAME_KINDS)}}, {"_id": 0, "user_id": 1, "interactive": 1})
+    if post:  # comment games: 👑 votes per entry, the viewer's pick, correct song guesses (✅) hide the guess text from others
+        it = post["interactive"]
+        gv = it.get("game_votes") or {}
+        tally: dict = {}
+        for cid in gv.values():
+            tally[cid] = tally.get(cid, 0) + 1
+        sec = norm_guess(it.get("secret", ""))
+        for o in out:
+            o["game_votes"] = tally.get(o["comment_id"], 0)
+            o["my_pick"] = gv.get(user["user_id"]) == o["comment_id"]
+            if it["kind"] == "guess_song":
+                o["correct"] = bool(sec) and norm_guess(o["text"]) == sec
+                if o["correct"] and o["author"]["user_id"] != user["user_id"] and post["user_id"] != user["user_id"] and user["user_id"] not in (it.get("solved") or []):
+                    o["text"] = "✅ Guessed it!"
     return out
 
 
@@ -2107,7 +2220,7 @@ async def add_comment(pid: str, body: CommentIn, user=Depends(current_user)):
     for path in (body.image, body.audio, None if (body.gif or "").startswith("http") else body.gif):
         if path and not await db.files.find_one({"storage_path": path, "owner_id": user["user_id"]}, {"_id": 1}):
             raise HTTPException(400, "Upload the file first")
-    post = await db.posts.find_one({"post_id": pid}, {"_id": 0, "user_id": 1})
+    post = await db.posts.find_one({"post_id": pid}, {"_id": 0, "user_id": 1, "interactive": 1})
     if not post or not await can_see(user, post["user_id"]):
         raise HTTPException(404, "Post not found")
     owner = await db.users.find_one({"user_id": post["user_id"]}, {"_id": 0}) or {}
@@ -2128,6 +2241,9 @@ async def add_comment(pid: str, body: CommentIn, user=Depends(current_user)):
     await db.comments.insert_one(dict(c))
     await db.posts.update_one({"post_id": pid}, {"$inc": {"comment_count": 1}})
     bg(review_comment(c["comment_id"]))
+    it = post.get("interactive") or {}
+    if it.get("kind") == "guess_song" and norm_guess(c["text"]) == norm_guess(it.get("secret", "")) and post["user_id"] != user["user_id"]:
+        await db.posts.update_one({"post_id": pid}, {"$addToSet": {"interactive.solved": user["user_id"]}})
     if post["user_id"] != user["user_id"] and (len(c["text"]) >= 3 or c["image"] or c["gif"] or c["audio"]):
         bg(award_xp(user["user_id"], "comment", pid))  # once per post you comment on
         bg(award_xp(post["user_id"], "got_comment", f"{pid}:{user['user_id']}"))
@@ -2958,16 +3074,16 @@ async def deliver_join_alerts(host: dict, st: dict, users: list):
 async def my_join_alerts(user=Depends(current_user)):
     rows = await db.live_alerts.find({"user_id": user["user_id"], "seen": {"$ne": True}, "$or": [
         {"created_at": {"$gte": now() - timedelta(minutes=30)}},
-        {"kind": {"$in": ["shoutout", "nudge", "gamer_match", "game_night", "support_overdue", "livekit_down", "livekit_ok"]}, "created_at": {"$gte": now() - timedelta(hours=12)}}]},
+        {"kind": {"$in": ["shoutout", "nudge", "gamer_match", "game_night", "support_overdue", "livekit_down", "livekit_ok", "versus"]}, "created_at": {"$gte": now() - timedelta(hours=12)}}]},
                                      {"_id": 0}).sort("created_at", -1).limit(5).to_list(5)
     live = set(await db.streams.distinct("stream_id", {"stream_id": {"$in": [r["stream_id"] for r in rows if r.get("stream_id")]}, "is_live": True}))
     upcoming = {x["schedule_id"]: x async for x in db.scheduled_lives.find(
         {"schedule_id": {"$in": [r.get("schedule_id") for r in rows if r.get("kind") == "reminder"]}, "status": "upcoming"}, {"_id": 0, "schedule_id": 1, "starts_at": 1})}
     hosts = {u["user_id"]: public_user(u) async for u in db.users.find({"user_id": {"$in": [r["host_id"] for r in rows]}}, {"_id": 0})}
-    return [{"alert_id": r["alert_id"], "kind": r.get("kind", "join"), "stream_id": r.get("stream_id"), "title": r["title"], "host": hosts.get(r["host_id"]),
+    return [{"alert_id": r["alert_id"], "kind": r.get("kind", "join"), "stream_id": r.get("stream_id"), "post_id": r.get("post_id"), "title": r["title"], "host": hosts.get(r["host_id"]),
              "starts_at": iso(upcoming[r["schedule_id"]]["starts_at"]) if r.get("kind") == "reminder" else iso(r["starts_at"]) if r.get("starts_at") else None, "post_id": r.get("post_id"),
              "tag": r.get("tag"), "created_at": iso(r["created_at"])}
-            for r in rows if r["host_id"] in hosts and (r.get("stream_id") in live or r.get("schedule_id") in upcoming or r.get("kind") in ("shoutout", "nudge", "gamer_match", "game_night", "support_overdue", "livekit_down", "livekit_ok"))]
+            for r in rows if r["host_id"] in hosts and (r.get("stream_id") in live or r.get("schedule_id") in upcoming or r.get("kind") in ("shoutout", "nudge", "gamer_match", "game_night", "support_overdue", "livekit_down", "livekit_ok", "versus"))]
 
 
 @api.post("/me/join-alerts/{aid}/seen")

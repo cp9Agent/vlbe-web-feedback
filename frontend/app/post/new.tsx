@@ -28,7 +28,12 @@ const TYPES = [
   { id: "hot_take", label: "Hot Take", icon: "flame-outline" },
   { id: "quiz", label: "Quiz", icon: "school-outline" },
   { id: "countdown", label: "Countdown", icon: "timer-outline" },
+  { id: "versus", label: "Vibe Versus", icon: "flash-outline" },
+  { id: "caption_this", label: "Caption This", icon: "chatbox-ellipses-outline" },
+  { id: "wrong_answers", label: "Wrong Answers Only", icon: "happy-outline" },
+  { id: "guess_song", label: "Guess the Song", icon: "musical-notes-outline" },
 ] as const;
+const NO_OPTS = ["hot_take", "countdown", "versus", "caption_this", "wrong_answers", "guess_song"];
 type PType = (typeof TYPES)[number]["id"];
 
 export default function NewPost() {
@@ -54,9 +59,12 @@ export default function NewPost() {
   const [days, setDays] = useState("0");
   const [hours, setHours] = useState("1");
   const inter = ptype !== "media";
-  const optCount = ptype === "this_or_that" ? 2 : ptype === "hot_take" || ptype === "countdown" ? 0 : options.length;
+  const [opponent, setOpponent] = useState("");
+  const [secret, setSecret] = useState("");
+  const optCount = ptype === "this_or_that" ? 2 : NO_OPTS.includes(ptype) ? 0 : options.length;
   const interReady = !inter || (!!question.trim() && (optCount === 0 || options.slice(0, optCount).every((o) => o.trim())) && (ptype !== "quiz" || answer != null)
-    && (ptype !== "countdown" || (Number(days) || 0) * 24 + (Number(hours) || 0) > 0));
+    && (ptype !== "countdown" || (Number(days) || 0) * 24 + (Number(hours) || 0) > 0)
+    && (ptype !== "versus" || !!opponent.trim()) && (ptype !== "guess_song" || secret.trim().length >= 2));
 
   const snap = async () => {
     const r = await ImagePicker.launchCameraAsync({ mediaTypes: ["images"], allowsEditing: true, aspect: [1, 1], quality: 0.7 });
@@ -76,7 +84,7 @@ export default function NewPost() {
     try {
       const path = !asset && !aiPath ? "" : aiPath && !asset ? aiPath : await uploadImage({ uri: asset!.uri, fileName: asset!.fileName ?? (isVideo ? "video.mp4" : "photo.jpg"), mimeType: asset!.mimeType ?? (isVideo ? "video/mp4" : "image/jpeg") });
       const interactive = inter ? {
-        kind: ptype, question, options: options.slice(0, optCount), answer,
+        kind: ptype, question, options: options.slice(0, optCount), answer, opponent: ptype === "versus" ? opponent : null, secret: ptype === "guess_song" ? secret : null,
         ends_at: ptype === "countdown" ? new Date(Date.now() + ((Number(days) || 0) * 24 + (Number(hours) || 0)) * 3600000).toISOString() : null,
       } : null;
       await api("/posts", { method: "POST", body: { image: path, caption, media_type: isVideo ? "video" : "image", source: source || null, interactive } });
@@ -108,7 +116,19 @@ export default function NewPost() {
         {inter && (
           <View testID="interactive-builder" style={{ gap: spacing.sm }}>
             <TextInput testID="interactive-question" style={s.input} value={question} onChangeText={setQuestion} maxLength={200} placeholderTextColor={colors.muted}
-              placeholder={ptype === "hot_take" ? "Your hot take…" : ptype === "countdown" ? "What are you counting down to?" : "Ask a question…"} />
+              placeholder={ptype === "hot_take" ? "Your hot take…" : ptype === "countdown" ? "What are you counting down to?" : ptype === "versus" ? "What's the battle? (e.g. Best freestyle)" : ptype === "caption_this" ? "Caption this photo!" : ptype === "wrong_answers" ? "Ask something — wrong answers only" : ptype === "guess_song" ? "Hum it, lyric it or describe it…" : "Ask a question…"} />
+            {ptype === "versus" && (
+              <>
+                <TextInput testID="versus-opponent" style={s.input} value={opponent} onChangeText={setOpponent} autoCapitalize="none" placeholderTextColor={colors.muted} placeholder="@username of the creator you challenge" />
+                <Text style={s.label}>They must accept before voting opens. Voting then runs for 24 hours and the community picks the winner.</Text>
+              </>
+            )}
+            {ptype === "guess_song" && (
+              <>
+                <TextInput testID="guess-song-secret" style={s.input} value={secret} onChangeText={setSecret} placeholderTextColor={colors.muted} placeholder="The song's name (kept secret)" />
+                <Text style={s.label}>Add a photo or video clue. People who guess right unlock the answer.</Text>
+              </>
+            )}
             {optCount > 0 && options.slice(0, optCount).map((o, i) => (
               <View key={i} style={{ flexDirection: "row", gap: spacing.sm, alignItems: "center" }}>
                 {ptype === "quiz" && (

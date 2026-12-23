@@ -150,12 +150,15 @@ export type Post = {
   vibe?: { counts: Record<string, number>; total: number; mine?: string | null };
 };
 export type Interactive = {
-  kind: "poll" | "this_or_that" | "hot_take" | "quiz" | "countdown"; question: string; options: string[];
+  kind: "poll" | "this_or_that" | "hot_take" | "quiz" | "countdown" | "versus" | "caption_this" | "wrong_answers" | "guess_song"; question: string; options: string[];
   my_vote?: number | null; total: number; counts?: number[] | null; answer?: number | null; ends_at?: string | null;
+  status?: "pending" | "open" | "declined" | "ended"; opponent?: string; opponent_user?: User | null; i_am_opponent?: boolean; winner?: number | null;
+  entries_voted?: number; my_pick?: string | null; solved?: number; i_solved?: boolean; secret?: string | null;
 };
 export type Comment = {
   comment_id: string; text: string; image?: string | null; gif?: string | null; audio?: string | null; audio_ms?: number | null; transcript?: string | null; best?: boolean;
   created_at: string; author: User; parent_id?: string | null; reactions?: Record<string, number>; my_reactions?: string[];
+  game_votes?: number; my_pick?: boolean; correct?: boolean;
 };
 export const shareUrl = (pid: string) => `${BASE}/api/p/${pid}`;
 export type Stream = {
