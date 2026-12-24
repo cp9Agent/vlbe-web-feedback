@@ -5,6 +5,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Icon } from "@/src/components/ui";
 import { LUX } from "@/src/liveUI";
+import { GlassSurface } from "@/src/glass/Surface";
 import { font, spacing } from "@/src/theme";
 
 // Round liquid-glass control: 40pt visual, 44pt touch target, spring press feedback (no vibration).
@@ -17,8 +18,11 @@ export const GlassButton = memo(function GlassButton({ icon, onPress, testID, la
     <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ selected: !!on, disabled }} disabled={disabled}
       hitSlop={(44 - size) / 2 > 0 ? (44 - size) / 2 : 0} onPress={onPress}
       onPressIn={() => { sc.value = withSpring(0.9, { damping: 15, stiffness: 400 }); }} onPressOut={() => { sc.value = withSpring(1, { damping: 12, stiffness: 300 }); }}>
-      <Animated.View style={[g.btn, { width: size, height: size, borderRadius: size / 2 }, on && g.btnOn, disabled && { opacity: 0.45 }, style, st]}>
-        {children ?? <Icon name={icon as any} size={Math.round(size * 0.48)} color={tint ?? (on ? LUX.gold : LUX.pearl)} />}
+      <Animated.View style={[{ width: size, height: size, borderRadius: size / 2 }, disabled && { opacity: 0.45 }, st]}>
+        {/* Liquid Glass without blur: blurring moving live video every frame would cost the live its smoothness */}
+        <GlassSurface dark noBlur radius={size / 2} style={[g.btnShape, { width: size, height: size, borderRadius: size / 2 }, on && g.btnOn, style]}>
+          <View style={g.center}>{children ?? <Icon name={icon as any} size={Math.round(size * 0.48)} color={tint ?? (on ? LUX.gold : LUX.pearl)} />}</View>
+        </GlassSurface>
       </Animated.View>
     </Pressable>
   );
@@ -36,6 +40,7 @@ export function GlassSheet({ visible, title, onClose, items, children, testID }:
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose} supportedOrientations={["portrait", "landscape"]}>
       <Pressable testID={testID ? `${testID}-dim` : undefined} accessibilityLabel="Close" style={g.dim} onPress={onClose} />
+      <GlassSurface dark noBlur strong radius={28} style={g.sheetShape}>
       <View testID={testID} style={[g.sheet, { paddingBottom: insets.bottom + spacing.lg }]}>
         <View style={g.grab} />
         <View style={g.head}>
@@ -58,6 +63,7 @@ export function GlassSheet({ visible, title, onClose, items, children, testID }:
           {children}
         </ScrollView>
       </View>
+      </GlassSurface>
     </Modal>
   );
 }
@@ -65,11 +71,13 @@ export function GlassSheet({ visible, title, onClose, items, children, testID }:
 export const g = StyleSheet.create({
   btn: { alignItems: "center", justifyContent: "center", backgroundColor: LUX.glass, borderWidth: StyleSheet.hairlineWidth, borderColor: LUX.line,
     shadowColor: "#000000", shadowOpacity: 0.25, shadowRadius: 6, shadowOffset: { width: 0, height: 2 } },
-  btnOn: { backgroundColor: LUX.glassOn, borderColor: LUX.gold },
+  btnOn: { backgroundColor: LUX.glassOn, borderColor: LUX.gold, borderWidth: 1 },
+  btnShape: { justifyContent: "center" },
+  center: { flex: 1, alignItems: "center", justifyContent: "center" },
+  sheetShape: { borderBottomLeftRadius: 0, borderBottomRightRadius: 0 },
   pill: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 26, paddingHorizontal: 10, borderRadius: 13, backgroundColor: LUX.glass, borderWidth: StyleSheet.hairlineWidth, borderColor: LUX.lineSoft },
   dim: { flex: 1, backgroundColor: "rgba(0,0,0,0.35)" },
-  sheet: { backgroundColor: "rgba(12,12,12,0.96)", borderTopLeftRadius: 24, borderTopRightRadius: 24, borderTopWidth: StyleSheet.hairlineWidth, borderColor: LUX.line,
-    paddingHorizontal: spacing.lg, paddingTop: spacing.sm, gap: spacing.md },
+  sheet: { paddingHorizontal: spacing.lg, paddingTop: spacing.sm, gap: spacing.md },
   grab: { alignSelf: "center", width: 36, height: 4, borderRadius: 2, backgroundColor: LUX.lineSoft },
   head: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   title: { color: LUX.pearl, fontFamily: font, fontWeight: "800", fontSize: 17, letterSpacing: 0.2 },

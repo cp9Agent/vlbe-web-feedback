@@ -9,8 +9,9 @@ import { useTheme } from "@/src/theme";
 
 const NATIVE_GLASS = Platform.OS === "ios" && (() => { try { return isLiquidGlassAvailable(); } catch { return false; } })();
 
-export function useMaterial(): Material & { lite: boolean; native: boolean; reduceMotion: boolean } {
-  const { scheme } = useTheme();
+export function useMaterial(force?: "dark"): Material & { lite: boolean; native: boolean; reduceMotion: boolean } {
+  const { scheme: appScheme } = useTheme();
+  const scheme = force ?? appScheme;
   const g = useGlass();
   return useMemo(() => ({ ...material(g.mode, scheme), lite: g.tier === "low" || g.reduceTransparency, native: NATIVE_GLASS && !g.reduceTransparency, reduceMotion: g.reduceMotion }),
     [g.mode, g.tier, g.reduceTransparency, g.reduceMotion, scheme]);
@@ -23,11 +24,11 @@ export function useMaterial(): Material & { lite: boolean; native: boolean; redu
  * - Android, low-performance devices, Reduce Transparency, or `noBlur` (over live video):
  *   a non-blurred smoked tint with the same rim and sheen, so it looks consistent and costs almost nothing.
  */
-export function GlassSurface({ children, style, radius = 20, strong, noBlur, interactive, rim = true, testID, pointerEvents }: {
+export function GlassSurface({ children, style, radius = 20, strong, noBlur, interactive, rim = true, testID, pointerEvents, dark }: {
   children?: ReactNode; style?: StyleProp<ViewStyle>; radius?: number; strong?: boolean; noBlur?: boolean; interactive?: boolean; rim?: boolean; testID?: string;
-  pointerEvents?: "auto" | "none" | "box-none" | "box-only";
+  pointerEvents?: "auto" | "none" | "box-none" | "box-only"; dark?: boolean; // dark: always dark glass (over live video)
 }) {
-  const m = useMaterial();
+  const m = useMaterial(dark ? "dark" : undefined);
   const solid = m.lite;
   const useNative = m.native && !noBlur && !solid;
   const useBlur = !useNative && !noBlur && !solid && Platform.OS !== "android";
@@ -35,7 +36,7 @@ export function GlassSurface({ children, style, radius = 20, strong, noBlur, int
   const body = (
     <>
       {useBlur && <BlurView tint={m.blurTint} intensity={strong ? m.blur + 20 : m.blur} style={StyleSheet.absoluteFill} />}
-      {!useNative && <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: solid ? m.fillSolid : strong ? m.fillSolid + "E6" : m.fill }]} />}
+      {!useNative && <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: solid ? m.fillSolid : strong ? m.fillSolid + "FA" : m.fill }]} />}
       {!solid && (
         <LinearGradient pointerEvents="none" colors={m.sheen} start={{ x: 0.5, y: 0 }} end={{ x: 0.5, y: 0.55 }} style={[StyleSheet.absoluteFill, { borderRadius: radius }]} />
       )}

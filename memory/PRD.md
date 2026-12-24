@@ -241,3 +241,5 @@ Feed with photos + 1:1 chat + profiles/follow, AIM-style chat-first, photo-first
 - Frontend: app/gift-media.tsx (from Gift Studio film icon), CinematicOverlay: video clock timeUpdate 50ms drives cues, pitch jitter, ducking via giftVolume(); web screen-blend for black clips, native framed card. BigGift skips generic sounds when clip has its own audio/cues.
 - Rose has a generated draft (clip + synced sound + main sfx), NOT published — admin reviews.
 - Not possible: real-time 3D/GLB rendering, face tracking/segmentation interaction (native build later), true stereo pan in expo-audio.
+- Dec 2026: Rose published (AI clip + synced sound). Heart: clip+synced draft; Fire: clip draft (synced failed). Remaining 11 gifts failed: Universal Key balance too low — user must top up, then Generate in Gift Media.
+- Gift showroom (glass stage + LiquidGlassGiftCard), live Glass.tsx uses GlassSurface dark noBlur, Sender Spotlight in CinematicOverlay driven by video clock; cinematic gifts hide 2D layers and end on playToEnd. /api/files supports Range (206) + in-memory media cache; generated MP4s faststart (imageio-ffmpeg).

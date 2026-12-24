@@ -1,0 +1,26 @@
+{
+  "summary": "Retest of the iteration 92 findings. All of them are fixed. Backend: 16/16 pytest pass (8 new iter93 Range/faststart tests plus the 8 iter90 gift-media tests). GET /api/files on the rose MP4: no range gives 200 with the full file and Accept-Ranges: bytes. 'bytes=0-1' gives 206, Content-Range 'bytes 0-1/<size>', 2 bytes that match the full file. 'bytes=-100' gives 206 with the last 100 bytes. An open range 'bytes=N-' works. Out of range gives 416 with 'bytes */size'. A bad header gives 200 full. No auth gives 401. The rose MP3 also returns 206. The rose MP4 is faststart: the atoms are ftyp@0, moov@32, free, mdat@5267. The catalog has rose published with video_path, video_audio=true and 1 coin. Frontend (web preview, 390x844, viewer ava in a TEST_ live by maya): the rose cinematic played unmuted. Video duration was 5.04s. The overlay stayed until currentTime 4.95 and was gone on the next sample, so it ends on playToEnd. The spotlight ('ava / presents Rose') was first seen at video time 0.76 (it was not there at 0.61). It was last seen at 4.47 (d-0.7=4.34, plus the 250ms fade-out) and was gone at 4.78. Its width is 167px and it is centered (left 112px), so it sizes to its content. During the cinematic, gift-tier-title, gift-fullscreen-sender and all 2D layers were absent. Rarity labels on the gift cards are 9px. The stage placeholder is centered. The gift sheet background is rgba(12,12,12,0.97), and 'Ask to join' is covered (elementFromPoint check). With light color scheme the live controls stay dark. Regression: the heart 'Big Love' (non-cinematic) still shows the full 2D burst with gift-tier-title 'NICE!' and gift-fullscreen-sender 'ava sent Big Love!', and it ends after about 3s. Coins spent: 1 for rose and 5 for heart. The TEST_ live was ended.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter93_file_range_faststart.py", "/app/backend/tests/test_gift_media_iter90.py", "/app/test_reports/pytest/iter93.xml"],
+  "action_items": [
+    "LOW (optional): CinematicOverlay has no listener for player errors (statusChange 'error'). If a clip fails to load, the overlay waits for the dur+8000ms safety timer (about 13s) and blocks the gift queue. Consider ending early on an error.",
+    "LOW (optional): BigGift still applies the 'shake' transform to the cinematic wrapper when tier>=2 (gifts.tsx:286). Rose is tier 1, so it is not affected. Consider skipping the shake when cinematic so higher-tier clips don't jitter."
+  ],
+  "critical_code_review_comments": [
+    "server.py download(): the Range parsing is correct (single range, suffix, open-ended, 416). Multi-range requests fall back to 200 full, which is acceptable.",
+    "gift_media.faststart runs through asyncio.to_thread and falls back to the original bytes on an ffmpeg error. imageio-ffmpeg is in requirements.txt.",
+    "server.py is 8.5k lines (already known): split it into modules."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter93_file_range_faststart.py (new)", "/app/backend/tests/test_gift_media_iter90.py (test_rose_untouched no longer asserts that rose is unpublished, because rose is now published by design)"],
+  "success_rate": {"backend": "100%", "frontend": "100%"},
+  "seed_data_creation": "One TEST_UI93 Maya live (live_5724c75ff167), now ended. Ava spent 6 coins (rose 1 + heart 5).",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Login: localStorage auth_token=JSON.stringify(token) and launch_intro_day=JSON.stringify('YYYY-M-D'). /api/files needs Authorization: Bearer or ?token=<media token from /api/auth/media-token>. The plain JWT in ?token gives 401. Live helper: copy backend/tests/live_helper_iter88.py (start/gift/end). Rose is published with a cinematic clip; heart is unpublished (2D). Do not call /generate."
+}

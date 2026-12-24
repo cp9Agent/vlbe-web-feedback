@@ -1200,15 +1200,49 @@ async def upload(file: UploadFile = File(...), user=Depends(current_user)):
     return {"path": res["path"]}
 
 
+# Small in-memory cache for gift clips/sounds: every viewer of a live fetches the same few files,
+# and players request them in byte ranges, so we avoid re-downloading the whole object per range.
+_MEDIA_CACHE: "dict[str, tuple[bytes, str]]" = {}
+_MEDIA_CACHE_MAX = 120 * 1024 * 1024
+
+
+def _cache_put(path: str, content: bytes, ctype: str):
+    if len(content) > 30 * 1024 * 1024:
+        return
+    while _MEDIA_CACHE and sum(len(v[0]) for v in _MEDIA_CACHE.values()) + len(content) > _MEDIA_CACHE_MAX:
+        _MEDIA_CACHE.pop(next(iter(_MEDIA_CACHE)))
+    _MEDIA_CACHE[path] = (content, ctype)
+
+
 @api.get("/files/{path:path}")
-async def download(path: str, token: Optional[str] = None, authorization: Annotated[Optional[str], Header()] = None):
+async def download(path: str, request: Request, token: Optional[str] = None, authorization: Annotated[Optional[str], Header()] = None):
     if not await resolve_media_token(token, authorization):
         raise HTTPException(401, "Not authenticated")
     rec = await db.files.find_one({"storage_path": path, "is_deleted": False}, {"_id": 0})
     if not rec:
         raise HTTPException(404, "Not found")
-    content, ctype = await run_in_threadpool(get_object, path)
-    return Response(content=content, media_type=rec.get("content_type") or ctype, headers={"Cache-Control": "private, max-age=86400", "Referrer-Policy": "no-referrer"})
+    cached = _MEDIA_CACHE.get(path)
+    if cached:
+        content, ctype = cached
+    else:
+        content, ctype = await run_in_threadpool(get_object, path)
+        if "/gift-assets/" in path or (rec.get("content_type") or "").startswith(("video/", "audio/")):
+            _cache_put(path, content, ctype)
+    mt = rec.get("content_type") or ctype
+    base = {"Cache-Control": "private, max-age=86400", "Referrer-Policy": "no-referrer", "Accept-Ranges": "bytes"}
+    # Byte ranges (206): iOS / Safari players need them to stream MP4 audio and video.
+    rng = request.headers.get("range", "")
+    m = re.match(r"bytes=(\d*)-(\d*)$", rng.strip())
+    if m and (m.group(1) or m.group(2)):
+        size = len(content)
+        if m.group(1):
+            start = int(m.group(1)); end = min(int(m.group(2)) if m.group(2) else size - 1, size - 1)
+        else:
+            start = max(0, size - int(m.group(2))); end = size - 1
+        if start >= size or start > end:
+            return Response(status_code=416, headers={**base, "Content-Range": f"bytes */{size}"})
+        return Response(content=content[start:end + 1], status_code=206, media_type=mt, headers={**base, "Content-Range": f"bytes {start}-{end}/{size}"})
+    return Response(content=content, media_type=mt, headers=base)
 
 
 # ---------------- Users / follows ----------------
@@ -4770,6 +4804,8 @@ async def _run_gift_gen(tid: str, gid: str, body: GiftGenIn, src_url: Optional[s
         res = await asyncio.to_thread(gm.run_media_generation, ep, payload)
         url = gm.result_url(body.kind, res)
         data = await asyncio.to_thread(gm.download, url)
+        if body.kind != "sfx":
+            data = await asyncio.to_thread(gm.faststart, data)
         path = await _store_generated(gid, body.kind, data, owner)
         draft = await gift_asset(gid)
         upd: dict = {"updated_at": now()}

@@ -10,11 +10,16 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Gift, GiftEvent, Goal, TopGifter } from "@/src/api";
 import { playGiftSound } from "@/src/giftSound";
-import { Avatar, Button } from "@/src/components/ui";
-import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
+import { Avatar } from "@/src/components/ui";
+import { BRAND, font, makeStyles, radius, spacing } from "@/src/theme";
 import { CinematicOverlay } from "@/src/components/CinematicOverlay";
 import { effectiveGiftQuality, getMixer, QUALITY_PARTICLES } from "@/src/liveMixer";
 import { FOCUS_RARITIES, LUX, setLiveUI } from "@/src/liveUI";
+import { GlassSurface } from "@/src/glass/Surface";
+import { LiquidGlassGiftCard } from "@/src/glass/social";
+
+// rarity accent colors (brand palette; identical in light and dark)
+const RARITY_COLOR: Record<string, string> = { common: BRAND.platinum, rare: BRAND.ice, epic: BRAND.violet, legendary: BRAND.gold, mythical: "#FF7AB6", celestial: BRAND.ice, primordial: BRAND.liquidGold };
 
 // Gift/coin colors are item artwork: identical in light and dark themes.
 export const COIN = "#F5B301";
@@ -44,7 +49,6 @@ export function GiftSheet({ visible, onClose, gifts, balance, onSend, onGetCoins
   onSend: (g: Gift, note: string) => Promise<boolean>; onGetCoins: () => void;
 }) {
   const s = useStyles();
-  const { colors } = useTheme();
   const insets = useSafeAreaInsets();
   const [sel, setSel] = useState<Gift | null>(null);
   const [note, setNote] = useState("");
@@ -74,18 +78,26 @@ export function GiftSheet({ visible, onClose, gifts, balance, onSend, onGetCoins
               <Ionicons name="add-circle" size={18} color={LUX.gold} />
             </Pressable>
           </View>
-          <ScrollView style={{ maxHeight: 300 }} contentContainerStyle={s.grid}>
-            {gifts.map((g) => {
-              const on = sel?.id === g.id;
-              return (
-                <Pressable key={g.id} testID={`gift-option-${g.id}`} onPress={() => { setSel(g); setCombo(0); }} style={[s.cell, on && s.cellOn]}>
-                  <GiftArt gift={g} size={56} live />
-                  <Text numberOfLines={1} style={s.giftName}>{g.name}</Text>
-                  <View style={s.cost}><Coin size={11} /><Text style={s.costText}>{g.coins.toLocaleString("en-US")}</Text></View>
-                  {!!g.rarity && g.rarity !== "common" && <Text style={s.tier}>{g.rarity.toUpperCase()}</Text>}
-                </Pressable>
-              );
-            })}
+          {/* Showroom stage: the picked gift on a glass pedestal, in motion */}
+          <GlassSurface dark radius={24} noBlur style={{ height: 132 }}>
+            <View testID="gift-showroom-stage" style={s.stage}>
+              {sel ? (
+                <>
+                  <Animated.View key={sel.id} entering={ZoomIn.springify().damping(14)}><GiftArt gift={sel} size={92} live glow /></Animated.View>
+                  <View style={{ flex: 1, gap: 4 }}>
+                    <Text numberOfLines={1} style={s.title}>{sel.name}</Text>
+                    <Text style={[s.tier, { fontSize: 10, color: RARITY_COLOR[sel.rarity ?? ""] ?? LUX.gold }]}>{(sel.rarity ?? "common").toUpperCase()}{sel.video_path ? " · CINEMATIC" : ""}</Text>
+                    <View style={s.cost}><Coin size={14} /><Text style={[s.costText, { fontSize: 15, color: LUX.pearl }]}>{sel.coins.toLocaleString("en-US")}</Text></View>
+                  </View>
+                </>
+              ) : <Text style={[s.final, { flex: 1 }]}>Pick a gift to see it up close</Text>}
+            </View>
+          </GlassSurface>
+          <ScrollView style={{ maxHeight: 270 }} contentContainerStyle={s.grid}>
+            {gifts.map((g) => (
+              <LiquidGlassGiftCard key={g.id} testID={`gift-option-${g.id}`} name={g.name} price={g.coins.toLocaleString("en-US")} rarity={g.rarity}
+                selected={sel?.id === g.id} onPress={() => { setSel(g); setCombo(0); }} priceIcon={<Coin size={11} />} art={<GiftArt gift={g} size={52} live />} />
+            ))}
           </ScrollView>
           <TextInput testID="gift-note-input" style={s.note} value={note} onChangeText={setNote} maxLength={60}
             placeholder="Add a personal note (pinned on screen)" placeholderTextColor={LUX.muted} />
@@ -265,12 +277,13 @@ function BigGift({ ev, gift, onDone, sound }: { ev: GiftEvent; gift: Gift; onDon
   done.current = onDone;
   useEffect(() => {
     p.value = withTiming(1, { duration: dur - 200 });
-    const t = setTimeout(() => done.current(), dur);
+    // cinematic clips end on the video's own playToEnd; this is only a safety net if playback stalls
+    const t = setTimeout(() => done.current(), cinematic ? dur + 8000 : dur);
     return () => clearTimeout(t);
-  }, [p, dur]);
+  }, [p, dur, cinematic]);
   const shake = useAnimatedStyle(() => {
     const v = p.value;
-    const amp = !reduceMotion && gift.tier >= 2 && v > 0.15 && v < 0.35 ? (0.35 - v) * 60 * (gift.tier >= 3 ? 1.6 : 1) : 0;
+    const amp = !reduceMotion && !cinematic && gift.tier >= 2 && v > 0.15 && v < 0.35 ? (0.35 - v) * 60 * (gift.tier >= 3 ? 1.6 : 1) : 0;
     return { transform: [{ translateX: Math.sin(v * 220) * amp }, { translateY: Math.cos(v * 180) * amp * 0.6 }] };
   });
   const flash = useAnimatedStyle(() => ({ opacity: gift.tier >= 2 ? interpolate(p.value, [0, 0.16, 0.22, 0.4], [0, 0, 0.55, 0]) : 0 }));
@@ -295,6 +308,11 @@ function BigGift({ ev, gift, onDone, sound }: { ev: GiftEvent; gift: Gift; onDon
   const big = gift.tier >= 3 ? 240 : gift.tier === 2 ? 180 : 150;
   return (
     <Animated.View pointerEvents="none" testID="gift-fullscreen" style={[StyleSheet.absoluteFill, s.big, shake]}>
+      {cinematic ? (
+        // the clip is the whole show: no 2D layers drawn over it
+        <CinematicOverlay path={gift.video_path!} hasAudio={!!gift.video_audio} cues={gift.cues} volume={gift.volume} sound={sound} onEnd={() => done.current()}
+          sender={{ name: ev.sender_name, avatar: ev.sender_avatar, gift: gift.name, combo: ev.combo }} />
+      ) : <>
       <Rays p={p} color={gift.color2 ?? gift.color} />
       <Animated.View pointerEvents="none" style={[s.glow, { backgroundColor: gift.color2 ?? gift.color }, glow]} />
       <Ring p={p} d={0.18} color={gift.color} />
@@ -303,7 +321,6 @@ function BigGift({ ev, gift, onDone, sound }: { ev: GiftEvent; gift: Gift; onDon
       {gift.tier >= 3 && <Ring p={p} d={0.34} color={COIN} />}
       {lvl >= 6 && <Ring p={p} d={0.42} color={WHITE} />}
       {lvl >= 7 && <Ring p={p} d={0.6} color={gift.color2 ?? COIN} />}
-      {cinematic && <CinematicOverlay path={gift.video_path!} hasAudio={!!gift.video_audio} cues={gift.cues} volume={gift.volume} sound={sound} />}
       <Sparks p={p} gift={gift} />
       {flyers.map((f, i) => <Flyer key={i} p={p} f={f} gift={gift} />)}
       {core !== "none" && (
@@ -312,12 +329,13 @@ function BigGift({ ev, gift, onDone, sound }: { ev: GiftEvent; gift: Gift; onDon
         </Animated.View>
       )}
       <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: WHITE }, flash]} />
+      </>}
       <View style={s.titleWrap}>
-        {gift.tier >= 1 && <Animated.Text testID="gift-tier-title" style={[s.tierTitle, { textShadowColor: gift.color }, title]}>{ev.combo > 1 ? `COMBO x${ev.combo}!` : RARITY_TITLE[gift.rarity ?? ""] ?? TIER_TITLE[gift.tier] ?? ""}</Animated.Text>}
-        <Animated.View entering={ZoomIn.delay(250)} testID="gift-fullscreen-sender" style={{ flexDirection: "row", alignItems: "center", gap: 8, justifyContent: "center", alignSelf: "center", maxWidth: "88%", backgroundColor: "rgba(0,0,0,0.55)", borderRadius: 24, paddingHorizontal: 12, paddingVertical: 6 }}>
+        {!cinematic && gift.tier >= 1 && <Animated.Text testID="gift-tier-title" style={[s.tierTitle, { textShadowColor: gift.color }, title]}>{ev.combo > 1 ? `COMBO x${ev.combo}!` : RARITY_TITLE[gift.rarity ?? ""] ?? TIER_TITLE[gift.tier] ?? ""}</Animated.Text>}
+        {!cinematic && <Animated.View entering={ZoomIn.delay(250)} testID="gift-fullscreen-sender" style={{ flexDirection: "row", alignItems: "center", gap: 8, justifyContent: "center", alignSelf: "center", maxWidth: "88%", backgroundColor: "rgba(0,0,0,0.55)", borderRadius: 24, paddingHorizontal: 12, paddingVertical: 6 }}>
           <Avatar uri={ev.sender_avatar} name={ev.sender_name} size={36} />
           <Text numberOfLines={2} style={[s.bigText, { flexShrink: 1 }]}>{ev.sender_name} sent {gift.name}{ev.combo > 1 ? ` x${ev.combo}` : ""}!</Text>
-        </Animated.View>
+        </Animated.View>}
       </View>
     </Animated.View>
   );
@@ -459,6 +477,7 @@ const useStyles = makeStyles((c) => ({
   backdrop: { flex: 1, backgroundColor: c.scrim },
   wrap: { position: "absolute", left: 0, right: 0, bottom: 0 },
   sheet: { backgroundColor: "rgba(12,12,12,0.97)", borderTopLeftRadius: 24, borderTopRightRadius: 24, borderTopWidth: StyleSheet.hairlineWidth, borderColor: LUX.line, padding: spacing.lg, gap: spacing.md },
+  stage: { flex: 1, flexDirection: "row", alignItems: "center", gap: spacing.lg, paddingHorizontal: spacing.lg },
   sendBtn: { height: 48, borderRadius: 24, backgroundColor: LUX.gold, alignItems: "center", justifyContent: "center" },
   sendText: { color: LUX.obsidian, fontFamily: font, fontWeight: "800", fontSize: 15 },
   head: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },

@@ -135,6 +135,21 @@ def result_url(kind: str, res: dict) -> str:
     return url
 
 
+def faststart(data: bytes) -> bytes:
+    """Move the MP4 index to the front so phones start playing before the whole clip downloads."""
+    import subprocess, tempfile
+    try:
+        import imageio_ffmpeg
+        exe = imageio_ffmpeg.get_ffmpeg_exe()
+        with tempfile.TemporaryDirectory() as d:
+            src, dst = f"{d}/in.mp4", f"{d}/out.mp4"
+            open(src, "wb").write(data)
+            subprocess.run([exe, "-v", "error", "-y", "-i", src, "-c", "copy", "-movflags", "+faststart", dst], check=True, timeout=60)
+            return open(dst, "rb").read()
+    except Exception:
+        return data  # still playable, just slower to start
+
+
 def download(url: str) -> bytes:
     r = requests.get(url, timeout=180)
     r.raise_for_status()

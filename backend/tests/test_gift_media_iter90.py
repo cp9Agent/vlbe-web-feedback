@@ -147,5 +147,5 @@ class TestGiftMedia:
 
     def test_rose_untouched(self, admin):
         rose = _row(admin, "rose")["asset"]
-        assert rose["published"] is False
+        # iter 93: rose is now published by the owner; this suite must just leave it unchanged
         assert rose == STATE["rose_before"]

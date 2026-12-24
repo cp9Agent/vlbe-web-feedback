@@ -31,6 +31,7 @@ fastuuid==0.14.0
 filelock==4.2.10
 flake8==7.5.0
 flatbuffers==25.12.19
+fonttools==4.69.1
 frozenlist==1.8.0
 fsspec==2026.9.0
 google-ai-generativelanguage==0.6.15
@@ -41,6 +42,7 @@ google-auth-httplib2==0.4.4
 google-genai==3.1.0
 google-generativeai==0.8.6
 googleapis-common-protos==1.75.0
+greenlet==3.5.6
 grpcio==1.85.1
 grpcio-status==1.71.2
 h11==0.16.0
@@ -53,6 +55,7 @@ httpx2==2.16.0
 huggingface_hub==2.4.0
 idna==3.20
 ImageIO==2.38.2
+imageio-ffmpeg==0.8.2
 importlib_metadata==10.2.0
 iniconfig==2.3.1
 isort==9.0.2
@@ -90,8 +93,10 @@ passlib==1.7.4
 pathspec==1.1.1
 pillow==13.0.0
 platformdirs==4.14.5
+playwright==1.66.1
 pluggy==1.7.0
 pooch==1.9.0
+potracer==0.0.4
 propcache==0.5.4
 proto-plus==1.28.2
 protobuf==5.29.6
@@ -157,4 +162,3 @@ websockets==17.4
 Werkzeug==3.1.9
 yarl==1.25.1
 zipp==4.1.2
-imageio-ffmpeg==0.8.2

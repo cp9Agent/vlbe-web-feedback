@@ -68,17 +68,17 @@ export function LiquidGlassGuestBox({ name, muted, speaking, width, height, chil
 }
 
 // Showroom card for the gift store: glass pedestal, rarity rim and label, clear price.
-export function LiquidGlassGiftCard({ name, price, rarity, selected, onPress, art, testID, priceIcon }: {
-  name: string; price: string; rarity?: string; selected?: boolean; onPress: () => void; art: ReactNode; testID?: string; priceIcon?: ReactNode;
+export function LiquidGlassGiftCard({ name, price, rarity, selected, onPress, art, testID, priceIcon, dark = true }: {
+  name: string; price: string; rarity?: string; selected?: boolean; onPress: () => void; art: ReactNode; testID?: string; priceIcon?: ReactNode; dark?: boolean;
 }) {
-  const m = useMaterial();
+  const m = useMaterial(dark ? "dark" : undefined);
   const ps = usePressSpring(0.95);
   const rc = RARITY[rarity ?? "common"] ?? BRAND.platinum;
   return (
     <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={`${name}, ${price} coins${rarity ? `, ${rarity}` : ""}`} accessibilityState={{ selected: !!selected }}
       onPressIn={ps.onPressIn} onPressOut={ps.onPressOut} onPress={() => { glassHaptic(); onPress(); }} style={{ width: "23.5%" }}>
       <Animated.View style={ps.style}>
-        <GlassSurface radius={18} style={[{ borderWidth: selected ? 1.5 : StyleSheet.hairlineWidth, borderColor: selected ? m.accent : rc + "66" }]}>
+        <GlassSurface dark={dark} noBlur radius={18} style={[{ borderWidth: selected ? 1.5 : StyleSheet.hairlineWidth, borderColor: selected ? m.accent : rc + "66" }]}>
           <View style={s.giftBody}>
             <View style={[s.pedestal, { shadowColor: rc }]}>{art}</View>
             <Text numberOfLines={1} style={[s.giftName, { color: m.text }]}>{name}</Text>
@@ -108,5 +108,5 @@ const s = StyleSheet.create({
   giftName: { fontFamily: font, fontWeight: "700", fontSize: 11 },
   price: { flexDirection: "row", alignItems: "center", gap: 3 },
   priceText: { fontFamily: font, fontWeight: "700", fontSize: 11 },
-  rarity: { fontFamily: font, fontWeight: "900", fontSize: 7, letterSpacing: 0.6 },
+  rarity: { fontFamily: font, fontWeight: "900", fontSize: 9, letterSpacing: 0.5 },
 });
