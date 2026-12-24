@@ -6,7 +6,6 @@ import { Alert, Dimensions, FlatList, Platform, Pressable, RefreshControl, Scrol
 
 import { api, imgSrc, PageStyle, Post, StreamerInfo, User } from "@/src/api";
 import { useAuth } from "@/src/auth";
-import { CashOutCard } from "@/src/components/CashOutCard";
 import { AdminBanSheet, BlockSheet } from "@/src/components/Contacts";
 import { MySpaceSections, pageInk, ThemeBackdrop } from "@/src/components/MySpace";
 import { FamilyBadge } from "@/src/components/FamilyEmblem";
@@ -84,7 +83,6 @@ export function ProfileView({ uid, bottomPad = 0 }: { uid: string; bottomPad?: n
   const header = (
     <View style={s.header}>
       <View style={s.heroWrap}>
-      <View style={[s.heroShadow, { backgroundColor: ps.button_color || colors.accent3 }, bc]} />
       <ThemeBackdrop theme={p.profile_theme} ps={ps}>
       {!!(p as any).banner && <Image testID="profile-banner" source={imgSrc((p as any).banner)} style={s.banner} contentFit="cover" />}
       <View style={[s.hero, bc, !!(p as any).banner && { borderTopWidth: 0 }]}>
@@ -120,7 +118,6 @@ export function ProfileView({ uid, bottomPad = 0 }: { uid: string; bottomPad?: n
           <>
             <Button testID="edit-profile-button" title="Edit" icon="create-outline" variant="secondary" style={[{ flex: 1 }, btn]} onPress={() => router.push("/edit-profile")} />
             <Button testID="customize-page-button" title="Page" variant="secondary" icon="color-palette-outline" style={[{ flex: 1 }, btn]} onPress={() => router.push("/edit-page" as any)} />
-            {!me?.is_minor && <Button testID="wallet-button" title="" variant="secondary" icon="wallet-outline" onPress={() => router.push("/wallet")} />}
           </>
         ) : (
           <>
@@ -135,7 +132,6 @@ export function ProfileView({ uid, bottomPad = 0 }: { uid: string; bottomPad?: n
       {p.is_me && <VibeLevelCard />}
       {p.is_me && <StreakRewards />}
       <TopSupporters uid={uid} name={p.name} />
-      {!me?.is_minor && p.is_me && <CashOutCard />}
       {!!(p as any).scheme_crown && <Text testID="profile-scheme-crown" style={s.levelSub}>👑 Scheme of the month winner</Text>}
       {!!(p as any).game_champ && (
         <Pressable testID="profile-game-champ" onPress={() => router.push("/games" as any)}
@@ -245,8 +241,7 @@ const useStyles = makeStyles((c) => ({
   badgeName: { fontFamily: font, fontWeight: "700", fontSize: 10, color: c.onSurface },
   badgeLv: { fontFamily: font, fontSize: 9, color: c.muted },
   banner: { height: 130, borderWidth: 2, borderBottomWidth: 0, borderColor: c.onSurface },
-  heroWrap: { paddingRight: 6, paddingBottom: 6, marginBottom: spacing.md },
-  heroShadow: { position: "absolute", top: 6, left: 6, right: 0, bottom: 0, borderWidth: 2, borderColor: c.onSurface },
+  heroWrap: { marginBottom: spacing.md },
   hero: { padding: spacing.lg, borderWidth: 2, borderColor: c.onSurface, gap: 2 },
   tile: { width: TILE, height: TILE, backgroundColor: c.surfaceTertiary },
   srcDot: { position: "absolute", top: 6, right: 6, backgroundColor: c.surface, borderRadius: 10, padding: 3 },

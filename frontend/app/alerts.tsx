@@ -8,7 +8,7 @@ import { api } from "@/src/api";
 import { useAuth } from "@/src/auth";
 import { useAlerts } from "@/src/components/AlertsBell";
 import { Button, Header, Icon, IconButton, Loading, timeAgo, toast } from "@/src/components/ui";
-import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
+import { BRAND, font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 
 // VlBΞ news: every app update posts here automatically, plus events the VlBΞ team announces.
 export default function Alerts() {
@@ -59,7 +59,7 @@ export default function Alerts() {
           ) : undefined}
           ListEmptyComponent={<Text style={s.muted}>No alerts yet.</Text>}
           renderItem={({ item }) => (
-            <View testID={`alert-${item.alert_id}`} style={[s.card, fresh?.has(item.alert_id) && { borderColor: colors.brandPrimary, borderWidth: 2 }]}>
+            <View testID={`alert-${item.alert_id}`} style={[s.card, fresh?.has(item.alert_id) && { borderColor: BRAND.gold, borderWidth: 1.5 }]}>
               <View style={{ flexDirection: "row", alignItems: "center", gap: spacing.sm }}>
                 <Icon name={item.kind === "event" ? "calendar" : "sparkles"} size={18} color={colors.onSurface} />
                 <Text style={[s.tag, { flex: 1 }]}>{item.kind === "event" ? "EVENT" : "NEW FEATURE"} · {timeAgo(item.created_at)}</Text>

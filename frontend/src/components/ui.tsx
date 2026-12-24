@@ -42,8 +42,7 @@ export function Button({ title, onPress, variant = "primary", loading, disabled,
   return (
     <Pressable testID={testID} onPress={onPress} disabled={disabled || loading}
       style={({ pressed }) => [s.btn, variant === "primary" ? s.btnPrimary : variant === "secondary" ? s.btnSecondary : null,
-        variant !== "ghost" && { boxShadow: pressed ? "0px 0px 0px " + colors.onSurface : `3px 3px 0px ${colors.onSurface}` } as any,
-        { opacity: disabled ? 0.5 : 1, transform: [{ translateX: pressed && variant !== "ghost" ? 3 : 0 }, { translateY: pressed && variant !== "ghost" ? 3 : 0 }] }, style]}>
+        { opacity: disabled ? 0.5 : pressed ? 0.85 : 1, transform: [{ scale: pressed && variant !== "ghost" ? 0.97 : 1 }] }, style]}>
       {loading ? <ActivityIndicator color={fg} /> : (
         <>
           {icon && <Ionicons name={icon} size={18} color={fg} />}
@@ -139,7 +138,7 @@ const useStyles = makeStyles((c) => ({
   dot: { position: "absolute", right: 0, bottom: 0, borderWidth: 2, borderColor: c.surface },
   dotOn: { backgroundColor: c.success },
   dotOff: { backgroundColor: c.borderStrong },
-  btn: { height: 50, borderRadius: radius.sm, paddingHorizontal: spacing.xl, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: spacing.sm },
+  btn: { height: 50, borderRadius: radius.pill, paddingHorizontal: spacing.xl, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: spacing.sm },
   btnPrimary: { backgroundColor: c.accent1, borderWidth: 2, borderColor: c.onSurface },
   btnSecondary: { backgroundColor: c.surface, borderWidth: 2, borderColor: c.onSurface },
   btnText: { fontFamily: font, fontWeight: "700", fontSize: 15 },
@@ -151,6 +150,6 @@ const useStyles = makeStyles((c) => ({
   emptyIcon: { width: 72, height: 72, borderRadius: 36, backgroundColor: c.brandSecondary, alignItems: "center", justifyContent: "center", marginBottom: spacing.sm },
   emptyTitle: { fontFamily: font, fontWeight: "700", fontSize: 17, color: c.onSurface, textAlign: "center" },
   emptySub: { fontFamily: font, fontSize: 14, color: c.muted, textAlign: "center", marginBottom: spacing.sm },
-  toast: { position: "absolute", left: spacing.lg, right: spacing.lg, backgroundColor: c.surfaceInverse, borderRadius: radius.md, padding: spacing.lg, zIndex: 999 },
+  toast: { position: "absolute", left: spacing.lg, right: spacing.lg, backgroundColor: c.surfaceInverse + "EE", borderRadius: radius.lg, borderWidth: 1, borderColor: "rgba(212,175,55,0.45)", padding: spacing.lg, zIndex: 999 },
   toastText: { color: c.onSurfaceInverse, fontFamily: font, fontWeight: "600", fontSize: 14 },
 }));

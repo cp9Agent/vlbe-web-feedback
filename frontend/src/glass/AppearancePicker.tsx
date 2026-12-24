@@ -27,7 +27,7 @@ export function GlassAppearancePicker() {
                   <View style={[st.dot, { backgroundColor: mm.accent }]} />
                 </View>
               </View>
-              <Text style={[st.label, { color: on ? m.accent : m.text }]}>{mode.label}</Text>
+              <Text style={[st.label, { color: on ? m.accentInk : m.text }]}>{mode.label}</Text>
               <Text numberOfLines={2} style={[st.hint, { color: m.textMuted }]}>{mode.hint}</Text>
             </Pressable>
           );

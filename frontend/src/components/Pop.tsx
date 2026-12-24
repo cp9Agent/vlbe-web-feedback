@@ -3,24 +3,28 @@ import { useEffect } from "react";
 import { Pressable, StyleProp, StyleSheet, View, ViewStyle } from "react-native";
 import Animated, { Easing, useAnimatedStyle, useSharedValue, withRepeat, withSpring, withTiming } from "react-native-reanimated";
 
+import { useMaterial } from "@/src/glass/Surface";
 import { useTheme } from "@/src/theme";
 
-// Chunky 3D button/card: hard shadow underneath, presses "into" the screen with a little tilt.
+// Liquid Glass button/card: lit hairline rim, specular sheen, soft depth; presses in with a gentle squish.
 export function Pop({ children, onPress, onLongPress, onHoverIn, onHoverOut, style, radius = 18, depth = 5, shadow, testID, disabled }: {
   children: React.ReactNode; onPress?: () => void; onLongPress?: () => void; onHoverIn?: () => void; onHoverOut?: () => void; style?: StyleProp<ViewStyle>; radius?: number; depth?: number; shadow?: string; testID?: string; disabled?: boolean;
 }) {
-  const { colors } = useTheme();
+  const m = useMaterial();
   const p = useSharedValue(0);
   const face = useAnimatedStyle(() => ({
-    transform: [{ perspective: 600 }, { translateX: p.value * depth }, { translateY: p.value * depth }, { rotateX: `${p.value * 6}deg` }, { scale: 1 - p.value * 0.02 }],
+    transform: [{ perspective: 600 }, { translateY: p.value * 2 }, { rotateX: `${p.value * 4}deg` }, { scale: 1 - p.value * 0.04 }],
   }));
   return (
     <Pressable testID={testID} disabled={disabled} onPress={onPress} onLongPress={onLongPress} delayLongPress={350} onHoverIn={onHoverIn} onHoverOut={onHoverOut}
       onPressIn={() => { p.value = withSpring(1, { damping: 18, stiffness: 400 }); }}
-      onPressOut={() => { p.value = withSpring(0, { damping: 9, stiffness: 260 }); }}
-      style={{ paddingRight: depth, paddingBottom: depth }}>
-      <View style={[StyleSheet.absoluteFill, { top: depth, left: depth, borderRadius: radius, backgroundColor: shadow ?? colors.onSurface }]} />
-      <Animated.View style={[{ borderRadius: radius, borderWidth: 3, borderColor: colors.onSurface, overflow: "hidden" }, style, face]}>{children}</Animated.View>
+      onPressOut={() => { p.value = withSpring(0, { damping: 12, stiffness: 260 }); }}
+      style={{ paddingBottom: Math.min(depth, 4) }}>
+      <Animated.View style={[{ borderRadius: radius, borderWidth: StyleSheet.hairlineWidth, borderColor: m.edge, borderTopColor: m.edgeHi, overflow: "hidden" },
+        !m.lite && { shadowColor: shadow ?? m.shadow, shadowOpacity: 1, shadowRadius: 12, shadowOffset: { width: 0, height: 5 }, elevation: 4 }, style, face]}>
+        {children}
+        {!m.lite && <LinearGradient pointerEvents="none" colors={m.sheen} start={{ x: 0.5, y: 0 }} end={{ x: 0.5, y: 0.6 }} style={StyleSheet.absoluteFill} />}
+      </Animated.View>
     </Pressable>
   );
 }

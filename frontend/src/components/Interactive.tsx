@@ -204,6 +204,6 @@ const useVibeStyles = makeStyles((c) => ({
   wrap: { marginHorizontal: spacing.md, marginTop: spacing.sm, gap: 6 },
   meter: { height: 6, borderRadius: 3, overflow: "hidden", flexDirection: "row", backgroundColor: c.surfaceTertiary },
   row: { flexDirection: "row", alignItems: "center", gap: 4 },
-  label: { flex: 1, fontFamily: font, fontWeight: "700", fontSize: 12, color: c.muted },
+  label: { flexShrink: 0, fontFamily: font, fontWeight: "700", fontSize: 12, color: c.muted },
   mood: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: "transparent" },
 }));

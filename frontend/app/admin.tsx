@@ -12,6 +12,7 @@ import { useAuth } from "@/src/auth";
 import { AdminWalletCard } from "@/src/components/AdminWalletCard";
 import { OwnerEarningsCard } from "@/src/components/OwnerEarningsCard";
 import { Avatar, Button, Header, Icon, IconButton, toast } from "@/src/components/ui";
+import { useGlassCard } from "@/src/glass/Surface";
 import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 
 type AdminUser = User & { suspended: boolean; suspended_reason?: string | null; coins: number; diamonds_balance: number };
@@ -25,6 +26,7 @@ const confirm = (msg: string, go: () => void) => {
 };
 
 export default function Admin() {
+  const card = useGlassCard(16);
   const s = useStyles();
   const { colors } = useTheme();
   const router = useRouter();
@@ -205,7 +207,7 @@ export default function Admin() {
                 </Pressable>
               )}
               {!!board.data?.length && (
-                <View testID="admin-review-board" style={{ gap: 6, borderWidth: 2, borderColor: colors.onSurface, padding: spacing.md }}>
+                <View testID="admin-review-board" style={[card, { gap: 6, padding: spacing.md }]}>
                   <Text style={s.name}>🏅 Reviews this week</Text>
                   {board.data.map((b, i) => (
                     <View key={b.user_id} testID={`admin-review-board-${b.user_id}`} style={{ flexDirection: "row", alignItems: "center", gap: spacing.sm }}>
@@ -231,7 +233,7 @@ export default function Admin() {
                 </View>
               )}
               {!!reportStats.data && (
-                <View testID="admin-report-stats" style={{ gap: 6, borderWidth: 2, borderColor: colors.onSurface, padding: spacing.md }}>
+                <View testID="admin-report-stats" style={[card, { gap: 6, padding: spacing.md }]}>
                   <Text style={s.name}>This week: {reportStats.data.total} report{reportStats.data.total === 1 ? "" : "s"} <Text style={s.muted}>(last week {reportStats.data.prev_total})</Text></Text>
                   {reportStats.data.reasons.map((r) => (
                     <View key={r.reason} testID={`admin-report-stat-${r.reason}`} style={{ flexDirection: "row", alignItems: "center", gap: spacing.sm }}>
@@ -291,7 +293,7 @@ export default function Admin() {
           ListHeaderComponent={<Text style={s.muted}>Reports of people pretending to be a child or an adult. "Ban & report" permanently bans them and saves an evidence record (email, username, birthday) for you to file with the authorities, e.g. the NCMEC CyberTipline or local police.</Text>}
           ListEmptyComponent={<Text style={s.muted}>No age reports.</Text>}
           renderItem={({ item }) => (
-            <View testID={`admin-age-${item.id}`} style={{ gap: 6, borderWidth: 2, borderColor: colors.onSurface, padding: spacing.md }}>
+            <View testID={`admin-age-${item.id}`} style={[card, { gap: 6, padding: spacing.md }]}>
               <Text style={s.name}>@{item.target.username} · born {item.target.birthdate ?? "?"}</Text>
               <Text style={s.muted}>{item.target.email} · reported by @{item.reporter} · {item.status}</Text>
               {!!item.note && <Text style={s.muted}>“{item.note}”</Text>}

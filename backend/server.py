@@ -5040,7 +5040,8 @@ async def payment_status(order_id: str, user=Depends(current_user)):
         # amount_subtotal = pack price before any tax Managed Payments adds on top
         if sess.payment_status == "paid" and sess.amount_subtotal == int(round(o["usd"] * 100)):
             # idempotency gate: only the request that flips credited False->True adds coins
-            await credit_order(o, {"payment_intent": sess.payment_intent})
+            await credit_order(o, {"payment_intent": sess.payment_intent, "amount_total_cents": sess.amount_total,
+                                   "tax_cents": ((sess.get("total_details") or {}).get("amount_tax") or 0)})
             o["status"] = "paid"
         elif sess.status == "expired":
             await db.orders.update_one({"order_id": order_id, "credited": False}, {"$set": {"status": "expired"}})
@@ -5068,12 +5069,18 @@ async def credit_order(o: dict, extra: Optional[dict] = None) -> bool:
     method = RECEIPT_METHOD.get(o.get("provider") or "", "Card")
     receipt_no = re.sub(r"^(rc_|ord_|claim_)", "", o["order_id"])[-12:].upper()
     store_note = "<p style='font-size:12px'>Refunds for App Store / Google Play purchases are handled by Apple or Google.</p>" if method in ("App Store", "Google Play", "Store") else "<p style='font-size:12px'>All sales are final.</p>"
+    row = lambda k, v: f"<tr><td style='padding:2px 12px 2px 0;color:#777'>{k}</td><td>{v}</td></tr>"
+    paid_rows = row("Paid", f"{price} via {method}")
+    if o.get("provider") == "stripe" and (extra or {}).get("amount_total_cents") is not None:
+        tax = int((extra or {}).get("tax_cents") or 0)
+        paid_rows = (row("Price", price) + row("Tax", f"${tax / 100:.2f}")
+                     + row("Total paid", f"<b>${int(extra['amount_total_cents']) / 100:.2f}</b> via {method}"))
     bg(ig.send_email((u or {}).get("email"), f"Your VlBΞ receipt #{receipt_no}", ig.email_shell("Thanks for your purchase!",
         f"<p>Hi {html.escape((u or {}).get('name') or 'there')}, <b>{o['coins']:,} coins</b> were added to your wallet.</p>"
         f"<table style='font-size:14px;border-collapse:collapse'>"
         f"<tr><td style='padding:2px 12px 2px 0;color:#777'>Receipt</td><td><b>#{receipt_no}</b></td></tr>"
         f"<tr><td style='padding:2px 12px 2px 0;color:#777'>Coin pack</td><td>{o['coins']:,} coins</td></tr>"
-        f"<tr><td style='padding:2px 12px 2px 0;color:#777'>Paid</td><td>{price} via {method}</td></tr>"
+        f"{paid_rows}"
         f"<tr><td style='padding:2px 12px 2px 0;color:#777'>Date</td><td>{now().strftime('%b %d, %Y %H:%M UTC')}</td></tr></table>"
         f"<p>You can see all your receipts any time in Profile › Wallet › Receipts.</p>{store_note}")))
     return True
@@ -5100,6 +5107,14 @@ async def reverse_order(o: dict, reason: str) -> bool:
     owed = o["coins"] - take
     await db.users.update_one({"user_id": o["user_id"]}, {"$inc": {"coins": -take, "coins_owed": owed}})
     await ledger(o["user_id"], "purchase_reversed", -take, o["order_id"], {"usd": o["usd"], "reason": reason, "owed": owed})
+    if reason == "refund":
+        ru = await db.users.find_one({"user_id": o["user_id"]}, {"_id": 0, "email": 1, "name": 1}) or {}
+        receipt_no = re.sub(r"^(rc_|ord_|claim_)", "", o["order_id"])[-12:].upper()
+        paid = o.get("amount_total_cents")
+        amt = f"${int(paid) / 100:.2f}" if paid is not None else f"${o['usd']:.2f}"
+        bg(ig.send_email(ru.get("email"), f"Your VlBΞ refund for receipt #{receipt_no}", ig.email_shell("Your refund is on its way",
+            f"<p>Hi {html.escape(ru.get('name') or 'there')}, we refunded <b>{amt}</b> for receipt <b>#{receipt_no}</b>.</p>"
+            f"<p>{o['coins']:,} coins were removed from your wallet. Refunds usually reach your card in 5–10 business days.</p>")))
     return True
 
 
@@ -5122,7 +5137,8 @@ async def stripe_webhook(request: Request, stripe_signature: Annotated[Optional[
     if t in ("checkout.session.completed", "checkout.session.async_payment_succeeded"):
         o = await db.orders.find_one({"order_id": obj.get("client_reference_id"), "stripe_session_id": obj.get("id")}, {"_id": 0})
         if o and obj.get("payment_status") == "paid" and obj.get("amount_subtotal") == int(round(o["usd"] * 100)):
-            await credit_order(o, {"payment_intent": obj.get("payment_intent")})
+            await credit_order(o, {"payment_intent": obj.get("payment_intent"), "amount_total_cents": obj.get("amount_total"),
+                                   "tax_cents": ((obj.get("total_details") or {}).get("amount_tax") or 0)})
     elif t == "checkout.session.expired":
         await db.orders.update_one({"stripe_session_id": obj.get("id"), "credited": False}, {"$set": {"status": "expired"}})
     elif t in ("charge.refunded", "charge.dispute.created"):

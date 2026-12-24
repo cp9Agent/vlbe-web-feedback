@@ -80,7 +80,6 @@ function Box({ title, color, children, testID, ps }: { title: string; color: str
   const bc = ps?.border_color ? { borderColor: ps.border_color } : null;
   return (
     <View testID={testID} style={s.boxWrap}>
-      <View style={[s.boxShadow, { backgroundColor: color }, bc]} />
       <View style={[s.box, bc, ps?.card_color ? { backgroundColor: ps.card_color } : null]}>
         <View style={[s.boxHead, { backgroundColor: ps?.button_color || color }, bc]}><Text style={s.boxTitle}>{title}</Text></View>
         <View style={{ padding: spacing.md, gap: spacing.sm }}>{children}</View>
@@ -141,8 +140,7 @@ const useStyles = makeStyles((c) => ({
   songArtist: { fontFamily: mono, fontSize: 11, color: c.muted },
   track: { height: 4, backgroundColor: c.border, marginTop: 6 },
   fill: { height: 4, backgroundColor: c.accent3 },
-  boxWrap: { paddingRight: 5, paddingBottom: 5 },
-  boxShadow: { position: "absolute", top: 5, left: 5, right: 0, bottom: 0, borderWidth: 2, borderColor: c.onSurface },
+  boxWrap: {},
   box: { borderWidth: 2, borderColor: c.onSurface, backgroundColor: c.surface },
   boxHead: { paddingHorizontal: spacing.md, paddingVertical: 6, borderBottomWidth: 2, borderBottomColor: c.onSurface },
   boxTitle: { fontFamily: mono, fontWeight: "900", fontSize: 12, color: c.onAccent, letterSpacing: 1 },

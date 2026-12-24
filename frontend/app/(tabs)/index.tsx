@@ -13,9 +13,11 @@ import { AbstractBackground } from "@/src/components/Pop";
 import { Button, Empty, Header, IconButton, Loading } from "@/src/components/ui";
 import { tabBarSpace, usesNativeTabs } from "@/src/navigation";
 import { onTabScroll } from "@/src/glass/TabBar";
+import { useAuth } from "@/src/auth";
 import { font, makeStyles, spacing, useTheme } from "@/src/theme";
 
 export default function Home() {
+  const { user } = useAuth();
   const s = useStyles();
   const { colors } = useTheme();
   const router = useRouter();
@@ -56,6 +58,7 @@ export default function Home() {
           <AlertsBell />
           <IconButton testID="header-new-post-button" name="add-circle-outline" onPress={() => router.push("/post/new")} />
           <IconButton testID="header-messages-button" name="paper-plane-outline" onPress={() => router.push("/buddies")} />
+          {!user?.is_minor && <IconButton testID="header-wallet-button" name="wallet-outline" onPress={() => router.push("/wallet")} />}
         </>
       } />
       {feed.isLoading ? <Loading /> : feed.isError ? (

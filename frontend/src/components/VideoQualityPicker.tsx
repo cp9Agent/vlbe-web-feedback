@@ -1,21 +1,20 @@
 import { useEffect, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 
-import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
+import { BRAND, font, makeStyles, radius, spacing } from "@/src/theme";
 import { loadVideoQuality, MODES, setVideoQuality, VideoQuality } from "@/src/videoQuality";
 
 // Settings + pre-live: Vibe SmartStream mode (Auto is the default).
 export function VideoQualityPicker({ value, onChange }: { value?: VideoQuality; onChange?: (q: VideoQuality) => void }) {
   const s = useStyles();
-  const { colors } = useTheme();
   const [q, setQ] = useState<VideoQuality>(value ?? "auto");
   useEffect(() => { if (value) setQ(value); else loadVideoQuality().then(setQ); }, [value]);
   return (
     <View style={{ gap: spacing.sm }}>
       {MODES.map((o) => (
         <Pressable key={o.id} testID={`video-quality-${o.id}`} onPress={() => { setQ(o.id); setVideoQuality(o.id); onChange?.(o.id); }}
-          style={[s.opt, q === o.id && { borderColor: colors.brandPrimary }]}>
-          <View style={[s.radio, q === o.id && { backgroundColor: colors.brandPrimary }]} />
+          style={[s.opt, q === o.id && { borderColor: BRAND.gold, borderWidth: 1.5 }]}>
+          <View style={[s.radio, q === o.id && { backgroundColor: BRAND.gold }]} />
           <View style={{ flex: 1 }}>
             <Text style={s.label}>{o.label}</Text>
             <Text style={s.hint}>{o.hint}</Text>

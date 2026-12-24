@@ -1,0 +1,42 @@
+{
+  "summary": "Frontend-only test of 'Glass Everywhere' at 390x844 as ava@buddystream.app. Logged in fine and visited every screen in the request: home, explore, live, messages, profile, settings, wallet, alerts, rewards, games, post/new, stream/new (through the tutorial gate), edit-profile, feedback, safety, two chats (one empty, one with messages) and another user's profile. A computed-style audit (/app/tests/glass_audit.js) looked for borders 2px or thicker in black or white ink and for hard 0-blur offset box-shadows. No hard box-shadows and no horizontal overflow on any screen. Thick ink borders were found only in a few inline-styled states that glassify() cannot reach (listed below). Pop quick tiles work: Post goes to /post/new, Chats to /buddies, Go Live to /tutorial?next=stream on first use and then /stream/new. The Live tab's go-live-button goes to /stream/new. All 4 glass modes (Liquid Gold, Crystal, Holographic, Obsidian) x Light/Dark/System switch with no page errors and no crashes. Obsidian is the default and the choice persists across reloads. I reset the test browser to Obsidian/System afterwards. Regression: login renders and works. Wallet shows 4 coin packs and the Stripe 'Card' method. Tapping a pack before ticking the terms shows the glass toast. After ticking the terms, the app sends POST /api/payments/checkout with {pack_id:'coins_100', provider:'stripe', accept_terms:true}. I intercepted and aborted that request, so no Stripe session or charge was created. Main remaining problem: the brutalist hard offset 'shadow' blocks on profile hero cards.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "ProfileView hero (own profile tab + /user/<id>)", "issue": "Hard offset brutalist shadow still shows: a solid accent-colored block offset 6px right and down behind the hero card. It is a separate absolutely positioned View (heroShadow), not a boxShadow, so glassify() does not convert it. In light mode the hero is also square-cornered (ThemeBackdrop has no radius) while the inner hero View gets radius 16, which leaves curved rim artifacts at the top corners. Reference: src/components/ProfileView.tsx:87 and :249", "testID": "-", "priority": "MEDIUM"},
+      {"component": "MySpace Box sections", "issue": "Same hard offset-shadow pattern (boxShadow View: top 5, left 5, solid color). Found in code only; ava has no page sections, so not seen at runtime. Reference: src/components/MySpace.tsx:83 and :145", "testID": "-", "priority": "MEDIUM"},
+      {"component": "Alerts unread card", "issue": "Unread ('fresh') alerts get an inline {borderColor: colors.brandPrimary, borderWidth: 2}, which is a thick black border in light mode. glassify() does not touch inline styles. In dark mode brandPrimary #2A2A33 is barely visible. Reference: app/alerts.tsx:62", "testID": "alert-<id>", "priority": "LOW"},
+      {"component": "VideoQualityPicker selected option (/stream/new)", "issue": "Selected option uses an inline 2px brandPrimary border (black in light mode, hard look). In dark mode #2A2A33 is almost the same as the unselected border #282833, so the selection is nearly invisible. Reference: src/components/VideoQualityPicker.tsx:17-18", "testID": "video-quality-auto", "priority": "LOW"},
+      {"component": "Vibe check label in Explore feed", "issue": "The 'Vibe' label has flex:1 and gets squeezed to 'V.' in the narrower Explore post card (Home shows it fully). Reference: src/components/Interactive.tsx:207", "testID": "vibe-check-<post_id>", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/settings Liquid Glass picker (light mode)", "issues": ["The selected mode's label uses m.accent (gold #D4AF37) on a white background, contrast about 2.1:1. Use m.accentInk in light mode. Reference: src/glass/AppearancePicker.tsx label color"]},
+      {"screen": "/settings Color scheme", "issues": ["The selected palette card keeps a 3px ink border (#111827 in light, #F9FAFB in dark), which is not glass style. Arguably intentional as a selection indicator."]},
+      {"screen": "Toast (dark mode)", "issues": ["Toast is surfaceInverse+EE (near-white at 93%) over the header, so the 'Wallet' header text faintly shows through. It is not glass-tinted in dark mode."]},
+      {"screen": "/wallet", "issues": ["Terms checkbox visual box is 24x24. The whole row Pressable is tappable, so this is acceptable."]},
+      {"screen": "Profile", "issues": ["Badge labels are truncated ('Crowd Ple...', 'Trendsette' cut at the right edge). The 'Vibe level' card is inset differently from the sibling cards."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/tests/glass_audit.js", "/app/tests/contrast_audit.js", "/app/tests/rim_audit.js"],
+  "action_items": [
+    "Remove or glassify the hard offset shadow Views: ProfileView heroShadow (src/components/ProfileView.tsx:87,249) and MySpace boxShadow (src/components/MySpace.tsx:83,145). Replace them with a soft shadow on the card and give ThemeBackdrop/hero a matching borderRadius plus overflow hidden.",
+    "Replace the inline 2px brandPrimary selection borders with glass accent rims (1px m.accent or m.edgeHi), so they are visible in dark mode and not brutalist in light mode: app/alerts.tsx:62 and src/components/VideoQualityPicker.tsx:17.",
+    "In AppearancePicker, use m.accentInk instead of m.accent for the selected label text in light mode (contrast about 2.1:1 now).",
+    "Optional: stop the 'Vibe' label in Interactive.tsx from shrinking (flexShrink:0 instead of flex:1).",
+    "Optional: break the require cycle src/theme.ts -> src/glass/materials.ts -> src/theme.ts (Metro warning). It works today only because the value is used lazily."
+  ],
+  "critical_code_review_comments": [
+    "glassify() only rewrites makeStyles stylesheets. Inline style overrides such as selected or fresh states with borderWidth:2 and brandPrimary/onSurface still give brutalist borders. Consider routing these through a helper, or audit them with grep for 'borderWidth: 2' inside inline style arrays.",
+    "glassify sets borderRadius 16 on any bordered ink style that has padding but no radius. That can round elements meant to be flush, e.g. the profile hero inside a square ThemeBackdrop, which caused the corner artifacts.",
+    "The boxShadow regex / 0px / also matches intended glows like '0px 0px 12px ...' ('0px 0px' contains ' 0px '), which turns glows into a generic drop shadow. Match the blur position specifically.",
+    "Metro warning: Require cycle src/theme.ts -> src/glass/materials.ts -> src/theme.ts."
+  ],
+  "updated_files": ["/app/tests/glass_audit.js", "/app/tests/contrast_audit.js", "/app/tests/rim_audit.js"],
+  "success_rate": {"backend": "N/A (frontend only)", "frontend": "92% - all screens render, navigation and appearance switching work, no crashes. Deductions for the remaining hard offset shadows and inline thick borders."},
+  "seed_data_creation": "None. No posts, messages or payments were created. The checkout request was intercepted and aborted in the browser.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Login via auth-email-input/auth-password-input/auth-submit-button; wait about 3s after the page loads before filling, because the intro animation can swallow the first submit. Glass mode testIDs: glass-mode-{gold|crystal|holo|obsidian}. Scheme testIDs: theme-{system|light|dark}. Both are stored in local AsyncStorage only. The first visit to /stream/new redirects to /tutorial?next=stream ('Skip for now'). Run /app/tests/glass_audit.js via page.evaluate to find thick ink borders and hard shadows. Unread alerts only show the thick border on the first /alerts visit. Never complete a Stripe checkout (LIVE key); intercept **/api/payments/checkout with page.route and abort it."
+}

@@ -3,6 +3,8 @@
 import { useMemo, useSyncExternalStore } from "react";
 import { Appearance, Platform, StyleSheet, useColorScheme } from "react-native";
 
+import { material, type Material, useGlass } from "@/src/glass/materials";
+
 export type ColorScheme = "light" | "dark";
 
 const light = {
@@ -226,9 +228,40 @@ export function makeStyles<T extends StyleSheet.NamedStyles<T> | StyleSheet.Name
   factory: (colors: ThemeColors) => T & StyleSheet.NamedStyles<any>,
 ): () => T {
   return function useStyles(): T {
-    const { colors } = useTheme();
-    return useMemo(() => StyleSheet.create(factory(colors)), [colors]);
+    const { colors, scheme } = useTheme();
+    const g = useGlass();
+    return useMemo(() => StyleSheet.create(glassify(factory(colors), colors, material(g.mode, scheme))), [colors, scheme, g.mode]);
   };
+}
+
+// Liquid Glass everywhere: every screen's styles pass through here, so the old thick ink borders
+// become hairline glass rims, bordered surfaces become tinted glass, and tight corners soften.
+function glassify<T>(styles: T, c: ThemeColors, m: Material): T {
+  const out: any = {};
+  for (const [k, v] of Object.entries(styles as any)) {
+    const st: any = v;
+    if (!st || typeof st !== "object" || Array.isArray(st)) { out[k] = v; continue; }
+    const n = { ...st };
+    const ink = (col: any) => col === c.onSurface || col === c.brand || col === "#000" || col === "#000000";
+    let bordered = false;
+    if ((n.borderWidth ?? 0) >= 2 && ink(n.borderColor)) {
+      n.borderWidth = 1; n.borderColor = m.edge; n.borderTopColor = m.edgeHi; bordered = true;
+    }
+    for (const side of ["Top", "Bottom", "Left", "Right"]) {
+      if ((n[`border${side}Width`] ?? 0) >= 2 && ink(n[`border${side}Color`] ?? n.borderColor)) {
+        n[`border${side}Width`] = StyleSheet.hairlineWidth; n[`border${side}Color`] = m.edge;
+      }
+    }
+    if (bordered) {
+      if (n.backgroundColor === c.surface || n.backgroundColor === c.surfaceSecondary) n.backgroundColor = m.fillSolid;
+      if (typeof n.borderRadius === "number" && n.borderRadius < 14) n.borderRadius = 14;
+    }
+    // hard offset shadows ("3px 3px 0px ink") become soft depth; glows ("0px 0px 12px") stay
+    if (typeof n.boxShadow === "string" && /^\s*-?[1-9]\d*px -?\d+px 0px/.test(n.boxShadow)) n.boxShadow = `0px 6px 18px ${m.shadow}`;
+    if (n.textShadowRadius === 1 && n.textShadowOffset?.width >= 2) { n.textShadowColor = m.shadow; n.textShadowOffset = { width: 0, height: 2 }; n.textShadowRadius = 8; }
+    out[k] = n;
+  }
+  return out;
 }
 
 export const spacing = { xs: 4, sm: 8, md: 12, lg: 16, xl: 24, xxl: 32 };
