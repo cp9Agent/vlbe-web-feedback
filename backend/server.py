@@ -4468,7 +4468,8 @@ async def get_frame(sid: str, token: Optional[str] = None, authorization: Annota
 
 # ---------------- Coins, gifts & payments ----------------
 import stripe
-logging.getLogger("stripe").setLevel(logging.WARNING)  # never log request details from the Stripe client
+logging.getLogger("stripe").setLevel(logging.WARNING)
+STRIPE_API_VERSION = "2025-03-31.basil"  # minimum version supporting Managed Payments  # never log request details from the Stripe client
 from collections import defaultdict, deque
 
 GIFTS = [
@@ -4987,8 +4988,12 @@ async def checkout(body: CheckoutIn, user=Depends(adult_user), user_agent: Annot
     try:
         session = await run_in_threadpool(lambda: stripe.checkout.Session.create(
             mode="payment",
+            # Stripe Managed Payments: Stripe is merchant of record and picks payment methods + tax
+            managed_payments={"enabled": True},
+            stripe_version=STRIPE_API_VERSION,
             line_items=[{"quantity": 1, "price_data": {"currency": "usd", "unit_amount": int(round(pack["usd"] * 100)),
-                                                       "product_data": {"name": f"{total:,} VlBΞ Coins", "description": "All sales are final. Non-refundable."}}}],
+                                                       "product_data": {"name": f"{total:,} VlBΞ Coins", "description": "All sales are final. Non-refundable.",
+                                                                        "tax_code": "txcd_10000000"}}}],
             success_url=f"{body.return_url}{sep}order_id={order_id}",
             cancel_url=f"{body.return_url}{sep}order_id={order_id}&canceled=1",
             client_reference_id=order_id,
@@ -5028,11 +5033,12 @@ async def payment_status(order_id: str, user=Depends(current_user)):
     elif o["status"] == "pending":
         stripe.api_key = _stripe_key()
         try:
-            sess = await run_in_threadpool(lambda: stripe.checkout.Session.retrieve(o["stripe_session_id"]))
+            sess = await run_in_threadpool(lambda: stripe.checkout.Session.retrieve(o["stripe_session_id"], stripe_version=STRIPE_API_VERSION))
         except Exception as e:
             logger.error("stripe status failed: %s", type(e).__name__)
             raise HTTPException(503, "Could not check payment right now")
-        if sess.payment_status == "paid" and sess.amount_total == int(round(o["usd"] * 100)):
+        # amount_subtotal = pack price before any tax Managed Payments adds on top
+        if sess.payment_status == "paid" and sess.amount_subtotal == int(round(o["usd"] * 100)):
             # idempotency gate: only the request that flips credited False->True adds coins
             await credit_order(o, {"payment_intent": sess.payment_intent})
             o["status"] = "paid"
@@ -5115,7 +5121,7 @@ async def stripe_webhook(request: Request, stripe_signature: Annotated[Optional[
     t = ev["type"]
     if t in ("checkout.session.completed", "checkout.session.async_payment_succeeded"):
         o = await db.orders.find_one({"order_id": obj.get("client_reference_id"), "stripe_session_id": obj.get("id")}, {"_id": 0})
-        if o and obj.get("payment_status") == "paid" and obj.get("amount_total") == int(round(o["usd"] * 100)):
+        if o and obj.get("payment_status") == "paid" and obj.get("amount_subtotal") == int(round(o["usd"] * 100)):
             await credit_order(o, {"payment_intent": obj.get("payment_intent")})
     elif t == "checkout.session.expired":
         await db.orders.update_one({"stripe_session_id": obj.get("id"), "credited": False}, {"$set": {"status": "expired"}})
