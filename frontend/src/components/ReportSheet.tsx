@@ -6,7 +6,7 @@ import { api } from "@/src/api";
 import { toast } from "@/src/components/ui";
 import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 
-export type ReportKind = "post" | "comment" | "stream_chat" | "message" | "user" | "stream";
+export type ReportKind = "post" | "comment" | "stream_chat" | "message" | "user" | "stream" | "glimpse";
 export type ReportTarget = { kind: ReportKind; id: string; label: string };
 
 const REASONS = [

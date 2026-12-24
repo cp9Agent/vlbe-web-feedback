@@ -1,7 +1,7 @@
 import { IoniconsIconName } from "@react-native-vector-icons/ionicons";
 import { useRouter } from "expo-router";
 import { useState } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 
 import { useAuth } from "@/src/auth";
 import { useAlerts } from "@/src/components/AlertsBell";
@@ -10,7 +10,7 @@ import { LiquidGlassBottomSheet } from "@/src/glass";
 import { useMaterial } from "@/src/glass/Surface";
 import { font, spacing, useTheme } from "@/src/theme";
 
-type Item = { id: string; label: string; icon: IoniconsIconName; to: string; badge?: number; hidden?: boolean };
+type Item = { id: string; label: string; icon: IoniconsIconName; to: string; badge?: number; hidden?: boolean; keywords?: string };
 type Category = { id: string; label: string; icon: IoniconsIconName; items: Item[] };
 
 // One top-right menu on Home holding every user feature, grouped into categories.
@@ -23,6 +23,7 @@ export function HomeMenu() {
   const unread = alerts.data?.unread ?? 0;
   const [open, setOpen] = useState(false);
   const [expanded, setExpanded] = useState<string | null>("create");
+  const [q, setQ] = useState("");
   const minor = !!user?.is_minor;
   const admin = user?.role === "admin";
 
@@ -50,7 +51,7 @@ export function HomeMenu() {
     ] },
     { id: "me", label: "My profile & page", icon: "person-circle-outline", items: [
       { id: "edit-profile", label: "Edit profile", icon: "create-outline", to: "/edit-profile" },
-      { id: "edit-page", label: "Customize my page", icon: "color-palette-outline", to: "/edit-page" },
+      { id: "edit-page", label: "Customize my page", icon: "color-palette-outline", to: "/edit-page", keywords: "theme song music banner top 8" },
       { id: "settings", label: "Settings", icon: "settings-outline", to: "/settings" },
     ] },
     { id: "help", label: "Safety & help", icon: "shield-checkmark-outline", items: [
@@ -66,7 +67,21 @@ export function HomeMenu() {
     ] }] : []),
   ];
 
-  const go = (to: string) => { setOpen(false); router.push(to as any); };
+  const go = (to: string) => { setOpen(false); setQ(""); router.push(to as any); };
+  const term = q.trim().toLowerCase();
+  const hits = term ? cats.flatMap((c) => c.items.filter((i) => !i.hidden && (i.label.toLowerCase().includes(term) || (i.keywords ?? "").includes(term) || c.label.toLowerCase().includes(term))).map((i) => ({ ...i, cat: c.label }))) : [];
+  const row = (i: Item & { cat?: string }) => (
+    <Pressable key={`${i.cat ?? ""}-${i.id}`} testID={`menu-item-${i.id}`} accessibilityRole="button" onPress={() => go(i.to)}
+      style={({ pressed }) => [st.item, { borderTopColor: m.edge, opacity: pressed ? 0.6 : 1 }, i.cat ? { paddingLeft: spacing.lg } : null]}>
+      <Icon name={i.icon} size={18} color={m.text} />
+      <View style={{ flex: 1 }}>
+        <Text style={[st.itemText, { color: m.text }]}>{i.label}</Text>
+        {!!i.cat && <Text style={[st.catSub, { color: m.textMuted }]}>{i.cat}</Text>}
+      </View>
+      {!!i.badge && <View style={[st.badge, { backgroundColor: colors.live }]}><Text style={[st.dotText, { color: colors.onLive }]}>{i.badge > 9 ? "9+" : i.badge}</Text></View>}
+      <Icon name="chevron-forward" size={16} color={m.textMuted} />
+    </Pressable>
+  );
   return (
     <>
       <Pressable testID="home-menu-button" accessibilityRole="button" accessibilityLabel="Menu" onPress={() => setOpen(true)} hitSlop={6}
@@ -75,9 +90,18 @@ export function HomeMenu() {
         <Text style={[st.menuText, { color: colors.onSurface }]}>Menu</Text>
         {unread > 0 && <View pointerEvents="none" style={[st.dot, { backgroundColor: colors.live }]}><Text style={[st.dotText, { color: colors.onLive }]}>{unread > 9 ? "9+" : unread}</Text></View>}
       </Pressable>
-      <LiquidGlassBottomSheet testID="home-menu" visible={open} onClose={() => setOpen(false)} title="Menu">
-        <ScrollView style={{ flexGrow: 0 }} contentContainerStyle={{ gap: spacing.sm }} showsVerticalScrollIndicator={false}>
-          {cats.map((c) => {
+      <LiquidGlassBottomSheet testID="home-menu" visible={open} onClose={() => { setOpen(false); setQ(""); }} title="Menu">
+        <View style={[st.search, { borderColor: m.edge, backgroundColor: m.fillSolid }]}>
+          <Icon name="search" size={18} color={m.textMuted} />
+          <TextInput testID="menu-search-input" value={q} onChangeText={setQ} placeholder="Search features" placeholderTextColor={m.textMuted}
+            style={[st.searchInput, { color: m.text }]} autoCorrect={false} returnKeyType="search" />
+          {!!q && <Pressable testID="menu-search-clear" accessibilityLabel="Clear search" hitSlop={10} onPress={() => setQ("")}><Icon name="close-circle" size={18} color={m.textMuted} /></Pressable>}
+        </View>
+        <ScrollView style={{ flexGrow: 0 }} contentContainerStyle={{ gap: spacing.sm }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+          {term ? (
+            hits.length ? <View testID="menu-search-results" style={[st.cat, { borderColor: m.edge, backgroundColor: m.fillSolid }]}>{hits.map(row)}</View>
+              : <Text testID="menu-search-empty" style={[st.catSub, { color: m.textMuted, textAlign: "center", padding: spacing.lg }]}>No features match “{q.trim()}”</Text>
+          ) : cats.map((c) => {
             const items = c.items.filter((i) => !i.hidden);
             if (!items.length) return null;
             const on = expanded === c.id;
@@ -89,15 +113,7 @@ export function HomeMenu() {
                   {c.items.some((i) => !!i.badge) && !on && <View style={[st.badge, { backgroundColor: colors.live }]}><Text style={[st.dotText, { color: colors.onLive }]}>{unread > 9 ? "9+" : unread}</Text></View>}
                   <Icon name={on ? "chevron-up" : "chevron-down"} size={18} color={m.textMuted} />
                 </Pressable>
-                {on && items.map((i) => (
-                  <Pressable key={i.id} testID={`menu-item-${i.id}`} accessibilityRole="button" onPress={() => go(i.to)}
-                    style={({ pressed }) => [st.item, { borderTopColor: m.edge, opacity: pressed ? 0.6 : 1 }]}>
-                    <Icon name={i.icon} size={18} color={m.text} />
-                    <Text style={[st.itemText, { color: m.text }]}>{i.label}</Text>
-                    {!!i.badge && <View style={[st.badge, { backgroundColor: colors.live }]}><Text style={[st.dotText, { color: colors.onLive }]}>{i.badge > 9 ? "9+" : i.badge}</Text></View>}
-                    <Icon name="chevron-forward" size={16} color={m.textMuted} />
-                  </Pressable>
-                ))}
+                {on && items.map((i) => row(i))}
               </View>
             );
           })}
@@ -118,4 +134,7 @@ const st = StyleSheet.create({
   item: { flexDirection: "row", alignItems: "center", gap: spacing.md, minHeight: 48, paddingLeft: spacing.xl + spacing.md, paddingRight: spacing.lg, borderTopWidth: StyleSheet.hairlineWidth },
   itemText: { flex: 1, fontFamily: font, fontWeight: "600", fontSize: 14 },
   badge: { minWidth: 20, height: 20, borderRadius: 10, alignItems: "center", justifyContent: "center", paddingHorizontal: 5 },
+  catSub: { fontFamily: font, fontSize: 11 },
+  search: { flexDirection: "row", alignItems: "center", gap: spacing.sm, height: 46, borderRadius: 23, paddingHorizontal: spacing.md, borderWidth: StyleSheet.hairlineWidth },
+  searchInput: { flex: 1, height: 46, fontFamily: font, fontSize: 15 },
 });

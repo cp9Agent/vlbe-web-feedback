@@ -13,6 +13,7 @@ import { api, imgSrc, PageStyle, uploadImage, User } from "@/src/api";
 import { useAuth } from "@/src/auth";
 import { AIImageButton } from "@/src/components/AI";
 import { MySpaceProfile, PROFILE_THEMES, ThemeSong } from "@/src/components/MySpace";
+import { SongLibrary } from "@/src/components/SongLibrary";
 import { StyleEditor } from "@/src/components/StyleEditor";
 import { Avatar, Button, Header, Icon, IconButton, pickImage, toast } from "@/src/components/ui";
 import { font, makeStyles, mono, spacing, useTheme } from "@/src/theme";
@@ -29,7 +30,8 @@ export default function EditPage() {
   const following = useQuery({ queryKey: ["follows", uid, "following"], queryFn: () => api<User[]>(`/users/${uid}/follows?kind=following`), enabled: !!uid });
   const [f, setF] = useState({ headline: "", mood: "", about_me: "", want_to_meet: "", profile_theme: "midnight" });
   const [top, setTop] = useState<string[]>([]);
-  const [song, setSong] = useState<{ path?: string; uri?: string; title: string; artist: string; asset?: any } | null>(null);
+  const [song, setSong] = useState<{ path?: string; uri?: string; title: string; artist: string; asset?: any; deezer_id?: string; url?: string; cover?: string | null } | null>(null);
+  const [libOpen, setLibOpen] = useState(false);
   const [banner, setBanner] = useState<{ path?: string | null; asset?: any }>({});
   const [busy, setBusy] = useState(false);
   const [loaded, setLoaded] = useState(false);
@@ -41,7 +43,7 @@ export default function EditPage() {
     setF({ headline: p.headline ?? "", mood: p.mood ?? "", about_me: p.about_me ?? "", want_to_meet: p.want_to_meet ?? "", profile_theme: p.profile_theme ?? "midnight" });
     setTop((p.top_friends ?? []).map((u) => u.user_id));
     setBanner({ path: (p as any).banner ?? null });
-    setSong(p.song ? { path: p.song.path, title: p.song.title, artist: p.song.artist ?? "" } : null);
+    setSong(p.song ? { path: p.song.path, title: p.song.title, artist: p.song.artist ?? "", deezer_id: p.song.source === "deezer" ? p.song.ext_id : undefined, url: p.song.url, cover: p.song.cover } : null);
     setSt(p.page_style ?? {});
     setLoaded(true);
   }, [prof.data, loaded]);
@@ -58,7 +60,9 @@ export default function EditPage() {
     setBusy(true);
     try {
       let songBody: any = {};
-      if (song) {
+      if (song?.deezer_id) {
+        songBody = { deezer_id: song.deezer_id, cover: song.cover ?? "" };
+      } else if (song) {
         const path = song.asset ? await uploadImage({ uri: song.asset.uri, fileName: song.asset.name ?? "song.mp3", mimeType: song.asset.mimeType ?? "audio/mpeg" }) : song.path;
         songBody = { path, title: song.title, artist: song.artist };
       }
@@ -118,18 +122,33 @@ export default function EditPage() {
         <Text style={s.label}>THEME SONG</Text>
         {song ? (
           <View style={{ gap: spacing.sm }}>
-            {song.path && !song.asset ? <ThemeSong song={{ path: song.path, title: song.title, artist: song.artist }} autoPlay={false} /> : (
+            {song.deezer_id ? (song.url ? <ThemeSong key={song.deezer_id} song={{ url: song.url, title: song.title, artist: song.artist }} autoPlay={false} /> : (
+              <View style={s.songNew}><Icon name="musical-notes" size={18} color={colors.onSurface} /><Text style={s.mono}>♫ {song.title} · {song.artist}</Text></View>
+            )) : song.path && !song.asset ? <ThemeSong song={{ path: song.path, title: song.title, artist: song.artist }} autoPlay={false} /> : (
               <View style={s.songNew}><Icon name="musical-notes" size={18} color={colors.onSurface} /><Text style={s.mono}>NEW SONG READY — SAVE TO UPLOAD</Text></View>
             )}
-            <TextInput testID="page-song-title" style={s.input} value={song.title} maxLength={80} placeholder="Song title" placeholderTextColor={colors.muted} onChangeText={(v) => setSong((o) => o && { ...o, title: v })} />
-            <TextInput testID="page-song-artist" style={s.input} value={song.artist} maxLength={60} placeholder="Artist" placeholderTextColor={colors.muted} onChangeText={(v) => setSong((o) => o && { ...o, artist: v })} />
+            {!song.deezer_id && <>
+              <TextInput testID="page-song-title" style={s.input} value={song.title} maxLength={80} placeholder="Song title" placeholderTextColor={colors.muted} onChangeText={(v) => setSong((o) => o && { ...o, title: v })} />
+              <TextInput testID="page-song-artist" style={s.input} value={song.artist} maxLength={60} placeholder="Artist" placeholderTextColor={colors.muted} onChangeText={(v) => setSong((o) => o && { ...o, artist: v })} />
+            </>}
             <View style={{ flexDirection: "row", gap: spacing.sm }}>
-              <Button testID="page-song-change" title="Change song" variant="secondary" icon="musical-note" style={{ flex: 1 }} onPress={pickSong} />
-              <Button testID="page-song-remove" title="Remove" variant="secondary" icon="trash-outline" onPress={() => setSong(null)} />
+              <Button testID="page-song-library" title="Library" variant="secondary" icon="search" style={{ flex: 1 }} onPress={() => setLibOpen(true)} />
+              <Button testID="page-song-change" title="Upload" variant="secondary" icon="cloud-upload-outline" style={{ flex: 1 }} onPress={pickSong} />
+              <Button testID="page-song-remove" title="" variant="secondary" icon="trash-outline" onPress={() => setSong(null)} />
             </View>
           </View>
-        ) : <Button testID="page-song-pick" title="Add a theme song" variant="secondary" icon="musical-notes" onPress={pickSong} />}
-        <Text style={s.hint}>Only upload music you own or have the rights to share. Visitors hear it when they open your page.</Text>
+        ) : (
+          <View style={{ flexDirection: "row", gap: spacing.sm }}>
+            <Button testID="page-song-library" title="Search song library" icon="search" style={{ flex: 1 }} onPress={() => setLibOpen(true)} />
+            <Button testID="page-song-pick" title="Upload" variant="secondary" icon="cloud-upload-outline" onPress={pickSong} />
+          </View>
+        )}
+        <Text style={s.hint}>Pick a song from the library (plays a 30-second preview) or upload music you own or have the rights to share. Visitors hear it when they open your page.</Text>
+        <SongLibrary visible={libOpen} onClose={() => setLibOpen(false)} onPick={(x) => {
+          setLibOpen(false);
+          setSong({ deezer_id: x.ext_id, title: x.title, artist: x.artist, url: x.preview_url, cover: x.cover });
+          toast(`“${x.title}” picked. Save to use it.`);
+        }} />
 
         <Text style={s.label}>TOP {top.length}/8 FRIENDS</Text>
         {(following.data ?? []).length === 0 ? <Text style={s.hint}>Follow people to add them to your Top 8.</Text> : (

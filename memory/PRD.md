@@ -258,3 +258,16 @@ Feed with photos + 1:1 chat + profiles/follow, AIM-style chat-first, photo-first
 - Home top-right: single "Menu" button (HomeMenu.tsx, unread badge) -> glass sheet with categories Create / Messages & friends / Wallet & rewards / News & alerts / My profile & page / Safety & help (+Admin), each item labeled.
 - Gifter board (GifterBoard.tsx): tabs This live|This week|All time; GET /api/users/{uid}/top-supporters?period=live|week|all&stream_id= (422 on bad period). In live: header trophy + More sheet items -> closable sheet. Profile: "Gifters" tab next to Lives ("Last live" tab).
 - Live: host rail buttons have text captions; Full screen toggle (host rail + viewer bar/More) hides everything except chat + chat input + Exit (and End for host); chat tool buttons hidden in full screen.
+
+## Dec 2026 – Weekly gifter rewards, menu search, full-screen memory, theme song library
+- award_weekly_gifters(): runs in digest_loop every Monday (UTC); for each host, top 3 gifters of last week get user.gifter_badge {rank, host_id, host_name, until=+7d} (best medal kept) shown as 🥇🥈🥉 after names via name_style.medal -> StyledName; alerts to fans; one auto shout-out post on host profile (kind shoutout, weekly_gifters). Once per host/week (gifter_awards unique host_id+week). Admin trigger POST /api/admin/gifter-awards/run?host_id=.
+- HomeMenu search box (menu-search-input) filters all features across categories.
+- Live full-screen choice saved in AsyncStorage "vibe.live.full".
+- Theme song: GET /api/music/search?q= (Deezer; empty q = trending chart), SongLibrary.tsx sheet (search, 30s preview play, Use). PATCH /me song {deezer_id} stored as {source:deezer, ext_id,...}; profile returns fresh preview url. Upload still supported.
+
+## Dec 2026 – Glimpses Phase 1 (core stories) — iteration 98 (23/23 backend after fixes)
+- Backend (server.py "# ---- Glimpses"): POST /api/glimpses (text/photo/video/ReVibe post, audience all|close, 24h expires_at, rate limit 60/h), GET /glimpses/feed, /glimpses/user/{uid}, POST view/like/react/reply(DM via send_message), GET viewers (owner analytics), DELETE, POST /glimpses/mute/{uid}, GET/PUT /me/close-friends, report kind "glimpse". Media files tagged files.glimpse_id -> /api/files checks glimpse_can_view (audience, blocks, age group, expiry) unless the same file is used by a post.
+- Frontend: GlimpsesRow (Home top; rings gold unseen / green close / red live / grey seen), app/glimpse/new.tsx (camera, gallery, text bg, audience, Close Friends sheet), app/glimpse/[uid].tsx (player w/ progress, tap/hold, video sound toggle, reactions burst, like, reply, viewers sheet + stats + delete, mute/report/block, ReVibe chip, LIVE watch link). PostCard ReVibe button (post-revibe-*).
+- ai_limit(uid, n, msg) now takes a custom message.
+- NEXT phases chosen by user: Gifts & Live Glimpses -> Interactive stickers -> Exclusive (Chains, Vibe Check, Battles, Time Capsules) -> Highlights & archive.
+- Pending: re-run frontend test of viewer index lock/unknown owner fixes; DM-request-pending replies show server message.

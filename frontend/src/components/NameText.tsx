@@ -32,7 +32,13 @@ export const handleTextStyle = (st?: NameStyle | null): TextStyle => ({
 });
 
 export function StyledName({ st, style, children, ...rest }: TextProps & { st?: NameStyle | null }) {
-  return <Text {...rest} style={[style, nameTextStyle(st)]}>{children}</Text>;
+  const medal = (st as any)?.medal as string | undefined;
+  return (
+    <Text {...rest} style={[style, nameTextStyle(st)]}>
+      {children}
+      {!!medal && <Text testID="gifter-medal" accessibilityLabel={`Top gifter of @${(st as any)?.medal_host ?? ""} this week`} style={{ textShadowRadius: 0, fontFamily: undefined }}> {medal}</Text>}
+    </Text>
+  );
 }
 
 export function StyledHandle({ st, style, children, ...rest }: TextProps & { st?: NameStyle | null }) {

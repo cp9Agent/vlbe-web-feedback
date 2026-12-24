@@ -20,7 +20,7 @@ export const PROFILE_THEMES: Record<string, { name: string; colors: [string, str
 
 export type MySpaceProfile = User & {
   headline?: string; mood?: string; about_me?: string; want_to_meet?: string; profile_theme?: string; profile_views?: number;
-  song?: { path: string; title: string; artist?: string } | null; top_friends?: User[]; is_me?: boolean; page_style?: PageStyle;
+  song?: { path?: string; url?: string; source?: string; ext_id?: string; cover?: string | null; title: string; artist?: string } | null; top_friends?: User[]; is_me?: boolean; page_style?: PageStyle;
 };
 
 // Black or white, whichever reads better on a user-picked color.
@@ -51,7 +51,7 @@ export function ThemeBackdrop({ theme, ps, children }: { theme?: string; ps?: Pa
 export function ThemeSong({ song, autoPlay = true }: { song: NonNullable<MySpaceProfile["song"]>; autoPlay?: boolean }) {
   const s = useStyles();
   const { colors } = useTheme();
-  const player = useAudioPlayer(imgSrc(song.path));
+  const player = useAudioPlayer(song.url ? { uri: song.url } : imgSrc(song.path));
   const st = useAudioPlayerStatus(player);
   useEffect(() => {
     if (!autoPlay) return;
@@ -102,7 +102,7 @@ export function MySpaceSections({ p, badges }: { p: MySpaceProfile; badges?: Rea
   const order = ps?.sections_order?.length ? ps.sections_order : DEFAULT_SECTIONS;
   const hidden = new Set(ps?.hidden_sections ?? []);
   const parts: Record<string, React.ReactNode> = {
-    song: !!p.song?.path && <ThemeSong song={p.song} autoPlay={!p.is_me} />,
+    song: !!(p.song?.path || p.song?.url) && <ThemeSong song={p.song!} autoPlay={!p.is_me} />,
     status: (!!p.headline || !!p.mood) && (
       <Box ps={ps} testID="profile-headline-box" title={`${first.toUpperCase()}'S STATUS`} color={colors.accent4}>
         {!!p.headline && <Text style={[s.headline, tx]}>"{p.headline}"</Text>}

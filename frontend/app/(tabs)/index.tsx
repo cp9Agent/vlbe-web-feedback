@@ -8,6 +8,7 @@ import { AppWallpaper } from "@/src/components/Appearance";
 import { api, Post, User } from "@/src/api";
 import { PostCard } from "@/src/components/PostCard";
 import { HomeMenu } from "@/src/components/HomeMenu";
+import { GlimpsesRow } from "@/src/components/GlimpsesRow";
 import { OnlineStrip, QuickActions, TopLiveBanner } from "@/src/components/HomeBits";
 import { AbstractBackground } from "@/src/components/Pop";
 import { Button, Empty, Header, Loading } from "@/src/components/ui";
@@ -30,6 +31,7 @@ export default function Home() {
 
   const top = (
     <View>
+      <GlimpsesRow />
       <QuickActions />
       <TopLiveBanner />
       <OnlineStrip users={buddies} />

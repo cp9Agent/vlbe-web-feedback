@@ -181,6 +181,9 @@ export function PostCard({ post, onDeleted }: { post: Post; onDeleted?: () => vo
           {!!post.caption && <Block id={`post-speak-${post.post_id}`} icon="volume-high" label="" onPress={() => speak(`${a.name} says: ${post.caption}`)} />}
           {a.user_id !== user?.user_id && <Block id={`post-message-${post.post_id}`} icon="paper-plane" label="" bg={colors.accent4} onPress={() => router.push(`/chat/${a.user_id}` as any)} />}
           <Block id={`post-share-${post.post_id}`} icon="share-social" label="" bg={colors.accent1} onPress={share} />
+          <Block id={`post-revibe-${post.post_id}`} icon="aperture" label="" bg={colors.accent3} onPress={async () => {
+            try { await api("/glimpses", { method: "POST", body: { revibe_post_id: post.post_id, bg: "obsidian", audience: "all" } }); toast("ReVibed to your Glimpse for 24 hours"); } catch (e: any) { toast(e.message); }
+          }} />
           {(post.repost_of?.author?.user_id ?? a.user_id) !== user?.user_id && (
             <Block id={`post-repost-${post.post_id}`} icon="repeat" label={`${reposts}`} on={reposted} bg={colors.accent2} onPress={() => (reposted ? toast("Already on your page") : doRepost())} />
           )}

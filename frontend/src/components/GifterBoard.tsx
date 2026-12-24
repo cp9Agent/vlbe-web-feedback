@@ -4,6 +4,7 @@ import { useState } from "react";
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
 
 import { api, User } from "@/src/api";
+import { StyledName } from "@/src/components/NameText";
 import { Avatar } from "@/src/components/ui";
 import { useMaterial } from "@/src/glass/Surface";
 import { LUX } from "@/src/liveUI";
@@ -51,7 +52,7 @@ export function GifterBoard({ uid, streamId, dark, liveLabel = "This live", onOp
           <Text style={[st.rank, { color: text }]}>{MEDALS[i] ?? `#${i + 1}`}</Text>
           <Avatar uri={r.user.avatar} name={r.user.name} size={34} />
           <View style={{ flex: 1 }}>
-            <Text numberOfLines={1} style={[st.name, { color: text }]}>{r.user.name}</Text>
+            <StyledName st={r.user.style} numberOfLines={1} style={[st.name, { color: text }]}>{r.user.name}</StyledName>
             {!!r.user.username && <Text numberOfLines={1} style={[st.sub, { color: muted }]}>@{r.user.username}</Text>}
           </View>
           <Text style={[st.coins, { color: accent }]}>🪙 {r.coins.toLocaleString("en-US")}</Text>

@@ -1,0 +1,44 @@
+{
+  "summary": "Tested weekly gifter awards, the theme song library (backend and UI), Home Menu search, full-screen memory on lives, and the gifter medal display. BACKEND: 18/18 pytest passed (tests/test_gifter_awards_music_iter97.py). POST /api/admin/gifter-awards/run?host_id= returns 403 for non-admins and 401 without auth. I seeded last-week gifts from 4 TEST_ fans (500/300/100/50 coins) plus a 10000-coin gift this week, which was correctly ignored. The first run returned hosts_awarded 1 and the second returned 0 (idempotent). The top 3 got gifter_badge ranks 1/2/3, and the 4th got none. GET /users/{fan} returned style.medal 🥇/🥈/🥉, and top-supporters rows carried the medal. Each of the top 3 got exactly one live_alerts shoutout. Exactly one host post was created, with kind 'shoutout', a caption starting '🏆 My top gifters this week' and weekly_gifters in rank order. /music/search with an empty q returns 25 trending items with all fields; q=adele returns Adele songs; gibberish returns []; no auth returns 401. PATCH /me {song:{deezer_id}} stores the song, and GET returns source 'deezer' with a fresh url; song:{} removes it. Bad deezer_ids return 400, and an upload path you don't own returns 400. FRONTEND (390x844): Home Menu search works. 'wallet' shows Buy coins, Cash out and Rewards with the 'Wallet & rewards' subtitle; gibberish shows menu-search-empty; clear resets to categories; tapping 'Settings' goes to /settings and closes the sheet; the search is reset when the menu reopens. On /edit-page, the 'Search song library' and 'Upload' buttons show. The library sheet lists 25 trending songs. Debounced search works. The play toggle switches between Play and Pause and the audio progresses. 'Use' shows the toast “Someone Like You” picked. Save to use it. Save sends PATCH /me 200, and the profile shows profile-song-player '♫ Hello | Adele', which plays. Full-screen memory works for the viewer (toggle, re-open in full screen, exit, re-open in normal view, and also via history back/forward) and for the host (toggle via full-screen-toggle, re-open in full screen, exit, then normal). Gifter medal: it shows in TopSupporters (the family leaderboard row 'TEST_Medal 🥇'). It is MISSING on the profile name and on the GifterBoard (Gifters tab) rows. No deprecated Expo packages found.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/music/search", "issue": "deezer_search and the chart fetch have no try/except. A Deezer timeout or network error will raise a 500 instead of returning a clean error or an empty list (server.py ~7423-7448)."},
+      {"endpoint": "GET /api/users/{id} (page_style)", "issue": "page_style is the raw u.style, so it never contains the medal. The profile name renders with st={page_style}, so the medal never shows there (server.py ~1312)."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "ProfileView profile-name", "issue": "The gifter medal is not shown next to the user's name on their profile. StyledName gets st={p.page_style} (raw style without medal), while p.style.medal is '🥇'. Verified: the user had a valid badge, the API returned style.medal 🥇, and gifter-medal count on the profile was 0. Reference: src/components/ProfileView.tsx:45,102", "testID": "profile-name", "priority": "HIGH"},
+      {"component": "GifterBoard rows", "issue": "Rows render the name with a plain <Text>{r.user.name}</Text>, not StyledName, so the weekly medal (and the name style) never shows on the Gifters tab or the in-live gifter board. Verified: gifter-row-1 had 0 gifter-medal while TopSupporters on the same page showed 🥇. Reference: src/components/GifterBoard.tsx:54", "testID": "gifter-row-1", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "edit-page THEME SONG (song picked)", "issues": ["The 'Song library' button label wraps to 2 lines ('Song / library') in the 3-button row next to Upload and trash. Use a shorter label ('Library') or let the button flex.", "The song-use-<id> 'Use' button is 56x36, below the 44px touch target."]},
+      {"screen": "Home Menu search", "issues": ["Search only matches item and category labels. 'song' and 'theme' return no results, even though the theme song lives under 'Customize my page'. Add keyword aliases (song, music, theme, coins, payout, etc.).", "menu-search-clear and song-search-clear are 18x20 (38x40 with hitSlop), slightly below 44.", "On web, the TextInput shows a dark focus rectangle inside the rounded pill (add outlineStyle: 'none' for web)."]},
+      {"screen": "Live (ended stream)", "issues": ["The remembered full-screen state also applies to an ENDED live. Re-opening a stream that ended shows the recap with only 'Exit full' and hides the normal header and close button. Consider using fullView && isLive."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_gifter_awards_music_iter97.py", "/app/backend/tests/ui_prep_iter97.py", "/app/backend/tests/ui_live_hb_iter97.py", "/app/test_reports/pytest/pytest_iter97.xml"],
+  "action_items": [
+    "ProfileView.tsx:102: pass the medal to StyledName, e.g. st={{...ps, medal: p.style?.medal, medal_host: p.style?.medal_host}} (or have the backend include medal in page_style).",
+    "GifterBoard.tsx:54: render the row name with <StyledName st={r.user.style}> so the weekly medal shows on the Gifters tab and the live gifter board.",
+    "music_search/deezer_search: wrap the httpx calls in try/except and return 502/503 with a friendly message or empty items, not a 500.",
+    "Optional: add keyword aliases to Home Menu search (e.g. 'song'/'theme' -> Customize my page).",
+    "Optional: apply the remembered full screen only while the stream is live; shorten the 'Song library' label in the 3-button row; make the Use and clear buttons 44px tall."
+  ],
+  "critical_code_review_comments": [
+    "The full-screen memory key 'vibe.live.full' is per device, not per account. Switching accounts on the same device inherits the previous person's choice. The spec said 'each person'; consider keying it by user_id.",
+    "award_weekly_gifters inserts the gifter_awards marker before building the top list. If the post render fails, badges are still given but the host never gets the post (logged only). This is acceptable, but there is no retry.",
+    "award_weekly_gifters with force=True and no host_id (admin run) would award every host for last week. Fine for admins, but it is easy to trigger by accident in the admin UI if exposed.",
+    "Live chat messages snapshot 'ns' at send time, so medals in old chat history won't update when they expire. This is fine."
+  ],
+  "updated_files": ["/app/backend/tests/test_gifter_awards_music_iter97.py", "/app/backend/tests/ui_prep_iter97.py", "/app/backend/tests/ui_live_hb_iter97.py"],
+  "success_rate": {"backend": "100% (18/18)", "frontend": "~85% (menu search, song library, save and profile player, and full-screen memory pass; the medal is missing on the profile and GifterBoard)"},
+  "seed_data_creation": "Created TEST_ users (awards host, 4 fans, song user, UI medal user, UI host), stream_gifts gift_TEST_* docs, and maya TEST_ lives. All were deleted by id after the run (0 leftovers verified). The real awards run created one shout-out post and file for the TEST_ host; both were deleted. Ending maya's TEST_ lives may have added minor live XP or recap records to maya (same as earlier iterations).",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "New users see language-gate first; tap language-gate-continue after login. TEST_ lives auto-end after 60s without a heartbeat. Run 'python tests/ui_live_hb_iter97.py 300 &' to start a maya TEST_ live with heartbeats (it writes the sid to /tmp/iter97_ui.json, which needs ui_prep_iter97.py to run first). Then run 'python tests/ui_prep_iter97.py cleanup'. The host leaving via a hard navigation ends the live (the recap shows). ADMIN_PASSWORD is read from the backend process env in the test (never printed).",
+  "rca_of_issue": "Medal missing on profile: the backend computes the medal in name_style() into public user 'style', but the profile endpoint's page_style is u.style (raw), and ProfileView passes page_style to StyledName. GifterBoard rows never used StyledName."
+}

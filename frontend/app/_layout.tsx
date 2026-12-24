@@ -56,6 +56,8 @@ function Gate() {
         <Stack.Protected guard={!!user}>
           <Stack.Screen name="(tabs)" />
           <Stack.Screen name="post/new" options={{ presentation: "modal" }} />
+          <Stack.Screen name="glimpse/new" options={{ presentation: "modal" }} />
+          <Stack.Screen name="glimpse/[uid]" options={{ presentation: "fullScreenModal", animation: "fade" }} />
           <Stack.Screen name="stream/new" options={{ presentation: "modal" }} />
           <Stack.Screen name="edit-profile" options={{ presentation: "modal" }} />
           <Stack.Screen name="wallet" />

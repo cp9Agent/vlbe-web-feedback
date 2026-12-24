@@ -1,4 +1,5 @@
 import { useLogoQuiet } from "@/src/brandMotion";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CameraView, useCameraPermissions } from "expo-camera";
 import { Image } from "expo-image";
@@ -126,7 +127,9 @@ export default function StreamScreen() {
   const ui = useLiveUI();
   const mode = resolveMode(ui.pref, !!lv?.battle, (lv?.guests ?? []).length);
   const [railOpen, setRailOpen] = useState(false); // collapsible streamer toolbar
-  const [fullView, setFullView] = useState(false); // full screen: everything hidden except chat (per person, only on this screen)
+  const [fullView, setFullViewState] = useState(false); // full screen: everything hidden except chat (each person's own choice, remembered on this device)
+  useEffect(() => { if (!user?.user_id) return; AsyncStorage.getItem(`vibe.live.full.${user.user_id}`).then((v) => { if (v === "1") setFullViewState(true); }).catch(() => {}); }, [user?.user_id]);
+  const setFullView = (on: boolean) => { setFullViewState(on); if (user?.user_id) AsyncStorage.setItem(`vibe.live.full.${user.user_id}`, on ? "1" : "0").catch(() => {}); };
   const [sheet, setSheet] = useState<string | null>(null);
   const [headerH, setHeaderH] = useState(insets.top + 100);
   const [battleH, setBattleH] = useState(0);
@@ -425,7 +428,7 @@ export default function StreamScreen() {
   const events = [...(lv?.gifts ?? []), ...extra.filter((e) => !(lv?.gifts ?? []).some((g) => g.id === e.id))];
   const guests = lv?.guests ?? [];
   const F = FLAGS[mode];
-  const full = fullView && mode !== "clean";
+  const full = fullView && mode !== "clean" && isLive !== false;
   const showRail = isHost && !!isLive && F.rail !== "none" && !full;
   const railEssential = F.rail === "essential" || ui.giftFocus;
   const leftW = width - spacing.md * 2 - (showRail ? 64 : 0);

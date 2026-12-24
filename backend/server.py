@@ -27,7 +27,7 @@ from fastapi.responses import Response
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
 from pymongo import ASCENDING, DESCENDING, IndexModel
-from pydantic import BaseModel, EmailStr
+from pydantic import BaseModel, EmailStr, Field
 from pwdlib import PasswordHash
 import integrations as ig
 import hmac
@@ -353,11 +353,15 @@ NAME_KEYS = ("name_color", "handle_color", "name_font", "name_glow", "glow_color
 
 
 def name_style(u: dict) -> Optional[dict]:
-    """The name/@ look a user picked; shown everywhere unless they keep it to their own page."""
+    """The name/@ look a user picked; shown everywhere unless they keep it to their own page.
+    Also carries a weekly top-gifter medal (🥇🥈🥉) while it's valid."""
     st = u.get("style") or {}
-    if st.get("everywhere") is False:
-        return None
-    out = {k: st[k] for k in NAME_KEYS if st.get(k)}
+    out = {k: st[k] for k in NAME_KEYS if st.get(k)} if st.get("everywhere") is not False else {}
+    gb = u.get("gifter_badge") or {}
+    until = gb.get("until")
+    if until and (until.replace(tzinfo=timezone.utc) if until.tzinfo is None else until) > now():
+        out["medal"] = {1: "🥇", 2: "🥈", 3: "🥉"}.get(gb.get("rank"), "")
+        out["medal_host"] = gb.get("host_name", "")
     return out or None
 
 
@@ -866,7 +870,13 @@ async def update_me(body: ProfileIn, user=Depends(current_user)):
             raise HTTPException(400, "Upload a banner image first")
     if "song" in upd:
         sg = upd["song"] or {}
-        if sg.get("path"):
+        if sg.get("deezer_id"):  # picked from the song library: a 30-second licensed preview, refreshed on every read
+            t = await deezer_track(str(sg["deezer_id"]))
+            if not t:
+                raise HTTPException(400, "That song isn't available right now. Pick another one.")
+            upd["song"] = {"source": "deezer", "ext_id": str(int(sg["deezer_id"])), "title": t["title"][:80], "artist": t["artist"][:60],
+                           "cover": str(sg.get("cover") or "")[:300] or None}
+        elif sg.get("path"):
             rec = await db.files.find_one({"storage_path": sg["path"], "owner_id": user["user_id"]}, {"_id": 0, "content_type": 1})
             if not rec or not (rec.get("content_type") or "").startswith("audio/"):
                 raise HTTPException(400, "Upload an audio file for your theme song")
@@ -1017,6 +1027,10 @@ async def digest_loop():
             await send_digests()
         except Exception as e:
             logger.warning("digest run failed: %s", e)
+        try:
+            await award_weekly_gifters()
+        except Exception as e:
+            logger.warning("weekly gifter awards failed: %s", e)
         try:
             await send_safety_digest()
         except Exception as e:
@@ -1217,11 +1231,17 @@ def _cache_put(path: str, content: bytes, ctype: str):
 
 @api.get("/files/{path:path}")
 async def download(path: str, request: Request, token: Optional[str] = None, authorization: Annotated[Optional[str], Header()] = None):
-    if not await resolve_media_token(token, authorization):
+    viewer = await resolve_media_token(token, authorization)
+    if not viewer:
         raise HTTPException(401, "Not authenticated")
     rec = await db.files.find_one({"storage_path": path, "is_deleted": False}, {"_id": 0})
     if not rec:
         raise HTTPException(404, "Not found")
+    if rec.get("glimpse_id"):  # Glimpse media follows its audience (close friends, blocks) and 24-hour expiry
+        g = await db.glimpses.find_one({"glimpse_id": rec["glimpse_id"]}, {"_id": 0})
+        if not await glimpse_can_view(viewer, g) and not await db.posts.find_one(
+                {"$or": [{"image": path}, {"thumbnail": path}, {"video": path}], "auto_hidden": {"$ne": True}}, {"_id": 1}):
+            raise HTTPException(404, "Not found")  # same file also used in a normal post: the post's own visibility applies
     cached = _MEDIA_CACHE.get(path)
     if cached:
         content, ctype = cached
@@ -1294,7 +1314,7 @@ async def get_user(uid: str, family_of: Optional[str] = None, user=Depends(curre
             **(await sub_info(u, user["user_id"])), "scheme_crown": crowned(u), "game_champ": await is_game_champ(u),
             "battle_wins": u.get("battle_wins", 0),
             "headline": u.get("headline", ""), "mood": u.get("mood", ""), "about_me": u.get("about_me", ""), "want_to_meet": u.get("want_to_meet", ""),
-            "profile_theme": u.get("profile_theme", "midnight"), "song": u.get("song"), "banner": u.get("banner") or None,
+            "profile_theme": u.get("profile_theme", "midnight"), "song": await song_out(u.get("song")), "banner": u.get("banner") or None,
             "page_style": u.get("style") or {}, "family_name": u.get("family_name") or "",
             "family_emoji": u.get("family_emoji") or "", "family_emblem": u.get("family_emblem") or None,
             "shared_scheme": u.get("shared_scheme") or None, **({"shared_scheme_uses": u.get("shared_scheme_uses", 0)} if u["user_id"] == user["user_id"] else {}),
@@ -1667,12 +1687,12 @@ AI_MODELS = {"claude": ("anthropic", "claude-sonnet-5-5"), "gpt": ("openai", "gp
 _ai_rate: dict = defaultdict(deque)
 
 
-def ai_limit(uid: str, n: int = 20):
+def ai_limit(uid: str, n: int = 20, msg: str = "You've used the AI helper a lot this hour. Try again later."):
     q, t = _ai_rate[uid], now().timestamp()
     while q and t - q[0] > 3600:
         q.popleft()
     if len(q) >= n:
-        raise HTTPException(429, "You've used the AI helper a lot this hour. Try again later.")
+        raise HTTPException(429, msg)
     q.append(t)
 
 
@@ -3363,6 +3383,73 @@ async def _post_shoutout(user: dict, u: dict, fan: str, msg: str, coins: int):
     await db.live_alerts.insert_one({"alert_id": new_id("la"), "kind": "shoutout", "user_id": fan, "host_id": me, "stream_id": None,
                                      "post_id": p["post_id"], "title": caption[:80], "created_at": now()})
     return (await hydrate_posts([p], me))[0]
+
+
+async def award_weekly_gifters(force: bool = False, only_host: Optional[str] = None) -> int:
+    """Every Monday (UTC): each streamer's top 3 gifters of last week get a 🥇🥈🥉 badge next to their name
+    for 7 days, and the streamer's profile gets one automatic thank-you shout-out post. Runs once per host per week."""
+    t = now()
+    if not force and t.weekday() != 0:
+        return 0
+    start = (t - timedelta(days=t.weekday() + 7)).replace(hour=0, minute=0, second=0, microsecond=0)
+    end = start + timedelta(days=7)
+    wk = f"{start.isocalendar()[0]}-{start.isocalendar()[1]}"
+    match = {"test": {"$ne": True}, "created_at": {"$gte": start, "$lt": end}}
+    rows = await db.stream_gifts.aggregate([{"$match": match}, {"$group": {"_id": {"s": "$stream_id", "f": "$sender_id"}, "coins": {"$sum": "$coins"}}}]).to_list(100000)
+    hosts = {s["stream_id"]: s["user_id"] async for s in db.streams.find({"stream_id": {"$in": list({r["_id"]["s"] for r in rows})}}, {"_id": 0, "stream_id": 1, "user_id": 1})}
+    per: dict = {}
+    for r in rows:
+        h = hosts.get(r["_id"]["s"])
+        if h and h != r["_id"]["f"] and (not only_host or h == only_host):
+            per.setdefault(h, {}).setdefault(r["_id"]["f"], 0)
+            per[h][r["_id"]["f"]] += r["coins"]
+    done = 0
+    for h, fans in per.items():
+        host = await db.users.find_one({"user_id": h, "suspended": {"$ne": True}}, {"_id": 0})
+        if not host:
+            continue
+        try:  # once per host per week, even if two workers run at the same time
+            await db.gifter_awards.insert_one({"host_id": h, "week": wk, "created_at": t})
+        except DuplicateKeyError:
+            continue
+        top = []
+        for fid, coins in sorted(fans.items(), key=lambda x: -x[1]):
+            u = await db.users.find_one({"user_id": fid, "suspended": {"$ne": True}}, {"_id": 0})
+            if u and u.get("email") != OWNER_EMAIL:
+                top.append((u, coins))
+            if len(top) == 3:
+                break
+        if not top:
+            continue
+        hname = host.get("username") or host["name"]
+        for i, (u, coins) in enumerate(top, 1):
+            cur = u.get("gifter_badge") or {}
+            cur_until = cur.get("until")
+            valid = cur_until and (cur_until.replace(tzinfo=timezone.utc) if cur_until.tzinfo is None else cur_until) > t
+            if not valid or i < cur.get("rank", 9):  # keep the best medal they hold this week
+                await db.users.update_one({"user_id": u["user_id"]}, {"$set": {"gifter_badge": {"rank": i, "host_id": h, "host_name": hname, "until": t + timedelta(days=7)}}})
+            await db.live_alerts.insert_one({"alert_id": new_id("la"), "kind": "shoutout", "user_id": u["user_id"], "host_id": h, "stream_id": None,
+                                             "title": f"{['🥇', '🥈', '🥉'][i - 1]} You were @{hname}'s #{i} gifter last week!", "created_at": t})
+        names = "  ".join(f"{i}. @{u.get('username') or u['name']}" for i, (u, _) in enumerate(top, 1))
+        try:
+            png = await run_in_threadpool(_render_recap_png, top[0][0].get("name") or "", names, [], await avatar_bytes(top[0][0]),
+                                          "TOP GIFTERS THIS WEEK", f"With love, @{hname}")
+            path = f"{APP_NAME}/uploads/{h}/{uuid.uuid4().hex}.png"
+            res = await run_in_threadpool(put_object, path, png, "image/png")
+            await db.files.insert_one({"storage_path": res["path"], "owner_id": h, "content_type": "image/png", "created_at": now(), "is_deleted": False})
+            medals = " ".join(f"{['🥇', '🥈', '🥉'][i - 1]} @{u.get('username') or u['name']}" for i, (u, _) in enumerate(top, 1))
+            await insert_post(host, res["path"], f"🏆 My top gifters this week: {medals}. Thank you for the love on my lives ❤️",
+                              extra={"kind": "shoutout", "shoutout_user": top[0][0]["user_id"], "weekly_gifters": [u["user_id"] for u, _ in top]})
+        except Exception as e:
+            logger.warning("weekly gifter post failed for %s: %s", h, type(e).__name__)
+        done += 1
+    return done
+
+
+@api.post("/admin/gifter-awards/run")
+async def admin_run_gifter_awards(host_id: Optional[str] = None, user=Depends(admin_only)):
+    """Run the weekly top-gifter awards now (normally automatic every Monday). Each host is still awarded at most once a week."""
+    return {"hosts_awarded": await award_weekly_gifters(force=True, only_host=host_id)}
 
 
 async def send_streak_nudges():
@@ -6049,6 +6136,9 @@ async def report_target(kind: str, tid: str, user: dict) -> Optional[dict]:
     if kind == "stream_chat":
         c = await db.stream_chat.find_one({"id": tid}, {"_id": 0})
         return c and c.get("user_id") and {"owner_id": c["user_id"], "text": c.get("text", ""), "stream_id": c["stream_id"]}
+    if kind == "glimpse":
+        g = await db.glimpses.find_one({"glimpse_id": tid}, {"_id": 0})
+        return g and await glimpse_can_view(user, g) and {"owner_id": g["user_id"], "text": g.get("text", ""), "image": g.get("media_path"), "glimpse_id": tid}
     if kind == "message":
         m = await db.messages.find_one({"message_id": tid, "recipient_id": user["user_id"]}, {"_id": 0})  # only messages sent to you
         return m and {"owner_id": m["sender_id"], "text": m.get("text", ""), "image": m.get("image")}
@@ -6762,6 +6852,235 @@ SEED = [
 ]
 
 
+
+# ---------------- Glimpses (24-hour stories) ----------------
+GLIMPSE_HOURS = 24
+GLIMPSE_REACTIONS = ("❤️", "🔥", "😂", "😮", "😢", "👏", "💎", "🎉")
+GLIMPSE_BGS = ("obsidian", "gold", "aurora", "sunset", "ocean", "rose")
+
+
+class GlimpseIn(BaseModel):
+    media_path: Optional[str] = None
+    text: str = Field("", max_length=300)
+    bg: str = "obsidian"
+    audience: str = "all"  # all | close (Close Friends only)
+    revibe_post_id: Optional[str] = None  # ReVibe a Drop (post) or Rush (reel) into a Glimpse
+
+
+async def _glimpse_blocked(a: str, b: str) -> bool:
+    return b in await blocked_pairs(a)
+
+
+async def glimpse_can_view(viewer: dict, g: dict) -> bool:
+    """Server-side audience check used by every Glimpse read, including its media file."""
+    if not g or g.get("deleted"):
+        return False
+    if g["user_id"] == viewer["user_id"] or viewer.get("role") == "admin":
+        return True
+    if _aware(g["expires_at"]) <= now():
+        return False
+    if not await can_see(viewer, g["user_id"]) or await _glimpse_blocked(viewer["user_id"], g["user_id"]):
+        return False
+    if g.get("audience") == "close":
+        owner = await db.users.find_one({"user_id": g["user_id"]}, {"_id": 0, "close_friends": 1}) or {}
+        return viewer["user_id"] in (owner.get("close_friends") or [])
+    return True
+
+
+def glimpse_out(g: dict, me: str) -> dict:
+    mine = g["user_id"] == me
+    return {"glimpse_id": g["glimpse_id"], "user_id": g["user_id"], "media_path": g.get("media_path"), "media_type": g.get("media_type", "text"),
+            "text": g.get("text", ""), "bg": g.get("bg", "obsidian"), "audience": g.get("audience", "all"), "created_at": iso(g["created_at"]),
+            "expires_at": iso(g["expires_at"]), "seen": me in (g.get("viewers") or []), "liked": me in (g.get("likes") or []),
+            "my_reaction": (g.get("reacted") or {}).get(me), "revibe": g.get("revibe"),
+            **({"view_count": len(g.get("viewers") or []), "like_count": len(g.get("likes") or []), "reactions": g.get("reaction_counts") or {},
+                "reply_count": g.get("reply_count", 0)} if mine else {})}
+
+
+@api.post("/glimpses")
+async def create_glimpse(body: GlimpseIn, user=Depends(current_user)):
+    ai_limit(f"glimpse:{user['user_id']}", 60, "You've shared a lot of Glimpses this hour. Try again in a bit.")
+    if user.get("suspended"):
+        raise HTTPException(403, "Your account can't post right now")
+    if body.audience not in ("all", "close") or body.bg not in GLIMPSE_BGS:
+        raise HTTPException(400, "Pick who can see it and a background")
+    text = body.text.strip()
+    if text:
+        await check_text(user, text, where="post")
+    g = {"glimpse_id": new_id("gl"), "user_id": user["user_id"], "text": text, "bg": body.bg, "audience": body.audience,
+         "created_at": now(), "expires_at": now() + timedelta(hours=GLIMPSE_HOURS), "viewers": [], "likes": [], "reacted": {}, "reaction_counts": {}}
+    if body.revibe_post_id:
+        p = await db.posts.find_one({"post_id": body.revibe_post_id, "auto_hidden": {"$ne": True}}, {"_id": 0})
+        if not p or not await can_see(user, p["user_id"]) or await _glimpse_blocked(user["user_id"], p["user_id"]):
+            raise HTTPException(404, "Post not found")
+        owner = await db.users.find_one({"user_id": p["user_id"]}, {"_id": 0}) or {}
+        g["revibe"] = {"post_id": p["post_id"], "user_id": p["user_id"], "username": owner.get("username") or owner.get("name", ""), "kind": "rush" if p.get("media_type") == "video" else "drop"}
+        g["media_path"] = p.get("thumbnail") or p.get("image")
+        g["media_type"] = "image" if g["media_path"] else "text"
+        if not g["media_path"] and not g["text"]:
+            g["text"] = (p.get("caption") or f"ReVibed a Drop from @{g['revibe']['username']}")[:300]
+    elif body.media_path:
+        rec = await db.files.find_one({"storage_path": body.media_path, "owner_id": user["user_id"], "is_deleted": False}, {"_id": 0})
+        ct = (rec or {}).get("content_type") or ""
+        if not rec or not ct.startswith(("image/", "video/")):
+            raise HTTPException(400, "Upload a photo or video first")
+        g["media_path"], g["media_type"] = body.media_path, "video" if ct.startswith("video/") else "image"
+    elif not text:
+        raise HTTPException(400, "Add a photo, video or some text")
+    else:
+        g["media_type"] = "text"
+    await db.glimpses.insert_one(dict(g))
+    if g.get("media_path") and not body.revibe_post_id:  # the file now follows the Glimpse's audience and expiry
+        await db.files.update_one({"storage_path": g["media_path"]}, {"$set": {"glimpse_id": g["glimpse_id"]}})
+    return glimpse_out(g, user["user_id"])
+
+
+async def _active_glimpses(q: dict) -> list:
+    return await db.glimpses.find({**q, "deleted": {"$ne": True}, "expires_at": {"$gt": now()}}, {"_id": 0}).sort("created_at", 1).to_list(2000)
+
+
+@api.get("/glimpses/feed")
+async def glimpse_feed(user=Depends(current_user)):
+    """Glimpses row for Home: you first, then people you follow with unseen ones first. Each ring says unseen/seen, live, close friends."""
+    me = user["user_id"]
+    following = await db.follows.distinct("following_id", {"follower_id": me})
+    hid = set(await hidden_for(user)) | set(await blocked_pairs(me)) | set(user.get("glimpse_muted") or [])
+    ids = [me] + [u for u in following if u not in hid]
+    rows = await _active_glimpses({"user_id": {"$in": ids}})
+    owners = {u["user_id"]: u async for u in db.users.find({"user_id": {"$in": list({g["user_id"] for g in rows} | {me})}}, {"_id": 0})}
+    live = set(await db.streams.distinct("user_id", {"user_id": {"$in": ids}, "is_live": True}))
+    groups: dict = {}
+    for g in rows:
+        o = owners.get(g["user_id"])
+        if not o:
+            continue
+        if g["user_id"] != me and g.get("audience") == "close" and me not in (o.get("close_friends") or []):
+            continue
+        groups.setdefault(g["user_id"], []).append(glimpse_out(g, me))
+    out = []
+    for uid in ids:
+        gl = groups.get(uid, [])
+        if not gl and uid != me and uid not in live:
+            continue
+        sid = None
+        if uid in live:
+            s = await db.streams.find_one({"user_id": uid, "is_live": True}, {"_id": 0, "stream_id": 1})
+            sid = s and s["stream_id"]
+        out.append({"user": public_user(owners.get(uid) or user), "glimpses": gl, "has_unseen": uid != me and any(not x["seen"] for x in gl),
+                    "close": any(x["audience"] == "close" for x in gl), "live_stream_id": sid, "is_me": uid == me})
+    return [out[0], *sorted(out[1:], key=lambda r: (not r["live_stream_id"], not r["has_unseen"]))] if out else []
+
+
+@api.get("/glimpses/user/{uid}")
+async def user_glimpses(uid: str, user=Depends(current_user)):
+    rows = [g for g in await _active_glimpses({"user_id": uid}) if await glimpse_can_view(user, g)]
+    return [glimpse_out(g, user["user_id"]) for g in rows]
+
+
+async def _glimpse_for(gid: str, user: dict) -> dict:
+    g = await db.glimpses.find_one({"glimpse_id": gid}, {"_id": 0})
+    if not await glimpse_can_view(user, g):
+        raise HTTPException(404, "This Glimpse isn't available")
+    return g
+
+
+@api.post("/glimpses/{gid}/view")
+async def view_glimpse(gid: str, user=Depends(current_user)):
+    g = await _glimpse_for(gid, user)
+    if g["user_id"] != user["user_id"]:
+        await db.glimpses.update_one({"glimpse_id": gid}, {"$addToSet": {"viewers": user["user_id"]}})
+        await db.glimpse_views.update_one({"glimpse_id": gid, "viewer_id": user["user_id"]}, {"$setOnInsert": {"at": now()}}, upsert=True)
+    return {"ok": True}
+
+
+@api.post("/glimpses/{gid}/like")
+async def like_glimpse(gid: str, user=Depends(current_user)):
+    g = await _glimpse_for(gid, user)
+    on = user["user_id"] not in (g.get("likes") or [])
+    await db.glimpses.update_one({"glimpse_id": gid}, {"$addToSet" if on else "$pull": {"likes": user["user_id"]}})
+    return {"liked": on}
+
+
+class ReactIn(BaseModel):
+    emoji: str
+
+
+@api.post("/glimpses/{gid}/react")
+async def react_glimpse(gid: str, body: ReactIn, user=Depends(current_user)):
+    if body.emoji not in GLIMPSE_REACTIONS:
+        raise HTTPException(400, "Pick a reaction")
+    g = await _glimpse_for(gid, user)
+    me = user["user_id"]
+    prev = (g.get("reacted") or {}).get(me)
+    if prev == body.emoji:
+        return {"emoji": prev}
+    inc = {f"reaction_counts.{body.emoji}": 1, **({f"reaction_counts.{prev}": -1} if prev else {})}
+    # only counts once per person: the update matches only if their stored reaction is still what we read
+    r = await db.glimpses.update_one({"glimpse_id": gid, f"reacted.{me}": prev if prev else {"$exists": False}}, {"$set": {f"reacted.{me}": body.emoji}, "$inc": inc})
+    return {"emoji": body.emoji if r.modified_count else prev}
+
+
+@api.post("/glimpses/{gid}/reply")
+async def reply_glimpse(gid: str, body: TextIn, user=Depends(current_user)):
+    """Replies go to the creator's DMs through the normal messaging system (same safety checks and request rules)."""
+    g = await _glimpse_for(gid, user)
+    if g["user_id"] == user["user_id"]:
+        raise HTTPException(400, "You can't reply to your own Glimpse")
+    text = body.text.strip()[:500]
+    if not text:
+        raise HTTPException(400, "Message is empty")
+    res = await send_message(g["user_id"], TextIn(text=f"↪ Replied to your Glimpse: {text}"), user)
+    await db.glimpses.update_one({"glimpse_id": gid}, {"$inc": {"reply_count": 1}})
+    return res
+
+
+@api.get("/glimpses/{gid}/viewers")
+async def glimpse_viewers(gid: str, user=Depends(current_user)):
+    """Creator analytics: who watched, liked and reacted. Only the creator can see this."""
+    g = await db.glimpses.find_one({"glimpse_id": gid, "user_id": user["user_id"], "deleted": {"$ne": True}}, {"_id": 0})
+    if not g:
+        raise HTTPException(404, "This Glimpse isn't available")
+    views = await db.glimpse_views.find({"glimpse_id": gid}, {"_id": 0}).sort("at", -1).to_list(1000)
+    us = {u["user_id"]: u async for u in db.users.find({"user_id": {"$in": [v["viewer_id"] for v in views]}}, {"_id": 0})}
+    likes, reacted = set(g.get("likes") or []), g.get("reacted") or {}
+    return {"view_count": len(views), "like_count": len(likes), "reply_count": g.get("reply_count", 0), "reactions": g.get("reaction_counts") or {},
+            "viewers": [{"user": public_user(us[v["viewer_id"]]), "at": iso(v["at"]), "liked": v["viewer_id"] in likes, "reaction": reacted.get(v["viewer_id"])}
+                        for v in views if v["viewer_id"] in us]}
+
+
+@api.delete("/glimpses/{gid}")
+async def delete_glimpse(gid: str, user=Depends(current_user)):
+    r = await db.glimpses.update_one({"glimpse_id": gid, "user_id": user["user_id"]}, {"$set": {"deleted": True}})
+    if not r.matched_count:
+        raise HTTPException(404, "This Glimpse isn't available")
+    return {"ok": True}
+
+
+@api.post("/glimpses/mute/{uid}")
+async def mute_glimpses(uid: str, user=Depends(current_user)):
+    """Hide someone's Glimpses from your row (they aren't told). Tap again to unmute."""
+    on = uid not in (user.get("glimpse_muted") or [])
+    await db.users.update_one({"user_id": user["user_id"]}, {"$addToSet" if on else "$pull": {"glimpse_muted": uid}})
+    return {"muted": on}
+
+
+class CloseFriendsIn(BaseModel):
+    user_ids: List[str] = Field(default_factory=list, max_length=500)
+
+
+@api.get("/me/close-friends")
+async def get_close_friends(user=Depends(current_user)):
+    ids = user.get("close_friends") or []
+    return [public_user(u) async for u in db.users.find({"user_id": {"$in": ids}}, {"_id": 0})]
+
+
+@api.put("/me/close-friends")
+async def set_close_friends(body: CloseFriendsIn, user=Depends(current_user)):
+    ok = [u for u in dict.fromkeys(body.user_ids) if u != user["user_id"] and await can_see(user, u)]
+    await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"close_friends": ok}})
+    return {"user_ids": ok}
+
+
 @app.on_event("startup")
 async def startup():
     app.state.index_task = asyncio.create_task(ensure_indexes())
@@ -6777,6 +7096,10 @@ async def startup():
         await db.streak_shields.create_index([("user_id", 1), ("week", 1)], unique=True)
         await db.streak_nudges.create_index([("user_id", 1), ("week", 1)], unique=True)
         await db.shoutout_locks.create_index([("host_id", 1), ("fan_id", 1)], unique=True)
+        await db.gifter_awards.create_index([("host_id", 1), ("week", 1)], unique=True)
+        await db.glimpses.create_index([("user_id", 1), ("expires_at", -1)])
+        await db.glimpses.create_index("glimpse_id", unique=True)
+        await db.glimpse_views.create_index([("glimpse_id", 1), ("viewer_id", 1)], unique=True)
     try:
         await run_in_threadpool(init_storage)
     except Exception as e:
@@ -7326,6 +7649,50 @@ async def sfx_ready() -> bool:
     except Exception:
         _sfx["ok"] = False
     return _sfx["ok"]
+
+
+async def song_out(sg: Optional[dict]) -> Optional[dict]:
+    """Profile theme song in playable form. Library songs get a fresh preview URL (Deezer's are signed and expire)."""
+    if not sg:
+        return None
+    if sg.get("source") == "deezer":
+        t = await deezer_track(sg["ext_id"])
+        return {**sg, "url": t["preview"]} if t else None
+    return sg
+
+
+async def deezer_search(q: str) -> list:
+    async with httpx.AsyncClient(timeout=10) as c:
+        r = await c.get("https://api.deezer.com/search", params={"q": q, "limit": 25})
+    raw = r.json() if r.status_code == 200 else {}
+    return [{"ext_id": str(x["id"]), "source": "deezer", "title": x.get("title", ""), "artist": (x.get("artist") or {}).get("name", ""),
+             "duration": 30, "preview_url": x.get("preview"), "cover": (x.get("album") or {}).get("cover_medium") or (x.get("album") or {}).get("cover_small")}
+            for x in raw.get("data", []) if x.get("preview") and x.get("readable", True)]
+
+
+@api.get("/music/search")
+async def music_search(q: str = Query("", max_length=100), user=Depends(current_user)):
+    """Song library for theme songs (Instagram-style): search songs or artists; empty query shows what's trending."""
+    ai_limit(f"musicsearch:{user['user_id']}", 60, "Too many song searches this hour. Try again in a bit.")
+    if q.strip():
+        try:
+            return {"items": await deezer_search(q.strip())}
+        except (httpx.HTTPError, ValueError):
+            raise HTTPException(503, "The song library isn't responding. Try again in a moment.")
+    hit = _deezer_cache.get("__chart")
+    if hit and hit[0] > time.time():
+        return {"items": hit[1]}
+    try:
+        async with httpx.AsyncClient(timeout=10) as c:
+            r = await c.get("https://api.deezer.com/chart/0/tracks", params={"limit": 25})
+        raw = r.json() if r.status_code == 200 else {}
+    except (httpx.HTTPError, ValueError):
+        raise HTTPException(503, "The song library isn't responding. Try again in a moment.")
+    items = [{"ext_id": str(x["id"]), "source": "deezer", "title": x.get("title", ""), "artist": (x.get("artist") or {}).get("name", ""),
+              "duration": 30, "preview_url": x.get("preview"), "cover": (x.get("album") or {}).get("cover_medium")}
+             for x in raw.get("data", []) if x.get("preview")]
+    _deezer_cache["__chart"] = (time.time() + 600, items)
+    return {"items": items}
 
 
 @api.get("/sounds/search")

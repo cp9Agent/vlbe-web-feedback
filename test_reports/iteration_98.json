@@ -1,0 +1,52 @@
+{
+  "summary": "Tested Glimpses (24h stories) end to end, backend and frontend at 390x844, plus regression checks. Backend: 22 of 23 pytest tests pass. Passing areas: create validation, own-media check, Close Friends audience, media security (close/expiry/delete -> 404), feed, view/seen, owner-only viewers, like toggle, reactions counted once per person, reply-to-DM, glimpse report, mute toggle, block, teen isolation, expiry, owner-only delete, ReVibe and video media. The 1 failure: reusing a Drop's upload in a Close Friends Glimpse makes the public Drop image 404. UI: these flows work: row and rings, add button to /glimpse/new, text and gallery photo Glimpses, bg/audience picks, Close Friends sheet and save, post then back to Home, progress bars, next/prev, pause, auto-advance and close after the last one, ring turns grey after viewing all, react, like, reply toast, more sheet (mute/unmute/report/block), owner Seen-by and viewers sheet with stats and viewer rows, delete, ReVibe from PostCard with the glimpse-revibe chip. Found bugs: the viewer jumps to a different Glimpse after like/react; owner shows as '?' when the person isn't in your feed; the Block button got a 422 (fixed by me); the ReVibe of a text-only post is a blank card. Regression passes: gifter-medal inside profile-name; menu search 'song' shows menu-item-edit-page. No deprecated Expo packages in the Glimpse files (they use expo-video).",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/glimpses (revibe_post_id)", "issue": "ReVibe of a post without an image (e.g. maya's interactive 'Caption this cat' post_98ee2ea7980c, image='') creates a Glimpse with media_type='image', media_path='' and text='', which shows as an empty obsidian card. The post-revibe button is shown on these posts. Also a Rush (video) without a thumbnail would get its video path with media_type 'image'. server.py ~6917"},
+      {"endpoint": "POST /api/glimpses (media_path) + GET /api/files", "issue": "create_glimpse sets files.glimpse_id on any owned upload. If that upload is already used by a public Drop/post, the Drop image now 404s for non close friends, and for everyone except the owner after 24h or after the Glimpse is deleted. Reproduced in test_post_image_reused_in_close_glimpse. server.py 6929-6930"},
+      {"endpoint": "POST /api/glimpses/{id}/reply", "issue": "Follows the DM request rules: if the viewer already has a pending message request to the creator, the reply fails with 403 'Waiting for X to accept your message request.' Only the first reply from a new contact gets through. Happened with maya->ava. Product decision, but the UI only shows the raw error toast."},
+      {"endpoint": "GET /api/files/<glimpse media>", "issue": "Cache-Control: private, max-age=86400, so clients can keep showing Glimpse media from cache after it expires or is deleted. Consider a shorter max-age for files that have a glimpse_id."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "app/glimpse/[uid].tsx viewer index", "issue": "Opening someone with 2 unseen Glimpses and tapping a reaction moved the viewer from Glimpse 1 to Glimpse 2 without any tap. Tapping like then moved it back to Glimpse 1, so the like went to Glimpse 2 while the UI showed Glimpse 1 as not liked. Cause: idx stays null, so start = findIndex(!seen) is recalculated every time list.refetch() (after react/like) updates 'seen'. Fix: lock idx when the list first loads for each `who` (setIdx(start) once), or keep the start index in a ref.", "testID": "glimpse-react-🔥 / glimpse-like", "priority": "HIGH"},
+      {"component": "app/glimpse/[uid].tsx owner header", "issue": "group comes only from /glimpses/feed. Opening /glimpse/<uid> for someone who isn't in the row (not followed, muted, deep link, profile) shows the owner name as '?' with no avatar. nextUser() with order.indexOf(who) === -1 also jumps to the first feed row (your own Glimpses) instead of closing. Fix: return the owner user from /glimpses/user/{uid} (or fetch /users/{uid}) and close when indexOf is -1.", "testID": "glimpse-owner", "priority": "MEDIUM"},
+      {"component": "app/glimpse/[uid].tsx block", "issue": "FIXED by tester: glimpse-block called POST /blocks/{uid} with no body, and the backend BlockIn body is required, so it returned 422. Now sends body {chat:true, call:true}. Verified it returns 200 and shows the 'Blocked' toast.", "testID": "glimpse-block", "priority": "HIGH"}
+    ],
+    "integration_issues": [
+      {"flow": "ReVibe a text-only/interactive Drop", "issue": "post-revibe-<id> appears on posts with no image and makes a blank Glimpse (see backend minor #1).", "affected_testIDs": ["post-revibe-post_98ee2ea7980c", "glimpse-revibe"]}
+    ],
+    "design_issues": [
+      {"screen": "Glimpse viewers sheet", "issues": ["The glimpse-delete button bottom edge is at y=856 on an 844px-tall viewport, so it's partly cut off. Add bottom safe-area padding or make the sheet scroll."]},
+      {"screen": "Home Glimpses row", "issues": ["glimpse-add-button is 24x24 (hitSlop 8 gives 40), below the 44pt minimum.", "Your own ring always shows as unseen gold/green with the a11y label ', new Glimpse', because owner views are never recorded."]},
+      {"screen": "Glimpse viewer", "issues": ["Toasts (e.g. 'Shared with your Close Friends…') cover the header close/more buttons for about 2 seconds.", "The 8th reaction 🎉 is cut off at 390px width. The row scrolls sideways, but there's no hint that it does."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_glimpses_iter98.py", "/app/backend/tests/ui_prep_iter98.py", "/app/test_reports/pytest/pytest_iter98.xml"],
+  "action_items": [
+    "HIGH: Fix the viewer index jump in app/glimpse/[uid].tsx: lock the starting index per `who` once the list loads, so list.refetch() after like/react/view doesn't change the Glimpse on screen.",
+    "MEDIUM: In the viewer, fall back to the owner profile when the user isn't in the feed (include the owner in the GET /glimpses/user/{uid} response or fetch /users/{uid}). Close the viewer when order.indexOf(who) === -1 instead of jumping to the first row.",
+    "MEDIUM: ReVibe of posts with no image: use the post caption as text with media_type 'text' (or hide post-revibe / return 400). For Rushes without a thumbnail, don't label the video path as an image.",
+    "MEDIUM: Don't tag files.glimpse_id on uploads already referenced by posts/messages (or reject such media_path), so public Drop images don't become close-friends-only or expire.",
+    "Viewers sheet: add bottom safe-area padding so glimpse-delete is fully visible. Make glimpse-add-button at least 44pt.",
+    "Glimpse reply: show a friendlier message when the DM request is still pending (e.g. 'They haven't accepted your messages yet').",
+    "Review the tester fix: glimpse-block now sends {chat:true, call:true}."
+  ],
+  "critical_code_review_comments": [
+    "server.py create_glimpse: revibe sets media_type 'image' and media_path = thumbnail or image without checking that either exists.",
+    "server.py glimpse_feed: one streams.find_one per live user inside the loop (N+1). Fine for now; could be fetched in a single query with the distinct call.",
+    "server.py glimpse_can_view: admin bypasses expiry and close-friends checks (intentional for moderation). Make sure that's the intended design.",
+    "server.py is 9018 lines. The Glimpses block (~250 lines) could move to its own module.",
+    "[uid].tsx: `mine` depends on the feed group. Before the feed loads, the owner sees the reply/react UI on their own Glimpse."
+  ],
+  "updated_files": ["/app/frontend/app/glimpse/[uid].tsx (block call now sends body {chat:true, call:true})", "/app/backend/tests/test_glimpses_iter98.py (new)", "/app/backend/tests/ui_prep_iter98.py (new)"],
+  "success_rate": {"backend": "95.7% (22/23)", "frontend": "~88% (core flows work; index-jump bug, unknown owner header, blank text ReVibe; block fixed)"},
+  "seed_data_creation": "Temporary only: maya text Glimpses, ava Glimpses (text/close/photo/revibe), an ava->maya follow, a TEST_Medal user with gifter_badge, TEST_ pytest users (teen/blocker/replier), a TEST_ reply DM and a glimpse report. All deleted by id; ava's close_friends/glimpse_muted restored to []. The 2 remaining glimpses (user_e1fb436ac3f2) belong to a real user and were not touched.",
+  "retest_needed": true,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Demo users have no follows, so create a temporary follow (POST /users/{uid}/follow toggles) to get rings in the feed. maya->ava has a pre-existing pending DM request, so use a TEST_ user for reply tests. Web login needs keyboard.type (page.fill doesn't update RN state). New TEST_ users hit the language screen; set language_set=True in DB. Gallery picker works via page.expect_file_chooser.",
+  "rca_of_issue": "Viewer jump: start = idx ?? findIndex(g => !g.seen). idx is only set by next/prev taps, so any refetch that changes 'seen' (react/like call list.refetch()) recalculates the current Glimpse. Block 422: FastAPI body model BlockIn has no default and the frontend didn't send a body."
+}

@@ -99,7 +99,7 @@ export function ProfileView({ uid, bottomPad = 0 }: { uid: string; bottomPad?: n
           ))}
         </View>
       </View>
-      <StyledName testID="profile-name" st={ps} style={[s.name, { color: ink }]}>{p.name}</StyledName>
+      <StyledName testID="profile-name" st={{ ...ps, medal: (p as any).style?.medal, medal_host: (p as any).style?.medal_host } as any} style={[s.name, { color: ink }]}>{p.name}</StyledName>
       <Text style={[s.username, { color: ink }]}><StyledHandle testID="profile-handle" st={ps} style={{ opacity: ps.handle_color ? 1 : 0.8 }}>@{p.username}</StyledHandle>{p.mood ? `  ·  mood: ${p.mood}` : ""}</Text>
       {!!((p as any).family_name || (p as any).family_emblem || (p as any).family_emoji) && (
         <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginTop: 2 }}>
