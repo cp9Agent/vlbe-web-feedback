@@ -12,6 +12,7 @@ import { Gift, GiftEvent, Goal, TopGifter } from "@/src/api";
 import { playGiftSound } from "@/src/giftSound";
 import { Avatar, Button } from "@/src/components/ui";
 import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
+import { getMixer } from "@/src/liveMixer";
 
 // Gift/coin colors are item artwork: identical in light and dark themes.
 export const COIN = "#F5B301";
@@ -232,7 +233,8 @@ function Spark({ p, i, n, colors }: { p: any; i: number; n: number; colors: stri
 }
 
 function Sparks({ p, gift }: { p: any; gift: Gift }) {
-  const n = reduceMotion ? 8 : gift.tier >= 3 ? 36 : gift.tier === 2 ? 24 : 14;
+  // lighter when the phone is struggling (see liveMixer fxLite) so particles never cost the live video frames
+  const n = reduceMotion ? 8 : getMixer().fxLite ? Math.min(10, gift.tier * 4) : gift.tier >= 3 ? 36 : gift.tier === 2 ? 24 : 14;
   const colors = [gift.color, gift.color2 ?? COIN, COIN, WHITE];
   return <>{Array.from({ length: n }, (_, i) => <Spark key={i} p={p} i={i} n={n} colors={colors} />)}</>;
 }

@@ -12,9 +12,8 @@ type Result = { downMbps: number; upMbps: number; pingMs: number; mode: VideoQua
 function recommend(up: number, ping: number): VideoQuality {
   if (up >= 6 && ping < 150) return "ultra";
   if (up >= 2.5) return "auto";
-  if (up >= 1.4) return "balanced";
-  if (up >= 0.8) return "saver";
-  return "audio";
+  if (up >= 1.4) return "performance";
+  return "saver";
 }
 
 async function timed(fn: () => Promise<Response | void>) {
@@ -71,7 +70,7 @@ export function ConnectionTest({ onPicked }: { onPicked?: (m: VideoQuality) => v
           {!used && (
             <Pressable testID="connection-test-use" onPress={use} style={s.btn}><Text style={s.btnText}>Use {label}</Text></Pressable>
           )}
-          {res.mode === "audio" && <Text style={s.sub}>Your connection is weak — you can still go live with your voice, and switch modes in Settings.</Text>}
+          {res.mode === "saver" && res.upMbps < 0.8 && <Text style={s.sub}>Your connection is weak — you can still go live with your voice, and switch modes in Settings.</Text>}
         </View>
       ) : (
         <Text style={s.sub}>{err || "Check your upload speed and get the best quality your connection can keep steady."}</Text>

@@ -4,7 +4,8 @@ import { View } from "react-native";
 import { api } from "@/src/api";
 import { setLiveAudio } from "@/src/giftSound";
 import { autoGuard, qualityName } from "@/src/smartStream";
-import { loadVideoQuality, qualityOptions, readSenderStats, StreamStats, VideoQuality } from "@/src/videoQuality";
+import { getMixer, setMixer, useMixer } from "@/src/liveMixer";
+import { loadVideoQuality, qualityOptions, readSenderStats, readViewerStats, StreamStats, VideoQuality } from "@/src/videoQuality";
 import type { LiveRoomProps } from "@/src/components/LiveRoom";
 
 let kit: any = null;
@@ -70,26 +71,51 @@ function Tracks({ style, publish, video, muted, cameraOff, front, screenShare, h
   const room = useRoomContext();
   const [audioOnly, setAudioOnly] = useState(mode === "audio");
   const statRef = useRef<StreamStats>({ quality: "unknown", audioOnly: mode === "audio" });
-  useEffect(() => { // SmartStream: connection quality, reconnects and live sender stats for the streamer dashboard
-    if (!publish || !room) return;
+  useEffect(() => { // SmartStream: connection quality, reconnects and live stats (sender for the streamer, receiver for viewers)
+    if (!room) return;
     const guard = autoGuard(mode, setAudioOnly);
+    let reconnects = 0;
+    let cpuHits = 0;
+    let okHits = 0;
     const push = (p: Partial<StreamStats>) => { statRef.current = { ...statRef.current, ...p }; onStats?.(statRef.current); };
     const E = lkClient.RoomEvent;
-    const onQ = (q: any, p: any) => { if (p?.isLocal) push({ quality: qualityName(q), audioOnly: guard(qualityName(q)) }); };
+    const onQ = (q: any, p: any) => { if (p?.isLocal) push({ quality: qualityName(q), audioOnly: publish ? guard(qualityName(q)) : false }); };
     const onRec = () => push({ reconnecting: true });
-    const onBack = () => push({ reconnecting: false });
+    const onBack = () => { reconnects += 1; push({ reconnecting: false, reconnects }); }; // Wi-Fi ↔ cellular switches resume here
     room.on(E.ConnectionQualityChanged, onQ).on(E.Reconnecting, onRec).on(E.SignalReconnecting, onRec).on(E.Reconnected, onBack);
-    let mark: { bytes: number; at: number } | null = null;
+    let mark: any = null;
     const t = setInterval(async () => {
       try {
-        const r = await readSenderStats(room.localParticipant, lkClient, mark);
-        mark = r.mark;
         const q = qualityName(room.localParticipant?.connectionQuality);
-        push({ ...r.out, quality: q, audioOnly: guard(q) });
+        if (publish) {
+          const r = await readSenderStats(room.localParticipant, lkClient, mark);
+          mark = r.mark;
+          // Encoder reports the phone is CPU-bound → lighten gift effects so the video keeps its frame rate.
+          if (r.out.limitedBy === "cpu") { cpuHits += 1; okHits = 0; } else { okHits += 1; cpuHits = 0; }
+          if (cpuHits >= 2 && !getMixer().fxLite) setMixer({ fxLite: true });
+          if (okHits >= 15 && getMixer().fxLite) setMixer({ fxLite: false });
+          push({ ...r.out, quality: q, audioOnly: guard(q) });
+        } else {
+          const parts: any[] = Array.from(room.remoteParticipants.values());
+          const host = parts.find((p) => !hostId || p.identity === hostId) ?? parts[0];
+          const pubs: any[] = host ? Array.from(host.trackPublications.values()) : [];
+          const r = await readViewerStats(pubs.find((x) => x.kind === "video" && x.track)?.track, pubs.find((x) => x.kind === "audio" && x.track)?.track, mark);
+          mark = r.mark;
+          if ((r.out.droppedFrames ?? 0) > 20 && !getMixer().fxLite) setMixer({ fxLite: true });
+          push({ ...r.out, quality: q });
+        }
       } catch {}
     }, 2000);
     return () => { clearInterval(t); room.off(E.ConnectionQualityChanged, onQ).off(E.Reconnecting, onRec).off(E.SignalReconnecting, onRec).off(E.Reconnected, onBack); };
   }, [publish, room, mode]); // eslint-disable-line react-hooks/exhaustive-deps
+  const mix = useMixer();
+  useEffect(() => { // viewer mixer: streamer and guest voices at their own volumes
+    if (!room || publish) return;
+    const apply = () => room.remoteParticipants.forEach((p: any) => { try { p.setVolume?.(p.identity === hostId ? mix.streamer : mix.guests); } catch {} });
+    apply();
+    room.on(lkClient.RoomEvent.TrackSubscribed, apply);
+    return () => { room.off(lkClient.RoomEvent.TrackSubscribed, apply); };
+  }, [room, publish, mix.streamer, mix.guests, hostId]);
   const tracks = useTracks([lkClient.Track.Source.Camera, lkClient.Track.Source.ScreenShare]);
   useEffect(() => { // Android: share the whole screen (games, apps). iOS needs a broadcast extension in the build.
     if (!publish || !localParticipant || screenShare === undefined) return;
@@ -99,10 +125,22 @@ function Tracks({ style, publish, video, muted, cameraOff, front, screenShare, h
     if (!publish || !localParticipant) return;
     localParticipant.setMicrophoneEnabled(!muted).catch(() => {});
   }, [muted, publish, localParticipant]);
+  const frontRef = useRef(front);
+  frontRef.current = front;
   useEffect(() => {
     if (!publish || !video || !localParticipant) return;
-    localParticipant.setCameraEnabled(!cameraOff && !audioOnly, { facingMode: front ? "user" : "environment" }).catch(() => {});
-  }, [cameraOff, audioOnly, front, publish, video, localParticipant]);
+    localParticipant.setCameraEnabled(!cameraOff && !audioOnly, { facingMode: frontRef.current ? "user" : "environment" }).catch(() => {});
+  }, [cameraOff, audioOnly, publish, video, localParticipant]);
+  const firstFace = useRef(true);
+  useEffect(() => { // Flip: switch the real camera (front ↔ back) on the live track, without republishing
+    if (firstFace.current) { firstFace.current = false; return; }
+    if (!publish || !video || !localParticipant) return;
+    const cam: any = localParticipant.getTrackPublication?.(lkClient.Track.Source.Camera)?.track;
+    if (!cam) return;
+    const ms: any = cam.mediaStreamTrack;
+    if (typeof ms?._switchCamera === "function") ms._switchCamera(); // react-native-webrtc hardware switch
+    else cam.restartTrack?.({ facingMode: front ? "user" : "environment" }).catch(() => {});
+  }, [front, publish, video, localParticipant]);
   if (!video) return null;
   const all = tracks.filter((t: any) => isTrackReference(t) && !t.participant.isLocal);
   // main picture: screen share / game feed first, then the streamer's camera

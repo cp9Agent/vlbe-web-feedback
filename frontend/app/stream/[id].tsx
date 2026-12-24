@@ -6,7 +6,7 @@ import { manipulateAsync, SaveFormat } from "expo-image-manipulator";
 import { LinearGradient } from "expo-linear-gradient";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Alert, FlatList, Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Alert, FlatList, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -23,7 +23,8 @@ import { COIN, GiftLayer, GiftSheet, GoalBar, RankTrophy, TopGifters } from "@/s
 import { LiveLikes } from "@/src/components/LiveLikes";
 import { LiveRoom } from "@/src/components/LiveRoom";
 import { BattleOverlay, BattleSheet } from "@/src/components/LiveBattle";
-import { StreamHealth } from "@/src/components/StreamHealth";
+import { MixerSheet } from "@/src/components/MixerSheet";
+import { StreamHealth, tap } from "@/src/components/StreamHealth";
 import type { StreamStats } from "@/src/videoQuality";
 import { SubscribeButton } from "@/src/components/Subscriptions";
 import { Avatar, Icon, IconButton, Loading, pickImage, toast } from "@/src/components/ui";
@@ -120,6 +121,11 @@ export default function StreamScreen() {
   const [viewerMedia, setViewerMedia] = useState<"connecting" | "connected" | "unavailable">("connecting");
   const [viewerTry, setViewerTry] = useState(0);
   const [health, setHealth] = useState<StreamStats | null>(null);
+  const [viewerHealth, setViewerHealth] = useState<StreamStats | null>(null);
+  const [clean, setClean] = useState(false); // one-tap clean view: just the video
+  const [toolsOpen, setToolsOpen] = useState(false); // collapsible streamer toolbar
+  const [mixerOpen, setMixerOpen] = useState(false);
+  const catchUp = () => { setViewerMedia("connecting"); setViewerHealth(null); setViewerTry((n) => n + 1); };
   const lkHost = !!(isHost && isLive && (st as any)?.media_ready && hostMedia !== "unavailable");
   // First live: tutorial then 3-2-1. Every live after that starts right away.
   const [started, setStarted] = useState(false);
@@ -413,7 +419,7 @@ export default function StreamScreen() {
           placeholderContentFit="cover" style={s.video} contentFit="cover" transition={0} cachePolicy="none" />
       ) : st?.cover ? <Image source={imgSrc(st.cover)} style={s.video} contentFit="cover" /> : <View style={s.video} />}
       {isLive && !isHost && (st as any)?.media_ready && !lv?.paused && (
-        <LiveRoom key={`viewer-${viewerTry}`} roomType="stream" id={id} video style={s.video} hostId={st?.host.user_id} onStatus={setViewerMedia}
+        <LiveRoom key={`viewer-${viewerTry}`} roomType="stream" id={id} video style={s.video} hostId={st?.host.user_id} onStatus={setViewerMedia} onStats={setViewerHealth}
           muted={!!(lv?.guests ?? []).find((g) => g.user_id === user?.user_id)?.muted} />
       )}
       {broadcasting && !lkHost && !!lv?.wallpaper && currentFrame && (
@@ -428,6 +434,10 @@ export default function StreamScreen() {
       {isLive && <FilterOverlay id={activeFilter} />}
       <LinearGradient pointerEvents="none" colors={["rgba(0,0,0,0.55)", "transparent", "transparent", "rgba(0,0,0,0.85)"]} locations={[0, 0.25, 0.45, 1]} style={s.video} />
 
+      {clean && (
+        <Pressable testID="exit-clean-view" accessibilityLabel="Show controls" style={StyleSheet.absoluteFill} onPress={() => { tap(); setClean(false); }} />
+      )}
+      {!clean && <>
       <View style={[s.top, { paddingTop: insets.top + spacing.sm }]}>
         <Pressable testID="stream-host" style={s.host} onPress={() => st && router.push(`/user/${st.host.user_id}` as any)}>
           <Avatar uri={st?.host.avatar} name={st?.host.name} size={36} />
@@ -461,62 +471,88 @@ export default function StreamScreen() {
             <Text style={{ color: "#000000", fontFamily: font, fontWeight: "800" }}>Post to my page</Text>
           </Pressable>
         )}
+        {isLive && isHost && hostMedia === "connected" && (
+          <StreamHealth role="host" stats={health} startedAt={(lv as any)?.started_at} viewers={lv?.viewers ?? (st as any)?.viewers} />
+        )}
+        {isLive && !isHost && viewerMedia === "connected" && <StreamHealth role="viewer" stats={viewerHealth} onCatchUp={catchUp} />}
         <View style={s.cat}><Text numberOfLines={1} style={s.catText}>{st?.category}</Text></View>
         {!!lv?.gift_total && <View style={s.cat}><Text testID="stream-gift-total" style={[s.catText, { color: COIN }]}>{lv.gift_total.toLocaleString()} coin{lv.gift_total === 1 ? "" : "s"}</Text></View>}
+        {isLive && !isHost && (
+          <View style={s.viewerTools}>
+            <Pressable testID="viewer-mixer-button" accessibilityLabel="Sound mixer" style={s.tool} hitSlop={6} onPress={() => { tap(); setMixerOpen(true); }}><Icon name="options-outline" size={16} color={WHITE} /></Pressable>
+            <Pressable testID="clean-view-button" accessibilityLabel="Clean view" style={s.tool} hitSlop={6} onPress={() => { tap(); setClean(true); }}><Icon name="eye-off-outline" size={16} color={WHITE} /></Pressable>
+          </View>
+        )}
       </View>
       {isHost && isLive && (
         <View style={s.hostCtrls} onLayout={(e) => setCtrlBottom(e.nativeEvent.layout.y + e.nativeEvent.layout.height)}>
-          {cam?.granted ? (
-            <Pressable testID="host-flip-camera" style={s.ctrl} onPress={() => setFacing(facing === "front" ? "back" : "front")}>
-              <Icon name="camera-reverse-outline" size={20} color={WHITE} />
+          <View style={s.toolRow}>
+              {cam?.granted ? (
+                <Pressable testID="host-flip-camera" style={s.ctrl} onPress={() => setFacing(facing === "front" ? "back" : "front")}>
+                  <Icon name="camera-reverse-outline" size={20} color={WHITE} />
+                </Pressable>
+              ) : (
+                <Pressable testID="host-enable-camera" accessibilityLabel="Turn on camera" style={[s.ctrl, { backgroundColor: COIN }]} onPress={reqCam}>
+                  <Icon name="videocam" size={18} color="#000000" />
+                </Pressable>
+              )}
+              <Pressable testID="host-mute-toggle" style={[s.ctrl, lv?.host_muted && s.ctrlOn]} onPress={toggleMute}>
+                <Icon name={lv?.host_muted ? "mic-off" : "mic"} size={20} color={lv?.host_muted ? COIN : WHITE} />
+              </Pressable>
+              <Pressable testID="host-battle-button" style={[s.ctrl, !!lv?.battle && s.ctrlOn]} onPress={() => (lv?.battle ? toast("You're already in a battle") : setBattleOpen(true))}>
+                <Text style={{ fontSize: 18 }}>⚔️</Text>
+              </Pressable>
+            <Pressable testID="clean-view-button" accessibilityLabel="Clean view" style={s.ctrl} onPress={() => { tap(); setClean(true); }}>
+              <Icon name="eye-off-outline" size={18} color={WHITE} />
             </Pressable>
-          ) : (
-            <Pressable testID="host-enable-camera" style={[s.ctrl, s.ctrlWide]} onPress={reqCam}>
-              <Icon name="videocam" size={18} color={WHITE} /><Text style={s.ctrlText}>Turn on camera</Text>
+            <Pressable testID="host-more-tools" accessibilityLabel={toolsOpen ? "Fewer tools" : "More tools"} style={[s.ctrl, toolsOpen && s.ctrlOn]} onPress={() => { tap(); setToolsOpen(!toolsOpen); }}>
+              <Icon name={toolsOpen ? "chevron-up" : "ellipsis-horizontal"} size={18} color={WHITE} />
             </Pressable>
+              <Pressable testID="end-stream-button" style={s.endBtn} onPress={() => { tap(); end(); }}><Text style={s.endText}>End</Text></Pressable>
+          </View>
+          {toolsOpen && (
+            <ScrollView testID="host-tools-row" horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.toolScroll}>
+              <Pressable testID="host-mixer-button" accessibilityLabel="Sound mixer" style={s.ctrl} onPress={() => { tap(); setMixerOpen(true); }}>
+                <Icon name="options-outline" size={18} color={WHITE} />
+              </Pressable>
+            <Pressable testID="host-followers-button" style={s.ctrl} onPress={() => setFollowersOpen(true)}>
+              <Icon name="person-add" size={20} color={WHITE} />
+            </Pressable>
+            <Pressable testID="host-game-stream-button" style={[s.ctrl, sharing && s.ctrlOn]} onPress={() => setGameOpen(true)}>
+              <Icon name="game-controller" size={20} color={sharing ? COIN : WHITE} />
+            </Pressable>
+            <Pressable testID="host-gift-sound-toggle" style={s.ctrl} onPress={() => toggleSetting("gift_sound")}>
+              <Icon name={lv?.gift_sound === false ? "volume-mute" : "volume-high"} size={20} color={WHITE} />
+            </Pressable>
+            <Pressable testID="host-gift-anim-toggle" style={[s.ctrl, lv?.gift_anim === false && { opacity: 0.5 }]} onPress={() => toggleSetting("gift_anim")}>
+              <Icon name={lv?.gift_anim === false ? "sparkles-outline" : "sparkles"} size={20} color={WHITE} />
+            </Pressable>
+            <Pressable testID="host-subs-only-toggle" style={[s.ctrl, lv?.subs_only_chat && s.ctrlOn]} onPress={() => toggleSetting("subs_only_chat")}>
+              <Icon name={lv?.subs_only_chat ? "star" : "star-outline"} size={20} color={lv?.subs_only_chat ? COIN : WHITE} />
+            </Pressable>
+            <Pressable testID="host-read-chat-toggle" style={[s.ctrl, readAloud && s.ctrlOn]} onPress={() => { if (readAloud) stopSpeaking(); setReadAloud(!readAloud); toast(readAloud ? "Stopped reading chat aloud" : "Reading new chat messages aloud"); }}>
+              <Icon name={readAloud ? "chatbubble-ellipses" : "chatbubble-ellipses-outline"} size={20} color={readAloud ? COIN : WHITE} />
+            </Pressable>
+            <Pressable testID="host-soundboard-button" style={[s.ctrl, boardOpen && s.ctrlOn]} onPress={() => setBoardOpen(!boardOpen)}>
+              <Icon name="musical-notes" size={20} color={boardOpen ? COIN : WHITE} />
+            </Pressable>
+            <Pressable testID="host-filters-button" style={[s.ctrl, filtersOpen && s.ctrlOn]} onPress={() => setFiltersOpen(!filtersOpen)}>
+              <Icon name="color-wand-outline" size={20} color={WHITE} />
+            </Pressable>
+            </ScrollView>
           )}
-          <Pressable testID="host-followers-button" style={s.ctrl} onPress={() => setFollowersOpen(true)}>
-            <Icon name="person-add" size={20} color={WHITE} />
-          </Pressable>
-          <Pressable testID="host-mute-toggle" style={[s.ctrl, lv?.host_muted && s.ctrlOn]} onPress={toggleMute}>
-            <Icon name={lv?.host_muted ? "mic-off" : "mic"} size={20} color={lv?.host_muted ? COIN : WHITE} />
-          </Pressable>
-          <Pressable testID="host-battle-button" style={[s.ctrl, !!lv?.battle && s.ctrlOn]} onPress={() => (lv?.battle ? toast("You're already in a battle") : setBattleOpen(true))}>
-            <Text style={{ fontSize: 18 }}>⚔️</Text>
-          </Pressable>
-          <Pressable testID="host-game-stream-button" style={[s.ctrl, sharing && s.ctrlOn]} onPress={() => setGameOpen(true)}>
-            <Icon name="game-controller" size={20} color={sharing ? COIN : WHITE} />
-          </Pressable>
-          <Pressable testID="host-gift-sound-toggle" style={s.ctrl} onPress={() => toggleSetting("gift_sound")}>
-            <Icon name={lv?.gift_sound === false ? "volume-mute" : "volume-high"} size={20} color={WHITE} />
-          </Pressable>
-          <Pressable testID="host-gift-anim-toggle" style={[s.ctrl, lv?.gift_anim === false && { opacity: 0.5 }]} onPress={() => toggleSetting("gift_anim")}>
-            <Icon name={lv?.gift_anim === false ? "sparkles-outline" : "sparkles"} size={20} color={WHITE} />
-          </Pressable>
-          <Pressable testID="host-subs-only-toggle" style={[s.ctrl, lv?.subs_only_chat && s.ctrlOn]} onPress={() => toggleSetting("subs_only_chat")}>
-            <Icon name={lv?.subs_only_chat ? "star" : "star-outline"} size={20} color={lv?.subs_only_chat ? COIN : WHITE} />
-          </Pressable>
-          <Pressable testID="host-read-chat-toggle" style={[s.ctrl, readAloud && s.ctrlOn]} onPress={() => { if (readAloud) stopSpeaking(); setReadAloud(!readAloud); toast(readAloud ? "Stopped reading chat aloud" : "Reading new chat messages aloud"); }}>
-            <Icon name={readAloud ? "chatbubble-ellipses" : "chatbubble-ellipses-outline"} size={20} color={readAloud ? COIN : WHITE} />
-          </Pressable>
-          <Pressable testID="host-soundboard-button" style={[s.ctrl, boardOpen && s.ctrlOn]} onPress={() => setBoardOpen(!boardOpen)}>
-            <Icon name="musical-notes" size={20} color={boardOpen ? COIN : WHITE} />
-          </Pressable>
-          <Pressable testID="host-filters-button" style={[s.ctrl, filtersOpen && s.ctrlOn]} onPress={() => setFiltersOpen(!filtersOpen)}>
-            <Icon name="color-wand-outline" size={20} color={WHITE} />
-          </Pressable>
-          <Pressable testID="end-stream-button" style={s.endBtn} onPress={end}><Text style={s.endText}>End</Text></Pressable>
         </View>
       )}
-      <TopGifters list={lv?.top_gifters ?? []} />
-      <GoalBar goal={lv?.goal ?? null} />
+      </>}
+      {!clean && <TopGifters list={lv?.top_gifters ?? []} />}
+      {!clean && <GoalBar goal={lv?.goal ?? null} />}
       <GuestBoxes sid={id} lv={lv} myId={user?.user_id} camGranted={!!cam?.granted} askCam={reqCam} />
 
-      <View style={{ flex: 1 }} />
+      <View style={{ flex: 1 }} pointerEvents="none" />
       <GiftLayer events={events} gifts={catalog.data?.gifts ?? []} ready={!!lv && !!catalog.data} sound={lv?.gift_sound !== false} animate={lv?.gift_anim !== false} topRank={topRank} onThank={isHost && isLive ? thankGifter : undefined} />
       {party && <TierConfetti key={party.id} name={party.name} avatar={party.avatar} tier={party.tier} />}
-      {isLive && <LiveLikes sid={id} likes={lv?.likes ?? 0} canLike={!isHost} />}
-      <GuestPanel sid={id} lv={lv} isMinor={user?.is_minor} />
+      {isLive && !clean && <LiveLikes sid={id} likes={lv?.likes ?? 0} canLike={!isHost} />}
+      {!clean && <GuestPanel sid={id} lv={lv} isMinor={user?.is_minor} />}
       <ChatUserSheet sid={id} target={chatUser} lv={lv} hostId={st?.host.user_id} onClose={() => setChatUser(null)} onReport={(t) => { setChatUser(null); setReport(t); }} />
       <ReportSheet target={report} onClose={() => setReport(null)} />
       <ClipEditor sid={id} job={editJob} onClose={() => setEditJob(null)} />
@@ -530,7 +566,7 @@ export default function StreamScreen() {
           <GoldRibbon size={20} /><Text style={s.shoutText}>Security has entered · {shoutout}</Text>
         </View>
       )}
-      {isLive && !!lv?.battle && (
+      {isLive && !clean && !!lv?.battle && (
         <BattleOverlay battle={lv.battle} top={isHost && ctrlBottom ? ctrlBottom + spacing.sm : insets.top + (isHost ? 230 : 100)} isHost={isHost} mediaReady={!!(st as any)?.media_ready} onChange={() => live.refetch()} />
       )}
       {isHost && <BattleSheet sid={id} visible={battleOpen} onClose={() => setBattleOpen(false)} onSent={() => live.refetch()} />}
@@ -551,7 +587,8 @@ export default function StreamScreen() {
       <FlatList
         ref={list}
         testID="stream-chat-list"
-        style={s.chat}
+        style={[s.chat, clean && { opacity: 0, height: 0 }]}
+        pointerEvents={clean ? "none" : "auto"}
         data={lv?.chat ?? []}
         keyExtractor={(m) => m.id}
         onContentSizeChange={() => list.current?.scrollToEnd({ animated: true })}
@@ -597,7 +634,7 @@ export default function StreamScreen() {
             : <Text style={s.chatText}>★ Chat is for subscribers only right now.</Text>}
         </View>
       )}
-      {isLive === false ? (
+      {clean ? null : isLive === false ? (
         <View testID="stream-ended-bar" style={[s.bar, { paddingBottom: insets.bottom + spacing.sm, justifyContent: "center" }]}>
           <Text style={s.chatText}>This live has ended</Text>
         </View>
@@ -628,9 +665,7 @@ export default function StreamScreen() {
         <Pressable testID="stream-chat-send" onPress={send} style={s.send}><Icon name="send" size={18} color={WHITE} /></Pressable>
       </View>
       )}
-      {isHost && isLive && hostMedia === "connected" && (
-        <StreamHealth stats={health} startedAt={(lv as any)?.started_at} viewers={lv?.viewers ?? (st as any)?.viewers} top={insets.top + 64} />
-      )}
+      <MixerSheet visible={mixerOpen} onClose={() => setMixerOpen(false)} role={isHost ? "host" : "viewer"} />
       {isLive && !isHost && !lv?.paused && ((lv as any)?.host_reconnecting ?? (st as any)?.host_reconnecting) && (
         <View testID="host-reconnecting-banner" style={[s.video, s.paused]} pointerEvents="none">
           <ActivityIndicator color={WHITE} size="large" />
@@ -699,12 +734,16 @@ const useStyles = makeStyles((c) => ({
   ended: { color: WHITE, fontFamily: font, fontWeight: "700", backgroundColor: c.scrim, paddingHorizontal: spacing.sm, borderRadius: radius.sm },
   cat: { backgroundColor: "rgba(255,255,255,0.18)", borderRadius: radius.sm, paddingHorizontal: spacing.sm, paddingVertical: 2, maxWidth: 160 },
   catText: { color: WHITE, fontFamily: font, fontSize: 11, fontWeight: "600" },
-  hostCtrls: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: spacing.sm, paddingHorizontal: spacing.lg, marginTop: spacing.sm },
-  ctrl: { minWidth: 44, height: 44, borderRadius: 22, backgroundColor: "rgba(255,255,255,0.18)", alignItems: "center", justifyContent: "center" },
+  hostCtrls: { paddingHorizontal: spacing.md, marginTop: spacing.xs, gap: spacing.xs },
+  toolRow: { flexDirection: "row", alignItems: "center", gap: 2, padding: 4, borderRadius: radius.pill, backgroundColor: "rgba(12,10,6,0.45)", borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(245,194,74,0.5)" },
+  toolScroll: { gap: 6, padding: 4, paddingRight: spacing.lg },
+  viewerTools: { flexDirection: "row", gap: 6, marginLeft: "auto" },
+  tool: { width: 32, height: 32, borderRadius: 16, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(12,10,6,0.55)", borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(245,194,74,0.55)" },
+  ctrl: { minWidth: 40, height: 40, margin: 2, borderRadius: 20, backgroundColor: "rgba(255,255,255,0.14)", borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(245,194,74,0.45)", alignItems: "center", justifyContent: "center" },
   ctrlWide: { flexDirection: "row", gap: spacing.xs, paddingHorizontal: spacing.md },
   ctrlOn: { backgroundColor: "rgba(255,255,255,0.4)" },
   ctrlText: { color: WHITE, fontFamily: font, fontWeight: "700", fontSize: 12 },
-  endBtn: { marginLeft: "auto", backgroundColor: c.live, borderRadius: radius.pill, paddingHorizontal: spacing.xl, height: 44, justifyContent: "center" },
+  endBtn: { marginLeft: "auto", backgroundColor: c.live, borderRadius: radius.pill, paddingHorizontal: spacing.lg, height: 40, justifyContent: "center" },
   endText: { color: c.onLive, fontFamily: font, fontWeight: "800" },
   chat: { maxHeight: 200, flexGrow: 0 },
   chatBubble: { alignSelf: "flex-start", maxWidth: "92%", borderRadius: 14, borderWidth: 2, borderColor: "#000000", paddingHorizontal: 10, paddingVertical: 4, marginBottom: 4 },

@@ -213,3 +213,10 @@ Feed with photos + 1:1 chat + profiles/follow, AIM-style chat-first, photo-first
 - Logo traced from original icon (assets/brand/original-icon.png) by scripts/brand/build_logo.py → SVG marks (vibe-mark*.svg), logo-dark/light/mask/static PNGs, icon/adaptive/splash/favicon.
 - GoldLogo (login hero): flowing gold, gyro (expo-sensors)/touch/cursor parallax, sweep, pulse, tap ripple; brandMotion pauses when unfocused/backgrounded/live/call/reduce-motion/low-power (expo-battery). BrandName = static logo image for headers. LogoLoader on app boot. LaunchIntro: first open per day, 1.5s + fade, tap to skip, stereo chime (respects silent switch).
 - Battles: /battles/{bid}/rematch (either host, within ~60s of end) + supporters (top 3 gifters per side, MVP crown) in battle payload.
+
+## Dec 2026 — Live screen + streaming engine upgrade (iter 84)
+- Compact gold-glass host toolbar (flip, mic, battle, clean view, more ▾, End) + collapsible tools row; one-tap clean view; haptics; inline StreamHealth chip (host: sender stats; viewer: arriving stats, estimated delay, buffer, A/V offset, Catch up to Live + auto catch-up with 60s backoff).
+- Real camera flip (react-native-webrtc _switchCamera / restartTrack). H.264 HW encoding, simulcast, dynacast, adaptive stream, Opus 48k RED/DTX, AEC/NS/AGC.
+- 4 modes: Auto, Ultra HD (1080p60), Performance (540p30), Data Saver (360p); legacy hd/balanced mapped.
+- MixerSheet: streamer voice / guests / gifts & effects volumes (liveMixer). fxLite lightens gift particles when encoder CPU-limited, frames dropping, or Low Power Mode.
+- Not possible without custom native camera module: HDR/face-priority exposure/white balance/stabilization controls (iOS defaults apply). Delay shown is an estimate, not clock-synced measurement.

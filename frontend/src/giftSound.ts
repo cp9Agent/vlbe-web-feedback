@@ -1,4 +1,5 @@
 import { AudioPlayer, createAudioPlayer, setAudioModeAsync } from "expo-audio";
+import { getMixer } from "@/src/liveMixer";
 
 import { Gift, imgSrc } from "@/src/api";
 
@@ -55,7 +56,8 @@ function playSrc(key: string, src: any, maxMs?: number) {
       players[key] = createAudioPlayer(src);
     }
     const p = players[key];
-    p.volume = liveAudio ? 0.45 : 0.9; // headroom so effects never clip or drown out voices
+    // headroom so effects never clip or drown out voices; during lives the mixer's Gifts & effects slider scales it
+    p.volume = liveAudio ? 0.75 * getMixer().effects : 0.9;
     p.seekTo(0);
     p.play();
   } catch {}

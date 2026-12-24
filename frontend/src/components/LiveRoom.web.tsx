@@ -4,7 +4,8 @@ import { View } from "react-native";
 import { api } from "@/src/api";
 import type { LiveRoomProps } from "@/src/components/LiveRoom";
 import { autoGuard, qualityName } from "@/src/smartStream";
-import { loadVideoQuality, qualityOptions, readSenderStats, StreamStats } from "@/src/videoQuality";
+import { getMixer, useMixer } from "@/src/liveMixer";
+import { loadVideoQuality, qualityOptions, readSenderStats, readViewerStats, StreamStats } from "@/src/videoQuality";
 
 // Web / desktop browser (Mac or PC): real-time video + voice with LiveKit, including screen sharing.
 export function LiveRoom({ roomType, id, video, muted, cameraOff, front = true, screenShare, hostId, style, onStatus, onStats }: LiveRoomProps) {
@@ -54,6 +55,25 @@ export function LiveRoom({ roomType, id, video, muted, cameraOff, front = true, 
               push({ ...r.out, quality: q, audioOnly: guard(q) });
             } catch {}
           }, 2000);
+        } else {
+          // Viewer: what is actually arriving (delay estimate, playout buffer, A/V offset, jitter, loss)
+          let st: StreamStats = { quality: "unknown" };
+          let reconnects = 0;
+          room.on(lk.RoomEvent.Reconnecting, () => { st = { ...st, reconnecting: true }; onStats?.(st); })
+            .on(lk.RoomEvent.Reconnected, () => { reconnects += 1; st = { ...st, reconnecting: false, reconnects }; onStats?.(st); })
+            .on(lk.RoomEvent.TrackSubscribed, () => room.remoteParticipants.forEach((p: any) => { try { p.setVolume?.(p.identity === hostId ? getMixer().streamer : getMixer().guests); } catch {} }));
+          let mark: any = null;
+          timer = setInterval(async () => {
+            try {
+              const parts: any[] = Array.from(room.remoteParticipants.values());
+              const host = parts.find((p) => !hostId || p.identity === hostId) ?? parts[0];
+              const pubs: any[] = host ? Array.from(host.trackPublications.values()) : [];
+              const r = await readViewerStats(pubs.find((x) => x.kind === "video" && x.track)?.track, pubs.find((x) => x.kind === "audio" && x.track)?.track, mark);
+              mark = r.mark;
+              st = { ...st, ...r.out, quality: qualityName(room.localParticipant?.connectionQuality) };
+              onStats?.(st);
+            } catch {}
+          }, 2000);
         }
         onStatus?.("connected");
         draw();
@@ -67,7 +87,21 @@ export function LiveRoom({ roomType, id, video, muted, cameraOff, front = true, 
   useEffect(() => { if (publishRef.current) roomRef.current?.localParticipant.setMicrophoneEnabled(!muted).catch(() => {}); }, [muted]);
   useEffect(() => {
     if (publishRef.current && video) roomRef.current?.localParticipant.setCameraEnabled(!cameraOff && !audioOnlyRef.current, { facingMode: front ? "user" : "environment" }).catch(() => {});
-  }, [cameraOff, front, video]);
+  }, [cameraOff, video]); // eslint-disable-line react-hooks/exhaustive-deps
+  const firstFace = useRef(true);
+  useEffect(() => { // Flip: restart the camera track with the other lens (phones/tablets in a browser)
+    if (firstFace.current) { firstFace.current = false; return; }
+    const room = roomRef.current;
+    if (!publishRef.current || !video || !room) return;
+    const cam: any = (Array.from(room.localParticipant.trackPublications.values()) as any[]).find((p: any) => p.source === "camera")?.track;
+    cam?.restartTrack?.({ facingMode: front ? "user" : "environment" }).catch(() => {});
+  }, [front, video]);
+  const mix = useMixer();
+  useEffect(() => { // viewer mixer: streamer and guest voices at their own volumes
+    const room = roomRef.current;
+    if (!room || publishRef.current) return;
+    room.remoteParticipants.forEach((p: any) => { try { p.setVolume?.(p.identity === hostId ? mix.streamer : mix.guests); } catch {} });
+  }, [mix.streamer, mix.guests, hostId]);
   useEffect(() => {
     if (!publishRef.current || screenShare === undefined) return;
     roomRef.current?.localParticipant.setScreenShareEnabled(!!screenShare, { audio: true, resolution: { width: 1920, height: 1080, frameRate: 30 } }).catch(() => {});

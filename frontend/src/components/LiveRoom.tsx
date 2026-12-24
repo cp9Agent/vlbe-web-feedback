@@ -8,7 +8,7 @@ export type LiveRoomProps = {
   screenShare?: boolean; hostId?: string;
   secondary?: boolean; // a second room shown next to the main one (live battles): leaves the phone's audio session to the main room
   style?: StyleProp<ViewStyle>; onStatus?: (s: "connecting" | "connected" | "unavailable") => void;
-  onStats?: (s: StreamStats) => void; // publisher only: live connection health for the streamer dashboard
+  onStats?: (s: StreamStats) => void; // publisher: live connection health for the streamer dashboard; viewer: what is arriving (latency, buffer, A/V sync)
 };
 
 // Fallback (overridden by LiveRoom.web.tsx and LiveRoom.native.tsx).

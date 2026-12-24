@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import { Linking, Platform, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { ConnectionTest } from "@/src/components/ConnectionTest";
+import { VideoQualityPicker } from "@/src/components/VideoQualityPicker";
 import { ScheduleLive } from "@/src/components/ScheduleLive";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -121,6 +122,7 @@ export default function GoLive() {
             reason="VlBΞ uses your microphone so your voice comes through on stream." />
         ))}
         <ConnectionTest />
+        <VideoQualityPicker />
         <Text style={s.label}>Filters · streamer level {me.data?.streamer_level ?? 1}</Text>
         <View style={s.filterBox}>
           <FilterPicker value={startFilter} level={me.data?.streamer_level ?? 1}

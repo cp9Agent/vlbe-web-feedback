@@ -1,0 +1,41 @@
+{
+  "summary": "Frontend test of the reworked live screen at 390x844 and 375x667. Host = maya, viewer = ava, battle opponent = leo. PASS: the header and badges row never overlap. Host toolbar is one compact row (flip/enable camera, mute, battle, clean view, more tools, End). host-more-tools opens host-tools-row with all 9 tools, and each still works (backend state checked for mute, gift sound, gift animation and subs-only, then reverted; read-chat toast; filter picker; soundboard; followers sheet). Clean view hides the header, badges, toolbar, top gifters, goal bar and chat. Mixer: the host sees Guests + Gifts & effects, the viewer also sees Streamer voice. Values persist after closing, reopening and reloading. Viewer: viewer-mixer-button and clean-view-button sit in the badges row with no overlap. stream-health-pill showed 'Connecting' once LiveKit connected, with no errors. Settings shows exactly 4 modes, and the old saved values map correctly (balanced→performance, hd→auto). Picking Ultra HD persists. The battle overlay sits under the toolbar (y=166) and moves down when the tools row opens (y=218). End stays tappable, gifts animate during a battle, and there were no console errors. FAILED/ISSUES: (1) FIXED BY ME: tapping the video did not leave clean view, because a full-height flex:1 spacer View covered exit-clean-view. (2) OPEN: when the camera is not granted, the wide 'Turn on camera' button pushes End off the toolbar. End reaches x=399 and is clipped to 'En' at 375 wide. (3) The Go Live screen has no quality picker; it is only in Settings. No deprecated Expo packages found.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Host toolbar (toolRow)", "issue": "When cam is not granted, host-enable-camera is 135px wide ('Turn on camera' label), so the row (12..363px) overflows. end-stream-button sits at x=342 w=57 (right edge 399), outside the gold pill and past the screen edge: about 9px is cut off at 390 wide and it shows as 'En' at 375 wide. With the camera granted it fits (End at x=301 on 375 wide). Fix: make host-enable-camera icon-only (or drop the label below 400px), or give the left buttons flexShrink so End stays inside. Reference: app/stream/[id].tsx:495 and styles :738/:746", "testID": "end-stream-button", "priority": "HIGH"},
+      {"component": "Clean view exit", "issue": "FIXED: the <View style={{flex:1}} /> spacer rendered after exit-clean-view took every tap, so tapping the video never brought the controls back. The same thing would happen on native, where a sibling View on top blocks touches. Added pointerEvents=\"none\" to the spacer, and the exit now works on host and viewer. Reference: app/stream/[id].tsx:551", "testID": "exit-clean-view", "priority": "HIGH"},
+      {"component": "Clean view coverage", "issue": "These stay visible in clean view: the chat input/gift bar, the LiveLikes heart, GuestPanel 'Ask to join as a guest', GuestBoxes and the battle overlay. Taps on those areas do not exit clean view. Decide whether the bottom bar, heart and guest CTA should also hide so the view is truly clean.", "testID": "clean-view-button", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Live (host)", "issues": ["Host toolbar buttons (.ctrl) are 40x40 with no hitSlop, under the 44pt minimum touch target. Add hitSlop={4} or make them 44.", "host-tools-row has 9 tools and the last one (host-filters-button, x=384) starts off-screen at 390 wide. That is expected for a horizontal scroll, but there is no hint that more tools exist (no fade or partial-item cue)."]},
+      {"screen": "Live (viewer)", "issues": ["viewer-mixer-button / clean-view-button look 32x32. hitSlop=6 brings the tap area to 44, which is acceptable. When the health pill is shown they wrap onto a second row on the right (y=112). They do not overlap anything, but they look detached from the badges."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/live_helper.py"],
+  "action_items": [
+    "HIGH: Keep end-stream-button inside the toolbar when the camera is not granted. Make host-enable-camera compact (icon only, or a short label) or let the toolbar shrink. Verify at 375x667 without camera permission (app/stream/[id].tsx:495).",
+    "Review my one-line fix (pointerEvents=\"none\" on the flex:1 spacer, app/stream/[id].tsx:551) and check that other full-screen siblings (GiftLayer, GuestBoxes, LiveLikes container) don't also block exit-clean-view on native.",
+    "Optional: add the VideoQualityPicker (4 modes) to the Go Live screen (app/stream/new.tsx). The review request mentions 'Settings / Go Live', but it is only in Settings.",
+    "Optional: decide whether clean view should also hide the bottom input bar, the like heart and the 'Ask to join as a guest' CTA.",
+    "Minor: give the 40px host .ctrl buttons a 44pt touch target (hitSlop)."
+  ],
+  "critical_code_review_comments": [
+    "LiveRoom.web.tsx:32/45 and LiveRoom.native.tsx: `draw` and the autoGuard callback capture the first value of `front`. After a flip, the audio-only→video recovery calls setCameraEnabled with the old facingMode, and the web preview mirror (scaleX(-1)) is not updated until the next track event. Read front from a ref, like native's frontRef.",
+    "videoQuality.ts:97 readViewerStats: playout buffer = jitterBufferDelay / jitterBufferEmittedCount, which is an average since the stream started. Use the change between samples instead. As written, a spike at startup keeps latencyMs high, and the 'behind' / auto-catch-up check reacts late or stays on.",
+    "StreamHealth.tsx auto catch-up: if latencyMs stays above 3000ms (for example a very high-RTT network), the viewer reconnects every ~8s with no backoff. Add a cap or backoff.",
+    "LiveDock.tsx:35: on web, pagehide POSTs /end for the host, so any reload or navigation by the host ends the live. This looks intentional, but it ended one test live during QA. Future testers should open the host page only once per live."
+  ],
+  "updated_files": ["/app/frontend/app/stream/[id].tsx (line 551: pointerEvents=\"none\" on flex spacer)", "/app/backend/tests/live_helper.py (new helper)"],
+  "success_rate": {"backend": "N/A (frontend-only request)", "frontend": "90% (clean-view exit fixed during the run; End button clipping without camera still open)"},
+  "seed_data_creation": "Created TEST_UI84 lives for maya (live_659a2e2f2b5f, live_ca517e6967df), one TEST_layout live (live_d03b1f941322), and leo's live_655e460fc4b3 plus battles bt_2c5f42be41c7 and bt_2cce886b8747. ava sent 2 roses (rose gift) to maya. All lives were ended afterwards.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Use backend/tests/live_helper.py start (maya live plus 20 min of heartbeats in the background; tokens go to /tmp/iter84.json) | battle (leo live + challenge + accept) | gift rose | end. Editing files in /app/backend/tests triggers a backend reload (WatchFiles), so make helper edits in /tmp. Auth on web: localStorage auth_token = JSON.stringify(token). Intercept /api/me/live-tutorial-done and click live-tutorial-skip. Suppress the launch intro with localStorage launch_intro_day = JSON.stringify('YYYY-M-D') (no zero padding). Do NOT page.goto twice as the host: pagehide ends the live. Each browser_automation run gets a fresh localStorage, so test persistence within one run (reopen + page.reload). The headless browser has a fake camera, so with grant_permissions host-flip-camera appears.",
+  "rca_of_issue": "Clean view exit: exit-clean-view is an absoluteFill Pressable placed early in the tree. The later sibling <View style={{flex:1}}/> spacer, which in clean mode fills ~772px, sits above it in the stacking order. RN-web (and native hit-testing) gives the tap to that plain View, so the Pressable never fires. elementFromPoint at every point returned the 772px div. Fix: pointerEvents='none' on the spacer. End clipping: toolRow is a non-wrapping flex row and its children have fixed widths, so the 135px 'Turn on camera' pill + 4x40 + 57 + gaps = ~396px of content does not fit the 366px container."
+}
