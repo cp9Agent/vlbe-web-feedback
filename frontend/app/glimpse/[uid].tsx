@@ -11,6 +11,9 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { api, imgSrc } from "@/src/api";
 import { StickerView } from "@/src/components/GlimpseStickers";
+import { GiftSheet } from "@/src/components/gifts";
+import { useAuth } from "@/src/auth";
+import type { Gift } from "@/src/api";
 import { useGlimpseFeed } from "@/src/components/GlimpsesRow";
 import { ReportSheet, type ReportTarget } from "@/src/components/ReportSheet";
 import { Avatar, Icon, timeAgo, toast } from "@/src/components/ui";
@@ -59,7 +62,21 @@ export default function GlimpseViewer() {
   const [paused, setPaused] = useState(false);
   const [muted, setMuted] = useState(false);
   const [text, setText] = useState("");
-  const [sheet, setSheet] = useState<"" | "viewers" | "more">("");
+  const [sheet, setSheet] = useState<"" | "viewers" | "more" | "gift">("");
+  const catalog = useQuery({ queryKey: ["gift-catalog"], queryFn: () => api<{ gifts: Gift[] }>("/gifts/catalog"), staleTime: 300000 });
+  const { user: me, refresh } = useAuth();
+  const wallet = useQuery({ queryKey: ["wallet"], queryFn: () => api<{ coins: number }>("/wallet"), enabled: !group?.is_me });
+  const sendGift = async (gf: Gift, note: string) => {
+    if (!cur) return false;
+    try {
+      // one event id per tap: a retry after a dropped connection is never charged twice
+      await api(`/glimpses/${cur.glimpse_id}/gift`, { method: "POST", body: { gift_id: gf.id, note: note.trim() || undefined, event_id: `${Date.now()}${Math.random().toString(36).slice(2, 10)}` } });
+      glassHaptic(); refresh(); wallet.refetch(); setSheet("");
+      setBurst("🎁"); pop.value = reduceMotion ? withSequence(withTiming(1, { duration: 1 }), withTiming(0, { duration: 700 })) : withSequence(withSpring(1, { damping: 8 }), withTiming(0, { duration: 600 }));
+      toast(`${gf.name} sent!`);
+      return true;
+    } catch (e: any) { toast(e.message); return false; }
+  };
   const [report, setReport] = useState<ReportTarget | null>(null);
   const [burst, setBurst] = useState<string | null>(null);
   const [dur, setDur] = useState(PHOTO_MS);
@@ -201,7 +218,7 @@ export default function GlimpseViewer() {
         {group?.is_me ? (
           <Pressable testID="glimpse-seen-by" onPress={() => setSheet("viewers")} style={st.pill}>
             <Icon name="eye-outline" size={16} color={LUX.pearl} />
-            <Text style={st.pillText}>Seen by {cur.view_count ?? 0} · ❤️ {cur.like_count ?? 0}</Text>
+            <Text style={st.pillText}>Seen by {cur.view_count ?? 0} · ❤️ {cur.like_count ?? 0}{cur.gift_count ? ` · 🎁 ${cur.gift_count}` : ""}</Text>
           </Pressable>
         ) : (
           <>
@@ -218,7 +235,10 @@ export default function GlimpseViewer() {
               {text.trim() ? (
                 <Pressable testID="glimpse-reply-send" accessibilityLabel="Send reply" onPress={reply} style={st.send}><Icon name="arrow-up" size={18} color={LUX.obsidian} /></Pressable>
               ) : (
-                <Pressable testID="glimpse-like" accessibilityLabel={cur.liked ? "Unlike" : "Like"} onPress={like} style={st.iconBtn}><Icon name={cur.liked ? "heart" : "heart-outline"} size={28} color={cur.liked ? "#E5484D" : LUX.pearl} /></Pressable>
+                <>
+                  {!me?.is_minor && <Pressable testID="glimpse-gift" accessibilityLabel="Send a gift" onPress={() => setSheet("gift")} style={st.iconBtn}><Icon name="gift" size={26} color={LUX.gold} /></Pressable>}
+                  <Pressable testID="glimpse-like" accessibilityLabel={cur.liked ? "Unlike" : "Like"} onPress={like} style={st.iconBtn}><Icon name={cur.liked ? "heart" : "heart-outline"} size={28} color={cur.liked ? "#E5484D" : LUX.pearl} /></Pressable>
+                </>
               )}
             </View>
           </>
@@ -232,6 +252,10 @@ export default function GlimpseViewer() {
         <Pressable testID="glimpse-block" style={st.opt} onPress={block}><Icon name="ban-outline" color="#E5484D" /><Text style={[st.optText, { color: "#E5484D" }]}>Block {owner?.username}</Text></Pressable>
       </LiquidGlassBottomSheet>
       <ReportSheet target={report} onClose={() => setReport(null)} />
+      {!group?.is_me && (
+        <GiftSheet visible={sheet === "gift"} onClose={() => setSheet("")} gifts={catalog.data?.gifts ?? []} balance={wallet.data?.coins ?? 0}
+          onSend={(gf, note) => sendGift(gf, note)} onGetCoins={() => { setSheet(""); router.push("/wallet"); }} />
+      )}
     </View>
   );
 }

@@ -1,0 +1,49 @@
+{
+  "summary": "Tested the health fixes, avatar cleanup, Glimpse Gifts and Live Glimpse. Backend: 11 of 12 pytest cases pass. FAIL: the post-media privacy check in GET /api/files ignores blocks. When ava blocks maya, maya still gets 200 for ava's post image. The age-group split works (a teen gets 404 on adult post media). The backend has no 'private account' concept at all. Working: upload (JPG 200, SVG/HTML 415); avatar cleanup (old avatar returns 404 and is_deleted is true, a removed avatar returns 404, an avatar reused in a post is kept); Glimpse gifts (200, coins deducted once, owner diamonds go up, 2 transactions rows, duplicate event_id is not charged again, own Glimpse 400, unknown gift 400, short event_id 422, 0 coins 402, teen 403, close-friends 404, gift_count/gift_coins shown to the owner only); Live Glimpse (created on go-live with '🔴 LIVE now', shows in a follower's feed, gone from the feed and /glimpses/user after end, /streams/{sid}/live returns 200 on repeat calls). Frontend (390x844): the gift button (44x44) opens the gift sheet, sending Rose shows the 'Rose sent!' toast, and the owner's pill shows 'Seen by 1 · ❤️ 0 · 🎁 1'. Bugs: the gift sheet balance always shows 0; the 🎁 burst is hidden behind the open gift sheet; the owner's gift alert says 'mentioned you in their Glimpse' and its View button goes to the sender's Glimpses; the personal note is silently dropped.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "GET /api/files/{path}", "issue": "Post media does not respect blocks. The privacy branch (server.py:1323-1327) only calls can_see(), which uses hidden_for() and so only covers age groups, ghost accounts and users with no birthday. It never checks blocked_pairs(). Reproduced: ava posts an image, then POST /blocks/{maya} {chat:true, call:true}, and maya's GET /files/<img>?token=<media token> still returns 200 (404 expected). There is also no private-account field anywhere in the backend, so the 'private account' part of the fix does not exist.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "POST /api/glimpses/{gid}/gift", "issue": "The gift alert is stored with kind 'glimpse_mention' (server.py:7170). The frontend (JoinAlertWatcher.tsx:50) shows it to the owner as '✨ @maya mentioned you in their Glimpse', and the View button (line 59) routes to /glimpse/<sender uid> instead of the owner's own Glimpse. It needs its own kind, e.g. 'glimpse_gift'."},
+      {"endpoint": "POST /api/upload", "issue": "The hourly upload limit (ai_limit) is counted before the type check, so rejected 415 uploads also use up the 200/hour quota. The whole file is also read into memory (await file.read()) before the rate-limit and size checks."},
+      {"endpoint": "GET /api/posts feed", "issue": "The posts feed does not exclude blocked users. Once blocking is enforced on /files, a blocked user's posts will still appear in the feed but with broken images. Apply the same blocked_pairs() filter to the feed."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Glimpse GiftSheet balance", "issue": "The balance always shows 0: it uses (me as any)?.coins, but /auth/me has no coins field (maya has 2216 coins). It should use the wallet query like stream/[id].tsx:778 does. Reference: app/glimpse/[uid].tsx:255", "testID": "gift-balance", "priority": "HIGH"},
+      {"component": "Glimpse gift burst", "issue": "The 🎁 burst (Animated.Text at top:40%) is rendered outside the GiftSheet Modal. The sheet stays open after sending (combo), so the burst sits behind the modal and the user cannot see it. Close the sheet on send, or render the burst inside or above the modal. Reference: app/glimpse/[uid].tsx:209", "testID": "glimpse-gift", "priority": "MEDIUM"},
+      {"component": "Glimpse GiftSheet note", "issue": "The sheet shows 'Add a personal note (pinned on screen)', but sendGift(gf) drops the note and the backend has no note field. Hide the note input for Glimpse gifts or support it. Reference: app/glimpse/[uid].tsx:256", "testID": "gift-note-input", "priority": "LOW"}
+    ],
+    "integration_issues": [
+      {"flow": "Owner gift alert", "issue": "The banner headline is wrong ('mentioned you in their Glimpse') and View opens the sender's Glimpses, not the gifted Glimpse.", "affected_testIDs": ["join-alert-join"]}
+    ],
+    "design_issues": [
+      {"screen": "glimpse/[uid]", "issues": ["The 'Rose sent!' toast covers the top alert banner, so both texts overlap and are hard to read."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_health_gifts_iter102.py", "/app/backend/tests/ui_prep_iter102.py", "/app/test_reports/pytest/pytest_iter102.xml"],
+  "action_items": [
+    "server.py download(): in the post branch, also return 404 when p['user_id'] in await blocked_pairs(viewer['user_id']). Decide whether a real 'private account' setting is needed: none exists today.",
+    "glimpse/[uid].tsx: take the GiftSheet balance from useQuery(['wallet']) /wallet coins (see stream/[id].tsx), and invalidate it after a send.",
+    "Make the gift 🎁 burst visible: close the sheet after a successful send, or render the burst inside the modal.",
+    "Use a separate live_alerts kind for Glimpse gifts (e.g. 'glimpse_gift') with headline '🎁 @x sent you a Rose', and route View to /glimpse/<owner uid>.",
+    "Hide the personal-note input for Glimpse gifts, or send the note to the backend.",
+    "Optional: run the upload type check before ai_limit so rejected files do not count toward the quota."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 9300+ lines. It should be split into modules (files, glimpses, streams, gifts).",
+    "The comment in download() says it covers 'private accounts, blocks, age groups', but can_see() only covers age groups and ghost accounts.",
+    "Glimpse gifts are idempotent through a unique index on (sender_id, eid), which is correct. On 402 the claim row is deleted, so a retry with the same event_id works. Good.",
+    "Live Glimpse: _active_glimpses() hides it once streams.is_live is false, so it also disappears after sweep, admin end and re-go-live. Old Live Glimpse docs are not deleted, but they stay filtered out."
+  ],
+  "updated_files": ["/app/backend/tests/test_health_gifts_iter102.py", "/app/backend/tests/ui_prep_iter102.py"],
+  "success_rate": {"backend": "92% (11/12)", "frontend": "75% (gift button/sheet/toast/owner pill work; balance shows 0, burst hidden, wrong alert copy)"},
+  "seed_data_creation": "Created TEST_ glimpses, posts, uploads, a block (removed), a TEST_ maya stream (ended), and TEST_ users (soft-deleted via deleted_at). Everything was cleaned up by id, and ava's avatar was restored. Maya really spent about 3 coins on Rose gifts (1 coin each), and ava's diamonds went up by the same amount; balances were not restored, per the instructions.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run tests/test_health_gifts_iter102.py with -n 0. Web login: click the input and use keyboard.type, because page.fill does not register. For a UI Glimpse, run `python tests/ui_prep_iter102.py` (creates an ava TEST_ glimpse and prints its id) and `python tests/ui_prep_iter102.py cleanup <gid>`. Ava uid user_07e1ded2b641, maya uid user_0c8bc5e6bf38. Ledger rows are in db.transactions (field ref = the glimpse_gifts id).",
+  "rca_of_issue": "Block bypass: download() relies on can_see(), which only checks hidden_for() (age groups, ghost, no birthday). Blocks live in db.blocks and are only checked by blocked_pairs(), which download() never calls. Balance 0: the AuthUser from /auth/me has no coins field."
+}

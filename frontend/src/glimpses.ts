@@ -13,7 +13,7 @@ export type Glimpse = {
   glimpse_id: string; user_id: string; media_path?: string | null; media_type: "image" | "video" | "text"; text: string; bg: string;
   audience: "all" | "close"; created_at: string; expires_at: string; seen: boolean; liked: boolean; my_reaction?: string | null;
   revibe?: { post_id: string; user_id: string; username: string; kind: "drop" | "rush" } | null;
-  view_count?: number; like_count?: number; reactions?: Record<string, number>; reply_count?: number;
+  view_count?: number; like_count?: number; reactions?: Record<string, number>; reply_count?: number; gift_count?: number; gift_coins?: number; live_stream_id?: string | null;
 };
 export type GlimpseGroup = { user: User; glimpses: Glimpse[]; has_unseen: boolean; close: boolean; live_stream_id?: string | null; is_me: boolean };
 
