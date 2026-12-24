@@ -253,3 +253,8 @@ Feed with photos + 1:1 chat + profiles/follow, AIM-style chat-first, photo-first
 - Managed Payments: none of the unsupported Checkout params (automatic_tax, payment_method_types, shipping_*, etc.) are used.
 - Glass Everywhere: theme.makeStyles -> glassify() (thick ink borders -> hairline glass rims, bordered surfaces -> glass fill, radius>=14, hard offset boxShadows -> soft). Pop.tsx is a glass button. ui Button pill, glass toast. Removed offset shadow blocks in ProfileView/MySpace. Tested iteration_95.
 - PENDING: STRIPE_API_KEY test slot holds a LIVE rk_ key (preview charges real cards); requested a test key. Real end-to-end purchase/refund must be done by the user (real card).
+
+## Dec 2026 – Home Menu, Gifter board, Live full screen (iteration 96 passed)
+- Home top-right: single "Menu" button (HomeMenu.tsx, unread badge) -> glass sheet with categories Create / Messages & friends / Wallet & rewards / News & alerts / My profile & page / Safety & help (+Admin), each item labeled.
+- Gifter board (GifterBoard.tsx): tabs This live|This week|All time; GET /api/users/{uid}/top-supporters?period=live|week|all&stream_id= (422 on bad period). In live: header trophy + More sheet items -> closable sheet. Profile: "Gifters" tab next to Lives ("Last live" tab).
+- Live: host rail buttons have text captions; Full screen toggle (host rail + viewer bar/More) hides everything except chat + chat input + Exit (and End for host); chat tool buttons hidden in full screen.

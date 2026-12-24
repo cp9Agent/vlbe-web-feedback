@@ -13,6 +13,7 @@ import { SharedSchemeButton } from "@/src/components/SharedScheme";
 import { ReportSheet, ReportTarget } from "@/src/components/ReportSheet";
 import { StyledHandle, StyledName } from "@/src/components/NameText";
 import { SubscribeButton, SubscriptionSetup } from "@/src/components/Subscriptions";
+import { GifterBoard } from "@/src/components/GifterBoard";
 import { UpcomingLives } from "@/src/components/ScheduleLive";
 import { StreakRewards } from "@/src/components/StreakRewards";
 import { VibeLevelCard } from "@/src/components/VibeLevel";
@@ -35,7 +36,7 @@ export function ProfileView({ uid, bottomPad = 0 }: { uid: string; bottomPad?: n
   const [busy, setBusy] = useState(false);
   const prof = useQuery({ queryKey: ["user", uid], queryFn: () => api<Profile>(`/users/${uid}`) });
   const posts = useQuery({ queryKey: ["user-posts", uid], queryFn: () => api<Post[]>(`/users/${uid}/posts`) });
-  const [tab, setTab] = useState<"post" | "video" | "live">("post");
+  const [tab, setTab] = useState<"post" | "video" | "live" | "gifters">("post");
   const shown = (posts.data ?? []).filter((x) => (x.kind ?? (x.media_type === "video" ? "video" : "post")) === tab);
 
   if (prof.isLoading) return <Loading />;
@@ -162,7 +163,7 @@ export function ProfileView({ uid, bottomPad = 0 }: { uid: string; bottomPad?: n
         </Pressable>
       )}
       <View style={s.tabs}>
-        {([["post", "Posts", "grid"], ["video", "Reels", "film"], ["live", "Lives", "radio"]] as const).map(([k, label, icon]) => (
+        {([["post", "Posts", "grid"], ["video", "Reels", "film"], ["live", "Lives", "radio"], ["gifters", "Gifters", "trophy"]] as const).map(([k, label, icon]) => (
           <Pressable key={k} testID={`profile-tab-${k}`} onPress={() => setTab(k)} style={[s.tabBtn, tab === k && { backgroundColor: ps.button_color || colors.accent4 }]}>
             <Icon name={icon} size={16} color={tab === k ? colors.onAccent : colors.onSurface} />
             <Text style={[s.tabText, tab === k && { color: colors.onAccent }]}>{label}</Text>
@@ -182,7 +183,8 @@ export function ProfileView({ uid, bottomPad = 0 }: { uid: string; bottomPad?: n
       columnWrapperStyle={{ gap: 2 }}
       contentContainerStyle={{ gap: 2, paddingBottom: bottomPad + spacing.xl }}
       refreshControl={<RefreshControl refreshing={prof.isRefetching} onRefresh={() => { prof.refetch(); posts.refetch(); }} />}
-      ListEmptyComponent={posts.isLoading ? <Loading /> : <Empty icon={tab === "live" ? "radio-outline" : tab === "video" ? "film-outline" : "camera-outline"} title={tab === "live" ? "No saved lives yet" : tab === "video" ? "No reels yet" : "No posts yet"} />}
+      ListEmptyComponent={tab === "gifters" ? <View style={{ padding: spacing.lg }}><GifterBoard uid={uid} liveLabel="Last live" /></View>
+        : posts.isLoading ? <Loading /> : <Empty icon={tab === "live" ? "radio-outline" : tab === "video" ? "film-outline" : "camera-outline"} title={tab === "live" ? "No saved lives yet" : tab === "video" ? "No reels yet" : "No posts yet"} />}
       renderItem={({ item }) => (
         <Pressable testID={`grid-post-${item.post_id}`} onPress={() => router.push(`/post/${item.post_id}` as any)}>
           {item.media_type === "video" ? (
@@ -217,8 +219,8 @@ const useStyles = makeStyles((c) => ({
   reportAge: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 44, marginTop: spacing.sm },
   reportAgeText: { fontFamily: font, fontSize: 12, color: c.muted },
   tabs: { flexDirection: "row", gap: spacing.sm, marginTop: spacing.lg },
-  tabBtn: { flex: 1, height: 44, flexDirection: "row", gap: 6, alignItems: "center", justifyContent: "center", borderWidth: 3, borderColor: c.onSurface, borderRadius: 14 },
-  tabText: { fontFamily: font, fontWeight: "900", fontSize: 13, color: c.onSurface },
+  tabBtn: { flex: 1, height: 44, flexDirection: "row", gap: 4, alignItems: "center", justifyContent: "center", borderWidth: 3, borderColor: c.onSurface, borderRadius: 14 },
+  tabText: { fontFamily: font, fontWeight: "900", fontSize: 12, color: c.onSurface },
   header: { padding: spacing.lg, gap: spacing.xs, marginBottom: spacing.sm },
   top: { flexDirection: "row", alignItems: "center", gap: spacing.xl, marginBottom: spacing.md },
   stats: { flex: 1, flexDirection: "row", justifyContent: "space-around" },

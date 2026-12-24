@@ -24,7 +24,7 @@ export const LiveHeader = memo(function LiveHeader({ host, title, category, isLi
           </View>
         </Pressable>
         <View style={h.right}>
-          <GlassButton testID="stream-leaderboard-button" icon={hasLeaders ? "trophy" : "trophy-outline"} label="Top gifters" size={36} onPress={onLeaderboard} tint={hasLeaders ? LUX.gold : undefined} />
+          <GlassButton testID="stream-leaderboard-button" icon={hasLeaders ? "trophy" : "trophy-outline"} label="Gifter board" size={36} onPress={onLeaderboard} tint={hasLeaders ? LUX.gold : undefined} />
           <GlassButton testID="stream-more-button" icon="ellipsis-horizontal" label="More options" size={36} onPress={onMore} />
           <GlassButton testID="stream-close-button" icon="close" label="Leave live" size={36} onPress={onClose} />
         </View>

@@ -7,17 +7,15 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppWallpaper } from "@/src/components/Appearance";
 import { api, Post, User } from "@/src/api";
 import { PostCard } from "@/src/components/PostCard";
-import { AlertsBell } from "@/src/components/AlertsBell";
+import { HomeMenu } from "@/src/components/HomeMenu";
 import { OnlineStrip, QuickActions, TopLiveBanner } from "@/src/components/HomeBits";
 import { AbstractBackground } from "@/src/components/Pop";
-import { Button, Empty, Header, IconButton, Loading } from "@/src/components/ui";
+import { Button, Empty, Header, Loading } from "@/src/components/ui";
 import { tabBarSpace, usesNativeTabs } from "@/src/navigation";
 import { onTabScroll } from "@/src/glass/TabBar";
-import { useAuth } from "@/src/auth";
 import { font, makeStyles, spacing, useTheme } from "@/src/theme";
 
 export default function Home() {
-  const { user } = useAuth();
   const s = useStyles();
   const { colors } = useTheme();
   const router = useRouter();
@@ -52,15 +50,7 @@ export default function Home() {
     <View style={s.root}>
       <AppWallpaper />
       <AbstractBackground />
-      <Header large title="VlBΞ" right={
-        <>
-          <IconButton testID="header-feedback-button" name="bulb-outline" onPress={() => router.push("/feedback" as any)} />
-          <AlertsBell />
-          <IconButton testID="header-new-post-button" name="add-circle-outline" onPress={() => router.push("/post/new")} />
-          <IconButton testID="header-messages-button" name="paper-plane-outline" onPress={() => router.push("/buddies")} />
-          {!user?.is_minor && <IconButton testID="header-wallet-button" name="wallet-outline" onPress={() => router.push("/wallet")} />}
-        </>
-      } />
+      <Header large title="VlBΞ" right={<HomeMenu />} />
       {feed.isLoading ? <Loading /> : feed.isError ? (
         <Empty icon="cloud-offline-outline" title="Couldn't load your feed" action={<Button title="Retry" onPress={() => feed.refetch()} />} />
       ) : (

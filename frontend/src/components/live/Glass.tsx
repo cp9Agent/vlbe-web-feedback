@@ -9,14 +9,14 @@ import { GlassSurface } from "@/src/glass/Surface";
 import { font, spacing } from "@/src/theme";
 
 // Round liquid-glass control: 40pt visual, 44pt touch target, spring press feedback (no vibration).
-export const GlassButton = memo(function GlassButton({ icon, onPress, testID, label, on, size = 40, tint, disabled, children, style }: {
-  icon?: string; onPress: () => void; testID?: string; label: string; on?: boolean; size?: number; tint?: string; disabled?: boolean; children?: ReactNode; style?: ViewStyle;
+export const GlassButton = memo(function GlassButton({ icon, onPress, testID, label, on, size = 40, tint, disabled, children, style, caption }: {
+  icon?: string; onPress: () => void; testID?: string; label: string; on?: boolean; size?: number; tint?: string; disabled?: boolean; children?: ReactNode; style?: ViewStyle; caption?: string;
 }) {
   const sc = useSharedValue(1);
   const st = useAnimatedStyle(() => ({ transform: [{ scale: sc.value }] }));
   return (
     <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ selected: !!on, disabled }} disabled={disabled}
-      hitSlop={(44 - size) / 2 > 0 ? (44 - size) / 2 : 0} onPress={onPress}
+      hitSlop={(44 - size) / 2 > 0 ? (44 - size) / 2 : 0} onPress={onPress} style={caption ? { alignItems: "center", gap: 3 } : undefined}
       onPressIn={() => { sc.value = withSpring(0.9, { damping: 15, stiffness: 400 }); }} onPressOut={() => { sc.value = withSpring(1, { damping: 12, stiffness: 300 }); }}>
       <Animated.View style={[{ width: size, height: size, borderRadius: size / 2 }, disabled && { opacity: 0.45 }, st]}>
         {/* Liquid Glass without blur: blurring moving live video every frame would cost the live its smoothness */}
@@ -24,6 +24,7 @@ export const GlassButton = memo(function GlassButton({ icon, onPress, testID, la
           <View style={g.center}>{children ?? <Icon name={icon as any} size={Math.round(size * 0.48)} color={tint ?? (on ? LUX.gold : LUX.pearl)} />}</View>
         </GlassSurface>
       </Animated.View>
+      {!!caption && <Text numberOfLines={2} style={[g.caption, on && { color: LUX.gold }]}>{caption}</Text>}
     </Pressable>
   );
 });
@@ -88,5 +89,7 @@ export const g = StyleSheet.create({
   cellText: { color: LUX.pearl, fontFamily: font, fontWeight: "700", fontSize: 12, textAlign: "center" },
   cellHint: { color: LUX.muted, fontFamily: font, fontSize: 10 },
   label: { color: LUX.pearl, fontFamily: font, fontWeight: "700", fontSize: 13 },
+  caption: { color: LUX.pearl, fontFamily: font, fontWeight: "700", fontSize: 10, textAlign: "center", maxWidth: 66,
+    textShadowColor: "rgba(0,0,0,0.85)", textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 3 },
   muted: { color: LUX.muted, fontFamily: font, fontSize: 12 },
 });

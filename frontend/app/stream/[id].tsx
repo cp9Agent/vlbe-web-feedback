@@ -19,7 +19,8 @@ import { SchemeGiftSheet } from "@/src/components/SchemeGiftSheet";
 import { ReportSheet, ReportTarget } from "@/src/components/ReportSheet";
 import { TierConfetti } from "@/src/components/TierConfetti";
 import { translateText } from "@/src/components/Translatable";
-import { GiftLayer, GiftSheet, GoalBar, TopGifters } from "@/src/components/gifts";
+import { GiftLayer, GiftSheet, GoalBar } from "@/src/components/gifts";
+import { GifterBoard } from "@/src/components/GifterBoard";
 import { LiveLikes } from "@/src/components/LiveLikes";
 import { LiveRoom } from "@/src/components/LiveRoom";
 import { BattleOverlay, BattleSheet } from "@/src/components/LiveBattle";
@@ -125,6 +126,7 @@ export default function StreamScreen() {
   const ui = useLiveUI();
   const mode = resolveMode(ui.pref, !!lv?.battle, (lv?.guests ?? []).length);
   const [railOpen, setRailOpen] = useState(false); // collapsible streamer toolbar
+  const [fullView, setFullView] = useState(false); // full screen: everything hidden except chat (per person, only on this screen)
   const [sheet, setSheet] = useState<string | null>(null);
   const [headerH, setHeaderH] = useState(insets.top + 100);
   const [battleH, setBattleH] = useState(0);
@@ -423,12 +425,13 @@ export default function StreamScreen() {
   const events = [...(lv?.gifts ?? []), ...extra.filter((e) => !(lv?.gifts ?? []).some((g) => g.id === e.id))];
   const guests = lv?.guests ?? [];
   const F = FLAGS[mode];
-  const showRail = isHost && !!isLive && F.rail !== "none";
+  const full = fullView && mode !== "clean";
+  const showRail = isHost && !!isLive && F.rail !== "none" && !full;
   const railEssential = F.rail === "essential" || ui.giftFocus;
   const leftW = width - spacing.md * 2 - (showRail ? 64 : 0);
   const chatCollapsed = ui.chatCollapsed ?? F.chat === "collapsed";
   const canMod = lv?.my_role === "host" || lv?.my_role === "security";
-  const battleShown = isLive && mode !== "clean" && !!lv?.battle;
+  const battleShown = isLive && mode !== "clean" && !full && !!lv?.battle;
   const close = () => (router.canGoBack() ? router.back() : router.replace("/"));
   const shareLive = () => shareLink(`${st?.host.name} is live on VlBΞ: ${st?.title ?? ""}`, `${BASE}/api/s/${id}`);
   const openSheet = (k: string) => { tap(); setSheet(k); };
@@ -474,11 +477,14 @@ export default function StreamScreen() {
       { testID: "host-soundboard-button", label: boardOpen ? "Hide sound board" : "Sound board", icon: "musical-notes-outline", on: boardOpen, onPress: run(() => setBoardOpen(!boardOpen)) },
     ],
     more: [
+      { testID: "host-gifter-board", label: "Gifter board", icon: "trophy-outline", onPress: run(() => setSheet("leaders")) },
       { testID: "host-subs-only-toggle", label: "Subscribers-only chat", icon: lv?.subs_only_chat ? "star" : "star-outline", on: !!lv?.subs_only_chat, onPress: () => toggleSetting("subs_only_chat") },
       { testID: "stream-share-live", label: "Share live", icon: "share-outline", onPress: run(shareLive) },
     ],
   };
   const viewerItems: ToolItem[] = [
+    { testID: "viewer-gifter-board", label: "Gifter board", icon: "trophy-outline", onPress: run(() => setSheet("leaders")) },
+    { testID: "viewer-full-screen", label: "Full screen", icon: "expand-outline", onPress: run(() => setFullView(true)), hidden: !isLive },
     { testID: clipping ? "clip-stop-button" : "clip-live-button", label: clipping ? "Stop clip" : "Clip this live", icon: clipping ? "radio-button-on" : "film-outline", on: clipping, onPress: run(clip), hidden: !isLive },
     { testID: "open-scheme-gift", label: "Gift a color scheme", icon: "brush-outline", onPress: run(() => setSchemeGiftOpen(true)), hidden: !isLive },
     { testID: "viewer-mixer-button", label: "Sound mixer", icon: "options-outline", onPress: run(() => setMixerOpen(true)) },
@@ -552,6 +558,11 @@ export default function StreamScreen() {
 
       {mode === "clean" ? (
         <Pressable testID="exit-clean-view" accessibilityLabel="Show controls" style={StyleSheet.absoluteFill} onPress={() => pickMode(beforeClean.current)} />
+      ) : full ? (
+        <View testID="full-screen-controls" style={[s.fullCtl, { top: insets.top + spacing.sm }]} pointerEvents="box-none">
+          <GlassButton testID="full-screen-exit" icon="contract-outline" label="Exit full screen" caption="Exit full" on onPress={() => setFullView(false)} />
+          {isHost && isLive && <GlassButton testID="full-screen-end" icon="power" label="End live" caption="End live" tint={LUX.live} onPress={() => openSheet("end")} style={{ borderColor: "rgba(229,72,77,0.55)" }} />}
+        </View>
       ) : (
         <View onLayout={(e) => setHeaderH(e.nativeEvent.layout.height)} pointerEvents="box-none">
           <LiveHeader host={st?.host} title={st?.title} category={st?.category} isLive={!!isLive} viewers={lv?.viewers ?? st?.viewers} giftTotal={lv?.gift_total}
@@ -572,19 +583,19 @@ export default function StreamScreen() {
       )}
 
       {mode !== "clean" && (
-        <View style={[s.middle, battleShown && { paddingTop: battleH + spacing.md }]} pointerEvents="box-none">
+        <View style={[s.middle, battleShown && { paddingTop: battleH + spacing.md }, full && { paddingTop: insets.top + 64 }]} pointerEvents="box-none">
           <View style={s.left} pointerEvents="box-none">
             <View pointerEvents="box-none" style={{ gap: spacing.sm }}>
-              {!battleShown && <GuestBoxes sid={id} lv={lv} myId={user?.user_id} camGranted={!!cam?.granted} askCam={reqCam} width={leftW} big={F.bigGuests} />}
-              {F.extras && !ui.giftFocus && <GoalBar goal={lv?.goal ?? null} />}
-              {F.chat !== "none" && !ui.giftFocus && !!(lv as any)?.poll && <LivePoll sid={id} poll={(lv as any).poll} isHost={isHost} onChange={() => live.refetch()} />}
+              {!battleShown && !full && <GuestBoxes sid={id} lv={lv} myId={user?.user_id} camGranted={!!cam?.granted} askCam={reqCam} width={leftW} big={F.bigGuests} />}
+              {F.extras && !ui.giftFocus && !full && <GoalBar goal={lv?.goal ?? null} />}
+              {F.chat !== "none" && !ui.giftFocus && !full && !!(lv as any)?.poll && <LivePoll sid={id} poll={(lv as any).poll} isHost={isHost} onChange={() => live.refetch()} />}
             </View>
             <View pointerEvents="box-none" style={{ gap: spacing.sm }}>
-              {(F.extras || isHost) && !ui.giftFocus && <GuestPanel sid={id} lv={lv} isMinor={user?.is_minor} />}
-              {F.chat !== "none" && (
+              {(F.extras || isHost) && !ui.giftFocus && !full && <GuestPanel sid={id} lv={lv} isMinor={user?.is_minor} />}
+              {(F.chat !== "none" || full) && (
                 <LiveChat chat={lv?.chat ?? []} gifts={events} catalog={giftMap} me={user?.user_id} topRank={topRank} tr={chatTr}
                   palette={matching ? [colors.accent1, colors.accent2, colors.accent3, colors.accent4, colors.accent5] : undefined}
-                  onUser={onChatUser} onLong={onChatLong} collapsed={chatCollapsed} size={ui.chatSize} hidden={ui.chatHidden} dim={ui.giftFocus}
+                  onUser={onChatUser} onLong={onChatLong} collapsed={full ? false : chatCollapsed} size={ui.chatSize} hidden={full ? false : ui.chatHidden} locked={full} dim={ui.giftFocus}
                   maxWidth={showRail ? leftW : Math.min(leftW, width * 0.8)} />
               )}
             </View>
@@ -592,7 +603,7 @@ export default function StreamScreen() {
           {showRail && (
             <HostRail muted={!!lv?.host_muted} onMute={toggleMute} camGranted={!!cam?.granted} onFlip={() => setFacing(facing === "front" ? "back" : "front")} onEnableCam={reqCam}
               groups={groups} open={railOpen} onToggle={() => { tap(); setRailOpen(!railOpen); }} onGroup={openSheet} onEnd={() => openSheet("end")}
-              essential={railEssential} guestBadge={(lv?.guest_requests ?? []).length} />
+              essential={railEssential} guestBadge={(lv?.guest_requests ?? []).length} onFull={() => { tap(); setRailOpen(false); setFullView(true); }} />
           )}
         </View>
       )}
@@ -630,14 +641,24 @@ export default function StreamScreen() {
       )}
       <ViewersSheet sid={id} visible={viewersOpen} onClose={() => setViewersOpen(false)} onPick={(u) => { setViewersOpen(false); setChatUser({ user_id: u.user_id, name: u.username || u.name }); }} />
 
-      {isHost && isLive && boardOpen && mode !== "clean" && <SoundBoard sid={id} onPlayed={(eid) => heardSfx.current?.add(eid)} />}
+      {isHost && isLive && boardOpen && mode !== "clean" && !full && <SoundBoard sid={id} onPlayed={(eid) => heardSfx.current?.add(eid)} />}
       {lv?.subs_only_chat && !isHost && hostProfile.data && !hostProfile.data.is_subscribed && F.bar && (
         <View testID="subs-only-prompt" style={{ paddingHorizontal: spacing.md, paddingBottom: spacing.sm }}>
           {hostProfile.data.sub_enabled && !user?.is_minor ? <SubscribeButton info={hostProfile.data} uid={st!.host.user_id} name={st!.host.name} />
             : <Text style={s.hint}>★ Chat is for subscribers only right now.</Text>}
         </View>
       )}
-      {mode === "clean" ? null : isLive === false ? (
+      {mode === "clean" ? null : full ? (isLive ? (
+        <View testID="full-screen-chat-bar" style={[s.bar, { paddingBottom: insets.bottom + spacing.sm }]}>
+          <View style={s.inputWrap}>
+            <TextInput testID="stream-chat-input" style={s.input} placeholder={lv?.subs_only_chat && !isHost ? "★ Subscribers-only chat" : "Say something…"} placeholderTextColor={LUX.muted}
+              value={text} onChangeText={setText} onSubmitEditing={send} editable={!!isLive} returnKeyType="send" />
+            {!!text.trim() && (
+              <Pressable testID="stream-chat-send" accessibilityLabel="Send message" onPress={send} hitSlop={6} style={s.sendIn}><Icon name="arrow-up" size={16} color={LUX.obsidian} /></Pressable>
+            )}
+          </View>
+        </View>
+      ) : null) : isLive === false ? (
         <View testID="stream-ended-bar" style={[s.bar, { paddingBottom: insets.bottom + spacing.sm, justifyContent: "center" }]}>
           <Text style={s.hint}>This live has ended</Text>
         </View>
@@ -664,6 +685,7 @@ export default function StreamScreen() {
           {!isHost && isLive && !user?.is_minor && (
             <GlassButton testID="open-gift-sheet" icon="gift" label="Send a gift" size={44} tint={LUX.obsidian} onPress={() => setGiftOpen(true)} style={{ backgroundColor: LUX.gold, borderColor: LUX.gold }} />
           )}
+          {isLive && !isHost && <GlassButton testID="viewer-full-screen-button" icon="expand-outline" label="Full screen: hide everything except chat" size={44} onPress={() => setFullView(true)} />}
           <GlassButton testID="stream-share-button" icon="share-outline" label="Share live" size={44} onPress={shareLive} />
         </View>
       ) : mode === "cinematic" && isLive && !isHost ? (
@@ -739,8 +761,8 @@ export default function StreamScreen() {
         {sheet === "more" && modePicker}
       </GlassSheet>
       <GlassSheet testID="live-sheet-viewer-more" visible={sheet === "viewer-more"} title="More" onClose={() => setSheet(null)} items={viewerItems}>{modePicker}</GlassSheet>
-      <GlassSheet testID="live-sheet-leaders" visible={sheet === "leaders"} title="Top gifters" onClose={() => setSheet(null)}>
-        {lv?.top_gifters?.length ? <TopGifters list={lv.top_gifters} /> : <Text style={g.muted}>No gifts yet. The first gifter takes the crown.</Text>}
+      <GlassSheet testID="live-sheet-leaders" visible={sheet === "leaders"} title="Gifter board" onClose={() => setSheet(null)}>
+        {!!st && <GifterBoard uid={st.host.user_id} streamId={id} dark onOpenUser={() => setSheet(null)} />}
         <GoalBar goal={lv?.goal ?? null} />
       </GlassSheet>
       <GlassSheet testID="live-sheet-end" visible={sheet === "end"} title="End your live?" onClose={() => setSheet(null)}>
@@ -777,6 +799,7 @@ const useStyles = makeStyles(() => ({
   shoutText: { color: LUX.pearl, fontFamily: font, fontWeight: "800", fontSize: 13 },
   hint: { color: LUX.pearl, fontFamily: font, fontSize: 14, textShadowColor: "rgba(0,0,0,0.6)", textShadowRadius: 4 },
   bar: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: spacing.md, paddingTop: spacing.sm },
+  fullCtl: { position: "absolute", right: spacing.md, alignItems: "center", gap: spacing.md, zIndex: 20 },
   inputWrap: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", height: 44, borderRadius: 22, backgroundColor: LUX.glass, borderWidth: StyleSheet.hairlineWidth, borderColor: LUX.lineSoft, paddingRight: 4 },
   input: { flex: 1, minWidth: 0, height: 44, paddingHorizontal: spacing.md, color: LUX.pearl, fontFamily: font, fontSize: 14 },
   sendIn: { width: 34, height: 34, borderRadius: 17, backgroundColor: LUX.gold, alignItems: "center", justifyContent: "center" },

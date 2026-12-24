@@ -2087,14 +2087,24 @@ async def feed(topic: Optional[str] = None, user=Depends(current_user)):
 
 
 @api.get("/users/{uid}/top-supporters")
-async def top_supporters(uid: str, user=Depends(current_user)):
-    """This week's biggest gifters to a streamer across all their lives."""
+async def top_supporters(uid: str, period: str = "week", stream_id: Optional[str] = None, user=Depends(current_user)):
+    """Gifter board for a streamer: period=live (one live; latest if no stream_id), week (last 7 days) or all (all time)."""
+    if period not in ("live", "week", "all"):
+        raise HTTPException(422, "period must be live, week or all")
     if not await can_see(user, uid):
         raise HTTPException(404, "User not found")
-    sids = [s["stream_id"] async for s in db.streams.find({"user_id": uid}, {"stream_id": 1})]
+    if period == "live":
+        q = {"user_id": uid, **({"stream_id": stream_id} if stream_id else {})}
+        last = await db.streams.find_one(q, {"stream_id": 1}, sort=[("created_at", -1)])
+        sids = [last["stream_id"]] if last else []
+    else:
+        sids = [s["stream_id"] async for s in db.streams.find({"user_id": uid}, {"stream_id": 1})]
     hid = set(await hidden_for(user))
+    match = {"stream_id": {"$in": sids}, "test": {"$ne": True}, "sender_id": {"$nin": [uid, *hid]}}
+    if period == "week":
+        match["created_at"] = {"$gte": now() - timedelta(days=7)}
     rows = await db.stream_gifts.aggregate([
-        {"$match": {"stream_id": {"$in": sids}, "test": {"$ne": True}, "sender_id": {"$nin": [uid, *hid]}, "created_at": {"$gte": now() - timedelta(days=7)}}},
+        {"$match": match},
         {"$group": {"_id": "$sender_id", "coins": {"$sum": "$coins"}}}, {"$sort": {"coins": -1}}, {"$limit": 10}]).to_list(10)
     us = {u["user_id"]: u async for u in db.users.find({"user_id": {"$in": [r["_id"] for r in rows]}}, {"_id": 0})}
     return [{"user": public_user(us[r["_id"]]), "coins": r["coins"], "fb": await family_badge(r["_id"], uid)}

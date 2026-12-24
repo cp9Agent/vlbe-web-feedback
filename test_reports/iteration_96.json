@@ -1,0 +1,39 @@
+{
+  "summary": "Tested the Home Menu, the profile Gifters tab, the Gifter board API and full screen on lives (host and viewer) at 390x844. BACKEND: 12/12 pytest passed (tests/test_gifter_board_iter96.py). It used a TEST_ host and two TEST_ viewers who each sent a real gift. Rows rank correctly for live, week and all, with and without stream_id. A wrong stream_id returns []. No auth returns 401. Rows carry user, coins and fb, with no _id or email. Maya's board shows ava with 5 (live) and 153 (week/all). HOME MENU: the old header buttons are gone (count 0 for all 5). The single 'Menu' button is 96x44 and shows a '9+' unread badge for leo. The sheet has 6 categories (no admin category for normal users). Every item has a text label and is 48px tall. Categories expand and collapse. All 12 items I tapped went to the right route and closed the sheet: new-post, go-live, messages, contacts, wallet, rewards, alerts, settings, edit-profile, feedback, safety, games. The X closes the sheet. PROFILE: the tabs are Posts, Reels, Lives, Gifters. On ava's own profile, all 3 tabs are empty, which is correct: her only non-test gifts come from the ghost admin, who is filtered out. On maya's profile, Last live / This week / All time show 'Ava Torres 5 / 153 / 153'. Tapping a row opens /user/{id}. HOST LIVE (maya, stream created through the API): the rail shows captions Mute, Camera, Full screen, Tools, End live. Tools expands to Camera, Audio, Guests, Battles, Beauty Studio, Effects Studio, Entertainment, More. Full screen hides the rail, header, trophy, More and the bottom bar. It keeps the chat and full-screen-chat-bar (a chat message sent fine), and shows Exit full and End live. full-screen-end opens live-sheet-end, and closing that sheet stays in full screen. Exit full brings everything back. The Gifter board (from the trophy, or from the host More sheet's host-gifter-board item) opens, its 3 tabs work, and it closes. VIEWER (ava): viewer-full-screen-button (44x44) and the More sheet items viewer-gifter-board and viewer-full-screen all work. In full screen the viewer gets no End button, and the gift, share and More controls are hidden. The board opens from the trophy and from the menu and closes with live-sheet-leaders-close. One minor bug, found and confirmed: the chat-hide button stays visible in full screen and does nothing there, but the hidden state is saved and the chat is gone after the user exits full screen.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/users/{uid}/top-supporters", "issue": "period is not validated. 'period=bogus' returns 200 and is treated as all-time. Use Literal['live','week','all'] so a bad value returns 422."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "LiveChat controls in full screen", "issue": "chat-hide and chat-collapse-toggle stay visible in full screen but do nothing there, because stream/[id].tsx:598 forces hidden=false and collapsed=false. The hide state is still saved, so after Exit full the chat is unexpectedly hidden. Reproduced as a viewer: open full screen, tap chat-hide, the chat stays; tap full-screen-exit, stream-chat-list is gone.", "testID": "chat-hide", "priority": "low"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Home Menu", "issues": ["The unread count shows on the Menu button and on the Alerts item, but not on the 'News & alerts' category header. 'Create' is expanded by default, so users have to guess which category the badge belongs to. Show the badge on the category header, or expand News when unread > 0.", "home-menu-close is 36x36 (below 44). This is likely the shared glass sheet close button."]},
+      {"screen": "Host live", "issues": ["The host has two full screen buttons: full-screen-toggle on the rail and viewer-full-screen-button in the bottom bar (stream/[id].tsx:688 is shown whenever isLive, for the host too). Consider adding a !isHost check to the bottom-bar button."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_gifter_board_iter96.py", "/app/backend/tests/ui_prep_iter96.py", "/app/test_reports/pytest/iter96_gifter.xml"],
+  "action_items": [
+    "Low: in full screen, hide the chat-hide and chat-collapse-toggle buttons, or don't save their state there (stream/[id].tsx:598, LiveChat).",
+    "Low: add a !isHost check to viewer-full-screen-button in the bottom bar, since the host already has the rail toggle (stream/[id].tsx:688).",
+    "Low: show the unread badge on the menu-cat-news header, or expand that category when unread > 0 (HomeMenu.tsx).",
+    "Low: validate the period query param in top_supporters (server.py:2090)."
+  ],
+  "critical_code_review_comments": [
+    "stream/[id].tsx is 816 lines (over 700). Consider moving the full screen and bottom bar parts into separate components. The chat TextInput block is duplicated between full-screen-chat-bar and live-bottom-bar (lines 652-660 and 666-673).",
+    "top_supporters calls await family_badge() once per row (up to 10 sequential DB calls). This is acceptable but could be batched.",
+    "GifterBoard: gifts from the ghost admin are excluded by design through hidden_for, so ava's board is empty even though she has gifts from the admin. This is expected."
+  ],
+  "updated_files": ["/app/backend/tests/test_gifter_board_iter96.py (new)", "/app/backend/tests/ui_prep_iter96.py (new)"],
+  "success_rate": {"backend": "100% (12/12)", "frontend": "~97% (all requested flows pass; 1 minor full-screen chat-hide bug)"},
+  "seed_data_creation": "Pytest created 3 TEST_ users, 1 TEST_ stream and 2 gifts, all deleted by id afterwards. For the live UI, maya went live through the API (stream live_441893b71c72, title 'TEST_ full screen check'), and I sent 1 TEST_ chat message. The stream was then ended and its stream, stream_chat and stream_viewers docs were deleted by stream_id. I did not send any gifts to maya, so her wallet is unchanged.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Login: wait about 3s before filling auth-email-input. No demo user is live by default. Run 'python /app/backend/tests/ui_prep_iter96.py' to make maya go live through the API (writes /tmp/iter96_live.json) and '... cleanup' to end it and delete it. The viewer sees a 'Reconnecting...' overlay because the host has no media in the web preview; the UI controls still work. ava has 0 unread alerts and leo/maya/sam have 19 (to test the badge). Maya's gifter board: ava 5 (last live), 153 (week/all).",
+  "rca_of_issue": "Chat-hide in full screen: LiveChat gets hidden={full ? false : ui.chatHidden}, but its own chat-hide button still calls the setter that changes ui.chatHidden. The change has no visible effect in full screen and shows up only after the user exits full screen."
+}

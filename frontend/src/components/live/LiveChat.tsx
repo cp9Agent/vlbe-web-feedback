@@ -69,9 +69,9 @@ const GiftRow = memo(function GiftRow({ e, g }: { e: GiftEvent; g?: Gift }) {
 
 // Transparent live chat: smooth scrolling, avatars, host/mod/supporter badges and gift notices.
 // People can collapse it to the last few lines, resize it, or hide it for a while.
-export function LiveChat({ chat, gifts, catalog, me, topRank, tr, palette, onUser, onLong, collapsed, size, hidden, dim, maxWidth }: {
+export function LiveChat({ chat, gifts, catalog, me, topRank, tr, palette, onUser, onLong, collapsed, size, hidden, dim, maxWidth, locked }: {
   chat: Msg[]; gifts: GiftEvent[]; catalog: Record<string, Gift>; me?: string; topRank: Record<string, number>; tr: Record<string, string>; palette?: string[];
-  onUser: (m: Msg) => void; onLong: (m: Msg) => void; collapsed: boolean; size: 0 | 1 | 2; hidden: boolean; dim: boolean; maxWidth: number;
+  onUser: (m: Msg) => void; onLong: (m: Msg) => void; collapsed: boolean; size: 0 | 1 | 2; hidden: boolean; dim: boolean; maxWidth: number; locked?: boolean;
 }) {
   const list = useRef<FlatList>(null);
   const rows = useMemo<Row[]>(() => [...chat.map((m) => ({ t: "msg" as const, m, at: m.created_at })), ...gifts.map((e) => ({ t: "gift" as const, e, g: catalog[e.gift_id], at: e.created_at }))]
@@ -86,12 +86,12 @@ export function LiveChat({ chat, gifts, catalog, me, topRank, tr, palette, onUse
   }
   return (
     <Animated.View entering={FadeIn.duration(180)} style={[{ maxWidth, opacity: dim ? 0 : 1 }]} pointerEvents={dim ? "none" : "box-none"} testID="live-chat">
-      <View style={c.tools} pointerEvents="box-none">
+      {!locked && <View style={c.tools} pointerEvents="box-none">
         <GlassButton testID="chat-collapse-toggle" icon={collapsed ? "chevron-up" : "chevron-down"} label={collapsed ? "Expand chat" : "Collapse chat"} size={32}
           onPress={() => setLiveUI({ chatCollapsed: !collapsed })} />
         {!collapsed && <GlassButton testID="chat-resize" icon="resize-outline" label="Resize chat" size={32} onPress={() => setLiveUI({ chatSize: ((size + 1) % 3) as 0 | 1 | 2 })} />}
         <GlassButton testID="chat-hide" icon="eye-off-outline" label="Hide chat" size={32} onPress={() => setLiveUI({ chatHidden: true })} />
-      </View>
+      </View>}
       <FlatList
         ref={list}
         testID="stream-chat-list"
