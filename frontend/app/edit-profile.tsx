@@ -72,8 +72,8 @@ export default function EditProfile() {
           <TextInput testID="edit-username-input" style={[s.input, { flex: 1, paddingLeft: 0, backgroundColor: "transparent" }]} value={username}
             onChangeText={(v) => setUsername(v.toLowerCase().replace(/[^a-z0-9_.]/g, ""))} autoCapitalize="none" maxLength={20} placeholder="yourname" placeholderTextColor={colors.muted} />
         </View>
-        <ColorField testID="edit-name-color" label="Name colour" value={nameColor} onChange={setNameColor} />
-        <ColorField testID="edit-username-color" label="@username colour" value={handleColor} onChange={setHandleColor} />
+        <ColorField testID="edit-name-color" label="Name color" value={nameColor} onChange={setNameColor} />
+        <ColorField testID="edit-username-color" label="@username color" value={handleColor} onChange={setHandleColor} />
         <View style={{ flexDirection: "row", alignItems: "center", gap: spacing.md, minHeight: 44 }}>
           <Text style={[s.label, { flex: 1 }]}>Neon glow on my @username</Text>
           <Switch testID="edit-username-glow-switch" value={handleGlow} onValueChange={setHandleGlow} />

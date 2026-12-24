@@ -29,7 +29,7 @@ export function VibeLevelCard() {
       <View style={{ flex: 1, gap: 4 }}>
         <Text style={s.title}>Vibe level {x.level} · {x.rank}</Text>
         <View style={s.track}><View style={[s.fill, { width: `${Math.round(x.progress * 100)}%`, backgroundColor: colors.brandPrimary }]} /></View>
-        <Text style={s.sub}>{x.next_level_at ? `${x.xp.toLocaleString()} / ${x.next_level_at.toLocaleString()} XP` : `${x.xp.toLocaleString()} XP · max level`} · {x.challenges.filter((c) => c.done).length}/{x.challenges.length} weekly challenges</Text>
+        <Text style={s.sub}>{x.next_level_at ? `${x.xp.toLocaleString("en-US")} / ${x.next_level_at.toLocaleString("en-US")} XP` : `${x.xp.toLocaleString("en-US")} XP · max level`} · {x.challenges.filter((c) => c.done).length}/{x.challenges.length} weekly challenges</Text>
       </View>
       <Icon name="chevron-forward" size={18} color={colors.muted} />
     </Pressable>

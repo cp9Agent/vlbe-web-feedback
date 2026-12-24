@@ -61,12 +61,12 @@ export function SubscriptionSetup({ info, uid }: { info: SubInfo; uid: string })
           <TextInput testID="family-name-input" style={s.input} value={family} onChangeText={setFamily} maxLength={24} placeholder="Family name for your subscribers (e.g. Night Owls)" placeholderTextColor={colors.muted} />
           <Text style={s.muted}>Your subscribers show this family name under their name when someone views them from your live.</Text>
           <EmblemEditor emblem={emblem} setEmblem={setEmblem} emoji={emoji} setEmoji={setEmoji} family={family} />
-          <Text style={s.label}>Family chat colour</Text>
+          <Text style={s.label}>Family chat color</Text>
           <View style={s.wrap}>
             <Pressable testID="family-chat-color-none" onPress={() => setChatColor("")} style={[s.chip, !chatColor && s.chipOn]}><Text style={[s.chipText, !chatColor && s.chipTextOn]}>Off</Text></Pressable>
             {CHAT_COLORS.map((c) => <Pressable key={c} testID={`family-chat-color-${c.slice(1)}`} onPress={() => setChatColor(c)} style={[s.swatch, { backgroundColor: c }, chatColor === c && s.swatchOn]} />)}
           </View>
-          <Text style={s.muted}>Perk: your subscribers' chat messages use this colour on your lives, with an emblem-framed photo.</Text>
+          <Text style={s.muted}>Perk: your subscribers' chat messages use this color on your lives, with an emblem-framed photo.</Text>
           <Text style={s.label}>Silver thank-you gift (3 months)</Text>
           <View style={s.wrap}>
             <Pressable testID="silver-gift-none" onPress={() => setSilverGift("")} style={[s.chip, !silverGift && s.chipOn]}><Text style={[s.chipText, !silverGift && s.chipTextOn]}>Off</Text></Pressable>
@@ -95,7 +95,7 @@ export function SubscriptionSetup({ info, uid }: { info: SubInfo; uid: string })
   );
 }
 
-// Emblem colours/emoji are the streamer's own art: identical in light and dark themes.
+// Emblem colors/emoji are the streamer's own art: identical in light and dark themes.
 const EMBLEM_COLORS = ["#FF6A00", "#E11D48", "#7C3AED", "#2563EB", "#059669", "#F5B301", "#111111", "#FFFFFF"];
 const SHAPES = ["shield", "circle", "diamond", "hex"] as const;
 const GOLD_GIFTS = [{ id: "rose", name: "Rose", coins: 1 }, { id: "heart", name: "Big Love", coins: 5 }, { id: "fire", name: "On Fire", coins: 10 },
@@ -214,7 +214,7 @@ export function SubscribeButton({ info, uid, name }: { info: SubInfo; uid: strin
   return (
     <>
       <Button testID="subscribe-button" icon="star" variant={info.is_subscribed ? "secondary" : "primary"}
-        title={info.is_subscribed ? `Subscribed · until ${new Date(info.sub_expires!).toLocaleDateString()}` : `Subscribe · ${info.sub_price.toLocaleString()} coins/mo`}
+        title={info.is_subscribed ? `Subscribed · until ${new Date(info.sub_expires!).toLocaleDateString("en-US")}` : `Subscribe · ${info.sub_price.toLocaleString("en-US")} coins/mo`}
         onPress={() => setOpen(true)} style={{ marginTop: spacing.sm }} />
       <Modal visible={open} transparent animationType="slide" onRequestClose={() => setOpen(false)}>
         <Pressable style={s.backdrop} onPress={() => setOpen(false)} />
@@ -229,7 +229,7 @@ export function SubscribeButton({ info, uid, name }: { info: SubInfo; uid: strin
               </View>
             )}
             {info.sub_tier?.next_tier_days != null && <Text testID="subscribe-next-tier" style={s.muted}>Stay subscribed {info.sub_tier.next_tier_days} more days for a {info.sub_tier.tier === "bronze" ? "silver" : "gold"} frame. Letting it lapse starts over at bronze.</Text>}
-            <View style={s.row}><Coin size={16} /><Text style={s.title}>{info.sub_price.toLocaleString()} coins for 30 days</Text></View>
+            <View style={s.row}><Coin size={16} /><Text style={s.title}>{info.sub_price.toLocaleString("en-US")} coins for 30 days</Text></View>
             <Text style={s.muted}>Paid from your coins. All sales are final. You'll get a subscriber badge in their live chat.</Text>
             <Button testID="subscribe-confirm" title={info.is_subscribed ? "Renew" : "Subscribe"} loading={busy} onPress={go} />
           </View>

@@ -8,7 +8,7 @@ import { Icon, toast } from "@/src/components/ui";
 import { PAD_MAX_MS, playSound, SoundRef, stopSound } from "@/src/giftSound";
 import { font, radius, spacing } from "@/src/theme";
 
-// Overlay on live video: colours stay the same in light and dark mode.
+// Overlay on live video: colors stay the same in light and dark mode.
 const WHITE = "#FFFFFF";
 const PAD_COLORS = ["#B4475B", "#4F7FA8", "#5E9A6E", "#B0874A", "#7D62A8", "#3F9A9A", "#B5654A", "#6C7A8C"];
 

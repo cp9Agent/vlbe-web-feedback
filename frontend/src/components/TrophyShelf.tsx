@@ -4,7 +4,7 @@ import { font, makeStyles, radius, spacing } from "@/src/theme";
 
 export type Trophy = { week: string; rank: number; active_members?: number; game_nights?: number };
 const MEDALS = ["🥇", "🥈", "🥉"];
-const weekLabel = (w: string) => `Week of ${new Date(`${w}T12:00:00Z`).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}`;
+const weekLabel = (w: string) => `Week of ${new Date(`${w}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}`;
 
 // A tribe's past weekly medals (top 3 of each week), newest first.
 export function TrophyShelf({ trophies, counts, compact }: { trophies: Trophy[]; counts?: Record<string, number>; compact?: boolean }) {

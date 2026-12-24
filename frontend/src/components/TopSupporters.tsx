@@ -31,7 +31,7 @@ export function TopSupporters({ uid, name }: { uid: string; name: string }) {
             <StyledName st={r.user.style} numberOfLines={1} style={[s.name, { flexShrink: 1 }]}>{r.user.name}</StyledName>
             <FamilyBadge testID={`top-supporter-family-${i + 1}`} fb={r.fb} size={16} />
           </View>
-          <Text style={s.coins}>🪙 {r.coins.toLocaleString()}</Text>
+          <Text style={s.coins}>🪙 {r.coins.toLocaleString("en-US")}</Text>
         </Pressable>
       ))}
     </View>

@@ -13,9 +13,9 @@ type Item = { user: User; scheme: { label: string; colors: string[] }; uses: num
 type Contest = { month: string; ends_at: string; votes: Record<string, number>; my_vote: string | null; prize: number;
   winner: { user: User; scheme: { label: string; colors: string[] } | null; votes: number; month: string } | null };
 
-const monthName = (k: string) => new Date(Number(k.slice(0, 4)), Number(k.slice(5, 7)) - 1, 1).toLocaleDateString(undefined, { month: "long" });
+const monthName = (k: string) => new Date(Number(k.slice(0, 4)), Number(k.slice(5, 7)) - 1, 1).toLocaleDateString("en-US", { month: "long" });
 
-// Explore: most-used shared colour schemes — preview and apply in one tap, plus the monthly "Scheme of the month" vote.
+// Explore: most-used shared color schemes — preview and apply in one tap, plus the monthly "Scheme of the month" vote.
 export function SchemeGallery() {
   const s = useStyles();
   const { colors } = useTheme();
@@ -45,12 +45,12 @@ export function SchemeGallery() {
   };
   return (
     <View testID="scheme-gallery" style={{ gap: spacing.sm }}>
-      <Text style={s.title}>🎨 Colour scheme gallery</Text>
+      <Text style={s.title}>🎨 Color scheme gallery</Text>
       {!!c && (
         <View testID="scheme-contest" style={s.contest}>
           <Text style={s.label}>🏆 Scheme of the month · {monthName(c.month)}</Text>
           <Text style={s.muted}>
-            {c.my_vote ? "Thanks for voting! " : "Vote for your favourite — one vote a month. "}
+            {c.my_vote ? "Thanks for voting! " : "Vote for your favorite — one vote a month. "}
             {daysLeft} day{daysLeft === 1 ? "" : "s"} left · winner gets 👑 + {c.prize} coins
           </Text>
           {!!c.winner && (

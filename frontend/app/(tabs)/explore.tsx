@@ -18,7 +18,7 @@ type YtVideo = { id: string; title: string; channel: string; thumbnail?: string 
 type YtResp = { configured: boolean; items: YtVideo[]; error?: string };
 
 // TikTok, Instagram and Facebook don't share their explore feeds, so these open in their own app/site.
-// Brand colours stay the same in light and dark themes.
+// Brand colors stay the same in light and dark themes.
 const OUTSIDE = [
   { id: "tiktok", label: "TikTok", icon: "logo-tiktok", color: "#000000", url: "https://www.tiktok.com/explore" },
   { id: "instagram", label: "Instagram", icon: "logo-instagram", color: "#C13584", url: "https://www.instagram.com/explore/" },
@@ -99,7 +99,7 @@ export default function Explore() {
               {item.thumbnail ? <Image source={{ uri: item.thumbnail }} style={s.thumb} contentFit="cover" /> : <View style={s.thumb} />}
               <View style={{ padding: spacing.md, gap: 2 }}>
                 <Text numberOfLines={2} style={s.ytTitle}>{item.title}</Text>
-                <Text numberOfLines={1} style={s.ytMeta}>{item.channel}{item.views != null ? ` · ${item.views.toLocaleString()} views` : ""}</Text>
+                <Text numberOfLines={1} style={s.ytMeta}>{item.channel}{item.views != null ? ` · ${item.views.toLocaleString("en-US")} views` : ""}</Text>
               </View>
             </Pressable>
           )}

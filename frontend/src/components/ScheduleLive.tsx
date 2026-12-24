@@ -10,7 +10,7 @@ import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 
 export type Scheduled = { schedule_id: string; user_id: string; title: string; category?: string | null; starts_at: string; status: string; reminded: boolean; reminder_count: number };
 
-const dayLabel = (d: Date, i: number) => (i === 0 ? "Today" : i === 1 ? "Tomorrow" : d.toLocaleDateString(undefined, { weekday: "short", day: "numeric" }));
+const dayLabel = (d: Date, i: number) => (i === 0 ? "Today" : i === 1 ? "Tomorrow" : d.toLocaleDateString("en-US", { weekday: "short", day: "numeric" }));
 const pad = (n: number) => String(n).padStart(2, "0");
 function countdown(iso: string, nowMs: number) {
   const ms = new Date(iso).getTime() - nowMs;
@@ -21,7 +21,7 @@ function countdown(iso: string, nowMs: number) {
   return `Starts in ${pad(m)}:${pad(Math.floor((ms % 60000) / 1000))}`;
 }
 type Best = { enough_data: boolean; slots: { starts_at: string; share: number }[] };
-const when = (iso: string) => new Date(iso).toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+const when = (iso: string) => new Date(iso).toLocaleString("en-US", { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
 // Go Live screen: plan a live for later. Followers get a join alert when it starts.
 export function ScheduleLive({ title, category }: { title: string; category: string }) {
@@ -65,7 +65,7 @@ export function ScheduleLive({ title, category }: { title: string; category: str
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: spacing.sm }}>
             {[...best.data.slots].sort((a, b) => b.share - a.share).map((b, i) => (
               <Pressable key={b.starts_at} testID={`best-time-${i}`} style={s.chip} onPress={() => pick(b.starts_at)}>
-                <Text style={s.chipText}>{new Date(b.starts_at).toLocaleString(undefined, { weekday: "short", hour: "numeric" })} · {Math.round(b.share * 100)}%</Text>
+                <Text style={s.chipText}>{new Date(b.starts_at).toLocaleString("en-US", { weekday: "short", hour: "numeric" })} · {Math.round(b.share * 100)}%</Text>
               </Pressable>
             ))}
           </View>

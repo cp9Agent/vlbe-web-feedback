@@ -7,7 +7,7 @@ import { api, User } from "@/src/api";
 import { Avatar, Icon, toast } from "@/src/components/ui";
 import { font, radius, spacing } from "@/src/theme";
 
-// Live overlay sheet: fixed dark colours so it reads the same over any video.
+// Live overlay sheet: fixed dark colors so it reads the same over any video.
 const WHITE = "#FFFFFF";
 const SHEET = "#17151C";
 const DIM = "rgba(0,0,0,0.5)";

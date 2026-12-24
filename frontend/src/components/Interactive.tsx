@@ -57,7 +57,7 @@ export function InteractiveBlock({ post }: { post: Post }) {
         <Text style={s.kind}>{TITLE.countdown}</Text>
         <Text style={s.q}>{it.question}</Text>
         <Text testID={`countdown-${id}`} style={s.count}>{t ?? "🎉 It's here!"}</Text>
-        {!!it.ends_at && <Text style={s.meta}>{new Date(it.ends_at).toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</Text>}
+        {!!it.ends_at && <Text style={s.meta}>{new Date(it.ends_at).toLocaleString("en-US", { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</Text>}
       </View>
     );
   }
@@ -197,7 +197,7 @@ export function VibeCheck({ post }: { post: Post }) {
   );
 }
 
-// Fixed mood colours (same in light and dark themes).
+// Fixed mood colors (same in light and dark themes).
 const MOOD_COLORS: Record<string, string> = { "🔥": "#F97316", "😂": "#EAB308", "😍": "#EC4899", "😮": "#8B5CF6", "😢": "#3B82F6", "😡": "#EF4444" };
 
 const useVibeStyles = makeStyles((c) => ({

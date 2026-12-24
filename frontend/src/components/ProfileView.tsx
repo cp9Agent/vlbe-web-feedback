@@ -64,8 +64,8 @@ export function ProfileView({ uid, bottomPad = 0 }: { uid: string; bottomPad?: n
     <View>
       <View testID="streamer-level" style={s.levelRow}>
         <View style={s.levelPill}><Icon name="radio" size={12} color={colors.onBrandPrimary} /><Text style={s.levelText}>Streamer Lv {p.streamer_level}</Text></View>
-        <Text style={s.levelSub}>{p.diamonds_earned.toLocaleString()} / {p.next_level_at.toLocaleString()} diamonds to next level</Text>
-        {p.diamonds != null && <Text testID="profile-diamonds" style={s.levelSub}>💎 {p.diamonds.toLocaleString()} diamonds</Text>}
+        <Text style={s.levelSub}>{p.diamonds_earned.toLocaleString("en-US")} / {p.next_level_at.toLocaleString("en-US")} diamonds to next level</Text>
+        {p.diamonds != null && <Text testID="profile-diamonds" style={s.levelSub}>💎 {p.diamonds.toLocaleString("en-US")} diamonds</Text>}
       </View>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.badges} testID="profile-badges">
         {p.badges.map((b) => (

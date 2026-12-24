@@ -24,7 +24,7 @@ export function LiveBadge({ viewers }: { viewers?: number }) {
   return (
     <View style={s.badgeRow}>
       <View style={s.live}><Text style={s.liveText}>LIVE</Text></View>
-      {viewers !== undefined && <View style={s.viewers}><Text style={s.viewersText}>{viewers.toLocaleString()} watching</Text></View>}
+      {viewers !== undefined && <View style={s.viewers}><Text style={s.viewersText}>{viewers.toLocaleString("en-US")} watching</Text></View>}
     </View>
   );
 }
@@ -64,7 +64,7 @@ export default function Live() {
                   {item.cover ? <Image source={imgSrc(item.cover)} style={s.thumb} contentFit="cover" transition={200} /> : <View style={[s.thumb, s.thumbFallback]} />}
                   <LinearGradient colors={["transparent", "rgba(0,0,0,0.6)"]} style={s.thumbScrim} />
                   <View style={s.badgePos}><LiveBadge /></View>
-                  <Text style={s.thumbViewers}>{item.viewers.toLocaleString()} viewers</Text>
+                  <Text style={s.thumbViewers}>{item.viewers.toLocaleString("en-US")} viewers</Text>
                 </View>
                 <View style={s.info}>
                   <Avatar uri={item.host.avatar} name={item.host.name} size={28} />

@@ -2,7 +2,7 @@ import { Ionicons } from "@react-native-vector-icons/ionicons";
 import { useEffect, useRef, useState } from "react";
 import { LinearGradient } from "expo-linear-gradient";
 import * as Haptics from "expo-haptics";
-import { AccessibilityInfo, Dimensions, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { AccessibilityInfo, Dimensions, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { Image } from "expo-image";
 import Animated, { Easing, FadeOut, interpolate, SlideInLeft, useAnimatedStyle, useSharedValue, withRepeat, withTiming, ZoomIn } from "react-native-reanimated";
@@ -12,7 +12,8 @@ import { Gift, GiftEvent, Goal, TopGifter } from "@/src/api";
 import { playGiftSound } from "@/src/giftSound";
 import { Avatar, Button } from "@/src/components/ui";
 import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
-import { getMixer } from "@/src/liveMixer";
+import { CinematicOverlay } from "@/src/components/CinematicOverlay";
+import { effectiveGiftQuality, getMixer, QUALITY_PARTICLES } from "@/src/liveMixer";
 
 // Gift/coin colors are item artwork: identical in light and dark themes.
 export const COIN = "#F5B301";
@@ -68,7 +69,7 @@ export function GiftSheet({ visible, onClose, gifts, balance, onSend, onGetCoins
             <Text style={s.title}>Send a gift</Text>
             <Pressable testID="gift-get-coins" style={s.balance} onPress={onGetCoins}>
               <Coin size={16} />
-              <Text testID="gift-balance" style={s.balanceText}>{balance.toLocaleString()}</Text>
+              <Text testID="gift-balance" style={s.balanceText}>{balance.toLocaleString("en-US")}</Text>
               <Ionicons name="add-circle" size={18} color={colors.onSurface} />
             </Pressable>
           </View>
@@ -79,7 +80,7 @@ export function GiftSheet({ visible, onClose, gifts, balance, onSend, onGetCoins
                 <Pressable key={g.id} testID={`gift-option-${g.id}`} onPress={() => { setSel(g); setCombo(0); }} style={[s.cell, on && s.cellOn]}>
                   <GiftArt gift={g} size={56} live />
                   <Text numberOfLines={1} style={s.giftName}>{g.name}</Text>
-                  <View style={s.cost}><Coin size={11} /><Text style={s.costText}>{g.coins.toLocaleString()}</Text></View>
+                  <View style={s.cost}><Coin size={11} /><Text style={s.costText}>{g.coins.toLocaleString("en-US")}</Text></View>
                   {g.tier >= 3 && <Text style={s.tier}>LEGENDARY</Text>}
                 </Pressable>
               );
@@ -89,7 +90,7 @@ export function GiftSheet({ visible, onClose, gifts, balance, onSend, onGetCoins
             placeholder="Add a personal note (pinned on screen)" placeholderTextColor={colors.muted} />
           <Button testID="gift-send-button" title={!sel ? "Pick a gift" : combo > 0 ? `Send again · x${combo + 1} combo` : `Send ${sel.name}`}
             disabled={!sel} onPress={send} />
-          <Text style={s.final}>All gifts are final and can't be reversed.</Text>
+          <Text style={s.final}>All gifts are final and can&apos;t be reversed.</Text>
         </View>
       </KeyboardAvoidingView>
     </Modal>
@@ -209,6 +210,9 @@ function Ring({ p, d, color }: { p: any; d: number; color: string }) {
 }
 
 const TIER_TITLE = ["", "NICE!", "EPIC!", "LEGENDARY!"];
+// Seven rarities: higher ones get more particles, rings, a longer sequence and a signature sound stinger.
+const RARITY_LEVEL: Record<string, number> = { common: 1, rare: 2, epic: 3, legendary: 4, mythical: 5, celestial: 6, primordial: 7 };
+const RARITY_TITLE: Record<string, string> = { common: "NICE!", rare: "RARE!", epic: "EPIC!", legendary: "LEGENDARY!", mythical: "MYTHICAL!", celestial: "CELESTIAL!", primordial: "PRIMORDIAL!" };
 
 // Respect "Reduce Motion": fewer particles and no screen shake.
 let reduceMotion = false;
@@ -234,7 +238,9 @@ function Spark({ p, i, n, colors }: { p: any; i: number; n: number; colors: stri
 
 function Sparks({ p, gift }: { p: any; gift: Gift }) {
   // lighter when the phone is struggling (see liveMixer fxLite) so particles never cost the live video frames
-  const n = reduceMotion ? 8 : getMixer().fxLite ? Math.min(10, gift.tier * 4) : gift.tier >= 3 ? 36 : gift.tier === 2 ? 24 : 14;
+  // particles scale with rarity and the viewer's gift quality level (auto-lowered when the device struggles)
+  const base = (RARITY_LEVEL[gift.rarity ?? ""] ?? gift.tier) * 7 + 8;
+  const n = reduceMotion ? 8 : Math.max(4, Math.round(base * QUALITY_PARTICLES[effectiveGiftQuality()]));
   const colors = [gift.color, gift.color2 ?? COIN, COIN, WHITE];
   return <>{Array.from({ length: n }, (_, i) => <Spark key={i} p={p} i={i} n={n} colors={colors} />)}</>;
 }
@@ -242,12 +248,14 @@ function Sparks({ p, gift }: { p: any; gift: Gift }) {
 function BigGift({ ev, gift, onDone, sound }: { ev: GiftEvent; gift: Gift; onDone: () => void; sound: boolean }) {
   useEffect(() => {
     if (sound) playGiftSound(gift);
-    if (gift.tier >= 2) Haptics.impactAsync(gift.tier >= 3 ? Haptics.ImpactFeedbackStyle.Heavy : Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+    if (Platform.OS !== "web" && gift.tier >= 2 && getMixer().haptics) Haptics.impactAsync(gift.tier >= 3 ? Haptics.ImpactFeedbackStyle.Heavy : Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const s = useStyles();
   const p = useSharedValue(0);
   const { flyers, core } = choreo(gift);
-  const dur = gift.tier >= 3 ? 4800 : gift.tier === 2 ? 3800 : 3000;
+  const lvl = RARITY_LEVEL[gift.rarity ?? ""] ?? gift.tier;
+  const cinematic = !!gift.video_path && effectiveGiftQuality() !== "lite";
+  const dur = cinematic ? Math.round((gift.duration ?? 5) * 1000) : 2600 + lvl * 450;
   // keep latest onDone in a ref so parent re-renders (polling) don't reset the dismiss timer
   const done = useRef(onDone);
   done.current = onDone;
@@ -289,6 +297,9 @@ function BigGift({ ev, gift, onDone, sound }: { ev: GiftEvent; gift: Gift; onDon
       <Ring p={p} d={0.26} color={gift.color2 ?? COIN} />
       {gift.tier >= 2 && <Ring p={p} d={0.5} color={gift.color} />}
       {gift.tier >= 3 && <Ring p={p} d={0.34} color={COIN} />}
+      {lvl >= 6 && <Ring p={p} d={0.42} color={WHITE} />}
+      {lvl >= 7 && <Ring p={p} d={0.6} color={gift.color2 ?? COIN} />}
+      {cinematic && <CinematicOverlay path={gift.video_path!} />}
       <Sparks p={p} gift={gift} />
       {flyers.map((f, i) => <Flyer key={i} p={p} f={f} gift={gift} />)}
       {core !== "none" && (
@@ -298,7 +309,7 @@ function BigGift({ ev, gift, onDone, sound }: { ev: GiftEvent; gift: Gift; onDon
       )}
       <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: WHITE }, flash]} />
       <View style={s.titleWrap}>
-        {gift.tier >= 1 && <Animated.Text testID="gift-tier-title" style={[s.tierTitle, { textShadowColor: gift.color }, title]}>{ev.combo > 1 ? `COMBO x${ev.combo}!` : TIER_TITLE[gift.tier] ?? ""}</Animated.Text>}
+        {gift.tier >= 1 && <Animated.Text testID="gift-tier-title" style={[s.tierTitle, { textShadowColor: gift.color }, title]}>{ev.combo > 1 ? `COMBO x${ev.combo}!` : RARITY_TITLE[gift.rarity ?? ""] ?? TIER_TITLE[gift.tier] ?? ""}</Animated.Text>}
         <Animated.View entering={ZoomIn.delay(250)} testID="gift-fullscreen-sender" style={{ flexDirection: "row", alignItems: "center", gap: 8, justifyContent: "center", alignSelf: "center", maxWidth: "88%", backgroundColor: "rgba(0,0,0,0.55)", borderRadius: 24, paddingHorizontal: 12, paddingVertical: 6 }}>
           <Avatar uri={ev.sender_avatar} name={ev.sender_name} size={36} />
           <Text numberOfLines={2} style={[s.bigText, { flexShrink: 1 }]}>{ev.sender_name} sent {gift.name}{ev.combo > 1 ? ` x${ev.combo}` : ""}!</Text>
@@ -335,7 +346,7 @@ export function GiftLayer({ events, gifts, ready, sound = true, animate = true, 
       return next;
     });
     const bigs = fresh.filter((e) => (map[e.gift_id]?.tier ?? 1) >= 1);
-    if (bigs.length && animate) setBig((q) => {
+    if (bigs.length && animate && getMixer().giftsVisible) setBig((q) => {
       const [playing, ...rest] = q;
       const tier = (e: GiftEvent) => map[e.gift_id]?.tier ?? 1;
       const merged: GiftEvent[] = rest.map((x) => ({ ...x }));
@@ -413,7 +424,7 @@ export function TopGifters({ list }: { list: TopGifter[] }) {
             <View style={[s.crown, { backgroundColor: RANK[i] }]}><Ionicons name="trophy" size={8} color="#000000" /></View>
           </View>
           <View style={s.topName}><RankTrophy rank={i + 1} testID={`top-gifter-trophy-${i + 1}`} /><Text numberOfLines={1} style={s.topNameText}>{t.name}</Text></View>
-          <View style={s.cost}><Coin size={10} /><Text style={s.topCoins}>{t.coins.toLocaleString()}</Text></View>
+          <View style={s.cost}><Coin size={10} /><Text style={s.topCoins}>{t.coins.toLocaleString("en-US")}</Text></View>
         </View>
       ))}
     </View>
@@ -428,7 +439,7 @@ export function GoalBar({ goal }: { goal: Goal | null }) {
     <View testID="stream-goal" style={s.goal}>
       <View style={s.goalRow}>
         <Text numberOfLines={1} style={s.goalTitle}>{pct >= 1 ? "Goal reached! " : "Goal: "}{goal.title}</Text>
-        <Text style={s.goalNum}>{goal.progress.toLocaleString()}/{goal.target.toLocaleString()}</Text>
+        <Text style={s.goalNum}>{goal.progress.toLocaleString("en-US")}/{goal.target.toLocaleString("en-US")}</Text>
       </View>
       <View style={s.track}><View style={[s.fill, { width: `${pct * 100}%` }]} /></View>
     </View>

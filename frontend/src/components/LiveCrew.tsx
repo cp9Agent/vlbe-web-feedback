@@ -13,9 +13,10 @@ import { Avatar, Button, Icon, toast } from "@/src/components/ui";
 import { useAuth } from "@/src/auth";
 import type { ReportTarget } from "@/src/components/ReportSheet";
 import { font, makeStyles, spacing, useTheme } from "@/src/theme";
+import { setTileRect, useTiles } from "@/src/liveTiles";
 import { uploadForm } from "@/src/utils/upload";
 
-// Live overlay colours sit on top of video, so they stay the same in light and dark mode.
+// Live overlay colors sit on top of video, so they stay the same in light and dark mode.
 const WHITE = "#FFFFFF";
 const DIM = "rgba(0,0,0,0.55)";
 
@@ -23,6 +24,16 @@ type Guest = NonNullable<LiveState["guests"]>[number];
 const act = async (path: string, body?: any, ok?: string) => {
   try { await api(path, { method: "POST", body: body ?? {} }); if (ok) toast(ok); return true; } catch (e: any) { toast(e.message); return false; }
 };
+
+// SmartSync box: when the live is on LiveKit, the box is transparent and the room draws this guest's real-time
+// video track exactly here (see LiveRoom). The JPEG snapshot path below only runs if live video isn't available.
+function LiveTileSpot({ uid, audioOnly }: { uid: string; audioOnly?: boolean }) {
+  const ref = useRef<any>(null);
+  const measure = () => ref.current?.measureInWindow?.((x: number, y: number, w: number, h: number) => { if (w > 0 && !audioOnly) setTileRect(uid, { x, y, w, h }); });
+  useEffect(() => () => setTileRect(uid, null), [uid]);
+  useEffect(() => { if (audioOnly) setTileRect(uid, null); }, [audioOnly, uid]);
+  return <View ref={ref} collapsable={false} onLayout={measure} style={{ flex: 1 }} />;
+}
 
 function MyGuestCam({ sid, granted, onAsk }: { sid: string; granted: boolean; onAsk: () => void }) {
   const ref = useRef<CameraView>(null);
@@ -47,12 +58,13 @@ function MyGuestCam({ sid, granted, onAsk }: { sid: string; granted: boolean; on
   return <CameraView ref={ref} style={{ flex: 1 }} facing="front" onCameraReady={() => setReady(true)} animateShutter={false} />;
 }
 
-// Up to 5 guest boxes on the stream.
+// Up to 8 guest boxes on the stream.
 export function GuestBoxes({ sid, lv, myId, camGranted, askCam }: { sid: string; lv?: LiveState; myId?: string; camGranted: boolean; askCam: () => void }) {
   const s = useStyles();
   const qc = useQueryClient();
   const [pick, setPick] = useState<Guest | null>(null);
   const guests = lv?.guests ?? [];
+  const tiles = useTiles();
   const canMod = lv?.my_role === "host" || lv?.my_role === "security";
   const refresh = () => qc.invalidateQueries({ queryKey: ["live", sid] });
   if (!guests.length) return null;
@@ -62,8 +74,11 @@ export function GuestBoxes({ sid, lv, myId, camGranted, askCam }: { sid: string;
         {guests.map((g) => {
           const mine = g.user_id === myId;
           return (
-            <Pressable key={g.user_id} testID={`guest-box-${g.user_id}`} style={s.box} onPress={() => (canMod || mine) && setPick(g)}>
-              {mine ? <MyGuestCam sid={sid} granted={camGranted} onAsk={askCam} />
+            <Pressable key={g.user_id} testID={`guest-box-${g.user_id}`} style={[s.box, tiles.connected && !g.audio_only && { backgroundColor: "transparent" },
+              tiles.speaking.includes(g.user_id) && { borderColor: "#F5C24A", borderWidth: 2 }]} onPress={() => (canMod || mine) && setPick(g)}>
+              {g.audio_only ? <View testID={`guest-speaker-${g.user_id}`} style={s.empty}><Avatar uri={g.avatar} name={g.name} size={40} /><Icon name="mic" size={12} color={WHITE} /></View>
+                : tiles.connected ? <LiveTileSpot uid={g.user_id} />
+                : mine ? <MyGuestCam sid={sid} granted={camGranted} onAsk={askCam} />
                 : g.frame_seq ? <Image source={{ uri: guestFrameUrl(sid, g.user_id, g.frame_seq) }} style={{ flex: 1 }} contentFit="cover" transition={0} cachePolicy="none" />
                 : <View style={s.empty}><Avatar uri={g.avatar} name={g.name} size={36} /></View>}
               <View style={s.label}>
@@ -101,15 +116,15 @@ export function GuestPanel({ sid, lv, isMinor }: { sid: string; lv?: LiveState; 
   const qc = useQueryClient();
   const refresh = () => qc.invalidateQueries({ queryKey: ["live", sid] });
   if (!lv?.is_live) return null;
-  const full = (lv.guests ?? []).length >= 5;
+  const full = (lv.guests ?? []).length >= 8; // matches backend MAX_GUESTS
   if (lv.my_role === "host" && (lv.guest_requests ?? []).length) {
     return (
       <View testID="guest-requests" style={s.panel}>
-        <Text style={s.panelTitle}>Want to join your guest boxes ({(lv.guests ?? []).length}/5)</Text>
+        <Text style={s.panelTitle}>Want to join your guest boxes ({(lv.guests ?? []).length}/8)</Text>
         {(lv.guest_requests ?? []).map((r) => (
           <View key={r.user_id} style={s.reqRow}>
             <Avatar uri={r.avatar} name={r.name} size={28} />
-            <Text numberOfLines={1} style={s.reqName}>@{r.username}</Text>
+            <Text numberOfLines={1} style={s.reqName}>@{r.username}{(r as any).mode === "audio" ? " · 🎙️ voice only" : " · 📹 video"}</Text>
             <Pressable testID={`guest-decline-${r.user_id}`} style={s.small} onPress={async () => { await act(`/streams/${sid}/guests/decline`, { user_id: r.user_id }); refresh(); }}><Text style={s.smallText}>No</Text></Pressable>
             <Pressable testID={`guest-accept-${r.user_id}`} style={[s.small, s.yes]} onPress={async () => { await act(`/streams/${sid}/guests/accept`, { user_id: r.user_id }, "Guest added"); refresh(); }}><Text style={[s.smallText, { color: "#000000" }]}>Accept</Text></Pressable>
           </View>
@@ -127,6 +142,18 @@ export function GuestPanel({ sid, lv, isMinor }: { sid: string; lv?: LiveState; 
     );
   }
   if (full) return null;
+  if (!lv.requested) {
+    return (
+      <View style={{ flexDirection: "row", gap: 8, alignSelf: "flex-start" }}>
+        <Pressable testID="guest-request-button" style={s.joinBtn} onPress={async () => { await act(`/streams/${sid}/guests/request`, {}, "Request sent to the streamer"); refresh(); }}>
+          <Icon name="people" size={16} color={WHITE} /><Text style={s.joinText}>Ask to join</Text>
+        </Pressable>
+        <Pressable testID="guest-request-voice-button" style={s.joinBtn} onPress={async () => { await act(`/streams/${sid}/guests/request`, { audio_only: true }, "Request to speak sent. Your camera stays off"); refresh(); }}>
+          <Icon name="mic" size={16} color={WHITE} /><Text style={s.joinText}>Ask to speak</Text>
+        </Pressable>
+      </View>
+    );
+  }
   return (
     <Pressable testID={lv.requested ? "guest-cancel-request-button" : "guest-request-button"} style={[s.joinBtn, lv.requested && { opacity: 0.85 }]}
       onPress={async () => {

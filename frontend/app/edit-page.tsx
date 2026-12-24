@@ -64,7 +64,7 @@ export default function EditPage() {
       }
       const bannerPath = banner.asset ? await uploadImage(banner.asset) : banner.path ?? "";
       if (st.bg_type === "photo" && !st.bg_image) throw new Error("Choose a background photo or pick another background");
-      if ((st.bg_type === "solid" || st.bg_type === "gradient") && !st.bg_color) throw new Error("Pick a background colour first");
+      if ((st.bg_type === "solid" || st.bg_type === "gradient") && !st.bg_color) throw new Error("Pick a background color first");
       await api("/me", { method: "PATCH", body: { ...f, top_friends: top, song: songBody, banner: bannerPath, style: st } });
       qc.invalidateQueries({ queryKey: ["user", uid] });
       qc.invalidateQueries({ queryKey: ["feed"] });
@@ -101,7 +101,7 @@ export default function EditPage() {
         {!!(banner.asset || banner.path) && <Button testID="page-banner-remove" title="Remove banner" variant="secondary" icon="trash-outline" onPress={() => setBanner({ path: null })} />}
         <AIImageButton purpose="banner" label="Make a banner with AI" onImage={(p) => setBanner({ path: p })} />
         <StyleEditor st={st} set={setSt} name={user?.name ?? ""} username={user?.username ?? ""} />
-        <Text style={s.label}>PAGE THEME {st.bg_type && st.bg_type !== "theme" ? "(used for colours only)" : ""}</Text>
+        <Text style={s.label}>PAGE THEME {st.bg_type && st.bg_type !== "theme" ? "(used for colors only)" : ""}</Text>
         <View style={s.themes}>
           {Object.entries(PROFILE_THEMES).map(([id, t]) => (
             <Pressable key={id} testID={`page-theme-${id}`} onPress={() => setF((o) => ({ ...o, profile_theme: id }))} style={[s.themeTile, f.profile_theme === id && s.themeOn]}>

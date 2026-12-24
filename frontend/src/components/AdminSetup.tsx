@@ -58,7 +58,7 @@ export function AdminSetup({ bottom }: { bottom: number }) {
         <Text style={s.muted}>Live video is checked automatically every 10 minutes.{hist.data?.last_check ? ` Last check ${fmt(hist.data.last_check)}.` : ""}</Text>
         {hist.data?.days.map((d) => (
           <View key={d.date} testID={`livekit-day-${d.date}`} style={s.dayRow}>
-            <Text style={s.mono}>{new Date(d.date + "T12:00:00").toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" })}</Text>
+            <Text style={s.mono}>{new Date(d.date + "T12:00:00").toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" })}</Text>
             <Text style={[s.mono, { color: !d.checks ? s.muted.color : d.failed ? s.bad.color : s.ok.color }]}>
               {!d.checks ? "No checks" : d.failed ? `⚠️ ${d.failed} of ${d.checks} failed` : `✅ All ${d.checks} OK`}
             </Text>
@@ -93,7 +93,7 @@ export function AdminSetup({ bottom }: { bottom: number }) {
   );
 }
 
-const fmt = (iso: string) => new Date(iso).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+const fmt = (iso: string) => new Date(iso).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
 const useStyles = makeStyles((c) => ({
   card: { borderWidth: 2, borderColor: c.onSurface, borderRadius: radius.md, padding: spacing.lg, gap: spacing.sm, backgroundColor: c.surfaceSecondary },

@@ -7,7 +7,7 @@ import { SchemePreviewModal } from "@/src/components/SchemePreview";
 import { toast } from "@/src/components/ui";
 import { accentsFrom, font, makeStyles, radius, spacing } from "@/src/theme";
 
-// On a streamer's profile: their shared colour scheme — preview, then apply in one tap.
+// On a streamer's profile: their shared color scheme — preview, then apply in one tap.
 export function SharedSchemeButton({ uid, name, scheme }: { uid: string; name: string; scheme: { label: string; colors: string[] } }) {
   const s = useStyles();
   const [open, setOpen] = useState(false);
@@ -15,7 +15,7 @@ export function SharedSchemeButton({ uid, name, scheme }: { uid: string; name: s
     setOpen(false);
     await applyPalette("custom", scheme.colors, scheme.label);
     api(`/users/${uid}/scheme/applied`, { method: "POST" }).catch(() => {});
-    toast(`Applied ${name}'s colour scheme`);
+    toast(`Applied ${name}'s color scheme`);
   };
   return (
     <>
@@ -25,7 +25,7 @@ export function SharedSchemeButton({ uid, name, scheme }: { uid: string; name: s
         </View>
         <Text numberOfLines={1} style={s.text}>🎨 Use {name}'s scheme</Text>
       </Pressable>
-      <SchemePreviewModal accents={open ? accentsFrom(scheme.colors) : null} title={scheme.label} subtitle={`${name}'s colour scheme · replaces your custom scheme`}
+      <SchemePreviewModal accents={open ? accentsFrom(scheme.colors) : null} title={scheme.label} subtitle={`${name}'s color scheme · replaces your custom scheme`}
         onClose={() => setOpen(false)} onApply={apply} />
     </>
   );

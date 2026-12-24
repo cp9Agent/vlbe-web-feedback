@@ -97,7 +97,7 @@ const dark: ThemeColors = {
 
 export const defaultScheme = "light" satisfies ColorScheme;
 
-// Colour schemes users can pick in Settings. They swap the accent colours; light/dark still applies.
+// Color schemes users can pick in Settings. They swap the accent colors; light/dark still applies.
 type Accents = Pick<ThemeColors, "accent1" | "accent2" | "accent3" | "accent4" | "accent5" | "logo" | "gradientA" | "gradientB">;
 export const PALETTES: { id: string; label: string; colors: Accents }[] = [
   { id: "jewel", label: "Muted jewel", colors: { accent1: "#7FAF6A", accent2: "#D9804F", accent3: "#CC6685", accent4: "#D9AE45", accent5: "#4F9AB3", logo: "#FF5F1F", gradientA: "#A9C99A", gradientB: "#D98AA2" } },
@@ -159,7 +159,7 @@ export function setTempPalette(p: Accents | null) {
 }
 let customLabel = "My custom";
 export const getCustomLabel = () => customLabel;
-// Five picked colours -> a full accent set (gradient from the 1st and 3rd; the logo stays neon orange).
+// Five picked colors -> a full accent set (gradient from the 1st and 3rd; the logo stays neon orange).
 export const accentsFrom = (five: string[]): Accents => ({ accent1: five[0], accent2: five[1], accent3: five[2], accent4: five[3], accent5: five[4],
   logo: "#FF5F1F", gradientA: five[0], gradientB: five[2] });
 export const fiveOf = (a: Accents) => [a.accent1, a.accent2, a.accent3, a.accent4, a.accent5];
@@ -184,7 +184,7 @@ export function setCustomPalette(five: string[] | null, label?: string) {
   if (!custom && palette === "custom") palette = "jewel";
   listeners.forEach((fn) => fn());
 }
-// Theme colours for a given accent set (used by scheme previews without applying them).
+// Theme colors for a given accent set (used by scheme previews without applying them).
 export function themedWith(base: ThemeColors, p: Accents | null, scheme: ColorScheme): ThemeColors {
   if (!p) return base;
   // Text on accent buttons: white on dark accents (custom/shared schemes), black otherwise

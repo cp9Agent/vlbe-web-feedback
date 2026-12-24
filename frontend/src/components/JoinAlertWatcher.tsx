@@ -10,7 +10,7 @@ import { font, radius, spacing } from "@/src/theme";
 
 type JoinAlert = { alert_id: string; kind: "join" | "reminder" | "shoutout" | "nudge" | "gamer_match" | "squad" | "game_night" | "support_overdue" | "livekit_down" | "livekit_ok" | "versus"; post_id?: string | null; tag?: string | null; stream_id: string | null; title: string; host: User; starts_at?: string | null; created_at: string };
 
-// Fixed colours: this banner floats over any screen.
+// Fixed colors: this banner floats over any screen.
 const WHITE = "#FFFFFF";
 const BG = "#17151C";
 const RED = "#EF4444";

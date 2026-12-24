@@ -30,9 +30,9 @@ export default function Rewards() {
           refreshControl={<RefreshControl refreshing={xp.isFetching} onRefresh={() => { xp.refetch(); lb.refetch(); }} />}>
           <View testID="rewards-level" style={s.hero}>
             <Text style={s.big}>Level {x.level}</Text>
-            <Text style={s.rank}>{x.rank} · {x.xp.toLocaleString()} XP</Text>
+            <Text style={s.rank}>{x.rank} · {x.xp.toLocaleString("en-US")} XP</Text>
             <View style={s.track}><View style={[s.fill, { width: `${Math.round(x.progress * 100)}%`, backgroundColor: colors.brandPrimary }]} /></View>
-            <Text style={s.sub}>{x.next_level_at ? `${(x.next_level_at - x.xp).toLocaleString()} XP to level ${x.level + 1}` : "You reached the top level!"} · {x.week_xp} XP this week</Text>
+            <Text style={s.sub}>{x.next_level_at ? `${(x.next_level_at - x.xp).toLocaleString("en-US")} XP to level ${x.level + 1}` : "You reached the top level!"} · {x.week_xp} XP this week</Text>
           </View>
 
           <Pressable testID="open-game-leaderboard" style={[s.hero, s.row]} onPress={() => router.push("/games" as any)}>

@@ -168,7 +168,9 @@ export type Stream = {
 export type Message = { message_id: string; sender_id: string; text: string; created_at: string; kind?: "clip_react" | "clip_reply";
   rateable?: boolean; rating?: "up" | "down" | null;
   clip?: { post_id: string; media_type: string; image: string; thumb?: string | null; caption: string; title?: string | null } | null };
-export type Gift = { id: string; name: string; icon: string; coins: number; tier: number; color: string; color2?: string; anim?: string };
+export type Rarity = "common" | "rare" | "epic" | "legendary" | "mythical" | "celestial" | "primordial";
+export type Gift = { id: string; name: string; icon: string; coins: number; tier: number; color: string; color2?: string; anim?: string;
+  rarity?: Rarity; studio?: boolean; video_path?: string | null; sound_path?: string | null; duration?: number; volume?: number; min_quality?: string; published?: boolean; season?: string | null };
 export type GiftEvent = {
   id: string; sender_id: string; sender_name: string; sender_avatar?: string | null; gift_id: string;
   coins: number; combo: number; note?: string | null; created_at: string;
@@ -181,7 +183,7 @@ export type LiveState = {
   host_muted?: boolean; ingress?: boolean;
   sounds?: { id: string; pad: number; stop?: boolean; sound: import("@/src/giftSound").SoundRef | null; created_at: string }[];
   gift_sounds?: Record<string, import("@/src/giftSound").SoundRef>;
-  guests?: { user_id: string; name: string; username: string; avatar?: string | null; muted: boolean; muted_by?: string | null; frame_seq: number }[];
+  guests?: { user_id: string; name: string; username: string; avatar?: string | null; muted: boolean; muted_by?: string | null; audio_only?: boolean; frame_seq: number }[];
   guest_requests?: { user_id: string; name: string; username: string; avatar?: string | null }[];
   my_role?: "host" | "security" | "guest" | "viewer"; invited?: boolean; requested?: boolean; wallpaper?: string | null; gifts: GiftEvent[]; top_gifters: TopGifter[]; offstream_call?: boolean; host_call_id?: string | null;
   battle?: import("@/src/components/LiveBattle").Battle | null;

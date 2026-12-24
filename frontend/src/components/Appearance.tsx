@@ -26,7 +26,7 @@ export async function applyPalette(id: string, five?: string[], label?: string) 
   await storage.setItem(PALETTE_KEY, id);
 }
 
-// Settings: pick a colour scheme (tap to preview first), build your own, and share it on your profile.
+// Settings: pick a color scheme (tap to preview first), build your own, and share it on your profile.
 export function PalettePicker() {
   const s = useStyles();
   const { colors } = useTheme();
@@ -82,7 +82,7 @@ export function PalettePicker() {
           const gift = gifts.find((g) => g.id === p.id);
           const on = live || !!gift;
           const dt = seasonDate(p, live ? "to" : "from");
-          const when = dt.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+          const when = dt.toLocaleDateString("en-US", { month: "short", day: "numeric" });
           const days = daysUntil(dt);
           return (
             <Pressable key={p.id} testID={`palette-${p.id}`} disabled={!on} onPress={() => setPreview({ id: p.id, label: p.label })}

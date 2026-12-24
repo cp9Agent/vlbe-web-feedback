@@ -1,5 +1,6 @@
 import { AudioPlayer, createAudioPlayer, setAudioModeAsync } from "expo-audio";
 import { getMixer } from "@/src/liveMixer";
+import { someoneSpeaking } from "@/src/liveTiles";
 
 import { Gift, imgSrc } from "@/src/api";
 
@@ -57,7 +58,7 @@ function playSrc(key: string, src: any, maxMs?: number) {
     }
     const p = players[key];
     // headroom so effects never clip or drown out voices; during lives the mixer's Gifts & effects slider scales it
-    p.volume = liveAudio ? 0.75 * getMixer().effects : 0.9;
+    p.volume = liveAudio ? 0.75 * getMixer().effects * (someoneSpeaking() ? 0.45 : 1) : 0.9; // ducked under voices
     p.seekTo(0);
     p.play();
   } catch {}
@@ -87,7 +88,21 @@ export function stopSounds() {
 let overrides: Record<string, SoundRef> = {};
 export function setGiftSoundOverrides(m: Record<string, SoundRef> | undefined) { overrides = m ?? {}; }
 
+// Signature rarity stingers layered under premium gifts (original, generated for VlBΞ, normalized to -3 dBFS).
+const RARITY_SFX: Record<string, any> = {
+  epic: require("../assets/sounds/r_epic.wav"), legendary: require("../assets/sounds/r_legendary.wav"), mythical: require("../assets/sounds/r_mythical.wav"),
+  celestial: require("../assets/sounds/r_celestial.wav"), primordial: require("../assets/sounds/r_primordial.wav"),
+};
 export function playGiftSound(g: Gift) {
+  if (RARITY_SFX[g.rarity ?? ""]) {
+    try {
+      const st = createAudioPlayer(RARITY_SFX[g.rarity!]);
+      st.volume = (liveAudio ? 0.6 * getMixer().effects * (someoneSpeaking() ? 0.45 : 1) : 0.75) * (g.volume ?? 1);
+      st.play();
+      setTimeout(() => { try { st.remove(); } catch {} }, 4600);
+    } catch {}
+  }
+  if (g.sound_path) return playSound({ sound_id: `studio_${g.id}`, title: g.name, path: g.sound_path }, GIFT_SOUND_MAX_MS);
   if (overrides[g.id]) return playSound(overrides[g.id], GIFT_SOUND_MAX_MS);
   if (SOURCES[g.id]) return play(g.id);
   play(g.tier >= 3 ? "fanfare" : "pop");

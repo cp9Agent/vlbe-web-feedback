@@ -7,7 +7,7 @@ import { api, imgSrc } from "@/src/api";
 import { toast } from "@/src/components/ui";
 import { font, radius, spacing } from "@/src/theme";
 
-// Dark sheet over the live video: fixed colours.
+// Dark sheet over the live video: fixed colors.
 const WHITE = "#FFFFFF";
 const SHEET = "#17151C";
 const GOLD = "#E2B04A";

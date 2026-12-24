@@ -6,7 +6,7 @@ import { TIER_COLORS } from "@/src/components/FamilyEmblem";
 import { Avatar } from "@/src/components/ui";
 import { font, radius, spacing } from "@/src/theme";
 
-// Fixed party colours: confetti looks the same in light and dark themes.
+// Fixed party colors: confetti looks the same in light and dark themes.
 const BITS = ["#FF6A00", "#F5B301", "#22C55E", "#3B82F6", "#EC4899", "#A855F7", "#FFFFFF"];
 
 function Piece({ i, h, w }: { i: number; h: number; w: number }) {

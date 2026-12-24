@@ -15,7 +15,7 @@ const BG_TYPES = [
   { id: "photo", label: "Photo" },
 ] as const;
 
-// Name, @, fonts, glow, page background, card colours and section layout.
+// Name, @, fonts, glow, page background, card colors and section layout.
 export function StyleEditor({ st, set, name, username }: { st: PageStyle; set: (fn: (o: PageStyle) => PageStyle) => void; name: string; username: string }) {
   const s = useStyles();
   const { colors } = useTheme();
@@ -48,8 +48,8 @@ export function StyleEditor({ st, set, name, username }: { st: PageStyle; set: (
         <StyledName st={st} style={s.pName}>{name || "Your name"}</StyledName>
         <StyledHandle st={st} style={s.pHandle}>@{username || "you"}</StyledHandle>
       </View>
-      <ColorField testID="style-name-color" label="Name colour" value={st.name_color} onChange={put("name_color")} />
-      <ColorField testID="style-handle-color" label="@username colour" value={st.handle_color} onChange={put("handle_color")} />
+      <ColorField testID="style-name-color" label="Name color" value={st.name_color} onChange={put("name_color")} />
+      <ColorField testID="style-handle-color" label="@username color" value={st.handle_color} onChange={put("handle_color")} />
       <Text style={s.sub}>Name font</Text>
       <View style={s.wrap}>
         {NAME_FONTS.map((f) => {
@@ -65,7 +65,7 @@ export function StyleEditor({ st, set, name, username }: { st: PageStyle; set: (
         <Text style={s.switchText}>Glow around my name</Text>
         <Switch testID="style-glow-switch" value={!!st.name_glow} onValueChange={put("name_glow")} />
       </View>
-      {!!st.name_glow && <ColorField testID="style-glow-color" label="Glow colour" value={st.glow_color} onChange={put("glow_color")} />}
+      {!!st.name_glow && <ColorField testID="style-glow-color" label="Glow color" value={st.glow_color} onChange={put("glow_color")} />}
       <View style={s.switchRow}>
         <Text style={s.switchText}>Neon glow on my @username</Text>
         <Switch testID="style-handle-glow-switch" value={!!st.handle_glow} onValueChange={put("handle_glow")} />
@@ -90,7 +90,7 @@ export function StyleEditor({ st, set, name, username }: { st: PageStyle; set: (
         })}
       </View>
       {st.bg_type === "theme" || !st.bg_type ? <Text style={s.hint}>Pick a page theme below.</Text> : null}
-      {(st.bg_type === "solid" || st.bg_type === "gradient") && <ColorField testID="style-bg-color" label={st.bg_type === "gradient" ? "Gradient start" : "Background colour"} value={st.bg_color} onChange={put("bg_color")} />}
+      {(st.bg_type === "solid" || st.bg_type === "gradient") && <ColorField testID="style-bg-color" label={st.bg_type === "gradient" ? "Gradient start" : "Background color"} value={st.bg_color} onChange={put("bg_color")} />}
       {st.bg_type === "gradient" && <ColorField testID="style-bg-color2" label="Gradient end" value={st.bg_color2} onChange={put("bg_color2")} />}
       {st.bg_type === "photo" && (
         <View style={{ gap: spacing.sm }}>
@@ -99,12 +99,12 @@ export function StyleEditor({ st, set, name, username }: { st: PageStyle; set: (
           {!!st.bg_image && <Text testID="style-bg-photo-ready" style={s.hint}>✓ Background photo ready</Text>}
         </View>
       )}
-      <ColorField testID="style-text-color" label="Text colour on my page" value={st.text_color} onChange={put("text_color")} />
+      <ColorField testID="style-text-color" label="Text color on my page" value={st.text_color} onChange={put("text_color")} />
 
       <Text style={[s.label, { marginTop: spacing.md }]}>CARDS, BORDERS & BUTTONS</Text>
-      <ColorField testID="style-card-color" label="Card colour" value={st.card_color} onChange={put("card_color")} />
-      <ColorField testID="style-border-color" label="Border colour" value={st.border_color} onChange={put("border_color")} />
-      <ColorField testID="style-button-color" label="Button & header colour" value={st.button_color} onChange={put("button_color")} />
+      <ColorField testID="style-card-color" label="Card color" value={st.card_color} onChange={put("card_color")} />
+      <ColorField testID="style-border-color" label="Border color" value={st.border_color} onChange={put("border_color")} />
+      <ColorField testID="style-button-color" label="Button & header color" value={st.button_color} onChange={put("button_color")} />
 
       <Text style={[s.label, { marginTop: spacing.md }]}>SECTIONS — ORDER & SHOW/HIDE</Text>
       {order.map((k, i) => (

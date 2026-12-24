@@ -18,8 +18,8 @@ export function OwnerEarningsCard() {
   return (
     <View testID="owner-earnings-card" style={s.card}>
       <View style={s.row}><Icon name="bar-chart" size={20} color={colors.onSurface} /><Text style={s.title}>Your 10% · weekly</Text></View>
-      <Text testID="owner-earnings-week" style={s.num}>💎 {d.this_week.diamonds.toLocaleString()} this week (${d.this_week.usd.toFixed(2)})</Text>
-      <Text style={s.sub}>Total kept for updates, operations and maintenance: 💎 {d.total_diamonds.toLocaleString()}</Text>
+      <Text testID="owner-earnings-week" style={s.num}>💎 {d.this_week.diamonds.toLocaleString("en-US")} this week (${d.this_week.usd.toFixed(2)})</Text>
+      <Text style={s.sub}>Total kept for updates, operations and maintenance: 💎 {d.total_diamonds.toLocaleString("en-US")}</Text>
       <View style={s.chart}>
         {d.weeks.map((w) => (
           <View key={w.week_start} style={s.col} testID={`owner-week-${w.week_start}`}>

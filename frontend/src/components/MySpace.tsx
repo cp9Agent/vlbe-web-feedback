@@ -23,14 +23,14 @@ export type MySpaceProfile = User & {
   song?: { path: string; title: string; artist?: string } | null; top_friends?: User[]; is_me?: boolean; page_style?: PageStyle;
 };
 
-// Black or white, whichever reads better on a user-picked colour.
+// Black or white, whichever reads better on a user-picked color.
 export function contrastInk(hex: string) {
   const n = parseInt(hex.slice(1), 16);
   const [r, g, b] = [(n >> 16) & 255, (n >> 8) & 255, n & 255];
   return 0.299 * r + 0.587 * g + 0.114 * b > 150 ? "#000000" : "#FFFFFF";
 }
 
-// Ink (text colour) on the user's page background.
+// Ink (text color) on the user's page background.
 export const pageInk = (theme?: string, ps?: PageStyle) => ps?.text_color || (PROFILE_THEMES[theme ?? "midnight"] ?? PROFILE_THEMES.midnight).ink;
 
 export function ThemeBackdrop({ theme, ps, children }: { theme?: string; ps?: PageStyle; children: React.ReactNode }) {
@@ -108,7 +108,7 @@ export function MySpaceSections({ p, badges }: { p: MySpaceProfile; badges?: Rea
       <Box ps={ps} testID="profile-headline-box" title={`${first.toUpperCase()}'S STATUS`} color={colors.accent4}>
         {!!p.headline && <Text style={[s.headline, tx]}>"{p.headline}"</Text>}
         {!!p.mood && <Text style={[s.mono, tx]}>MOOD: {p.mood}</Text>}
-        <Text style={[s.mono, tx]}>PROFILE VIEWS: {(p.profile_views ?? 0).toLocaleString()}</Text>
+        <Text style={[s.mono, tx]}>PROFILE VIEWS: {(p.profile_views ?? 0).toLocaleString("en-US")}</Text>
       </Box>
     ),
     about: !!p.about_me && <Box ps={ps} testID="profile-about-box" title={`ABOUT ${first.toUpperCase()}`} color={colors.accent3}><Text style={[s.body, tx]}>{p.about_me}</Text></Box>,

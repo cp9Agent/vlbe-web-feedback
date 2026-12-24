@@ -6,7 +6,7 @@ import { api } from "@/src/api";
 import { toast } from "@/src/components/ui";
 import { font, makeStyles, radius, SEASONAL, seasonActive, spacing } from "@/src/theme";
 
-// In a live: gift the streamer a seasonal colour scheme (free). They keep it unlocked all year.
+// In a live: gift the streamer a seasonal color scheme (free). They keep it unlocked all year.
 export function SchemeGiftSheet({ visible, onClose, streamId, hostName }: { visible: boolean; onClose: () => void; streamId: string; hostName: string }) {
   const s = useStyles();
   const insets = useSafeAreaInsets();

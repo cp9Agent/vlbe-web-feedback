@@ -1,14 +1,16 @@
-import { useEffect, useRef } from "react";
-import { View } from "react-native";
+import { useEffect, useRef, useState } from "react";
+import { Pressable, Text, View } from "react-native";
 
 import { api } from "@/src/api";
 import type { LiveRoomProps } from "@/src/components/LiveRoom";
 import { autoGuard, qualityName } from "@/src/smartStream";
 import { getMixer, useMixer } from "@/src/liveMixer";
+import { getTiles, setMediaConnected, setSpeaking, subscribeTiles } from "@/src/liveTiles";
 import { loadVideoQuality, qualityOptions, readSenderStats, readViewerStats, StreamStats } from "@/src/videoQuality";
 
 // Web / desktop browser (Mac or PC): real-time video + voice with LiveKit, including screen sharing.
-export function LiveRoom({ roomType, id, video, muted, cameraOff, front = true, screenShare, hostId, style, onStatus, onStats }: LiveRoomProps) {
+export function LiveRoom({ roomType, id, video, muted, cameraOff, front = true, screenShare, hostId, style, onStatus, onStats, secondary }: LiveRoomProps) {
+  const [audioBlocked, setAudioBlocked] = useState(false);
   const holder = useRef<any>(null);
   const roomRef = useRef<any>(null);
   const publishRef = useRef(false);
@@ -18,6 +20,7 @@ export function LiveRoom({ roomType, id, video, muted, cameraOff, front = true, 
     let alive = true;
     let room: any = null;
     let timer: any = null;
+    const cleanups: (() => void)[] = [];
     onStatus?.("connecting");
     (async () => {
       try {
@@ -30,10 +33,18 @@ export function LiveRoom({ roomType, id, video, muted, cameraOff, front = true, 
         roomRef.current = room;
         publishRef.current = auth.publish;
         const draw = () => render(lk, room, holder.current, video, hostId, front);
+        // redraw on guest-box moves only (speaking changes don't touch the media elements)
+        let tileKey = "";
+        if (!secondary) cleanups.push(subscribeTiles(() => { const k = JSON.stringify(getTiles().rects); if (k !== tileKey) { tileKey = k; draw(); } }));
         room.on(lk.RoomEvent.TrackSubscribed, draw).on(lk.RoomEvent.TrackUnsubscribed, draw).on(lk.RoomEvent.LocalTrackPublished, draw)
-          .on(lk.RoomEvent.LocalTrackUnpublished, draw).on(lk.RoomEvent.Disconnected, () => alive && onStatus?.("unavailable"));
+          .on(lk.RoomEvent.LocalTrackUnpublished, draw).on(lk.RoomEvent.Disconnected, () => { if (!secondary) setMediaConnected(false); if (alive) onStatus?.("unavailable"); })
+          .on(lk.RoomEvent.ActiveSpeakersChanged, (sp: any[]) => { if (!secondary) setSpeaking(sp.map((p) => p.identity)); })
+          // Browsers block sound until the viewer taps: show a "Tap for sound" button instead of silent video
+          .on(lk.RoomEvent.AudioPlaybackStatusChanged, () => setAudioBlocked(!room.canPlaybackAudio));
         await room.connect(auth.server_url, auth.token);
         if (!alive) return room.disconnect();
+        if (!secondary) setMediaConnected(true);
+        setAudioBlocked(!room.canPlaybackAudio);
         if (auth.publish) {
           await room.localParticipant.setMicrophoneEnabled(!muted);
           if (video) await room.localParticipant.setCameraEnabled(!cameraOff && !audioOnlyRef.current, { facingMode: front ? "user" : "environment" });
@@ -81,7 +92,7 @@ export function LiveRoom({ roomType, id, video, muted, cameraOff, front = true, 
         if (alive) onStatus?.("unavailable");
       }
     })();
-    return () => { alive = false; clearInterval(timer); room?.disconnect(); roomRef.current = null; };
+    return () => { alive = false; clearInterval(timer); cleanups.forEach((f) => f()); if (!secondary) { setMediaConnected(false); setSpeaking([]); } room?.disconnect(); roomRef.current = null; };
   }, [roomType, id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => { if (publishRef.current) roomRef.current?.localParticipant.setMicrophoneEnabled(!muted).catch(() => {}); }, [muted]);
@@ -107,29 +118,66 @@ export function LiveRoom({ roomType, id, video, muted, cameraOff, front = true, 
     roomRef.current?.localParticipant.setScreenShareEnabled(!!screenShare, { audio: true, resolution: { width: 1920, height: 1080, frameRate: 30 } }).catch(() => {});
   }, [screenShare]);
 
-  return <View ref={holder} style={style} pointerEvents="none" />;
+  return (
+    <>
+      <View ref={holder} style={style} pointerEvents="none" />
+      {audioBlocked && (
+        <Pressable testID="live-tap-for-sound" onPress={() => roomRef.current?.startAudio?.().then(() => setAudioBlocked(false)).catch(() => {})}
+          style={{ position: "absolute", alignSelf: "center", bottom: "32%", backgroundColor: "rgba(12,10,6,0.8)", borderColor: "#F5C24A", borderWidth: 1, borderRadius: 22, paddingHorizontal: 18, minHeight: 44, justifyContent: "center", zIndex: 40 }}>
+          <Text style={{ color: "#FFFFFF", fontWeight: "800" }}>🔊 Tap for sound</Text>
+        </Pressable>
+      )}
+    </>
+  );
 }
 
-// Show the main picture (screen share / game feed > host camera > my camera) and play everyone's audio.
+// Show the main picture (screen share / game feed > host camera > my camera), each guest's live video in their box, and play everyone's audio once.
 function render(lk: any, room: any, el: HTMLElement | null, video: boolean, hostId?: string, front?: boolean) {
   if (!el || !room) return;
-  el.innerHTML = "";
+  // Reuse one media element per track (no re-creating audio/video on every redraw → no glitches, no leaks)
+  const cache: Map<string, HTMLMediaElement> = ((el as any).__lk ??= new Map());
+  const tracks: Map<string, any> = ((el as any).__lkt ??= new Map());
+  const used = new Set<string>();
+  const get = (track: any, key: string) => {
+    let e = cache.get(key);
+    if (!e) { e = track.attach() as HTMLMediaElement; cache.set(key, e); tracks.set(key, track); }
+    used.add(key);
+    if (e.parentElement !== el) el.appendChild(e);
+    return e;
+  };
+  const prune = () => cache.forEach((e, k) => { if (!used.has(k)) { tracks.get(k)?.detach?.(e); e.remove(); (e as any).srcObject = null; cache.delete(k); tracks.delete(k); } });
   const remotes: any[] = Array.from(room.remoteParticipants.values());
   const pubs = remotes.flatMap((p: any) => Array.from(p.trackPublications.values()).map((pub: any) => ({ p, pub })));
   for (const { pub } of pubs) {
-    if (pub.track && pub.kind === "audio") { const a = pub.track.attach(); a.style.display = "none"; el.appendChild(a); }
+    if (pub.track && pub.kind === "audio") { const a = get(pub.track, `a:${pub.trackSid}`); a.style.display = "none"; }
   }
-  if (!video) return;
+  if (!video) return prune();
+  const meHost = !!hostId && room.localParticipant.identity === hostId;
   const vids = pubs.filter(({ pub }) => pub.track && pub.kind === "video");
   const pick = vids.find(({ pub }) => pub.source === lk.Track.Source.ScreenShare)
     ?? vids.find(({ p }) => p.identity.endsWith("_game"))
-    ?? vids.find(({ p }) => !hostId || p.identity === hostId) ?? vids[0];
+    ?? (meHost ? undefined : vids.find(({ p }) => !hostId || p.identity === hostId) ?? vids.find(({ p }) => !getTiles().rects[p.identity]));
   const localScreen = Array.from(room.localParticipant.trackPublications.values()).find((pub: any) => pub.source === lk.Track.Source.ScreenShare && pub.track) as any;
   const localCam = Array.from(room.localParticipant.trackPublications.values()).find((pub: any) => pub.source === lk.Track.Source.Camera && pub.track) as any;
-  const track = pick?.pub.track ?? localScreen?.track ?? localCam?.track;
-  if (!track) return;
-  const v = track.attach() as HTMLVideoElement;
-  Object.assign(v.style, { width: "100%", height: "100%", objectFit: "cover", transform: !pick && !localScreen && front ? "scaleX(-1)" : "none" });
-  v.muted = true;
-  el.appendChild(v);
+  const iAmGuest = !meHost && !!getTiles().rects[room.localParticipant.identity];
+  const track = pick?.pub.track ?? localScreen?.track ?? (iAmGuest ? undefined : localCam?.track);
+  if (track) {
+    const v = get(track, `main:${track.sid}`) as HTMLVideoElement;
+    Object.assign(v.style, { position: "static", left: "", top: "", borderRadius: "0", width: "100%", height: "100%", objectFit: "cover", transform: !pick && !localScreen && front ? "scaleX(-1)" : "none" });
+    v.muted = true;
+    el.appendChild(v);
+  }
+  // guest boxes: real-time WebRTC video drawn exactly where each box sits (adaptive stream picks the small layer)
+  const box = el.getBoundingClientRect();
+  for (const [uid, r] of Object.entries(getTiles().rects)) {
+    const t = uid === room.localParticipant.identity ? localCam?.track
+      : vids.find(({ p, pub }) => p.identity === uid && pub.source === lk.Track.Source.Camera)?.pub.track;
+    if (!t) continue;
+    const v = get(t, `tile:${uid}:${t.sid}`) as HTMLVideoElement;
+    Object.assign(v.style, { position: "absolute", left: `${r.x - box.left}px`, top: `${r.y - box.top}px`, width: `${r.w}px`, height: `${r.h}px`, objectFit: "cover", borderRadius: "12px",
+      transform: uid === room.localParticipant.identity ? "scaleX(-1)" : "none" });
+    v.muted = true;
+    el.appendChild(v);
+  }
+  prune();
 }

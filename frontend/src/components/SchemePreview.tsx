@@ -70,7 +70,7 @@ export function SchemePreviewModal({ accents, title, subtitle, onApply, onClose 
 const DEFAULT_FIVE = ["#7FAF6A", "#D9804F", "#CC6685", "#D9AE45", "#4F9AB3"];
 const NAMES = ["Main", "Second", "Third", "Fourth", "Fifth"];
 
-// Build your own scheme: pick five colours on the colour wheel, see it live, then save and apply.
+// Build your own scheme: pick five colors on the color wheel, see it live, then save and apply.
 export function CustomSchemeEditor({ visible, initial, initialLabel, onSave, onClose }: { visible: boolean; initial?: string[] | null; initialLabel?: string; onSave: (five: string[], label: string) => void; onClose: () => void }) {
   const insets = useSafeAreaInsets();
   const { colors } = useTheme();
@@ -88,10 +88,10 @@ export function CustomSchemeEditor({ visible, initial, initialLabel, onSave, onC
           <TextInput testID="custom-scheme-name-input" value={label} onChangeText={setLabel} maxLength={30} placeholder="Scheme name" placeholderTextColor={colors.muted}
             style={{ minHeight: 44, borderRadius: radius.md, backgroundColor: colors.surfaceTertiary, paddingHorizontal: spacing.md, fontFamily: font, fontSize: 15, color: colors.onSurface }} />
           {five.map((c, i) => (
-            <ColorField key={i} testID={`custom-scheme-color-${i}`} label={`${NAMES[i]} colour`} value={c}
+            <ColorField key={i} testID={`custom-scheme-color-${i}`} label={`${NAMES[i]} color`} value={c}
               onChange={(hex) => setFive((f) => f.map((x, j) => (j === i ? hex ?? DEFAULT_FIVE[i] : x)))} />
           ))}
-          <Text style={{ fontFamily: font, fontSize: 12, color: colors.muted }}>Tip: the main colour sits behind black text on buttons, so a lighter shade reads best.</Text>
+          <Text style={{ fontFamily: font, fontSize: 12, color: colors.muted }}>Tip: the main color sits behind black text on buttons, so a lighter shade reads best.</Text>
           <Button testID="custom-scheme-save" title="Save & apply" icon="color-palette" onPress={() => onSave(five, label)} />
         </ScrollView>
       </View>

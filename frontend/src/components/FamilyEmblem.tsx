@@ -7,10 +7,10 @@ import { Avatar } from "@/src/components/ui";
 export type Emblem = { type: "image"; path: string } | { type: "custom"; text: string; bg: string; fg: string; shape: "shield" | "circle" | "diamond" | "hex" };
 export type FamilyBadgeData = { name?: string; emoji?: string; emblem?: Emblem | null; tier?: "bronze" | "silver" | "gold"; sub_days?: number; next_tier_days?: number | null };
 
-// Subscriber tiers (fixed metal colours in both themes): bronze from day one, silver after 3 months, gold after 6.
+// Subscriber tiers (fixed metal colors in both themes): bronze from day one, silver after 3 months, gold after 6.
 export const TIER_COLORS = { bronze: "#CD7F32", silver: "#C0C7D1", gold: "#F5B301" } as const;
 
-// Emblem colours are the streamer's own art: identical in light and dark themes.
+// Emblem colors are the streamer's own art: identical in light and dark themes.
 export function EmblemArt({ emblem, size = 18 }: { emblem: Emblem; size?: number }) {
   if (emblem.type === "image") {
     return <Image testID="family-emblem-image" source={imgSrc(emblem.path)} style={{ width: size, height: size, borderRadius: size * 0.25 }} contentFit="cover" />;
@@ -28,7 +28,7 @@ export function EmblemArt({ emblem, size = 18 }: { emblem: Emblem; size?: number
   );
 }
 
-// Family perk on the streamer's lives: a subscriber's photo framed in the family colour with the emblem on the corner.
+// Family perk on the streamer's lives: a subscriber's photo framed in the family color with the emblem on the corner.
 export function FamilyFramedAvatar({ uri, name, fb, size = 26, testID }: { uri?: string | null; name: string; fb: FamilyBadgeData & { chat_color?: string | null }; size?: number; testID?: string }) {
   const ring = fb.tier ? TIER_COLORS[fb.tier] : (fb.emblem?.type === "custom" ? fb.emblem.bg : null) || fb.chat_color || TIER_COLORS.gold;
   return (

@@ -6,10 +6,10 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Button } from "@/src/components/ui";
 import { font, makeStyles, mono, spacing, useTheme } from "@/src/theme";
 
-// Preset swatches are user-pickable art colours, identical in light and dark mode.
+// Preset swatches are user-pickable art colors, identical in light and dark mode.
 const PRESETS = ["#FF2E93", "#FF6A00", "#FFE600", "#C6FF00", "#00E5FF", "#7A00FF", "#FFFFFF", "#000000"];
 
-// Full colour wheel + brightness + hex box for picking exact colours.
+// Full color wheel + brightness + hex box for picking exact colors.
 export function ColorWheelSheet({ visible, title, value, onPick, onClose }: {
   visible: boolean; title: string; value?: string; onPick: (hex: string) => void; onClose: () => void;
 }) {
@@ -40,7 +40,7 @@ export function ColorWheelSheet({ visible, title, value, onPick, onClose }: {
         <Text testID="color-wheel-hex" style={s.hex}>{hex}</Text>
         <View style={s.row}>
           <Button testID="color-wheel-cancel" title="Cancel" variant="secondary" style={{ flex: 1 }} onPress={onClose} />
-          <Button testID="color-wheel-done" title="Use colour" style={{ flex: 1 }} onPress={() => { onPick(hex); onClose(); }} />
+          <Button testID="color-wheel-done" title="Use color" style={{ flex: 1 }} onPress={() => { onPick(hex); onClose(); }} />
         </View>
       </View>
     </Modal>

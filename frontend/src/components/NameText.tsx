@@ -14,7 +14,7 @@ export const NAME_FONTS: { id: string; label: string; family?: string }[] = [
   { id: "lobster", label: "Retro script", family: "Lobster" },
 ];
 
-// User-picked colours stay identical in light and dark mode (they're the user's own art).
+// User-picked colors stay identical in light and dark mode (they're the user's own art).
 export function nameTextStyle(st?: NameStyle | null): TextStyle {
   if (!st) return {};
   const fam = NAME_FONTS.find((f) => f.id === st.name_font)?.family;

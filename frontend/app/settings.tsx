@@ -165,7 +165,7 @@ export default function Settings() {
           ))}
         </View>
 
-        <Text style={s.section}>Colour scheme</Text>
+        <Text style={s.section}>Color scheme</Text>
         <PalettePicker />
 
         <Text style={s.section}>App wallpaper</Text>

@@ -220,3 +220,12 @@ Feed with photos + 1:1 chat + profiles/follow, AIM-style chat-first, photo-first
 - 4 modes: Auto, Ultra HD (1080p60), Performance (540p30), Data Saver (360p); legacy hd/balanced mapped.
 - MixerSheet: streamer voice / guests / gifts & effects volumes (liveMixer). fxLite lightens gift particles when encoder CPU-limited, frames dropping, or Low Power Mode.
 - Not possible without custom native camera module: HDR/face-priority exposure/white balance/stabilization controls (iOS defaults apply). Delay shown is an estimate, not clock-synced measurement.
+
+## Dec 2026 — Audio/SmartSync/Polls/US English/Gift Engine foundation (iter 85+)
+- Guests: same LiveKit room; server decides publish sources (lk_guest_sources) + live update_participant (lk_sync_guest) on accept/leave/kick/mute; viewer kick removes participant + blocks token. Audio-only speakers ("Ask to speak"). MAX_GUESTS 8. Guest boxes draw real WebRTC tracks via liveTiles rect store (JPEG snapshots only when LiveKit unavailable). Host's own camera stays main.
+- Audio: active-speaker ducking of gift sounds, music mode (mic republish), audio diagnostics in StreamHealth, AudioCheck (mic meter + speaker test) on Go Live, web "Tap for sound".
+- Live polls: /streams/{sid}/poll, /poll/vote, /poll/end; LivePoll + PollSheet.
+- US English: color/favorite spelling, en-US dates/numbers.
+- Cinematic Gift Engine foundation: 7 rarities (rarity_of by coins), rarity stinger sounds r_*.wav, gift quality levels (Cinematic Ultra/High/Balanced/Performance/Lite) + visibility/haptics in mixer, idempotent gifts (event_id, unique index), Gift Studio admin (/gift-studio; /api/admin/gift-studio CRUD, upload overlay video+sound, preview, publish, versioning), CinematicOverlay (expo-video transparent overlay).
+- NOT produced: AAA 3D models/pre-rendered cinematics/creature audio — require external production (UE5/Blender), then upload in Gift Studio. Face/body-tracked AR gifts deferred to native build.
+- Iter 86/87 fixes: gift event_id race fixed via gift_claims reservation (TTL 24h); studio validates real uploaded files and type (video/*, audio/*), publish needs video or sound, rarity_auto kept, catalog sorted by coins, DELETE drafts, admin-only screen, labels/contrast/layout fixes, web haptics skipped, web tracks detached.

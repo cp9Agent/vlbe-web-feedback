@@ -63,6 +63,9 @@ export type StreamStats = {
   audioOnly?: boolean; reconnecting?: boolean; reconnects?: number;
   jitterMs?: number; droppedFrames?: number; limitedBy?: string; // sender: "cpu" | "bandwidth" | "none"
   bufferMs?: number; avSyncMs?: number; latencyMs?: number; // viewer: playout buffer, audio-vs-video offset, estimated glass-to-glass delay
+  // audio diagnostics (all from the SDK / WebRTC stats)
+  micPublished?: boolean; micLevel?: number; remoteAudio?: number; inLevel?: number;
+  audioJitterMs?: number; audioLossPct?: number; concealedPct?: number; audioKbps?: number; log?: string[];
 };
 
 // Read what the camera is actually sending from the WebRTC stats (same shape on web and native).
@@ -88,7 +91,7 @@ export async function readSenderStats(localParticipant: any, lk: any, prev: { by
 
 // Viewer side: what is actually arriving, from the receivers' WebRTC stats (works on web and native).
 // latencyMs is an estimate (half the round trip + playout buffer + ~60 ms capture/encode/decode), not a measured clock delay.
-type ViewerMark = { bytes: number; at: number; dropped: number; vd?: number; vn?: number; ad?: number; an?: number };
+type ViewerMark = { bytes: number; at: number; dropped: number; vd?: number; vn?: number; ad?: number; an?: number; ab?: number };
 export async function readViewerStats(videoTrack: any, audioTrack: any, prev: ViewerMark | null) {
   const read = async (t: any) => { try { const r = await t?.receiver?.getStats?.(); return r ? Array.from((r as any).values()) as any[] : []; } catch { return []; } };
   const [vr, ar] = await Promise.all([read(videoTrack), read(audioTrack)]);
@@ -119,8 +122,14 @@ export async function readViewerStats(videoTrack: any, audioTrack: any, prev: Vi
     bufferMs: vBuf != null || aBuf != null ? Math.round(playout) : undefined,
     avSyncMs: vBuf != null && aBuf != null ? Math.round(vBuf - aBuf) : undefined,
     latencyMs: vin || ain ? Math.round((rttMs ?? 80) / 2 + playout + 60) : undefined,
+    audioJitterMs: ain?.jitter != null ? Math.round(ain.jitter * 1000) : undefined,
+    audioLossPct: ain?.packetsReceived ? Math.round(((ain.packetsLost ?? 0) / (ain.packetsReceived + (ain.packetsLost ?? 0))) * 1000) / 10 : undefined,
+    // share of audio the receiver had to fill in (concealment) because packets were late or lost
+    concealedPct: ain?.totalSamplesReceived ? Math.round(((ain.concealedSamples ?? 0) / ain.totalSamplesReceived) * 1000) / 10 : undefined,
+    inLevel: ain?.audioLevel != null ? Math.round(ain.audioLevel * 100) : undefined,
+    audioKbps: prev && at > prev.at && ain ? Math.round((((ain.bytesReceived ?? 0) - (prev.ab ?? 0)) * 8) / (at - prev.at)) : undefined,
   };
-  return { out, mark: { bytes, at, dropped, vd: vin?.jitterBufferDelay, vn: vin?.jitterBufferEmittedCount, ad: ain?.jitterBufferDelay, an: ain?.jitterBufferEmittedCount } };
+  return { out, mark: { bytes, at, dropped, vd: vin?.jitterBufferDelay, vn: vin?.jitterBufferEmittedCount, ad: ain?.jitterBufferDelay, an: ain?.jitterBufferEmittedCount, ab: ain?.bytesReceived } };
 }
 
 // Viewers who fall this far behind get a "Catch up to Live" button; past AUTO_CATCHUP_MS for a while we rejoin automatically.

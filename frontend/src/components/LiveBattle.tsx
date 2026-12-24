@@ -9,7 +9,7 @@ import { LiveRoom } from "@/src/components/LiveRoom";
 import { Avatar, Icon, toast } from "@/src/components/ui";
 import { font, radius, spacing } from "@/src/theme";
 
-// Battle overlay sits on top of live video, so its colours stay the same in light and dark mode.
+// Battle overlay sits on top of live video, so its colors stay the same in light and dark mode.
 const WHITE = "#FFFFFF";
 const PINK = "#FF3B6B";
 const BLUE = "#3B82F6";
@@ -127,8 +127,8 @@ export function BattleOverlay({ battle, top, isHost, mediaReady, onChange }: { b
         </View>
       </View>
       <View testID="battle-vote-bar" style={s.bar} pointerEvents="none">
-        <View style={[s.seg, { width: `${lPct}%`, backgroundColor: PINK }]}><Text testID="battle-score-left" style={s.score}>{lScore.toLocaleString()}</Text></View>
-        <View style={[s.seg, { flex: 1, backgroundColor: BLUE, alignItems: "flex-end" }]}><Text testID="battle-score-right" style={s.score}>{rScore.toLocaleString()}</Text></View>
+        <View style={[s.seg, { width: `${lPct}%`, backgroundColor: PINK }]}><Text testID="battle-score-left" style={s.score}>{lScore.toLocaleString("en-US")}</Text></View>
+        <View style={[s.seg, { flex: 1, backgroundColor: BLUE, alignItems: "flex-end" }]}><Text testID="battle-score-right" style={s.score}>{rScore.toLocaleString("en-US")}</Text></View>
         <View style={s.clock} pointerEvents="none"><Text testID="battle-clock" style={s.clockText}>{ended ? "END" : `⚔️ ${clock(secs)}`}</Text></View>
       </View>
       <View style={s.supRow} pointerEvents="none">

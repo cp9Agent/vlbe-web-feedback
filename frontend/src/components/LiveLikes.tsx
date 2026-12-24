@@ -81,7 +81,7 @@ export function LiveLikes({ sid, likes, canLike }: { sid: string; likes: number;
           <Ionicons name="heart" size={26} color="#D95C6A" />
         </Pressable>
       )}
-      {likes + mine > 0 && <Text testID="live-like-count" style={styles.count}>{(likes + mine).toLocaleString()}</Text>}
+      {likes + mine > 0 && <Text testID="live-like-count" style={styles.count}>{(likes + mine).toLocaleString("en-US")}</Text>}
     </View>
   );
 }

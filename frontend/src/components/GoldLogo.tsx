@@ -15,7 +15,7 @@ import { useTheme } from "@/src/theme";
 export const LOGO = { dark: require("../../assets/brand/app/logo-dark.png"), light: require("../../assets/brand/app/logo-light.png"), mask: require("../../assets/brand/app/logo-mask.png") };
 export const LOGO_ASPECT = 1.7661;
 
-// Material colours are part of the logo itself, so they are the same in light and dark mode.
+// Material colors are part of the logo itself, so they are the same in light and dark mode.
 const MaskedView = MaskedViewBase as unknown as React.ComponentType<any>; // its class typings clash with React 19 JSX types
 
 const MOLTEN = ["rgba(255,214,110,0)", "rgba(255,236,170,0.9)", "rgba(214,140,20,0.2)", "rgba(255,200,80,0.75)", "rgba(255,214,110,0)"] as const;

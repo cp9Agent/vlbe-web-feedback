@@ -1,0 +1,54 @@
+{
+  "summary": "Iteration 85: tested audio-only guests, server-side LiveKit publish rights, live polls, the audio check, the mixer's music mode, the Audio section of the health panel and US English. New backend suite: 10/10 pass. JWT canPublishSources checks: audio speaker ['microphone'], video guest ['camera','microphone'], viewer publish false, host-muted guest loses mic (a host-muted audio speaker gets publish false), kicked guest publish false. Polls: validation, one open poll at a time, one vote per user, host 403, 409 after end, closed poll shown and then null after 15s. UI at 390x844 with no console errors: viewer sees Ask to join and Ask to speak (both 44px tall), Ask to speak sends the request, speaker tile shows avatar and mic, one-tap poll vote shows percentages. Host: more tools > poll button > poll sheet (question, 3 answers, 30s) > Start, then End poll shows Final. Mixer has the music-mode toggle. Tap for sound goes away after a tap. Health panel shows AUDIO (Your mic, Voices you hear, Incoming level...). /stream/new audio check: mic and speaker buttons work with no crash. Edit profile says 'Name color' with no 'colour' or 'favourite'. Regression: battle tests 16/16 pass when run serially, gift API returns 200, clean view works. I fixed one bug: viewers could not ask to join once 5 guests were in (now 8). Found one HIGH web bug in code review (every active-speaker change rebuilds all audio and video elements) and several native gaps. Deprecated packages detected: none (expo-audio and expo-video are used).",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/streams/{sid}/kick", "issue": "Removing a guest from the live does not call lk_sync_guest and does not remove them from the LiveKit room. A guest who is in a box keeps publishing camera and mic on their current connection until they reconnect. Only /guests/{uid}/kick syncs today.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "POST /api/livekit/token", "issue": "Kicked users (st.kicked) can still get a subscribe token, so they can keep watching and listening over LiveKit. Add check_not_kicked."},
+      {"endpoint": "POST /api/streams/{sid}/poll and /poll/end", "issue": "Non-host gets 403 with 'Only the streamer can start a battle from their live', because my_live_or_403 is shared with battles. The message is wrong for polls."},
+      {"endpoint": "GET /api/streams/{sid}/live guest_requests", "issue": "Requests do not include the asked mode (audio or video), so the host can't tell 'Ask to speak' from 'Ask to join'. guest_modes is also never cleaned up on accept, decline or cancel."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "GuestPanel (LiveCrew.tsx)", "issue": "Viewers' request buttons were hidden at 5 guests (hard-coded >= 5) while the backend allows 8. FIXED to >= 8. The host panel still says '({n}/5)' (LiveCrew.tsx:123), LiveTutorial.tsx:14 says 'Up to 5 viewers' and the comment at LiveCrew.tsx:61 says 5. These need updating, along with the matching i18n strings.", "testID": "guest-request-button", "priority": "HIGH"},
+      {"component": "GuestBoxes video guest", "issue": "When LiveKit is connected but the guest has no camera track yet (or it was dropped), the box is blank with no avatar fallback. Seen on @ava's box. LiveTileSpot needs an avatar placeholder under the video.", "testID": "guest-box-{uid}", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [
+      {"flow": "Web LiveRoom render (LiveRoom.web.tsx:36,135)", "issue": "draw is subscribed to every liveTiles emit, including setSpeaking. Every ActiveSpeakersChanged clears el.innerHTML and calls track.attach() again for all audio and video tracks. This causes audio glitches and video flicker each time someone starts or stops talking. Elements are never detach()ed, so attachedElements grows without limit (memory leak). Fix: only redraw on rect or track changes and reuse attached elements.", "affected_testIDs": ["guest-boxes"]},
+      {"flow": "Native audio-only speaker / host-muted guest (LiveRoom.native.tsx:62)", "issue": "LiveKitRoom gets video={auth.publish && video && quality!=='audio'} and audio={auth.publish}, ignoring cameraOff and muted. A voice-only speaker's app tries to turn on the camera, which the server forbids: the user gets a camera prompt and a permission error, and onError then sets the status to unavailable. A host-muted guest who reconnects tries to turn on the mic, which is also forbidden. Use video={... && !cameraOff} and audio={auth.publish && !muted}.", "affected_testIDs": ["guest-request-voice-button"]},
+      {"flow": "Music mode", "issue": "Web LiveRoom never reads mix.music, so the toggle does nothing in a browser. On native, firstMusic skips the first run, so a music mode saved as ON is not applied when you go live (the toggle shows ON but the mic is still noise-filtered). Republishing also publishes the new track unmuted and mutes it afterward, so a muted user's mic is briefly live. Create the track muted before publishing.", "affected_testIDs": ["mixer-music-mode"]}
+    ],
+    "design_issues": [
+      {"screen": "Live (viewer)", "issues": ["The 'Tap for sound' pill (top 45%) sits on top of the guest-box row and covers the @ava label on 390x844", "Poll option rows are 40px tall (below 44)", "The gap between 'Ask to join' and 'Ask to speak' is about 40px, not 8px"]},
+      {"screen": "Host guest requests", "issues": ["There is no audio or video indicator on each request row"]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter85_audio_guests_polls.py", "/app/test_reports/pytest/pytest_iter85.xml", "/tmp/h85.py (UI live helper)"],
+  "action_items": [
+    "/streams/{sid}/kick: call lk_sync_guest(sid, uid) (or LiveKit remove_participant) and deny /livekit/token to kicked users",
+    "LiveRoom.web: stop rebuilding media elements on speaker changes and detach old elements",
+    "LiveRoom.native: honor cameraOff and muted in the LiveKitRoom audio and video props for audio-only speakers and host-muted guests",
+    "Music mode: make it work on web, apply a saved music mode when going live, and publish the new mic track already muted",
+    "Change the '/5' label in LiveCrew.tsx:123 and LiveTutorial.tsx:14 to 8 (and the i18n strings)",
+    "Add an avatar fallback in video guest boxes when there is no track",
+    "Show the requested mode (audio or video) in the host's request list. Give polls their own 403 message",
+    "US date format: 6 toLocaleString(undefined, ...) calls use the device locale (wallet.tsx:217, Interactive.tsx:60, ScheduleLive.tsx:24/68, AdminSetup.tsx:96, TribeEvents.tsx:16). Use 'en-US' like the other 52 call sites",
+    "Make poll option rows at least 44px tall. Move 'Tap for sound' so it doesn't cover the guest boxes",
+    "tests/test_live_gifts_safety.py is out of date: register needs a birthdate, so 11 tests fail and 22 error. These are not app regressions"
+  ],
+  "critical_code_review_comments": [
+    "Server-side publish rights (lk_guest_sources) are correct and pushed live through update_participant on accept, join, leave, guest kick and mute",
+    "Viewer-to-guest promotion reconnects correctly through the LiveRoom key (watch, speak or guest)",
+    "Gift ducking (someoneSpeaking, 0.45x) is wired in giftSound.ts"
+  ],
+  "updated_files": ["/app/frontend/src/components/LiveCrew.tsx (GuestPanel full threshold 5 -> 8)", "/app/backend/tests/test_iter85_audio_guests_polls.py (new)"],
+  "success_rate": {"backend": "100% (10/10 new; battle regression 16/16 serial)", "frontend": "~90% (all requested flows pass; guest-limit bug fixed; code-level audio issues reported)"},
+  "seed_data_creation": "TEST_iter85 / TEST_UI85 / TEST_gift85 maya lives (all ended), TEST_ polls on them, one rose gift ava->maya. A user_34ee88 (owner admin) guest request appeared on the TEST_UI85 live. It was not created by me and I did not touch it.",
+  "retest_needed": true,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Use /tmp/h85.py (copy of the live_helper pattern): start (maya live + heartbeats, tokens and ids in /tmp/iter85.json) | speaker (leo audio-only + ava video guests) | poll | pollend | state | end. Web auth: localStorage auth_token=JSON token, launch_intro_day. Sam may see the app tutorial: click 'Skip for now'. Real audio, latency and Bluetooth can't be checked headless. Run the battle test files serially (-n 0); in parallel they clash over shared demo users.",
+  "rca_of_issue": "Guest limit: GuestPanel hard-coded 5 while the backend MAX_GUESTS went up to 8. Kick leak: kick_viewer pulls the guest from the DB but never syncs LiveKit permissions."
+}

@@ -128,7 +128,7 @@ function SetupSheet({ visible, onClose, initial }: { visible: boolean; onClose: 
           <Chips testID="gamer-style" items={STYLES} on={styles} toggle={tog(setStyles)} />
           <Text style={s.label}>About me</Text>
           <TextInput testID="gamer-bio-input" style={[s.input, { height: 80, paddingTop: spacing.sm, textAlignVertical: "top" }]} multiline value={bio} onChangeText={setBio} maxLength={200}
-            placeholder="Main, rank, favourite modes…" placeholderTextColor={colors.muted} />
+            placeholder="Main, rank, favorite modes…" placeholderTextColor={colors.muted} />
           <TextInput testID="gamer-looking-input" style={s.input} value={lf} onChangeText={setLf} maxLength={100}
             placeholder="Looking for (e.g. duo for ranked tonight)" placeholderTextColor={colors.muted} />
           {!!initial && (

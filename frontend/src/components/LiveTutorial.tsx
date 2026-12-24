@@ -4,14 +4,14 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 import { Icon } from "@/src/components/ui";
 import { font, radius, spacing } from "@/src/theme";
 
-// Over live video: fixed colours so it reads the same on any camera picture.
+// Over live video: fixed colors so it reads the same on any camera picture.
 const WHITE = "#FFFFFF";
 const GOLD = "#E2B04A";
 
 const STEPS: { icon: any; title: string; body: string }[] = [
   { icon: "videocam", title: "Your camera & mic", body: "Flip the camera, mute yourself and guests with the mic buttons on the right. Tap again to unmute." },
   { icon: "game-controller", title: "Stream games & your screen", body: "Tap the controller to share your screen or get a stream link for a PC, capture card or console Remote Play." },
-  { icon: "people", title: "Guests & viewers", body: "Up to 5 viewers can join in guest boxes. Tap the view count to see who's watching." },
+  { icon: "people", title: "Guests & viewers", body: "Up to 8 viewers can join in guest boxes, with video or voice only. Tap the view count to see who's watching." },
   { icon: "musical-notes", title: "Sound board & gifts", body: "Play sound board pads for everyone, and choose your own gift sounds in Settings." },
   { icon: "shield-checkmark", title: "Security & safety", body: "Tap a name in chat to make them security, mute or remove them. Security get a gold ribbon." },
   { icon: "film", title: "Clips", body: "Viewers can clip your live, and VlBΞ auto-clips big moments. Clips post to your Saved Lives." },

@@ -12,12 +12,12 @@ import { font, radius, spacing } from "@/src/theme";
 type Recap = { minutes: number; peak_viewers: number; total_viewers: number; gifts: number; diamonds_earned: number; gifters: number;
   top_gifter: User | null; new_followers: number; chat_messages: number; likes: number };
 
-// Fixed dark colours: shown over the ended live video.
+// Fixed dark colors: shown over the ended live video.
 const WHITE = "#FFFFFF";
 const BG = "#17151C";
 const GOLD = "#F5B301";
 
-const n = (v: number, w: string) => `${v.toLocaleString()} ${w}${v === 1 ? "" : "s"}`;
+const n = (v: number, w: string) => `${v.toLocaleString("en-US")} ${w}${v === 1 ? "" : "s"}`;
 
 // Streamer-only summary shown once a live ends.
 export function LiveRecapCard({ sid }: { sid: string }) {
@@ -38,7 +38,7 @@ export function LiveRecapCard({ sid }: { sid: string }) {
       <View style={{ flexDirection: "row", alignItems: "center" }}>
         <Text style={[s.title, { flex: 1 }]}>Your live recap</Text>
         <Pressable testID="recap-share" style={s.share} onPress={() => shareLink(
-          `My VlBΞ live recap: ${n(r.peak_viewers, "peak viewer")}, ${r.diamonds_earned.toLocaleString()} 💎, ${n(r.gifts, "gift")} and ${n(r.new_followers, "new follower")}${r.minutes ? ` in ${r.minutes} min` : ""}! Follow me for the next one`,
+          `My VlBΞ live recap: ${n(r.peak_viewers, "peak viewer")}, ${r.diamonds_earned.toLocaleString("en-US")} 💎, ${n(r.gifts, "gift")} and ${n(r.new_followers, "new follower")}${r.minutes ? ` in ${r.minutes} min` : ""}! Follow me for the next one`,
           `${BASE}/user/${user?.user_id ?? ""}`)}>
           <Icon name="share-social" size={16} color="#000000" /><Text style={s.shareText}>Share</Text>
         </Pressable>
@@ -49,7 +49,7 @@ export function LiveRecapCard({ sid }: { sid: string }) {
       <View style={s.grid}>
         {stats.map((x) => (
           <View key={x.k} style={s.cell}>
-            <Text testID={`recap-${x.k}`} style={s.num}>{x.v.toLocaleString()}</Text>
+            <Text testID={`recap-${x.k}`} style={s.num}>{x.v.toLocaleString("en-US")}</Text>
             <Text style={s.lbl}>{x.label}</Text>
           </View>
         ))}

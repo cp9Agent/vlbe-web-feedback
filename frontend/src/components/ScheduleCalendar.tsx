@@ -16,7 +16,7 @@ const dayTitle = (iso: string) => {
   const tm = new Date(t.getTime() + 86400000);
   if (d.toDateString() === t.toDateString()) return "Today";
   if (d.toDateString() === tm.toDateString()) return "Tomorrow";
-  return d.toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" });
+  return d.toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric" });
 };
 
 // Explore › This week: upcoming lives from people you follow, grouped by day, with Remind me.
@@ -49,7 +49,7 @@ export function ScheduleCalendar({ head, bottom }: { head: React.ReactElement; b
           <View>
             {first && <Text testID={`schedule-day-header-${index}`} style={s.day}>{dayTitle(item.starts_at)}</Text>}
             <View testID={`schedule-item-${item.schedule_id}`} style={s.row}>
-              <Text style={s.time}>{new Date(item.starts_at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}</Text>
+              <Text style={s.time}>{new Date(item.starts_at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}</Text>
               <Pressable style={s.who} onPress={() => router.push(`/user/${item.host.user_id}` as any)}>
                 <Avatar uri={item.host.avatar} name={item.host.name} size={36} />
                 <View style={{ flex: 1 }}>

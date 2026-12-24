@@ -11,7 +11,7 @@ import { AdminSetup } from "@/src/components/AdminSetup";
 import { useAuth } from "@/src/auth";
 import { AdminWalletCard } from "@/src/components/AdminWalletCard";
 import { OwnerEarningsCard } from "@/src/components/OwnerEarningsCard";
-import { Avatar, Header, Icon, IconButton, toast } from "@/src/components/ui";
+import { Avatar, Button, Header, Icon, IconButton, toast } from "@/src/components/ui";
 import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 
 type AdminUser = User & { suspended: boolean; suspended_reason?: string | null; coins: number; diamonds_balance: number };
@@ -135,7 +135,7 @@ export default function Admin() {
             <View style={s.row}>
               <View style={{ flex: 1 }}>
                 <Text style={s.name}>@{item.username} · ${item.usd.toFixed(2)}</Text>
-                <Text style={s.muted}>{item.diamonds.toLocaleString()} diamonds · fee ${item.platform_fee_usd?.toFixed(2)} · {item.destination}</Text>
+                <Text style={s.muted}>{item.diamonds.toLocaleString("en-US")} diamonds · fee ${item.platform_fee_usd?.toFixed(2)} · {item.destination}</Text>
                 <Text style={s.muted}>{item.status}</Text>
               </View>
               {item.status === "pending" && (
@@ -153,6 +153,7 @@ export default function Admin() {
         />
       )}
       {tab === "Support" && <SupportInbox bottom={insets.bottom} />}
+      {tab === "Setup" && <Button testID="open-gift-studio" title="🎁 Gift Studio" variant="secondary" style={{ marginHorizontal: spacing.lg, marginBottom: spacing.sm }} onPress={() => router.push("/gift-studio" as any)} />}
       {tab === "Setup" && <AdminSetup bottom={insets.bottom} />}
       {tab === "Appeals" && (
         <FlatList

@@ -24,6 +24,7 @@ import { LiveLikes } from "@/src/components/LiveLikes";
 import { LiveRoom } from "@/src/components/LiveRoom";
 import { BattleOverlay, BattleSheet } from "@/src/components/LiveBattle";
 import { MixerSheet } from "@/src/components/MixerSheet";
+import { LivePoll, PollSheet } from "@/src/components/LivePoll";
 import { StreamHealth, tap } from "@/src/components/StreamHealth";
 import type { StreamStats } from "@/src/videoQuality";
 import { SubscribeButton } from "@/src/components/Subscriptions";
@@ -125,6 +126,8 @@ export default function StreamScreen() {
   const [clean, setClean] = useState(false); // one-tap clean view: just the video
   const [toolsOpen, setToolsOpen] = useState(false); // collapsible streamer toolbar
   const [mixerOpen, setMixerOpen] = useState(false);
+  const myGuest = (lv?.guests ?? []).find((g) => g.user_id === user?.user_id);
+  const [pollOpen, setPollOpen] = useState(false);
   const catchUp = () => { setViewerMedia("connecting"); setViewerHealth(null); setViewerTry((n) => n + 1); };
   const lkHost = !!(isHost && isLive && (st as any)?.media_ready && hostMedia !== "unavailable");
   // First live: tutorial then 3-2-1. Every live after that starts right away.
@@ -192,7 +195,7 @@ export default function StreamScreen() {
   }, [party]);
   const { colors } = useTheme();
   const [viewersOpen, setViewersOpen] = useState(false);
-  // Live scheme match: borrow the streamer's shared colours while watching; always switch back on leaving
+  // Live scheme match: borrow the streamer's shared colors while watching; always switch back on leaving
   const hostScheme = useQuery({ queryKey: ["user", st?.host.user_id, "scheme"], queryFn: () => api<any>(`/users/${st!.host.user_id}`), enabled: !!st && !isHost, staleTime: 60000 });
   const [matching, setMatching] = useState(false);
   useEffect(() => () => setTempPalette(null), []);
@@ -280,8 +283,10 @@ export default function StreamScreen() {
   };
 
   const sendGift = async (g: Gift, note: string) => {
+    // one id per tap: if the network drops and the request is retried, the server charges and animates it only once
+    const eventId = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
     try {
-      const ev = await api<GiftEvent & { balance: number }>(`/streams/${id}/gift`, { method: "POST", body: { gift_id: g.id, note: note || null } });
+      const ev = await api<GiftEvent & { balance: number }>(`/streams/${id}/gift`, { method: "POST", body: { gift_id: g.id, note: note || null, event_id: eventId } });
       qc.setQueryData(["wallet"], (w: any) => ({ ...(w ?? {}), coins: ev.balance }));
       setExtra((x) => [...x, ev].slice(-10));
       setGiftOpen(false);
@@ -419,8 +424,9 @@ export default function StreamScreen() {
           placeholderContentFit="cover" style={s.video} contentFit="cover" transition={0} cachePolicy="none" />
       ) : st?.cover ? <Image source={imgSrc(st.cover)} style={s.video} contentFit="cover" /> : <View style={s.video} />}
       {isLive && !isHost && (st as any)?.media_ready && !lv?.paused && (
-        <LiveRoom key={`viewer-${viewerTry}`} roomType="stream" id={id} video style={s.video} hostId={st?.host.user_id} onStatus={setViewerMedia} onStats={setViewerHealth}
-          muted={!!(lv?.guests ?? []).find((g) => g.user_id === user?.user_id)?.muted} />
+        // Becoming a guest/speaker reconnects only this person with a publish-enabled token (others aren't interrupted).
+        <LiveRoom key={`viewer-${viewerTry}-${myGuest ? (myGuest.audio_only ? "speak" : "guest") : "watch"}`} roomType="stream" id={id} video style={s.video} hostId={st?.host.user_id}
+          onStatus={setViewerMedia} onStats={setViewerHealth} muted={!!myGuest?.muted} cameraOff={!!myGuest?.audio_only} />
       )}
       {broadcasting && !lkHost && !!lv?.wallpaper && currentFrame && (
         // Small "what viewers see" box: the streamer keeps a live, delay-free camera view full-screen.
@@ -476,7 +482,7 @@ export default function StreamScreen() {
         )}
         {isLive && !isHost && viewerMedia === "connected" && <StreamHealth role="viewer" stats={viewerHealth} onCatchUp={catchUp} />}
         <View style={s.cat}><Text numberOfLines={1} style={s.catText}>{st?.category}</Text></View>
-        {!!lv?.gift_total && <View style={s.cat}><Text testID="stream-gift-total" style={[s.catText, { color: COIN }]}>{lv.gift_total.toLocaleString()} coin{lv.gift_total === 1 ? "" : "s"}</Text></View>}
+        {!!lv?.gift_total && <View style={s.cat}><Text testID="stream-gift-total" style={[s.catText, { color: COIN }]}>{lv.gift_total.toLocaleString("en-US")} coin{lv.gift_total === 1 ? "" : "s"}</Text></View>}
         {isLive && !isHost && (
           <View style={s.viewerTools}>
             <Pressable testID="viewer-mixer-button" accessibilityLabel="Sound mixer" style={s.tool} hitSlop={6} onPress={() => { tap(); setMixerOpen(true); }}><Icon name="options-outline" size={16} color={WHITE} /></Pressable>
@@ -512,6 +518,9 @@ export default function StreamScreen() {
           </View>
           {toolsOpen && (
             <ScrollView testID="host-tools-row" horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.toolScroll}>
+              <Pressable testID="host-poll-button" accessibilityLabel="Start a poll" style={s.ctrl} onPress={() => { tap(); setPollOpen(true); }}>
+                <Icon name="stats-chart" size={18} color={WHITE} />
+              </Pressable>
               <Pressable testID="host-mixer-button" accessibilityLabel="Sound mixer" style={s.ctrl} onPress={() => { tap(); setMixerOpen(true); }}>
                 <Icon name="options-outline" size={18} color={WHITE} />
               </Pressable>
@@ -546,6 +555,7 @@ export default function StreamScreen() {
       </>}
       {!clean && <TopGifters list={lv?.top_gifters ?? []} />}
       {!clean && <GoalBar goal={lv?.goal ?? null} />}
+      {!clean && !!(lv as any)?.poll && <LivePoll sid={id} poll={(lv as any).poll} isHost={isHost} onChange={() => live.refetch()} />}
       <GuestBoxes sid={id} lv={lv} myId={user?.user_id} camGranted={!!cam?.granted} askCam={reqCam} />
 
       <View style={{ flex: 1 }} pointerEvents="none" />
@@ -665,6 +675,7 @@ export default function StreamScreen() {
         <Pressable testID="stream-chat-send" onPress={send} style={s.send}><Icon name="send" size={18} color={WHITE} /></Pressable>
       </View>
       )}
+      {isHost && <PollSheet sid={id} visible={pollOpen} onClose={() => setPollOpen(false)} onStarted={() => live.refetch()} />}
       <MixerSheet visible={mixerOpen} onClose={() => setMixerOpen(false)} role={isHost ? "host" : "viewer"} />
       {isLive && !isHost && !lv?.paused && ((lv as any)?.host_reconnecting ?? (st as any)?.host_reconnecting) && (
         <View testID="host-reconnecting-banner" style={[s.video, s.paused]} pointerEvents="none">

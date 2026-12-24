@@ -169,7 +169,7 @@ function RatingTrend() {
                     <View style={{ height: (72 * w.down) / max, backgroundColor: colors.error }} />
                     <View style={{ height: (72 * w.up) / max, backgroundColor: colors.success }} />
                   </View>
-                  <Text style={s.barLabel}>{new Date(w.week + "T00:00:00Z").toLocaleDateString(undefined, { month: "numeric", day: "numeric", timeZone: "UTC" })}</Text>
+                  <Text style={s.barLabel}>{new Date(w.week + "T00:00:00Z").toLocaleDateString("en-US", { month: "numeric", day: "numeric", timeZone: "UTC" })}</Text>
                 </View>
               );
             })}

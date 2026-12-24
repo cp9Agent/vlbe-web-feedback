@@ -59,6 +59,7 @@ function Gate() {
           <Stack.Screen name="wallet" />
           <Stack.Screen name="rewards" />
           <Stack.Screen name="games" />
+          <Stack.Screen name="gift-studio" />
           <Stack.Screen name="settings" />
           <Stack.Screen name="stream/[id]" options={{ animation: "fade" }} />
           <Stack.Screen name="call/[id]" options={{ animation: "fade", gestureEnabled: false }} />

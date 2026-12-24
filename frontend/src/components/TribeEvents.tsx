@@ -12,8 +12,8 @@ import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 type TEvent = { event_id: string; tag: string; title: string; game: string; starts_at: string; going_count: number; going: boolean; is_creator: boolean; going_users: User[] };
 
 const pad = (n: number) => String(n).padStart(2, "0");
-const dayLabel = (d: Date, i: number) => (i === 0 ? "Today" : i === 1 ? "Tomorrow" : d.toLocaleDateString(undefined, { weekday: "short", day: "numeric" }));
-const when = (iso: string) => new Date(iso).toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+const dayLabel = (d: Date, i: number) => (i === 0 ? "Today" : i === 1 ? "Tomorrow" : d.toLocaleDateString("en-US", { weekday: "short", day: "numeric" }));
+const when = (iso: string) => new Date(iso).toLocaleString("en-US", { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
 // Tribe chat: upcoming game nights members can RSVP to and add to their calendar.
 export function TribeEvents({ tag }: { tag: string }) {

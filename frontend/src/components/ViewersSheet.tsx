@@ -7,7 +7,7 @@ import { GoldRibbon } from "@/src/components/GoldRibbon";
 import { Avatar } from "@/src/components/ui";
 import { font, radius, spacing } from "@/src/theme";
 
-// Live overlay sheet: fixed dark colours so it reads the same over any video.
+// Live overlay sheet: fixed dark colors so it reads the same over any video.
 const WHITE = "#FFFFFF";
 const SHEET = "#17151C";
 const DIM = "rgba(0,0,0,0.5)";
@@ -31,7 +31,7 @@ export function ViewersSheet({ sid, visible, onClose, onPick }: { sid: string; v
                 <Avatar uri={item.avatar} name={item.name} size={40} />
                 <View style={{ flex: 1 }}>
                   <Text numberOfLines={1} style={s.name}>{item.name}</Text>
-                  <Text numberOfLines={1} style={s.sub}>@{item.username}{item.guest ? " · in a guest box" : ""}{item.diamonds != null ? ` · 💎 ${item.diamonds.toLocaleString()}` : ""}</Text>
+                  <Text numberOfLines={1} style={s.sub}>@{item.username}{item.guest ? " · in a guest box" : ""}{item.diamonds != null ? ` · 💎 ${item.diamonds.toLocaleString("en-US")}` : ""}</Text>
                 </View>
                 {item.security && <GoldRibbon testID={`viewer-security-${item.user_id}`} size={18} />}
               </Pressable>

@@ -99,8 +99,11 @@ INDEXES: dict[str, list[IndexModel]] = {
     "messages": [IndexModel([("conv_id", ASCENDING), ("created_at", ASCENDING)], name="conv_created")],
     "streams": [IndexModel([("stream_id", ASCENDING)], name="stream_id", unique=True)],
     "stream_chat": [IndexModel([("stream_id", ASCENDING), ("created_at", ASCENDING)], name="stream_created")],
-    "stream_gifts": [IndexModel([("stream_id", ASCENDING), ("created_at", DESCENDING)], name="stream_created")],
+    "stream_gifts": [IndexModel([("stream_id", ASCENDING), ("created_at", DESCENDING)], name="stream_created"),
+                     IndexModel([("sender_id", ASCENDING), ("client_event_id", ASCENDING)], name="gift_dedupe", unique=True, partialFilterExpression={"client_event_id": {"$type": "string"}})],
     "stream_frames": [IndexModel([("stream_id", ASCENDING)], name="stream_id", unique=True)],
+    "gift_claims": [IndexModel([("sender_id", ASCENDING), ("eid", ASCENDING)], name="claim", unique=True),
+                    IndexModel([("created_at", ASCENDING)], name="claim_ttl", expireAfterSeconds=86400)],
     "orders": [IndexModel([("order_id", ASCENDING)], name="order_id", unique=True),
                IndexModel([("user_id", ASCENDING), ("created_at", DESCENDING)], name="user_created")],
     "transactions": [IndexModel([("user_id", ASCENDING), ("created_at", DESCENDING)], name="user_created")],
@@ -128,6 +131,7 @@ INDEXES: dict[str, list[IndexModel]] = {
     "tribe_messages": [IndexModel([("tag", ASCENDING), ("created_at", DESCENDING)], name="tag_time")],
     "tribe_members": [IndexModel([("tag", ASCENDING), ("user_id", ASCENDING)], name="pair", unique=True), IndexModel([("user_id", ASCENDING)], name="user")],
     "battles": [IndexModel([("battle_id", ASCENDING)], name="battle_id", unique=True), IndexModel([("stream_ids", ASCENDING), ("status", ASCENDING)], name="stream_status")],
+    "studio_gifts": [IndexModel([("id", ASCENDING)], name="id", unique=True)],
     "game_champs": [IndexModel([("week", ASCENDING)], name="week", unique=True)],
 }
 
@@ -800,7 +804,7 @@ async def clean_style(s: dict, uid: str) -> dict:
         v = s.get(k)
         if v:
             if not isinstance(v, str) or not HEX_RE.match(v):
-                raise HTTPException(400, f"Pick a valid colour for {k.replace('_', ' ')}")
+                raise HTTPException(400, f"Pick a valid color for {k.replace('_', ' ')}")
             out[k] = v.upper()
     if s.get("name_font") in NAME_FONTS and s["name_font"] != "default":
         out["name_font"] = s["name_font"]
@@ -2722,7 +2726,7 @@ async def accept_live_call(c: dict, user: dict, mode: Optional[str]):
                                         {"$push": {"guests": {"user_id": me, "muted": False, "joined_at": now(), "call_id": c["call_id"]}},
                                          "$pull": {"guest_requests": me, "guest_invites": me}})
         if not r.modified_count and not any(g["user_id"] == me for g in st.get("guests") or []):
-            raise HTTPException(409, "All 5 guest boxes are full. Answer off-stream instead.")
+            raise HTTPException(409, "All guest boxes are full. Answer off-stream instead.")
     else:
         r = await db.streams.update_one({"stream_id": st["stream_id"], "call_offstream": {"$exists": False}},
                                         {"$set": {"call_offstream": {"user_id": me, "call_id": c["call_id"]}}})
@@ -3422,18 +3426,24 @@ async def livekit_token(body: LKTokenIn, user=Depends(current_user)):
             raise HTTPException(409, "Call isn't connected")
         publish = True
     elif body.room_type == "stream":
-        s = await db.streams.find_one({"stream_id": body.id, "is_live": True}, {"_id": 0, "user_id": 1})
+        s = await db.streams.find_one({"stream_id": body.id, "is_live": True}, {"_id": 0, "user_id": 1, "kicked": 1})
         if not s or not await can_see(user, s["user_id"]):  # 13-17 and 18+ never share live video/voice
             raise HTTPException(404, "This stream is not live")
-        g = await db.streams.find_one({"stream_id": body.id, "guests.user_id": me}, {"_id": 1})
-        publish = s["user_id"] == me or bool(g)  # streamer + guests in a box send camera/mic
+        check_not_kicked(s, me)
+        full = await db.streams.find_one({"stream_id": body.id}, {"_id": 0})
+        sources = await lk_guest_sources(full, me)  # streamer + approved guests only; decided here, enforced by LiveKit
+        publish = bool(sources)
         if s["user_id"] == me:
             ensure_safety_monitor(body.id, me)
     else:
         raise HTTPException(400, "Unknown room")
     from livekit import api as lk
-    tok = (lk.AccessToken(cfg[0], cfg[1]).with_identity(me).with_name(user.get("username") or "guest").with_ttl(timedelta(minutes=30))
-           .with_grants(lk.VideoGrants(room_join=True, room=f"{body.room_type}_{body.id}", can_publish=publish, can_subscribe=True, can_publish_data=False)))
+    if body.room_type == "call":
+        sources = None
+    grants = lk.VideoGrants(room_join=True, room=f"{body.room_type}_{body.id}", can_publish=publish, can_subscribe=True, can_publish_data=False)
+    if sources:
+        grants.can_publish_sources = [{1: "camera", 2: "microphone", 3: "screen_share", 4: "screen_share_audio"}[int(x)] for x in sources]
+    tok = (lk.AccessToken(cfg[0], cfg[1]).with_identity(me).with_name(user.get("username") or "guest").with_ttl(timedelta(minutes=30)).with_grants(grants))
     return {"server_url": cfg[2], "token": tok.to_jwt(), "publish": publish}
 
 
@@ -3736,7 +3746,47 @@ async def post_stream_chat(sid: str, body: TextIn, user=Depends(current_user)):
 
 
 # ---------------- Guest boxes, security team & kicks ----------------
-MAX_GUESTS = 5
+MAX_GUESTS = 8  # 9 live tiles incl. the host: the most a phone can decode smoothly at once
+
+
+async def lk_guest_sources(st: dict, uid: str) -> list:
+    """What a person may publish in a live's LiveKit room, decided only on the server.
+    Host: camera + mic + screen. Guest: camera + mic (audio-only speakers: mic only); a host-muted guest loses the mic."""
+    from livekit import api as lk
+    T = lk.TrackSource
+    if st["user_id"] == uid:
+        return [T.CAMERA, T.MICROPHONE, T.SCREEN_SHARE, T.SCREEN_SHARE_AUDIO]
+    g = next((g for g in st.get("guests") or [] if g["user_id"] == uid), None)
+    if not g:
+        return []
+    src = [] if g.get("audio_only") else [T.CAMERA]
+    if g.get("muted_by") != "host":
+        src.append(T.MICROPHONE)
+    return src
+
+
+async def lk_sync_guest(sid: str, uid: str):
+    """Push the current publish rights to the person's live connection right away (no reconnect for anyone).
+    Removing rights makes LiveKit unpublish their tracks, so a kicked or muted guest can't keep sending."""
+    cfg = livekit_cfg()
+    if not cfg:
+        return
+    st = await db.streams.find_one({"stream_id": sid}, {"_id": 0})
+    if not st:
+        return
+    with suppress(Exception):
+        from livekit import api as lk
+        src = await lk_guest_sources(st, uid)
+        a = lk.LiveKitAPI(cfg[2].replace("wss://", "https://"), cfg[0], cfg[1])
+        try:
+            await a.room.update_participant(lk.UpdateParticipantRequest(room=f"stream_{sid}", identity=uid,
+                                            permission=lk.ParticipantPermission(can_subscribe=True, can_publish=bool(src), can_publish_sources=src, can_publish_data=False)))
+        finally:
+            await a.aclose()
+
+
+class GuestModeIn(BaseModel):
+    audio_only: bool = False  # join as a speaker: voice only, camera stays off
 
 
 async def stream_role(st: dict, user: dict) -> str:
@@ -3781,16 +3831,17 @@ async def toggle_security(uid: str, user=Depends(current_user)):
 
 
 @api.post("/streams/{sid}/guests/request")
-async def guest_request(sid: str, user=Depends(adult_user)):
+async def guest_request(sid: str, body: Optional[GuestModeIn] = None, user=Depends(adult_user)):
+    body = body or GuestModeIn()
     st = await live_stream_or_404(sid)
     check_not_kicked(st, user["user_id"])
     if st["user_id"] == user["user_id"]:
         raise HTTPException(400, "You're the host")
     if len(st.get("guests", [])) >= MAX_GUESTS:
-        raise HTTPException(409, "All 5 guest boxes are full")
+        raise HTTPException(409, "All guest boxes are full")
     if user["user_id"] in (st.get("guest_invites") or []):
-        return await guest_join(sid, user)
-    await db.streams.update_one({"stream_id": sid}, {"$addToSet": {"guest_requests": user["user_id"]}})
+        return await guest_join(sid, body, user)
+    await db.streams.update_one({"stream_id": sid}, {"$addToSet": {"guest_requests": user["user_id"]}, "$set": {f"guest_modes.{user['user_id']}": "audio" if body.audio_only else "video"}})
     return {"requested": True}
 
 
@@ -3821,10 +3872,12 @@ async def guest_accept(sid: str, body: GuestPickIn, user=Depends(current_user)):
         raise HTTPException(403, "Only the streamer can accept guests")
     if body.user_id not in (st.get("guest_requests") or []):
         raise HTTPException(404, "No request from that person")
+    ao = (st.get("guest_modes") or {}).get(body.user_id) == "audio"
     r = await db.streams.update_one({"stream_id": sid, f"guests.{MAX_GUESTS - 1}": {"$exists": False}, "guests.user_id": {"$ne": body.user_id}},
-                                    {"$push": {"guests": {"user_id": body.user_id, "muted": False, "joined_at": now()}}, "$pull": {"guest_requests": body.user_id}})
+                                    {"$push": {"guests": {"user_id": body.user_id, "muted": False, "audio_only": ao, "joined_at": now()}}, "$pull": {"guest_requests": body.user_id}})
     if not r.modified_count:
-        raise HTTPException(409, "All 5 guest boxes are full")
+        raise HTTPException(409, "All guest boxes are full")
+    await lk_sync_guest(sid, body.user_id)
     return {"accepted": True}
 
 
@@ -3836,16 +3889,18 @@ async def guest_decline(sid: str, body: GuestPickIn, user=Depends(current_user))
 
 
 @api.post("/streams/{sid}/guests/join")
-async def guest_join(sid: str, user=Depends(adult_user)):
+async def guest_join(sid: str, body: Optional[GuestModeIn] = None, user=Depends(adult_user)):
+    body = body or GuestModeIn()
     st = await live_stream_or_404(sid)
     check_not_kicked(st, user["user_id"])
     if user["user_id"] not in (st.get("guest_invites") or []):
         raise HTTPException(403, "You haven't been invited")
     r = await db.streams.update_one({"stream_id": sid, f"guests.{MAX_GUESTS - 1}": {"$exists": False}, "guests.user_id": {"$ne": user["user_id"]}},
-                                    {"$push": {"guests": {"user_id": user["user_id"], "muted": False, "joined_at": now()}},
+                                    {"$push": {"guests": {"user_id": user["user_id"], "muted": False, "audio_only": body.audio_only, "joined_at": now()}},
                                      "$pull": {"guest_invites": user["user_id"], "guest_requests": user["user_id"]}})
     if not r.modified_count:
-        raise HTTPException(409, "All 5 guest boxes are full")
+        raise HTTPException(409, "All guest boxes are full")
+    await lk_sync_guest(sid, user["user_id"])
     return {"joined": True}
 
 
@@ -3853,6 +3908,7 @@ async def guest_join(sid: str, user=Depends(adult_user)):
 async def guest_leave(sid: str, user=Depends(current_user)):
     await db.streams.update_one({"stream_id": sid}, {"$pull": {"guests": {"user_id": user["user_id"]}, "guest_invites": user["user_id"], "guest_requests": user["user_id"]}})
     await db.guest_frames.delete_one({"stream_id": sid, "user_id": user["user_id"]})
+    await lk_sync_guest(sid, user["user_id"])
     return {"ok": True}
 
 
@@ -3863,6 +3919,7 @@ async def guest_kick(sid: str, uid: str, user=Depends(current_user)):
         raise HTTPException(403, "VlBΞ security can't be removed from a live")
     await db.streams.update_one({"stream_id": sid}, {"$pull": {"guests": {"user_id": uid}}})
     await db.guest_frames.delete_one({"stream_id": sid, "user_id": uid})
+    await lk_sync_guest(sid, uid)  # stop their camera/mic reaching the live immediately
     return {"ok": True}
 
 
@@ -3891,6 +3948,7 @@ async def guest_mute(sid: str, uid: str, body: MuteIn, user=Depends(current_user
     r = await db.streams.update_one({"stream_id": sid, "guests.user_id": uid}, {"$set": {"guests.$.muted": body.muted, "guests.$.muted_by": "host" if body.muted else None}})
     if not r.matched_count:
         raise HTTPException(404, "That guest isn't in a box")
+    await lk_sync_guest(sid, uid)  # host mute is enforced by the media server, not just the app
     return {"muted": body.muted}
 
 
@@ -3916,6 +3974,16 @@ async def kick_viewer(sid: str, body: GuestPickIn, user=Depends(current_user)):
     await db.streams.update_one({"stream_id": sid}, {"$addToSet": {"kicked": body.user_id},
                                                     "$pull": {"guests": {"user_id": body.user_id}, "guest_requests": body.user_id, "guest_invites": body.user_id}})
     await db.guest_frames.delete_one({"stream_id": sid, "user_id": body.user_id})
+    # Remove them from the media room right away (camera/mic stop instantly); check_not_kicked blocks a new token.
+    if livekit_cfg():
+        with suppress(Exception):
+            from livekit import api as lk
+            cfg = livekit_cfg()
+            a = lk.LiveKitAPI(cfg[2].replace("wss://", "https://"), cfg[0], cfg[1])
+            try:
+                await a.room.remove_participant(lk.RoomParticipantIdentity(room=f"stream_{sid}", identity=body.user_id))
+            finally:
+                await a.aclose()
     return {"kicked": True}
 
 
@@ -3959,8 +4027,8 @@ async def guest_state(s: dict, user: dict, role: str) -> dict:
     us = {u["user_id"]: u async for u in db.users.find({"user_id": {"$in": gids + req}}, {"_id": 0, "user_id": 1, "name": 1, "username": 1, "avatar": 1})}
     seqs = {f["user_id"]: f.get("seq", 0) async for f in db.guest_frames.find({"stream_id": s["stream_id"]}, {"_id": 0, "user_id": 1, "seq": 1})}
     card = lambda i: {"user_id": i, "name": us.get(i, {}).get("name", ""), "username": us.get(i, {}).get("username", ""), "avatar": us.get(i, {}).get("avatar")}  # noqa: E731
-    return {"guests": [{**card(g["user_id"]), "muted": g.get("muted", False), "muted_by": g.get("muted_by"), "frame_seq": seqs.get(g["user_id"], 0)} for g in s.get("guests", []) if g["user_id"] in us],
-            "guest_requests": [card(i) for i in req if i in us], "my_role": role,
+    return {"guests": [{**card(g["user_id"]), "muted": g.get("muted", False), "muted_by": g.get("muted_by"), "audio_only": bool(g.get("audio_only")), "frame_seq": seqs.get(g["user_id"], 0)} for g in s.get("guests", []) if g["user_id"] in us],
+            "guest_requests": [{**card(i), "mode": (s.get("guest_modes") or {}).get(i, "video")} for i in req if i in us], "my_role": role,
             "invited": user["user_id"] in (s.get("guest_invites") or []), "requested": user["user_id"] in (s.get("guest_requests") or [])}
 
 
@@ -4193,7 +4261,7 @@ async def set_name_colors(body: NameColorsIn, user=Depends(current_user)):
             upd["style.handle_glow"] = True if v else None
             continue
         if v and not re.match(r"^#[0-9a-fA-F]{6}$", v):
-            raise HTTPException(400, "Pick a colour from the wheel")
+            raise HTTPException(400, "Pick a color from the wheel")
         upd[f"style.{k}"] = v or None
     if upd:
         await db.users.update_one({"user_id": user["user_id"], "style": {"$not": {"$type": "object"}}}, {"$set": {"style": {}}})
@@ -4366,7 +4434,29 @@ GIFTS = [
     {"id": "universe", "name": "Universe", "icon": "infinite", "coins": 25000, "tier": 3, "color": "#0F172A", "color2": "#F0ABFC", "anim": "orbit"},
     {"id": "world", "name": "World Tour", "icon": "earth", "coins": 50000, "tier": 3, "color": "#047857", "color2": "#FDE047", "anim": "spin"},
 ]
+# VlBΞ Cinematic Gift Engine: seven rarities by price. Studio gifts (admin-made, with uploaded cinematic overlay
+# video / sound) join the catalog once published.
+RARITIES = [(0, "common"), (10, "rare"), (50, "epic"), (250, "legendary"), (1000, "mythical"), (5000, "celestial"), (10000, "primordial")]
+
+
+def rarity_of(coins: int) -> str:
+    return [r for c, r in RARITIES if coins >= c][-1]
+
+
+for _g in GIFTS:
+    _g.setdefault("rarity", rarity_of(_g["coins"]))
 GIFT_MAP = {g["id"]: g for g in GIFTS}
+STUDIO_FIELDS = ("name", "coins", "rarity", "icon", "color", "color2", "anim", "video_path", "sound_path", "duration", "volume", "season", "published", "min_quality")
+
+
+async def all_gifts(include_drafts: bool = False) -> list:
+    q = {} if include_drafts else {"published": True}
+    studio = await db.studio_gifts.find(q, {"_id": 0}).sort("coins", 1).to_list(200)
+    return sorted(GIFTS + [{**g, "tier": 3 if g["coins"] >= 500 else 2 if g["coins"] >= 50 else 1, "studio": True} for g in studio], key=lambda g: g["coins"])
+
+
+async def find_gift(gid: str) -> Optional[dict]:
+    return GIFT_MAP.get(gid) or next((g for g in await all_gifts() if g["id"] == gid), None)
 PACKS = [
     {"id": "coins_100", "coins": 100, "bonus": 0, "usd": 0.99},
     {"id": "coins_550", "coins": 500, "bonus": 50, "usd": 4.99},
@@ -4533,7 +4623,77 @@ async def ledger(uid: str, typ: str, amount: int, ref: str, extra: Optional[dict
 
 @api.get("/gifts/catalog")
 async def gift_catalog(user=Depends(current_user)):
-    return {"gifts": GIFTS, "packs": PACKS, "terms": TERMS}
+    return {"gifts": await all_gifts(), "packs": PACKS, "terms": TERMS, "rarities": [r for _, r in RARITIES]}
+
+
+class StudioGiftIn(BaseModel):
+    name: str
+    coins: int
+    rarity: Optional[str] = None
+    icon: str = "sparkles"
+    color: str = "#D4A017"
+    color2: str = "#FFF1B8"
+    anim: str = "burst"
+    video_path: Optional[str] = None  # transparent cinematic overlay (WebM VP9 alpha / HEVC alpha .mov) uploaded via /upload
+    sound_path: Optional[str] = None
+    duration: float = 5.0
+    volume: float = 0.8
+    season: Optional[str] = None
+    published: bool = False
+    min_quality: str = "lite"  # lowest viewer quality level that plays the full overlay
+
+
+async def studio_clean(body: StudioGiftIn) -> dict:
+    d = body.model_dump()
+    d["name"] = d["name"].strip()[:30]
+    if not d["name"] or not 1 <= d["coins"] <= 100000:
+        raise HTTPException(400, "Give the gift a name and a price from 1 to 100,000 coins")
+    d["rarity_auto"] = d["rarity"] not in [r for _, r in RARITIES]
+    d["rarity"] = rarity_of(d["coins"]) if d["rarity_auto"] else d["rarity"]
+    d["duration"] = max(1.0, min(15.0, d["duration"]))
+    d["volume"] = max(0.0, min(1.0, d["volume"]))
+    for k in ("video_path", "sound_path"):
+        if not d[k]:
+            continue
+        f = d[k].startswith(f"{APP_NAME}/uploads/") and await db.files.find_one({"storage_path": d[k], "is_deleted": False}, {"_id": 0, "content_type": 1})
+        if not f:
+            raise HTTPException(400, "Upload the file first")
+        if not (f.get("content_type") or "").startswith("video/" if k == "video_path" else "audio/"):
+            raise HTTPException(400, "The cinematic must be a video file" if k == "video_path" else "The gift sound must be an audio file")
+    if d["published"] and not (d["video_path"] or d["sound_path"]):
+        raise HTTPException(400, "Add a cinematic video or a sound before publishing")
+    return d
+
+
+@api.get("/admin/gift-studio")
+async def studio_list(user=Depends(admin_only)):
+    return {"gifts": await db.studio_gifts.find({}, {"_id": 0}).sort("created_at", -1).to_list(200), "rarities": [r for _, r in RARITIES]}
+
+
+@api.post("/admin/gift-studio")
+async def studio_create(body: StudioGiftIn, user=Depends(admin_only)):
+    d = {**(await studio_clean(body)), "id": new_id("sg"), "version": 1, "created_by": user["user_id"], "created_at": now(), "updated_at": now()}
+    await db.studio_gifts.insert_one(dict(d))
+    d.pop("_id", None)
+    return d
+
+
+@api.put("/admin/gift-studio/{gid}")
+async def studio_update(gid: str, body: StudioGiftIn, user=Depends(admin_only)):
+    r = await db.studio_gifts.find_one_and_update({"id": gid}, {"$set": {**(await studio_clean(body)), "updated_at": now()}, "$inc": {"version": 1}},
+                                                  projection={"_id": 0}, return_document=True)
+    if not r:
+        raise HTTPException(404, "Gift not found")
+    return r
+
+
+@api.delete("/admin/gift-studio/{gid}")
+async def studio_delete(gid: str, user=Depends(admin_only)):
+    # only unpublished drafts can be removed; sent gifts keep their history in stream_gifts
+    r = await db.studio_gifts.delete_one({"id": gid, "published": False})
+    if not r.deleted_count:
+        raise HTTPException(400, "Unpublish the gift before deleting it")
+    return {"ok": True}
 
 
 @api.get("/wallet")
@@ -4762,11 +4922,35 @@ async def payment_return(order_id: str = "", canceled: str = ""):
 class GiftIn(BaseModel):
     gift_id: str
     note: Optional[str] = None
+    event_id: Optional[str] = None  # client-made id: a retried send (bad network / reconnect) is never charged twice
 
 
 @api.post("/streams/{sid}/gift")
 async def send_gift(sid: str, body: GiftIn, user=Depends(adult_user)):
-    g = GIFT_MAP.get(body.gift_id)
+    eid = (body.event_id or "")[:64] or None
+    if not eid:
+        return await _send_gift(sid, body, user, None)
+    try:  # claim the event id before any coins move, so parallel retries are charged once
+        await db.gift_claims.insert_one({"sender_id": user["user_id"], "eid": eid, "created_at": now()})
+    except DuplicateKeyError:
+        for _ in range(40):
+            dup = await db.stream_gifts.find_one({"sender_id": user["user_id"], "client_event_id": eid}, {"_id": 0})
+            if dup:
+                bal = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0, "coins": 1}) or {}
+                return {**dup, "created_at": iso(dup["created_at"]), "balance": bal.get("coins", 0), "duplicate": True}
+            if not await db.gift_claims.find_one({"sender_id": user["user_id"], "eid": eid}, {"_id": 1}):
+                return await send_gift(sid, body, user)  # the first try failed, so this one may go ahead
+            await asyncio.sleep(0.1)
+        raise HTTPException(409, "This gift is still being sent")
+    try:
+        return await _send_gift(sid, body, user, eid)
+    except BaseException:
+        await db.gift_claims.delete_one({"sender_id": user["user_id"], "eid": eid})
+        raise
+
+
+async def _send_gift(sid: str, body: GiftIn, user: dict, eid: Optional[str]):
+    g = await find_gift(body.gift_id)
     if not g:
         raise HTTPException(400, "Unknown gift")
     if user.get("suspended"):
@@ -4805,7 +4989,7 @@ async def send_gift(sid: str, body: GiftIn, user=Depends(adult_user)):
         await ledger(s["user_id"], "admin_gift_received", g["coins"], new_id("agc"), {"gift_id": g["id"], "stream_id": sid})
     ev = {"id": new_id("gift"), "stream_id": sid, "sender_id": user["user_id"], "sender_name": "Test gift" if test else (user.get("username") or user["name"]),
           "sender_avatar": None if test else user.get("avatar"), "gift_id": g["id"], "coins": 0 if test else g["coins"], "combo": combo, "note": note,
-          "test": test, "created_at": now()}
+          "test": test, "created_at": now(), **({"client_event_id": eid} if eid else {})}
     await db.stream_gifts.insert_one(dict(ev))
     asyncio.create_task(hype_check(s, gift=True, uid=user["user_id"]))
     if not test:
@@ -4960,8 +5144,86 @@ async def stream_live(sid: str, request: Request, since: Optional[str] = None, u
         **({"host_call_id": (s.get("call_offstream") or {}).get("call_id")} if role == "host" else {}),
         "top_gifters": [{"user_id": t["_id"], "name": t["name"], "avatar": t["avatar"], "coins": t["coins"]} for t in top],
         "battle": await battle_for_stream(sid, user),
+        "poll": poll_out(s, user["user_id"]),
         "server_time": iso(now().replace(tzinfo=None)),
     }
+
+
+# ---------- Live polls ----------
+class LivePollIn(BaseModel):
+    question: str
+    options: List[str]
+    seconds: int = 60
+
+
+class LivePollVoteIn(BaseModel):
+    option: int
+
+
+POLL_SHOW_AFTER = 15  # seconds the final result stays up
+
+
+def poll_out(s: dict, me: str) -> Optional[dict]:
+    p = s.get("poll")
+    if not p:
+        return None
+    ends = _aware(p["ends_at"])
+    open_ = not p.get("closed") and ends > now()
+    if not open_ and (_aware(p.get("closed_at") or ends) < now() - timedelta(seconds=POLL_SHOW_AFTER)):
+        return None
+    votes = p.get("votes") or {}
+    counts = [0] * len(p["options"])
+    for v in votes.values():
+        if 0 <= v < len(counts):
+            counts[v] += 1
+    return {"poll_id": p["poll_id"], "question": p["question"], "options": [{"text": t, "votes": counts[i]} for i, t in enumerate(p["options"])],
+            "total": sum(counts), "my_vote": votes.get(me), "ends_at": iso(p["ends_at"]), "open": open_}
+
+
+@api.post("/streams/{sid}/poll")
+async def live_poll_start(sid: str, body: LivePollIn, user=Depends(current_user)):
+    s = await my_live_or_403(sid, user)
+    q = body.question.strip()[:120]
+    opts = [o.strip()[:40] for o in body.options if o.strip()]
+    if not q or not 2 <= len(opts) <= 4 or len(set(o.lower() for o in opts)) != len(opts):
+        raise HTTPException(400, "Ask a question with 2 to 4 different answers")
+    if not 15 <= body.seconds <= 300:
+        raise HTTPException(400, "Polls run 15 seconds to 5 minutes")
+    old = poll_out(s, user["user_id"])
+    if old and old["open"]:
+        raise HTTPException(409, "End the current poll first")
+    await check_text(user, q, *opts, where="live poll")  # same safety screen as chat
+    p = {"poll_id": new_id("lp"), "question": q, "options": opts, "votes": {}, "ends_at": now() + timedelta(seconds=body.seconds), "created_at": now()}
+    await db.streams.update_one({"stream_id": sid}, {"$set": {"poll": p}})
+    await db.stream_chat.insert_one({"id": new_id("sc"), "stream_id": sid, "user_id": None, "name": "VlBΞ Team", "kind": "poll", "text": f"📊 Poll: {q}", "created_at": now()})
+    return poll_out({"poll": p}, user["user_id"])
+
+
+@api.post("/streams/{sid}/poll/vote")
+async def live_poll_vote(sid: str, body: LivePollVoteIn, user=Depends(current_user)):
+    s = await live_stream_or_404(sid)
+    check_not_kicked(s, user["user_id"])
+    p = s.get("poll")
+    if not p or p.get("closed") or _aware(p["ends_at"]) <= now():
+        raise HTTPException(409, "This poll has ended")
+    if s["user_id"] == user["user_id"]:
+        raise HTTPException(403, "Streamers can't vote in their own poll")
+    if not 0 <= body.option < len(p["options"]):
+        raise HTTPException(400, "Pick one of the answers")
+    r = await db.streams.update_one({"stream_id": sid, "poll.poll_id": p["poll_id"], f"poll.votes.{user['user_id']}": {"$exists": False}},
+                                    {"$set": {f"poll.votes.{user['user_id']}": body.option}})
+    if not r.modified_count:
+        raise HTTPException(409, "You already voted")
+    return poll_out(await db.streams.find_one({"stream_id": sid}, {"_id": 0, "poll": 1}), user["user_id"])
+
+
+@api.post("/streams/{sid}/poll/end")
+async def live_poll_end(sid: str, user=Depends(current_user)):
+    await my_live_or_403(sid, user)
+    r = await db.streams.update_one({"stream_id": sid, "poll.closed": {"$ne": True}, "poll": {"$ne": None}}, {"$set": {"poll.closed": True, "poll.closed_at": now()}})
+    if not r.modified_count:
+        raise HTTPException(409, "No poll is running")
+    return {"ok": True}
 
 
 # ---------- Live Versus Battles ----------
@@ -5073,7 +5335,7 @@ async def battle_gift_points(sid: str, coins: int):
 async def my_live_or_403(sid: str, user: dict) -> dict:
     s = await db.streams.find_one({"stream_id": sid, "user_id": user["user_id"], "is_live": True}, {"_id": 0})
     if not s:
-        raise HTTPException(403, "Only the streamer can start a battle from their live")
+        raise HTTPException(403, "Only the streamer can do this from their live")
     return s
 
 
@@ -6455,7 +6717,7 @@ CHANGELOG = [
     ("2026-06-feedback", "update", "Feedback & Alerts", "Tell the VlBΞ team what to build next with the feedback button, and catch every new feature and event here."),
     ("2026-06-discord", "update", "Discord go-live alerts", "Connect a Discord channel in Settings and VlBΞ posts there every time you go live."),
     ("2026-06-clip-editor", "update", "Clip as long as you want", "Viewer clips have no timer now. Tap clip again to stop, then post the part you want or VlBΞ's best highlights."),
-    ("2026-06-name-colors", "update", "Colour your @username", "Tap Edit profile to change your name and @username colours with the colour wheel."),
+    ("2026-06-name-colors", "update", "Color your @username", "Tap Edit profile to change your name and @username colors with the color wheel."),
     ("2026-06-idea-voting", "update", "Vote on ideas", "Open Feedback › Vote on ideas to upvote what you want VlBΞ to build next."),
     ("2026-06-explore", "update", "New Explore tab", "See what's trending on VlBΞ and YouTube, and jump to TikTok, Instagram and Facebook explore."),
     ("2026-06-top-gifters", "update", "Top gifter trophies", "The top 3 gifters in every live get a gold, silver or bronze trophy next to their name."),
@@ -7472,7 +7734,7 @@ async def cancel_tribe_event(eid: str, user=Depends(current_user)):
     r = await db.tribe_events.update_one({"event_id": eid, "created_by": user["user_id"]}, {"$set": {"cancelled": True}})
     if not r.matched_count:
         raise HTTPException(404, "Only the person who planned it can cancel")
-    await db.tribe_messages.update_many({"event_id": eid}, {"$set": {"text": "📅 A game night was cancelled"}})
+    await db.tribe_messages.update_many({"event_id": eid}, {"$set": {"text": "📅 A game night was canceled"}})
     return {"ok": True}
 
 
@@ -7507,7 +7769,7 @@ async def share_scheme(body: SchemeIn, user=Depends(current_user)):
         await db.scheme_applies.delete_many({"owner_id": user["user_id"]})
         return {"shared_scheme": None}
     if len(body.colors) != 5 or not all(HEX_RE.match(c or "") for c in body.colors):
-        raise HTTPException(400, "A scheme needs five colours")
+        raise HTTPException(400, "A scheme needs five colors")
     label = re.sub(r"\s+", " ", body.label).strip()[:30] or f"{user.get('username') or 'My'} scheme"
     await check_text(user, label, where="profile")
     sc = {"label": label, "colors": [c.upper() for c in body.colors], "updated_at": iso(now())}
@@ -7813,7 +8075,7 @@ async def set_family(body: FamilyIn, user=Depends(adult_user)):
         raise HTTPException(400, "Make the silver gift smaller than the gold gift")
     if body.chat_color is not None:
         if body.chat_color and not HEX_RE.match(body.chat_color):
-            raise HTTPException(400, "Pick a chat colour")
+            raise HTTPException(400, "Pick a chat color")
         upd["family_chat_color"] = body.chat_color.upper() or None
     if body.clear_emblem:
         upd["family_emblem"] = None
@@ -7829,7 +8091,7 @@ async def set_family(body: FamilyIn, user=Depends(adult_user)):
             if not txt:
                 raise HTTPException(400, "Add 1–3 letters or an emoji for your emblem")
             if not (HEX_RE.match(e.bg) and HEX_RE.match(e.fg)) or e.shape not in EMBLEM_SHAPES:
-                raise HTTPException(400, "Pick a shape and colours for your emblem")
+                raise HTTPException(400, "Pick a shape and colors for your emblem")
             upd["family_emblem"] = {"type": "custom", "text": txt, "bg": e.bg.upper(), "fg": e.fg.upper(), "shape": e.shape}
         else:
             raise HTTPException(400, "Unknown emblem type")

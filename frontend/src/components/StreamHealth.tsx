@@ -6,7 +6,7 @@ import { Icon } from "@/src/components/ui";
 import { font, radius, spacing } from "@/src/theme";
 import { AUTO_CATCHUP_MS, BEHIND_MS, StreamStats } from "@/src/videoQuality";
 
-// Over live video, so these colours stay fixed in light and dark mode.
+// Over live video, so these colors stay fixed in light and dark mode.
 const WHITE = "#FFFFFF";
 const GOLD = "#F5C24A";
 const GLASS = "rgba(12,10,6,0.55)";
@@ -84,6 +84,14 @@ export function StreamHealth({ stats, role, startedAt, viewers, onCatchUp }: {
           {row("Reconnects", String(stats?.reconnects ?? 0))}
           {role === "host" && row("Duration", dur)}
           {role === "host" && row("Viewers", String(viewers ?? 0))}
+          <Text style={[st.h, { marginTop: 6 }]}>Audio</Text>
+          {row("Your mic", stats?.micPublished ? `Live · level ${stats.micLevel ?? 0}` : role === "host" ? "Muted / off" : "Not speaking")}
+          {row("Voices you hear", String(stats?.remoteAudio ?? 0))}
+          {role === "viewer" && row("Incoming level", stats?.inLevel != null ? String(stats.inLevel) : "–")}
+          {role === "viewer" && row("Audio bitrate", stats?.audioKbps != null ? `${stats.audioKbps} kbps` : "–")}
+          {role === "viewer" && row("Audio loss / jitter", `${stats?.audioLossPct ?? "–"}% · ${ms(stats?.audioJitterMs)}`)}
+          {role === "viewer" && row("Filled-in audio", stats?.concealedPct != null ? `${stats.concealedPct}%` : "–")}
+          {!!stats?.log?.length && <Text testID="stream-health-log" style={st.note}>{stats.log.join("\n")}</Text>}
           <Text style={st.note}>Measured from the live connection every 2 s. Delay is estimated from network round trip + playout buffer.</Text>
         </View>
       )}

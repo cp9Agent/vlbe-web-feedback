@@ -43,10 +43,10 @@ export function CashOutCard() {
     <View testID="cash-out-card" style={s.card}>
       <View style={s.row}>
         <Icon name="diamond" size={20} color={colors.info} />
-        <Text testID="earnings-diamonds" style={s.num}>{d.diamonds_balance.toLocaleString()} diamonds</Text>
+        <Text testID="earnings-diamonds" style={s.num}>{d.diamonds_balance.toLocaleString("en-US")} diamonds</Text>
         <Text style={s.usd}>≈ ${d.cash_value.toFixed(2)}</Text>
       </View>
-      <Text style={s.sub}>Earned from live gifts · minimum cash-out {d.min_payout_diamonds.toLocaleString()} diamonds (${(d.min_payout_diamonds * 0.005).toFixed(0)})</Text>
+      <Text style={s.sub}>Earned from live gifts · minimum cash-out {d.min_payout_diamonds.toLocaleString("en-US")} diamonds (${(d.min_payout_diamonds * 0.005).toFixed(0)})</Text>
       <View style={s.row}>
         {METHODS.map((m) => (
           <Pressable key={m.id} testID={`payout-method-${m.id}`} onPress={() => setMethod(m.id)} style={[s.chip, method === m.id && { backgroundColor: colors.brandPrimary }]}>

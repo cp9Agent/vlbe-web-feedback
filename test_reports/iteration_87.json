@@ -1,0 +1,39 @@
+{
+  "summary": "Retest of the iteration 86 fixes. Same-event_id race probe: 3 trials x 4 parallel sends all returned 200, charged once each. test_iter86_gift_engine.py was updated to the new rules and all 24 tests pass: a fake upload path gives 400, publishing with no media gives 400, the rarity_auto flag round-trips (null/'auto' -> auto, then explicit -> false), the catalog is sorted by coins, DELETE of a published gift gives 400, a non-admin DELETE gives 403, and unpublish+delete removes the gift. Gift Studio UI at 390x844: the coins/seconds/volume row fits (114px each, scrollWidth 390); labels show; the selected chip is white on black; the preview stage shows white text on 85% black; tapping a studio gift fills the form and shows studio-new and studio-delete; studio-new clears the form; studio-delete removes the draft and shows a toast. A non-admin visiting /gift-studio is redirected to /. Admin tier-2 and tier-3 test gifts showed the fullscreen animation on the web viewer with no console errors or warnings (no haptics error). LiveRoom.web prune now calls track.detach(e) (code review OK).",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST/PUT /api/admin/gift-studio", "issue": "studio_clean checks that video_path/sound_path exist in db.files but does not check the content type. An image/png upload is accepted as video_path (probe got 200). Check that video_path is video/* and sound_path is audio/*."},
+      {"endpoint": "gift_claims collection", "issue": "There is no TTL index, so claims pile up forever. Add a TTL (e.g. 1 day) on created_at."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Gift Studio", "issues": [
+        "chipText uses textTransform:'capitalize', so the labels read 'Auto By Price' and 'Draft (Not In The Store)'. Capitalize only the rarity chips.",
+        "The studio gift row being edited is not highlighted in the list.",
+        "Rarity/published chips are 40px tall (below the 44px touch target).",
+        "There is no error state when the /admin/gift-studio query fails."
+      ]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter86_gift_engine.py", "/app/backend/tests/probe_iter86_gift_race.py", "/app/backend/tests/ui_prep_iter87.py", "/app/test_reports/pytest/pytest_iter87.xml"],
+  "action_items": [
+    "Minor: in studio_clean, check that the db.files content_type is video/* for video_path and audio/* for sound_path.",
+    "Minor: add a TTL index on gift_claims.created_at.",
+    "Minor: apply capitalize only to the rarity chip text, highlight the gift being edited, make chips 44px tall, and show an error state on the studio query."
+  ],
+  "critical_code_review_comments": [
+    "send_gift: claim insert -> _send_gift; any exception deletes the claim. Waiters poll stream_gifts for up to 4s, then return 409. This is correct. If an error happens after stream_gifts.insert_one (e.g. in a ledger write), the claim is deleted but the event still exists, and waiters/retries find it as a duplicate. OK.",
+    "server.py is 8300+ lines and should be split into modules."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter86_gift_engine.py (updated for the new rules + delete/sort/rarity_auto tests)", "/app/backend/tests/ui_prep_iter87.py (new)"],
+  "success_rate": {"backend": "100% (24/24 + race probe 3/3)", "frontend": "100%"},
+  "seed_data_creation": "TEST_ studio drafts were created and deleted (the studio list is empty again). Test lives (TEST_iter86 gifts/race, TEST_UI86 Maya) were ended. Admin free test gifts (star, rocket) were sent to the test live. Two tiny TEST upload files (mp3/png) were left in db.files under the admin account.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Admin password: os.environ['ADMIN_PASSWORD'] run from /app/backend. ui_prep_iter87.py prep|list|cleanup <ids> writes the admin/ava tokens and a draft id to /tmp/iter87.json. /tmp/h86.py start|end runs a maya live. Web auth: localStorage auth_token=JSON.stringify(token), launch_intro_day=JSON.stringify('YYYY-M-D')."
+}

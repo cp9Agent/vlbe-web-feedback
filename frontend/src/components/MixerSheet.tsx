@@ -1,8 +1,10 @@
 import Slider from "@react-native-community/slider";
-import { Modal, Pressable, StyleSheet, Text, View } from "react-native";
+import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { useMixer, setMixer } from "@/src/liveMixer";
+import { GIFT_QUALITY, GiftQuality, setMixer, useMixer } from "@/src/liveMixer";
+
+const QUALITY_LABEL: Record<GiftQuality, string> = { ultra: "Cinematic Ultra", high: "Cinematic High", balanced: "Balanced", performance: "Performance", lite: "Lite" };
 import { font, radius, spacing } from "@/src/theme";
 
 const WHITE = "#FFFFFF";
@@ -21,7 +23,7 @@ export function MixerSheet({ visible, onClose, role }: { visible: boolean; onClo
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <Pressable style={st.dim} onPress={onClose} />
-      <View testID="live-mixer-sheet" style={[st.sheet, { paddingBottom: insets.bottom + spacing.lg }]}>
+      <ScrollView testID="live-mixer-sheet" style={{ maxHeight: "80%" }} contentContainerStyle={[st.sheet, { paddingBottom: insets.bottom + spacing.lg }]}>
         <Text style={st.title}>Sound mixer</Text>
         {rows.map((r) => (
           <View key={r.key} style={{ gap: 2 }}>
@@ -31,8 +33,31 @@ export function MixerSheet({ visible, onClose, role }: { visible: boolean; onClo
               minimumTrackTintColor={GOLD} maximumTrackTintColor="rgba(255,255,255,0.25)" thumbTintColor={GOLD} style={{ height: 44 }} />
           </View>
         ))}
+        {role === "host" && (
+          <Pressable testID="mixer-music-mode" onPress={() => setMixer({ music: !m.music })} style={[st.row, { minHeight: 44, alignItems: "center" }]}>
+            <View style={{ flex: 1 }}>
+              <Text style={st.label}>🎵 Music mode {m.music ? "on" : "off"}</Text>
+              <Text style={st.hint}>For singing or instruments: keeps the full sound (less noise filtering) at higher quality. Use headphones to avoid echo.</Text>
+            </View>
+            <View style={[st.switch, m.music && { backgroundColor: GOLD }]}><View style={[st.knob, m.music && { alignSelf: "flex-end" }]} /></View>
+          </Pressable>
+        )}
         {m.fxLite && <Text testID="mixer-fx-lite" style={st.hint}>⚡ Effects are lighter right now to keep the video smooth on this device.</Text>}
-      </View>
+        <Text style={st.label}>Gift quality</Text>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+          {GIFT_QUALITY.map((q) => (
+            <Pressable key={q} testID={`gift-quality-${q}`} onPress={() => setMixer({ giftQuality: q })} style={[st.chip, m.giftQuality === q && { backgroundColor: GOLD, borderColor: GOLD }]}>
+              <Text style={[st.chipText, m.giftQuality === q && { color: "#000000" }]}>{QUALITY_LABEL[q]}</Text>
+            </Pressable>
+          ))}
+        </View>
+        {([["giftsVisible", "Show full-screen gift effects"], ["haptics", "Vibrate with big gifts"]] as const).map(([k, label]) => (
+          <Pressable key={k} testID={`mixer-${k}`} onPress={() => setMixer({ [k]: !m[k] })} style={[st.row, { minHeight: 44, alignItems: "center" }]}>
+            <Text style={[st.label, { flex: 1 }]}>{label}</Text>
+            <View style={[st.switch, m[k] && { backgroundColor: GOLD }]}><View style={[st.knob, m[k] && { alignSelf: "flex-end" }]} /></View>
+          </Pressable>
+        ))}
+      </ScrollView>
     </Modal>
   );
 }
@@ -45,4 +70,8 @@ const st = StyleSheet.create({
   label: { color: WHITE, fontFamily: font, fontWeight: "800", fontSize: 15 },
   val: { color: GOLD, fontFamily: font, fontWeight: "800", fontSize: 14 },
   hint: { color: "rgba(255,255,255,0.6)", fontFamily: font, fontSize: 12 },
+  chip: { minHeight: 40, paddingHorizontal: 12, borderRadius: 20, borderWidth: 1, borderColor: "rgba(255,255,255,0.35)", justifyContent: "center" },
+  chipText: { color: WHITE, fontFamily: font, fontWeight: "700", fontSize: 12 },
+  switch: { width: 46, height: 28, borderRadius: 14, backgroundColor: "rgba(255,255,255,0.25)", padding: 3, justifyContent: "center" },
+  knob: { width: 22, height: 22, borderRadius: 11, backgroundColor: WHITE },
 });

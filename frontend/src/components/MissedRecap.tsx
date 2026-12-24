@@ -9,7 +9,7 @@ import { font, radius, spacing } from "@/src/theme";
 
 type Missed = { user: User; reason: "missed_call" | "declined" | "alert"; stream_title: string; at: string };
 
-// Fixed dark colours: shown over the ended live and on the Interactions tab alike.
+// Fixed dark colors: shown over the ended live and on the Interactions tab alike.
 const WHITE = "#FFFFFF";
 const BG = "#17151C";
 const GREEN = "#22C55E";

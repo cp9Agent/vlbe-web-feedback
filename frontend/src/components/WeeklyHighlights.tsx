@@ -45,7 +45,7 @@ export function WeeklyHighlights() {
       <View style={s.grid}>
         {stats.map((x) => (
           <View key={x.k} style={s.cell}>
-            <Text testID={`weekly-${x.k}`} style={s.num}>{x.v.toLocaleString()}</Text>
+            <Text testID={`weekly-${x.k}`} style={s.num}>{x.v.toLocaleString("en-US")}</Text>
             <Text style={s.lbl}>{x.label}</Text>
           </View>
         ))}
