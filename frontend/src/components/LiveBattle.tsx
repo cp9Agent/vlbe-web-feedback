@@ -41,7 +41,7 @@ const clock = (n: number) => `${Math.floor(n / 60)}:${String(n % 60).padStart(2,
 const handle = (u?: User | null) => `@${u?.username || u?.name || "streamer"}`;
 
 // Two lives side by side: my live on the left, the other team's live on the right, a shared vote bar viewers fill with taps (+ gifts).
-export function BattleOverlay({ battle, top, isHost, mediaReady, onChange }: { battle: Battle; top: number; isHost: boolean; mediaReady: boolean; onChange: () => void }) {
+export function BattleOverlay({ battle, top, isHost, mediaReady, onChange, onHeight }: { battle: Battle; top: number; isHost: boolean; mediaReady: boolean; onChange: () => void; onHeight?: (h: number) => void }) {
   const left = battle.sides[battle.my_side];
   const right = battle.sides[1 - battle.my_side];
   const secs = useSecondsLeft(battle.status === "live" ? battle.ends_at : battle.expires_at);
@@ -116,7 +116,7 @@ export function BattleOverlay({ battle, top, isHost, mediaReady, onChange }: { b
   const winSide = ended && battle.winner !== null && battle.winner >= 0 ? battle.sides[battle.winner] : null;
 
   return (
-    <View testID="battle-overlay" pointerEvents="box-none" style={[s.wrap, { top }]}>
+    <View testID="battle-overlay" pointerEvents="box-none" style={[s.wrap, { top }]} onLayout={(e) => onHeight?.(e.nativeEvent.layout.height)}>
       <View style={s.panes} pointerEvents="box-none">
         <View style={s.pane} pointerEvents="none">
           <TeamTag side={left} color={PINK} align="left" />

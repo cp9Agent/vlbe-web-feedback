@@ -69,7 +69,7 @@ export default function GiftStudio() {
   if (user && !isAdmin) return <Redirect href="/" />;
   return (
     <View style={s.root}>
-      <Header title="Gift Studio" left={<IconButton testID="back-button" name="chevron-back" onPress={() => (router.canGoBack() ? router.back() : router.replace("/"))} />} />
+      <Header title="Gift Studio" left={<IconButton testID="back-button" name="chevron-back" onPress={() => (router.canGoBack() ? router.back() : router.replace("/"))} />} right={<IconButton testID="open-gift-media" name="film-outline" onPress={() => router.push("/gift-media" as any)} />} />
       <ScrollView contentContainerStyle={{ padding: spacing.lg, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl }} keyboardShouldPersistTaps="handled">
         <Text style={s.note}>Upload a pre-rendered cinematic (WebM with alpha for web/Android, HEVC-alpha .mov for iPhone, up to 60 MB) and a 48 kHz sound. Gifts play as a separate overlay layer, never inside the live video.</Text>
         {d.id && <Button testID="studio-new" variant="secondary" title="+ New gift (stop editing)" onPress={() => setD(EMPTY)} />}

@@ -23,6 +23,7 @@ import { ErrorBoundary } from "@/src/components/error-boundary";
 import { Button, ToastHost } from "@/src/components/ui";
 import { LogoLoader } from "@/src/components/GoldLogo";
 import { LaunchIntro } from "@/src/components/LaunchIntro";
+import { initGlass } from "@/src/glass/materials";
 import { queryClient } from "@/src/query-client";
 import { font, setColorScheme, setGiftedSchemes, useTheme } from "@/src/theme";
 import { storage } from "@/src/utils/storage";
@@ -36,6 +37,7 @@ function Gate() {
     storage.getItem("theme_pref", "system" as string).then((v) => { if (v === "light" || v === "dark") setColorScheme(v); });
     loadPalette();
     loadLanguage();
+    initGlass();
   }, []);
   const giftedKey = ((user as any)?.gifted_schemes ?? []).map((g: { id: string }) => g.id).join(",");
   useEffect(() => { setGiftedSchemes(giftedKey ? giftedKey.split(",") : []); }, [giftedKey]);
@@ -60,6 +62,7 @@ function Gate() {
           <Stack.Screen name="rewards" />
           <Stack.Screen name="games" />
           <Stack.Screen name="gift-studio" />
+          <Stack.Screen name="gift-media" />
           <Stack.Screen name="settings" />
           <Stack.Screen name="stream/[id]" options={{ animation: "fade" }} />
           <Stack.Screen name="call/[id]" options={{ animation: "fade", gestureEnabled: false }} />

@@ -1,29 +1,30 @@
-import { Ionicons } from "@react-native-vector-icons/ionicons";
 import { Tabs } from "expo-router";
 import { NativeTabs } from "expo-router/native-tabs";
-import { Platform } from "react-native";
 
 import { tr, useLang } from "@/src/i18n";
 import { useSupportWaiting } from "@/src/supportBadge";
 import { usesNativeTabs } from "@/src/navigation";
-import { font, useTheme } from "@/src/theme";
+import { LiquidGlassTabBar } from "@/src/glass";
+import { useMaterial } from "@/src/glass/Surface";
+import { BRAND } from "@/src/theme";
 
 const TABS = [
   { name: "index", label: "Home", icon: "home", sf: "house.fill" },
-  { name: "live", label: "Live", icon: "radio", sf: "dot.radiowaves.left.and.right" },
-  { name: "explore", label: "Explore", icon: "compass", sf: "safari.fill" },
-  { name: "buddies", label: "Interactions", icon: "chatbubbles", sf: "bubble.left.and.bubble.right.fill" },
+  { name: "explore", label: "Discover", icon: "compass", sf: "safari.fill" },
+  { name: "live", label: "Go Live", icon: "radio", sf: "dot.radiowaves.left.and.right" },
+  { name: "buddies", label: "Messages", icon: "chatbubbles", sf: "bubble.left.and.bubble.right.fill" },
   { name: "profile", label: "Profile", icon: "person-circle", sf: "person.crop.circle.fill" },
 ] as const;
 
 export default function TabsLayout() {
-  const { colors } = useTheme();
+  const m = useMaterial();
   useLang(); // re-render tab labels when the app language changes
   const waiting = useSupportWaiting();
   const badge = (name: string) => (name === "profile" && waiting > 0 ? (waiting > 99 ? "99+" : String(waiting)) : undefined);
   if (usesNativeTabs) {
+    // iOS 26+: the system tab bar is Apple's own Liquid Glass; gold marks the selected tab.
     return (
-      <NativeTabs>
+      <NativeTabs tintColor={m.accent}>
         {TABS.map((t) => (
           <NativeTabs.Trigger key={t.name} name={t.name}>
             <NativeTabs.Trigger.Icon sf={t.sf as any} />
@@ -36,25 +37,9 @@ export default function TabsLayout() {
   }
   return (
     <Tabs
-      screenOptions={{
-        headerShown: false,
-        tabBarActiveTintColor: colors.onAccent,
-        tabBarInactiveTintColor: colors.onSurface,
-        tabBarActiveBackgroundColor: colors.accent1,
-        tabBarStyle: { backgroundColor: colors.surface, borderTopColor: colors.onSurface, borderTopWidth: 3, ...(Platform.OS === "web" ? { height: 68 } : {}) },
-        tabBarItemStyle: { alignSelf: "center", borderRadius: 16, marginHorizontal: 6, marginVertical: 6 },
-        tabBarLabelStyle: { fontFamily: font, fontWeight: "800", fontSize: 10 },
-        tabBarAllowFontScaling: false,
-      }}>
-      {TABS.map((t) => (
-        <Tabs.Screen key={t.name} name={t.name} options={{
-          title: tr(t.label),
-          tabBarButtonTestID: `tab-${t.name}`,
-          tabBarBadge: badge(t.name),
-          tabBarBadgeStyle: { backgroundColor: colors.error, color: "#FFFFFF", fontFamily: font, fontWeight: "900", fontSize: 10 },
-          tabBarIcon: ({ color, focused, size }) => <Ionicons name={(focused ? t.icon : `${t.icon}-outline`) as any} size={size} color={color} />,
-        }} />
-      ))}
+      tabBar={(p) => <LiquidGlassTabBar {...p} meta={Object.fromEntries(TABS.map((t) => [t.name, { icon: t.icon, label: tr(t.label), badge: badge(t.name) }]))} />}
+      screenOptions={{ headerShown: false, tabBarStyle: { position: "absolute", backgroundColor: "transparent", borderTopWidth: 0 }, sceneStyle: { backgroundColor: BRAND.obsidian } }}>
+      {TABS.map((t) => <Tabs.Screen key={t.name} name={t.name} options={{ title: tr(t.label) }} />)}
     </Tabs>
   );
 }

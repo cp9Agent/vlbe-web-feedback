@@ -1,7 +1,6 @@
 import { Ionicons } from "@react-native-vector-icons/ionicons";
-import * as Haptics from "expo-haptics";
 import { useEffect, useRef, useState } from "react";
-import { Platform, Pressable, StyleSheet, Text, View } from "react-native";
+import { Pressable, StyleSheet, Text, View } from "react-native";
 import Animated, { Easing, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 
 import { api } from "@/src/api";
@@ -31,7 +30,7 @@ function FloatHeart({ seed, onDone }: { seed: number; onDone: () => void }) {
 }
 
 // Tap or press-and-hold to shower hearts on the live. Everyone sees new likes float up.
-export function LiveLikes({ sid, likes, canLike }: { sid: string; likes: number; canLike: boolean }) {
+export function LiveLikes({ sid, likes, canLike, inline }: { sid: string; likes: number; canLike: boolean; inline?: boolean }) {
   const [hearts, setHearts] = useState<number[]>([]);
   const seq = useRef(0);
   const pending = useRef(0);
@@ -50,7 +49,6 @@ export function LiveLikes({ sid, likes, canLike }: { sid: string; likes: number;
     pending.current += 1;
     setMine((m) => m + 1);
     spawn(1);
-    if (Platform.OS !== "web") Haptics.selectionAsync();
   };
 
   // hearts from other viewers
@@ -72,16 +70,16 @@ export function LiveLikes({ sid, likes, canLike }: { sid: string; likes: number;
   const stop = () => { clearInterval(hold.current); flush(); };
 
   return (
-    <View pointerEvents="box-none" style={styles.wrap}>
+    <View pointerEvents="box-none" style={inline ? styles.inline : styles.wrap}>
       <View pointerEvents="none" style={styles.field}>
         {hearts.map((k) => <FloatHeart key={k} seed={k} onDone={() => setHearts((h) => h.filter((x) => x !== k))} />)}
       </View>
       {canLike && (
-        <Pressable testID="live-like-button" onPressIn={start} onPressOut={stop} style={styles.btn}>
-          <Ionicons name="heart" size={26} color="#D95C6A" />
+        <Pressable testID="live-like-button" accessibilityLabel="Send likes" onPressIn={start} onPressOut={stop} style={inline ? styles.btnSm : styles.btn}>
+          <Ionicons name="heart" size={inline ? 20 : 26} color="#D95C6A" />
         </Pressable>
       )}
-      {likes + mine > 0 && <Text testID="live-like-count" style={styles.count}>{(likes + mine).toLocaleString("en-US")}</Text>}
+      {likes + mine > 0 && <Text testID="live-like-count" style={inline ? styles.countSm : styles.count}>{(likes + mine).toLocaleString("en-US")}</Text>}
     </View>
   );
 }
@@ -91,5 +89,8 @@ const styles = StyleSheet.create({
   field: { position: "absolute", bottom: 40, width: 120, height: 420, alignItems: "center", justifyContent: "flex-end" },
   heart: { position: "absolute", bottom: 0 },
   btn: { width: 52, height: 52, borderRadius: 26, backgroundColor: "rgba(0,0,0,0.45)", borderWidth: 1, borderColor: "rgba(255,255,255,0.35)", alignItems: "center", justifyContent: "center" },
+  inline: { alignItems: "center", justifyContent: "center" },
+  btnSm: { width: 44, height: 44, borderRadius: 22, backgroundColor: "rgba(10,10,10,0.46)", borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(212,175,55,0.42)", alignItems: "center", justifyContent: "center" },
+  countSm: { position: "absolute", top: -6, right: -8, color: "#F5F5F5", fontFamily: font, fontWeight: "800", fontSize: 9, backgroundColor: "rgba(10,10,10,0.7)", borderRadius: 7, paddingHorizontal: 4, overflow: "hidden" },
   count: { color: WHITE, fontFamily: font, fontWeight: "800", fontSize: 12, marginTop: 4, textShadowColor: "rgba(0,0,0,0.7)", textShadowRadius: 4 },
 });

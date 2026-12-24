@@ -11,7 +11,7 @@ import { StreakLeaders } from "@/src/components/StreakLeaders";
 import { SchemeGallery } from "@/src/components/SchemeGallery";
 import { ScheduleCalendar } from "@/src/components/ScheduleCalendar";
 import { Button, Empty, Header, Icon, Loading } from "@/src/components/ui";
-import { usesNativeTabs } from "@/src/navigation";
+import { tabBarSpace, usesNativeTabs } from "@/src/navigation";
 import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 
 type YtVideo = { id: string; title: string; channel: string; thumbnail?: string | null; views?: number | null; url: string };
@@ -34,7 +34,7 @@ export default function Explore() {
   const s = useStyles();
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
-  const bottom = (usesNativeTabs ? insets.bottom : 0) + spacing.xl;
+  const bottom = (tabBarSpace(insets.bottom)) + spacing.xl;
   const [tab, setTab] = useState<(typeof TABS)[number]>("VlBΞ");
   const vybe = useQuery({ queryKey: ["explore-vybe"], queryFn: () => api<Post[]>("/explore/vybe"), enabled: tab === "VlBΞ" });
   const yt = useQuery({ queryKey: ["explore-youtube"], queryFn: () => api<YtResp>("/explore/youtube"), staleTime: 10 * 60000 });

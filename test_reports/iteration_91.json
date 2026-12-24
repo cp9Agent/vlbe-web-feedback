@@ -1,0 +1,40 @@
+{
+  "summary": "Retest of the iteration 90 fixes, with NO paid generation. Backend: 8/8 pytest pass. PUT now uses an action field. 'draft' while a gift is live keeps the live version and the catalog unchanged. 'publish' with cues but no clip returns 400 'Timed sounds play along a clip...'. 'unpublish' takes the gift back to its original look. An unknown action returns 400, and the old 'published' bool is ignored and treated as a draft. Prices never changed. Frontend: the rose preview now really plays on web. currentTime went from 0 to 4.76 over 5s, the video was not paused or muted (video_audio true), it fills the 390x844 screen with object-fit contain instead of 1080x1920, it closes on its own about 5.5s after opening, and a tap also closes it. Decimal inputs work: gm-volume holds '0.5' and the heart cue gm-cue-t-986cc4ae holds '1.5'. Both persisted through gm-save-draft (API showed t 1.5, volume 0.5, heart still unpublished) and showed again after the refetch. gm-publish on heart (cue only) correctly returned 400 'Add a clip or a sound before publishing', and gm-unpublish is hidden while heart is unpublished. The LOW cue-cache fix is in the code. Light mode: the active tab label is rgb(122,95,16), about 6:1 on white. All glass-mode-* options expose role=radio with aria-checked, glass-haptics-toggle exposes role=switch with aria-checked, and both flip correctly. NEW BUG: every toast on the Gift Media editor is hidden behind the Modal. ToastHost lives in the root layout under the RN Modal, so the admin never sees the save, publish, error or 'Ready to review' messages. elementFromPoint at the toast's position returns the modal header. Heart was restored to its iteration 90 draft (1 cue at 1.2s, volume 0.85, unpublished, v12). Rose was not touched. No deprecated packages detected.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "PUT /api/admin/gift-assets/{gid} action=unpublish", "issue": "Only sets published=false. The top-level live fields (video_path, sound_path, cues, volume) stay as they were, so _asset_view 'live' still reports old values for an unpublished gift. The catalog is correct because it filters on published=true. For example, heart now shows live.sound_path and live.volume=0.5 left over from the test publish while unpublished."},
+      {"endpoint": "PUT /api/admin/gift-assets/{gid} action=publish", "issue": "Cues are rejected whenever video_path is empty. Built-in gifts that already have their own (non-generated) cinematic video can never get timed cues. This is acceptable if intended."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "gift-media.tsx Modal + ToastHost", "issue": "Every toast() called while the editor Modal is open renders behind the Modal, so it is invisible. This covers save draft, publish success, the backend 400 messages and 'Ready to review' / generation failed. Reproduce: open heart, tap gm-publish. toast-message 'Add a clip or a sound before publishing' is in the DOM at y=24, but elementFromPoint returns header-title. Fix: render an inline status or error Text inside the Modal, or mount a ToastHost inside the Modal (or use a portal above the modal).", "testID": "toast-message", "priority": "HIGH"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "gm-preview-stage / live overlay", "issues": ["The rose clip background is dark grey, not pure black. With the web 'screen' blend over a live stream this will lighten or grey out the whole stream for the clip's duration. Consider a black-level crush or a stronger key.", "The cue Vol/Pitch NumFields and the cue Play button still have no testIDs."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_gift_media_iter90.py", "/app/test_reports/pytest/pytest_iter91_gift_media.xml"],
+  "action_items": [
+    "HIGH: gift-media.tsx: make feedback visible inside the editor Modal. Toasts from ToastHost (root layout) render under the RN Modal on web and native. Add an inline message area in the Modal, or render <ToastHost/> inside the Modal.",
+    "LOW: unpublish should clear (or not report) the top-level live fields so 'live' in _asset_view reflects what viewers actually see",
+    "LOW: add testIDs to the cue Vol/Pitch inputs and the cue Play button (e.g. gm-cue-vol-<id>, gm-cue-pitch-<id>, gm-cue-play-<id>)",
+    "LOW: consider pure-black or black-crush processing for AI clips so the screen blend doesn't grey the live"
+  ],
+  "critical_code_review_comments": [
+    "CinematicOverlay: play() in useEffect([player]) is correct, and the web VideoView is now 100%x100% with contentFit contain (verified).",
+    "Cue preload cleanup now resets cuePlayers.current = {} (verified in code). Cues re-preload correctly when cues or sound change.",
+    "gift_asset_save: publish validation order is: no clip and no sound -> 'Add a clip or a sound'; cues without a clip -> 'Timed sounds play along a clip'. Both verified.",
+    "gift-media.tsx save(): any error is shown only through toast, which is invisible under the Modal (see ui_bugs)."
+  ],
+  "updated_files": ["/app/backend/tests/test_gift_media_iter90.py"],
+  "success_rate": {"backend": "100% (8/8)", "frontend": "~90% (all retested fixes pass; new toast visibility bug)"},
+  "seed_data_creation": "None. Heart was temporarily published (sound only) inside the test, then unpublished, and its draft was restored to the iteration 90 state (cue 986cc4ae at 1.2s, volume 0.85). The asset version went up to 12.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Login: localStorage auth_token=JSON.stringify(token) and launch_intro_day=JSON.stringify('YYYY-M-D'). ADMIN_PASSWORD is in the shell env. The test file no longer runs any paid generation and restores heart itself. Heart cue id is 986cc4ae. Rose has a draft clip with video_audio=true and must stay unpublished. Use page.emulate_media(color_scheme='light') for light mode.",
+  "rca_of_issue": "Toast invisibility: ToastHost is mounted once in app/_layout.tsx. An RN Modal renders in a separate top-level layer (a portal on web, its own window on native), so anything in the root tree, including the toast, is painted underneath it."
+}

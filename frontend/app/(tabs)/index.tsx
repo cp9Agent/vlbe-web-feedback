@@ -11,7 +11,8 @@ import { AlertsBell } from "@/src/components/AlertsBell";
 import { OnlineStrip, QuickActions, TopLiveBanner } from "@/src/components/HomeBits";
 import { AbstractBackground } from "@/src/components/Pop";
 import { Button, Empty, Header, IconButton, Loading } from "@/src/components/ui";
-import { usesNativeTabs } from "@/src/navigation";
+import { tabBarSpace, usesNativeTabs } from "@/src/navigation";
+import { onTabScroll } from "@/src/glass/TabBar";
 import { font, makeStyles, spacing, useTheme } from "@/src/theme";
 
 export default function Home() {
@@ -20,7 +21,7 @@ export default function Home() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const qc = useQueryClient();
-  const bottomChrome = usesNativeTabs ? insets.bottom : 0;
+  const bottomChrome = tabBarSpace(insets.bottom);
   const [topic, setTopic] = useState<string | null>(null);
   const feed = useQuery({ queryKey: ["feed", topic], queryFn: () => api<Post[]>(topic ? `/feed?topic=${topic}` : "/feed") });
   const topics = useQuery({ queryKey: ["topics"], queryFn: () => api<{ id: string; label: string }[]>("/topics"), staleTime: Infinity });
@@ -68,6 +69,8 @@ export default function Home() {
           renderItem={({ item }) => <PostCard post={item} />}
           ListHeaderComponent={top}
           contentContainerStyle={{ paddingBottom: bottomChrome + spacing.lg }}
+          onScroll={onTabScroll}
+          scrollEventThrottle={32}
           refreshControl={<RefreshControl refreshing={feed.isRefetching} onRefresh={() => { feed.refetch(); users.refetch(); qc.invalidateQueries({ queryKey: ["streams"] }); }} />}
           ListEmptyComponent={topic ? <Empty icon="pricetag-outline" title={`No #${topic} posts yet`} subtitle="Be the first to post one!" /> : <Empty icon="camera-outline" title="Follow friends to see posts" subtitle="Or share your first photo." action={<Button title="Create post" onPress={() => router.push("/post/new")} />} />}
         />

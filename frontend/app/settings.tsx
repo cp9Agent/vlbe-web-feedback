@@ -10,6 +10,7 @@ import { useAuth } from "@/src/auth";
 import { useSupportWaiting } from "@/src/supportBadge";
 import { NotifySettings } from "@/src/components/Notify";
 import { PalettePicker, WallpaperPicker } from "@/src/components/Appearance";
+import { GlassAppearancePicker } from "@/src/glass/AppearancePicker";
 import { Avatar, Button, Header, Icon, IconButton, toast } from "@/src/components/ui";
 import { font, makeStyles, radius, setColorScheme, spacing, useTheme } from "@/src/theme";
 import { storage } from "@/src/utils/storage";
@@ -164,6 +165,9 @@ export default function Settings() {
             </Pressable>
           ))}
         </View>
+
+        <Text style={s.section}>Liquid Glass</Text>
+        <GlassAppearancePicker />
 
         <Text style={s.section}>Color scheme</Text>
         <PalettePicker />

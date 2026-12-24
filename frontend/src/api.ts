@@ -170,7 +170,9 @@ export type Message = { message_id: string; sender_id: string; text: string; cre
   clip?: { post_id: string; media_type: string; image: string; thumb?: string | null; caption: string; title?: string | null } | null };
 export type Rarity = "common" | "rare" | "epic" | "legendary" | "mythical" | "celestial" | "primordial";
 export type Gift = { id: string; name: string; icon: string; coins: number; tier: number; color: string; color2?: string; anim?: string;
-  rarity?: Rarity; studio?: boolean; video_path?: string | null; sound_path?: string | null; duration?: number; volume?: number; min_quality?: string; published?: boolean; season?: string | null };
+  rarity?: Rarity; studio?: boolean; video_path?: string | null; sound_path?: string | null; duration?: number; volume?: number; min_quality?: string; published?: boolean; season?: string | null;
+  video_audio?: boolean; cues?: GiftCue[]; asset_version?: number };
+export type GiftCue = { id: string; t: number; sound_path: string; label?: string; volume?: number; pitch?: number };
 export type GiftEvent = {
   id: string; sender_id: string; sender_name: string; sender_avatar?: string | null; gift_id: string;
   coins: number; combo: number; note?: string | null; created_at: string;
@@ -179,7 +181,7 @@ export type Goal = { title: string; target: number; progress: number };
 export type TopGifter = { user_id: string; name: string; avatar?: string | null; coins: number };
 export type LiveState = {
   is_live: boolean; gift_sound?: boolean; gift_anim?: boolean; subs_only_chat?: boolean; likes?: number; paused: boolean; paused_reason?: string | null; viewers: number; frame_seq: number; gift_total: number; filter: string; goal: Goal | null;
-  chat: { id: string; user_id?: string; name: string; text: string; sub?: boolean; ns?: NameStyle | null; fam?: string | null; sec?: boolean; kind?: string | null; created_at: string; tier?: string | null; fav?: string | null }[];
+  chat: { id: string; user_id?: string; name: string; text: string; sub?: boolean; ns?: NameStyle | null; fam?: string | null; sec?: boolean; kind?: string | null; created_at: string; tier?: string | null; fav?: string | null; av?: string | null; is_host?: boolean }[];
   host_muted?: boolean; ingress?: boolean;
   sounds?: { id: string; pad: number; stop?: boolean; sound: import("@/src/giftSound").SoundRef | null; created_at: string }[];
   gift_sounds?: Record<string, import("@/src/giftSound").SoundRef>;

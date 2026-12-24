@@ -1,4 +1,3 @@
-import * as Haptics from "expo-haptics";
 import { useEffect, useRef, useState } from "react";
 import { Platform, Pressable, StyleSheet, Text, View } from "react-native";
 
@@ -17,7 +16,7 @@ const LEVEL = {
   lost: { color: "#EF4444", label: "Unstable" },
   unknown: { color: "#9CA3AF", label: "Connecting" },
 } as const;
-export const tap = () => { if (Platform.OS !== "web") Haptics.selectionAsync().catch(() => {}); };
+export const tap = () => {}; // the owner chose no button vibration in lives
 
 const ms = (n?: number) => (n != null ? `${n} ms` : "–");
 

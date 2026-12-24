@@ -236,3 +236,14 @@ export const radius = { sm: 6, md: 12, lg: 20, pill: 999 };
 export const font = "PJS";
 export const graffiti = "Graffiti";
 export const mono = Platform.select({ ios: "Menlo", android: "monospace", default: "ui-monospace, Menlo, Consolas, monospace" });
+
+// VlBΞ Liquid Glass brand palette (identical in light and dark: these are material/brand colors).
+export const BRAND = {
+  obsidian: "#08080C",
+  gold: "#D4AF37",
+  liquidGold: "#FFD700",
+  platinum: "#E5E4E2",
+  pearl: "#F8F8FF",
+  violet: "#9B7BFF",
+  ice: "#B8E8FF",
+};

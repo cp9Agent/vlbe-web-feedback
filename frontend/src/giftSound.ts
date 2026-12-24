@@ -93,6 +93,10 @@ const RARITY_SFX: Record<string, any> = {
   epic: require("../assets/sounds/r_epic.wav"), legendary: require("../assets/sounds/r_legendary.wav"), mythical: require("../assets/sounds/r_mythical.wav"),
   celestial: require("../assets/sounds/r_celestial.wav"), primordial: require("../assets/sounds/r_primordial.wav"),
 };
+// Current gift loudness: headroom so nothing clips, scaled by the mixer's Gifts & effects slider in lives,
+// and ducked while someone is talking (read fresh on every cue, so ducking follows the conversation).
+export const giftVolume = () => (liveAudio ? 0.75 * getMixer().effects * (someoneSpeaking() ? 0.45 : 1) : 0.9);
+
 export function playGiftSound(g: Gift) {
   if (RARITY_SFX[g.rarity ?? ""]) {
     try {

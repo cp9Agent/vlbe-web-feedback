@@ -5,21 +5,21 @@ import { Image } from "expo-image";
 import { manipulateAsync, SaveFormat } from "expo-image-manipulator";
 import { LinearGradient } from "expo-linear-gradient";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import { useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Alert, FlatList, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ActivityIndicator, Alert, Platform, Pressable, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
+import { Gesture, GestureDetector } from "react-native-gesture-handler";
+import Animated, { FadeIn, FadeOut } from "react-native-reanimated";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { api, authHeader, BASE, frameUrl, Gift, GiftEvent, imgSrc, LiveState, Stream, StreamerInfo, uploadImage } from "@/src/api";
 import { useAuth } from "@/src/auth";
 import { FilterOverlay, FilterPicker } from "@/src/components/filters";
-import { FamilyBadge, FamilyFramedAvatar, type FamilyBadgeData } from "@/src/components/FamilyEmblem";
 import { SchemeGiftSheet } from "@/src/components/SchemeGiftSheet";
 import { ReportSheet, ReportTarget } from "@/src/components/ReportSheet";
 import { TierConfetti } from "@/src/components/TierConfetti";
 import { translateText } from "@/src/components/Translatable";
-import { UT } from "@/src/i18n/patch";
-import { COIN, GiftLayer, GiftSheet, GoalBar, RankTrophy, TopGifters } from "@/src/components/gifts";
+import { GiftLayer, GiftSheet, GoalBar, TopGifters } from "@/src/components/gifts";
 import { LiveLikes } from "@/src/components/LiveLikes";
 import { LiveRoom } from "@/src/components/LiveRoom";
 import { BattleOverlay, BattleSheet } from "@/src/components/LiveBattle";
@@ -28,8 +28,13 @@ import { LivePoll, PollSheet } from "@/src/components/LivePoll";
 import { StreamHealth, tap } from "@/src/components/StreamHealth";
 import type { StreamStats } from "@/src/videoQuality";
 import { SubscribeButton } from "@/src/components/Subscriptions";
-import { Avatar, Icon, IconButton, Loading, pickImage, toast } from "@/src/components/ui";
-import { nameTextStyle } from "@/src/components/NameText";
+import { Icon, Loading, pickImage, toast } from "@/src/components/ui";
+import { g, GlassButton, GlassSheet, type ToolItem } from "@/src/components/live/Glass";
+import { HostRail, type RailGroup } from "@/src/components/live/HostRail";
+import { LiveChat } from "@/src/components/live/LiveChat";
+import { LiveHeader } from "@/src/components/live/LiveHeader";
+import { cycleMode, FLAGS, LiveMode, LUX, MODES, resetLiveUI, resolveMode, setLiveUI, useLiveUI } from "@/src/liveUI";
+import { shareLink } from "@/src/share";
 import { ChatUserSheet, GuestBoxes, GuestPanel } from "@/src/components/LiveCrew";
 import { enqueueSpeak, stopSpeaking } from "@/src/speech";
 import { SoundBoard, useSoundSetup } from "@/src/components/SoundBoard";
@@ -45,11 +50,6 @@ import { ClipEditor } from "@/src/components/ClipEditor";
 import { getLive, setLive } from "@/src/liveSession";
 import { accentsFrom, font, makeStyles, radius, setTempPalette, spacing, useTheme } from "@/src/theme";
 import { uploadForm } from "@/src/utils/upload";
-import { LiveBadge } from "../(tabs)/live";
-
-// Live chat bubble colors sit over video, so they stay the same in light and dark mode.
-const CHAT_COLORS = ["#8DBB78", "#D77593", "#5FAAC2", "#E2B957", "#E08D5E", "#A98BC9", "#6FB79A"];
-const WHITE = "#FFFFFF"; // overlay text on video stays white in both themes
 
 export default function StreamScreen() {
   useLogoQuiet(); // logo animations pause while a live/call is open
@@ -59,7 +59,7 @@ export default function StreamScreen() {
   const insets = useSafeAreaInsets();
   const { user, refresh: refreshUser } = useAuth();
   const qc = useQueryClient();
-  const list = useRef<FlatList>(null);
+  const { width } = useWindowDimensions();
   const camRef = useRef<CameraView>(null);
   const [text, setText] = useState("");
   const [cam, reqCam] = useCameraPermissions();
@@ -67,7 +67,6 @@ export default function StreamScreen() {
   const [camReady, setCamReady] = useState(false);
   const [giftOpen, setGiftOpen] = useState(false);
   const [schemeGiftOpen, setSchemeGiftOpen] = useState(false);
-  const [filtersOpen, setFiltersOpen] = useState(false);
   const [filter, setFilter] = useState<string | null>(null);
   const [extra, setExtra] = useState<GiftEvent[]>([]);
   const [prevFrame, setPrevFrame] = useState<string | null>(null);
@@ -123,8 +122,21 @@ export default function StreamScreen() {
   const [viewerTry, setViewerTry] = useState(0);
   const [health, setHealth] = useState<StreamStats | null>(null);
   const [viewerHealth, setViewerHealth] = useState<StreamStats | null>(null);
-  const [clean, setClean] = useState(false); // one-tap clean view: just the video
-  const [toolsOpen, setToolsOpen] = useState(false); // collapsible streamer toolbar
+  const ui = useLiveUI();
+  const mode = resolveMode(ui.pref, !!lv?.battle, (lv?.guests ?? []).length);
+  const [railOpen, setRailOpen] = useState(false); // collapsible streamer toolbar
+  const [sheet, setSheet] = useState<string | null>(null);
+  const [headerH, setHeaderH] = useState(insets.top + 100);
+  const [battleH, setBattleH] = useState(0);
+  const [modeFlash, setModeFlash] = useState(0);
+  // Switching modes only changes overlays: the LiveKit room and camera stay connected.
+  const beforeClean = useRef<LiveMode | null>(null);
+  const pickMode = useCallback((m: LiveMode | null) => {
+    if (m === "clean" && ui.pref !== "clean") beforeClean.current = ui.pref; // so leaving Clean view returns to the same mode
+    setLiveUI({ pref: m, chatCollapsed: null }); setModeFlash(Date.now());
+  }, [ui.pref]);
+  useEffect(() => { if (!modeFlash) return; const t = setTimeout(() => setModeFlash(0), 1300); return () => clearTimeout(t); }, [modeFlash]);
+  useEffect(() => () => resetLiveUI(), []);
   const [mixerOpen, setMixerOpen] = useState(false);
   const myGuest = (lv?.guests ?? []).find((g) => g.user_id === user?.user_id);
   const [pollOpen, setPollOpen] = useState(false);
@@ -136,7 +148,6 @@ export default function StreamScreen() {
   const broadcasting = isHost && isLive && cam?.granted && ready;
   const [gameOpen, setGameOpen] = useState(false);
   const [battleOpen, setBattleOpen] = useState(false);
-  const [ctrlBottom, setCtrlBottom] = useState(0); // where the host controls end, so the battle overlay never covers End
   const [sharing, setSharing] = useState(false);
   const toggleMute = async () => {
     try { await api(`/streams/${id}/mute-self`, { method: "POST", body: { muted: !lv?.host_muted } }); live.refetch(); toast(lv?.host_muted ? "You're unmuted" : "You're muted"); } catch (e: any) { toast(e.message); }
@@ -267,6 +278,9 @@ export default function StreamScreen() {
   };
 
   const [chatTr, setChatTr] = useState<Record<string, string>>({});
+  const giftMap = useMemo(() => Object.fromEntries((catalog.data?.gifts ?? []).map((x) => [x.id, x])), [catalog.data]);
+  const onChatUser = useCallback((m: { user_id?: string; name: string; id: string }) => setChatUser({ user_id: m.user_id!, name: m.name, msg_id: m.id }), []);
+  const onChatLong = useCallback((m: { id: string; text: string }) => translateChat(m.id, m.text), [chatTr]); // eslint-disable-line react-hooks/exhaustive-deps
   const translateChat = async (cid: string, text: string) => {
     if (!text) return;
     if (chatTr[cid]) return setChatTr(({ [cid]: _x, ...rest }) => rest);
@@ -407,6 +421,95 @@ export default function StreamScreen() {
   if (stream.isLoading) return <View style={s.root}><Loading /></View>;
 
   const events = [...(lv?.gifts ?? []), ...extra.filter((e) => !(lv?.gifts ?? []).some((g) => g.id === e.id))];
+  const guests = lv?.guests ?? [];
+  const F = FLAGS[mode];
+  const showRail = isHost && !!isLive && F.rail !== "none";
+  const railEssential = F.rail === "essential" || ui.giftFocus;
+  const leftW = width - spacing.md * 2 - (showRail ? 64 : 0);
+  const chatCollapsed = ui.chatCollapsed ?? F.chat === "collapsed";
+  const canMod = lv?.my_role === "host" || lv?.my_role === "security";
+  const battleShown = isLive && mode !== "clean" && !!lv?.battle;
+  const close = () => (router.canGoBack() ? router.back() : router.replace("/"));
+  const shareLive = () => shareLink(`${st?.host.name} is live on VlBΞ: ${st?.title ?? ""}`, `${BASE}/api/s/${id}`);
+  const openSheet = (k: string) => { tap(); setSheet(k); };
+  const run = (f: () => void) => () => { setSheet(null); f(); };
+
+  const groups: RailGroup[] = [
+    { id: "camera", label: "Camera", icon: "videocam-outline", on: sharing },
+    { id: "audio", label: "Audio", icon: "musical-note-outline", on: readAloud },
+    { id: "guests", label: "Guests", icon: "people-outline" },
+    { id: "battles", label: "Battles", icon: "flash-outline", on: !!lv?.battle },
+    { id: "beauty", label: "Beauty Studio", icon: "color-wand-outline", on: activeFilter !== "none" },
+    { id: "effects", label: "Effects Studio", icon: "sparkles-outline", on: !!lv?.wallpaper },
+    { id: "fun", label: "Entertainment", icon: "game-controller-outline", on: boardOpen },
+    { id: "more", label: "More", icon: "ellipsis-horizontal" },
+  ];
+  const hostItems: Record<string, ToolItem[]> = {
+    camera: [
+      { testID: "tool-flip-camera", label: facing === "front" ? "Switch to back camera" : "Switch to front camera", icon: "camera-reverse-outline", onPress: run(() => setFacing(facing === "front" ? "back" : "front")), hidden: !cam?.granted },
+      { testID: "tool-screen-share", label: sharing ? "Stop screen share" : "Share my screen", icon: "phone-portrait-outline", on: sharing, onPress: run(() => setGameOpen(true)) },
+      { testID: "clean-view-button", label: "Clean view", icon: "eye-off-outline", onPress: run(() => pickMode("clean")) },
+    ],
+    audio: [
+      { testID: "tool-mute", label: lv?.host_muted ? "Unmute mic" : "Mute mic", icon: lv?.host_muted ? "mic-off" : "mic", on: !!lv?.host_muted, onPress: run(toggleMute) },
+      { testID: "host-mixer-button", label: "Sound mixer", icon: "options-outline", onPress: run(() => setMixerOpen(true)) },
+      { testID: "host-gift-sound-toggle", label: lv?.gift_sound === false ? "Gift sounds off" : "Gift sounds on", icon: lv?.gift_sound === false ? "volume-mute" : "volume-high", on: lv?.gift_sound !== false, onPress: () => toggleSetting("gift_sound") },
+      { testID: "host-read-chat-toggle", label: "Read chat aloud", icon: "chatbubble-ellipses-outline", on: readAloud, onPress: () => { if (readAloud) stopSpeaking(); setReadAloud(!readAloud); toast(readAloud ? "Stopped reading chat aloud" : "Reading new chat messages aloud"); } },
+    ],
+    guests: [
+      { testID: "host-followers-button", label: "Invite followers", icon: "person-add-outline", onPress: run(() => setFollowersOpen(true)) },
+      { testID: "tool-viewers", label: "Viewers & guests", icon: "people-outline", hint: `${guests.length}/8 in boxes`, onPress: run(() => setViewersOpen(true)) },
+    ],
+    battles: [
+      { testID: "host-battle-button", label: lv?.battle ? "In a battle" : "Start a battle", icon: "flash-outline", on: !!lv?.battle, onPress: run(() => (lv?.battle ? toast("You're already in a battle") : setBattleOpen(true))) },
+    ],
+    effects: [
+      { testID: "host-gift-anim-toggle", label: lv?.gift_anim === false ? "Gift effects off" : "Gift effects on", icon: "sparkles", on: lv?.gift_anim !== false, onPress: () => toggleSetting("gift_anim") },
+      { testID: "host-wallpaper-pick", label: wpBusy ? "Checking photo…" : lv?.wallpaper ? "Change green screen" : "Green screen", icon: "image-outline", on: !!lv?.wallpaper, onPress: pickWallpaper },
+      { testID: "host-wallpaper-remove", label: "Remove green screen", icon: "trash-outline", onPress: () => setWallpaper(null), hidden: !lv?.wallpaper },
+    ],
+    fun: [
+      { testID: "host-poll-button", label: "Start a poll", icon: "stats-chart", onPress: run(() => setPollOpen(true)) },
+      { testID: "host-game-stream-button", label: "Games", icon: "game-controller-outline", on: sharing, onPress: run(() => setGameOpen(true)) },
+      { testID: "host-soundboard-button", label: boardOpen ? "Hide sound board" : "Sound board", icon: "musical-notes-outline", on: boardOpen, onPress: run(() => setBoardOpen(!boardOpen)) },
+    ],
+    more: [
+      { testID: "host-subs-only-toggle", label: "Subscribers-only chat", icon: lv?.subs_only_chat ? "star" : "star-outline", on: !!lv?.subs_only_chat, onPress: () => toggleSetting("subs_only_chat") },
+      { testID: "stream-share-live", label: "Share live", icon: "share-outline", onPress: run(shareLive) },
+    ],
+  };
+  const viewerItems: ToolItem[] = [
+    { testID: clipping ? "clip-stop-button" : "clip-live-button", label: clipping ? "Stop clip" : "Clip this live", icon: clipping ? "radio-button-on" : "film-outline", on: clipping, onPress: run(clip), hidden: !isLive },
+    { testID: "open-scheme-gift", label: "Gift a color scheme", icon: "brush-outline", onPress: run(() => setSchemeGiftOpen(true)), hidden: !isLive },
+    { testID: "viewer-mixer-button", label: "Sound mixer", icon: "options-outline", onPress: run(() => setMixerOpen(true)) },
+    { testID: "stream-scheme-match", label: matching ? "Stop color match" : "Match streamer colors", icon: "color-palette-outline", on: matching, hidden: !hostScheme.data?.shared_scheme,
+      onPress: () => { const on = !matching; setMatching(on); setTempPalette(on ? accentsFrom(hostScheme.data.shared_scheme.colors) : null); } },
+    { testID: "tool-viewers", label: "Viewers & moderation", icon: "shield-checkmark-outline", onPress: run(() => setViewersOpen(true)), hidden: !canMod },
+    { testID: "guest-leave-quick", label: "Leave guest box", icon: "exit-outline", onPress: run(() => { api(`/streams/${id}/guests/leave`, { method: "POST", body: {} }).then(() => live.refetch()).catch((e) => toast(e.message)); }), hidden: !myGuest },
+    { testID: "stream-share-live", label: "Share live", icon: "share-outline", onPress: run(shareLive) },
+    { testID: "stream-report-live", label: "Report live", icon: "flag-outline", onPress: run(() => setReport({ kind: "stream", id, label: "this live" })) },
+  ];
+  const sheetTitle: Record<string, string> = { camera: "Camera", audio: "Audio", guests: "Guests", battles: "Battles", beauty: "Beauty Studio", effects: "Effects Studio", fun: "Entertainment", more: "More" };
+  const modePicker = (
+    <View style={{ gap: spacing.sm }}>
+      <Text style={g.label}>Interface mode · swipe left or right on the video to switch</Text>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+        {[{ id: null, label: "Auto", icon: "sparkles-outline" }, ...MODES].map((m) => {
+          const on = ui.pref === m.id;
+          return (
+            <Pressable key={m.id ?? "auto"} testID={`mode-${m.id ?? "auto"}`} accessibilityState={{ selected: on }} onPress={() => { setSheet(null); pickMode(m.id as LiveMode | null); }}
+              style={[s.modeChip, on && s.modeChipOn]}>
+              <Icon name={m.icon as any} size={14} color={on ? LUX.gold : LUX.pearl} />
+              <Text style={[s.modeText, on && { color: LUX.gold }]}>{m.label}</Text>
+            </Pressable>
+          );
+        })}
+      </View>
+      <Text style={g.muted}>{ui.pref ? MODES.find((m) => m.id === ui.pref)?.hint : "Auto picks Battle Mode in a battle and Guest Mode when guests join."}</Text>
+    </View>
+  );
+  const swipe = Gesture.Pan().activeOffsetX([-28, 28]).failOffsetY([-18, 18]).runOnJS(true)
+    .onEnd((e) => { if (Math.abs(e.translationX) > 60) pickMode(cycleMode(mode, e.translationX < 0 ? 1 : -1)); });
 
   return (
     <KeyboardAvoidingView behavior="padding" style={s.root}>
@@ -430,7 +533,7 @@ export default function StreamScreen() {
       )}
       {broadcasting && !lkHost && !!lv?.wallpaper && currentFrame && (
         // Small "what viewers see" box: the streamer keeps a live, delay-free camera view full-screen.
-        <View testID="host-green-screen-preview" style={s.gsPreview} pointerEvents="none">
+        <View testID="host-green-screen-preview" style={[s.gsPreview, { top: headerH + spacing.sm, left: spacing.md }]} pointerEvents="none">
           <Image source={{ uri: currentFrame }} placeholder={prevFrame ? { uri: prevFrame } : undefined}
             placeholderContentFit="cover" style={{ flex: 1 }} contentFit="cover" transition={0} cachePolicy="none" />
           <Text style={s.gsLabel}>Viewers see</Text>
@@ -438,131 +541,64 @@ export default function StreamScreen() {
       )}
       </View>
       {isLive && <FilterOverlay id={activeFilter} />}
-      <LinearGradient pointerEvents="none" colors={["rgba(0,0,0,0.55)", "transparent", "transparent", "rgba(0,0,0,0.85)"]} locations={[0, 0.25, 0.45, 1]} style={s.video} />
-
-      {clean && (
-        <Pressable testID="exit-clean-view" accessibilityLabel="Show controls" style={StyleSheet.absoluteFill} onPress={() => { tap(); setClean(false); }} />
+      {mode !== "clean" && (
+        <>
+          <LinearGradient pointerEvents="none" colors={["rgba(10,10,10,0.6)", "transparent"]} style={[s.grad, { top: 0, height: headerH + 40 }]} />
+          <LinearGradient pointerEvents="none" colors={["transparent", mode === "cinematic" ? "rgba(10,10,10,0.25)" : "rgba(10,10,10,0.7)"]} style={[s.grad, { bottom: 0, height: "38%" }]} />
+        </>
       )}
-      {!clean && <>
-      <View style={[s.top, { paddingTop: insets.top + spacing.sm }]}>
-        <Pressable testID="stream-host" style={s.host} onPress={() => st && router.push(`/user/${st.host.user_id}` as any)}>
-          <Avatar uri={st?.host.avatar} name={st?.host.name} size={36} />
-          <View style={{ flexShrink: 1 }}>
-            <Text numberOfLines={1} style={s.hostName}>{st?.host.name}</Text>
-            <Text numberOfLines={1} style={s.title}>{st?.title}</Text>
-          </View>
-        </Pressable>
-        {!isHost && !!hostScheme.data?.shared_scheme && (
-          <IconButton testID="stream-scheme-match" name={matching ? "color-palette" : "color-palette-outline"} color={WHITE}
-            onPress={() => { const on = !matching; setMatching(on); setTempPalette(on ? accentsFrom(hostScheme.data.shared_scheme.colors) : null); }} />
-        )}
-        <IconButton testID="stream-close-button" name="close" color={WHITE} onPress={() => (router.canGoBack() ? router.back() : router.replace("/"))} />
-      </View>
-      <View style={s.badges}>
-        {isLive ? (
-          <Pressable testID="open-viewers-list" disabled={!(lv?.my_role === "host" || lv?.my_role === "security")} onPress={() => setViewersOpen(true)} hitSlop={8} style={{ minHeight: 44, justifyContent: "center" }}>
-            <LiveBadge viewers={lv?.viewers ?? st?.viewers} />
-          </Pressable>
-        ) : <Text testID="stream-ended" style={s.ended}>Stream ended</Text>}
-        {!isLive && isHost && (
-          <Pressable testID="stream-save-to-page" style={[s.ended, { backgroundColor: COIN }]} onPress={async () => {
-            try {
-              await api(`/streams/${id}/save`, { method: "POST", body: {} });
-              toast("Your live is on your page");
-              qc.invalidateQueries({ queryKey: ["user-posts"] });
-            } catch (e: any) {
-              toast(e.message);
-            }
-          }}>
-            <Text style={{ color: "#000000", fontFamily: font, fontWeight: "800" }}>Post to my page</Text>
-          </Pressable>
-        )}
-        {isLive && isHost && hostMedia === "connected" && (
-          <StreamHealth role="host" stats={health} startedAt={(lv as any)?.started_at} viewers={lv?.viewers ?? (st as any)?.viewers} />
-        )}
-        {isLive && !isHost && viewerMedia === "connected" && <StreamHealth role="viewer" stats={viewerHealth} onCatchUp={catchUp} />}
-        <View style={s.cat}><Text numberOfLines={1} style={s.catText}>{st?.category}</Text></View>
-        {!!lv?.gift_total && <View style={s.cat}><Text testID="stream-gift-total" style={[s.catText, { color: COIN }]}>{lv.gift_total.toLocaleString("en-US")} coin{lv.gift_total === 1 ? "" : "s"}</Text></View>}
-        {isLive && !isHost && (
-          <View style={s.viewerTools}>
-            <Pressable testID="viewer-mixer-button" accessibilityLabel="Sound mixer" style={s.tool} hitSlop={6} onPress={() => { tap(); setMixerOpen(true); }}><Icon name="options-outline" size={16} color={WHITE} /></Pressable>
-            <Pressable testID="clean-view-button" accessibilityLabel="Clean view" style={s.tool} hitSlop={6} onPress={() => { tap(); setClean(true); }}><Icon name="eye-off-outline" size={16} color={WHITE} /></Pressable>
-          </View>
-        )}
-      </View>
-      {isHost && isLive && (
-        <View style={s.hostCtrls} onLayout={(e) => setCtrlBottom(e.nativeEvent.layout.y + e.nativeEvent.layout.height)}>
-          <View style={s.toolRow}>
-              {cam?.granted ? (
-                <Pressable testID="host-flip-camera" style={s.ctrl} onPress={() => setFacing(facing === "front" ? "back" : "front")}>
-                  <Icon name="camera-reverse-outline" size={20} color={WHITE} />
-                </Pressable>
-              ) : (
-                <Pressable testID="host-enable-camera" accessibilityLabel="Turn on camera" style={[s.ctrl, { backgroundColor: COIN }]} onPress={reqCam}>
-                  <Icon name="videocam" size={18} color="#000000" />
-                </Pressable>
+      {/* Swipe left/right anywhere on the video to change the interface mode (media keeps running) */}
+      <GestureDetector gesture={swipe}><View testID="mode-swipe-area" style={StyleSheet.absoluteFill} /></GestureDetector>
+
+      {mode === "clean" ? (
+        <Pressable testID="exit-clean-view" accessibilityLabel="Show controls" style={StyleSheet.absoluteFill} onPress={() => pickMode(beforeClean.current)} />
+      ) : (
+        <View onLayout={(e) => setHeaderH(e.nativeEvent.layout.height)} pointerEvents="box-none">
+          <LiveHeader host={st?.host} title={st?.title} category={st?.category} isLive={!!isLive} viewers={lv?.viewers ?? st?.viewers} giftTotal={lv?.gift_total}
+            compact={F.header === "compact"} top={insets.top + spacing.xs} canViewers={canMod} hasLeaders={!!lv?.top_gifters?.length}
+            onHost={() => st && router.push(`/user/${st.host.user_id}` as any)} onViewers={() => setViewersOpen(true)} onLeaderboard={() => openSheet("leaders")}
+            onMore={() => openSheet(isHost ? "more" : "viewer-more")} onClose={close}
+            health={isLive && isHost && hostMedia === "connected" ? <StreamHealth role="host" stats={health} startedAt={(lv as any)?.started_at} viewers={lv?.viewers ?? (st as any)?.viewers} />
+              : isLive && !isHost && viewerMedia === "connected" ? <StreamHealth role="viewer" stats={viewerHealth} onCatchUp={catchUp} /> : undefined}
+            ended={<View style={{ flexDirection: "row", gap: spacing.sm, alignItems: "center" }}>
+              <Text testID="stream-ended" style={s.ended}>Stream ended</Text>
+              {isHost && (
+                <Pressable testID="stream-save-to-page" style={[s.ended, { backgroundColor: LUX.gold }]} onPress={async () => {
+                  try { await api(`/streams/${id}/save`, { method: "POST", body: {} }); toast("Your live is on your page"); qc.invalidateQueries({ queryKey: ["user-posts"] }); } catch (e: any) { toast(e.message); }
+                }}><Text style={{ color: LUX.obsidian, fontFamily: font, fontWeight: "800" }}>Post to my page</Text></Pressable>
               )}
-              <Pressable testID="host-mute-toggle" style={[s.ctrl, lv?.host_muted && s.ctrlOn]} onPress={toggleMute}>
-                <Icon name={lv?.host_muted ? "mic-off" : "mic"} size={20} color={lv?.host_muted ? COIN : WHITE} />
-              </Pressable>
-              <Pressable testID="host-battle-button" style={[s.ctrl, !!lv?.battle && s.ctrlOn]} onPress={() => (lv?.battle ? toast("You're already in a battle") : setBattleOpen(true))}>
-                <Text style={{ fontSize: 18 }}>⚔️</Text>
-              </Pressable>
-            <Pressable testID="clean-view-button" accessibilityLabel="Clean view" style={s.ctrl} onPress={() => { tap(); setClean(true); }}>
-              <Icon name="eye-off-outline" size={18} color={WHITE} />
-            </Pressable>
-            <Pressable testID="host-more-tools" accessibilityLabel={toolsOpen ? "Fewer tools" : "More tools"} style={[s.ctrl, toolsOpen && s.ctrlOn]} onPress={() => { tap(); setToolsOpen(!toolsOpen); }}>
-              <Icon name={toolsOpen ? "chevron-up" : "ellipsis-horizontal"} size={18} color={WHITE} />
-            </Pressable>
-              <Pressable testID="end-stream-button" style={s.endBtn} onPress={() => { tap(); end(); }}><Text style={s.endText}>End</Text></Pressable>
+            </View>} />
+        </View>
+      )}
+
+      {mode !== "clean" && (
+        <View style={[s.middle, battleShown && { paddingTop: battleH + spacing.md }]} pointerEvents="box-none">
+          <View style={s.left} pointerEvents="box-none">
+            <View pointerEvents="box-none" style={{ gap: spacing.sm }}>
+              {!battleShown && <GuestBoxes sid={id} lv={lv} myId={user?.user_id} camGranted={!!cam?.granted} askCam={reqCam} width={leftW} big={F.bigGuests} />}
+              {F.extras && !ui.giftFocus && <GoalBar goal={lv?.goal ?? null} />}
+              {F.chat !== "none" && !ui.giftFocus && !!(lv as any)?.poll && <LivePoll sid={id} poll={(lv as any).poll} isHost={isHost} onChange={() => live.refetch()} />}
+            </View>
+            <View pointerEvents="box-none" style={{ gap: spacing.sm }}>
+              {(F.extras || isHost) && !ui.giftFocus && <GuestPanel sid={id} lv={lv} isMinor={user?.is_minor} />}
+              {F.chat !== "none" && (
+                <LiveChat chat={lv?.chat ?? []} gifts={events} catalog={giftMap} me={user?.user_id} topRank={topRank} tr={chatTr}
+                  palette={matching ? [colors.accent1, colors.accent2, colors.accent3, colors.accent4, colors.accent5] : undefined}
+                  onUser={onChatUser} onLong={onChatLong} collapsed={chatCollapsed} size={ui.chatSize} hidden={ui.chatHidden} dim={ui.giftFocus}
+                  maxWidth={showRail ? leftW : Math.min(leftW, width * 0.8)} />
+              )}
+            </View>
           </View>
-          {toolsOpen && (
-            <ScrollView testID="host-tools-row" horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.toolScroll}>
-              <Pressable testID="host-poll-button" accessibilityLabel="Start a poll" style={s.ctrl} onPress={() => { tap(); setPollOpen(true); }}>
-                <Icon name="stats-chart" size={18} color={WHITE} />
-              </Pressable>
-              <Pressable testID="host-mixer-button" accessibilityLabel="Sound mixer" style={s.ctrl} onPress={() => { tap(); setMixerOpen(true); }}>
-                <Icon name="options-outline" size={18} color={WHITE} />
-              </Pressable>
-            <Pressable testID="host-followers-button" style={s.ctrl} onPress={() => setFollowersOpen(true)}>
-              <Icon name="person-add" size={20} color={WHITE} />
-            </Pressable>
-            <Pressable testID="host-game-stream-button" style={[s.ctrl, sharing && s.ctrlOn]} onPress={() => setGameOpen(true)}>
-              <Icon name="game-controller" size={20} color={sharing ? COIN : WHITE} />
-            </Pressable>
-            <Pressable testID="host-gift-sound-toggle" style={s.ctrl} onPress={() => toggleSetting("gift_sound")}>
-              <Icon name={lv?.gift_sound === false ? "volume-mute" : "volume-high"} size={20} color={WHITE} />
-            </Pressable>
-            <Pressable testID="host-gift-anim-toggle" style={[s.ctrl, lv?.gift_anim === false && { opacity: 0.5 }]} onPress={() => toggleSetting("gift_anim")}>
-              <Icon name={lv?.gift_anim === false ? "sparkles-outline" : "sparkles"} size={20} color={WHITE} />
-            </Pressable>
-            <Pressable testID="host-subs-only-toggle" style={[s.ctrl, lv?.subs_only_chat && s.ctrlOn]} onPress={() => toggleSetting("subs_only_chat")}>
-              <Icon name={lv?.subs_only_chat ? "star" : "star-outline"} size={20} color={lv?.subs_only_chat ? COIN : WHITE} />
-            </Pressable>
-            <Pressable testID="host-read-chat-toggle" style={[s.ctrl, readAloud && s.ctrlOn]} onPress={() => { if (readAloud) stopSpeaking(); setReadAloud(!readAloud); toast(readAloud ? "Stopped reading chat aloud" : "Reading new chat messages aloud"); }}>
-              <Icon name={readAloud ? "chatbubble-ellipses" : "chatbubble-ellipses-outline"} size={20} color={readAloud ? COIN : WHITE} />
-            </Pressable>
-            <Pressable testID="host-soundboard-button" style={[s.ctrl, boardOpen && s.ctrlOn]} onPress={() => setBoardOpen(!boardOpen)}>
-              <Icon name="musical-notes" size={20} color={boardOpen ? COIN : WHITE} />
-            </Pressable>
-            <Pressable testID="host-filters-button" style={[s.ctrl, filtersOpen && s.ctrlOn]} onPress={() => setFiltersOpen(!filtersOpen)}>
-              <Icon name="color-wand-outline" size={20} color={WHITE} />
-            </Pressable>
-            </ScrollView>
+          {showRail && (
+            <HostRail muted={!!lv?.host_muted} onMute={toggleMute} camGranted={!!cam?.granted} onFlip={() => setFacing(facing === "front" ? "back" : "front")} onEnableCam={reqCam}
+              groups={groups} open={railOpen} onToggle={() => { tap(); setRailOpen(!railOpen); }} onGroup={openSheet} onEnd={() => openSheet("end")}
+              essential={railEssential} guestBadge={(lv?.guest_requests ?? []).length} />
           )}
         </View>
       )}
-      </>}
-      {!clean && <TopGifters list={lv?.top_gifters ?? []} />}
-      {!clean && <GoalBar goal={lv?.goal ?? null} />}
-      {!clean && !!(lv as any)?.poll && <LivePoll sid={id} poll={(lv as any).poll} isHost={isHost} onChange={() => live.refetch()} />}
-      <GuestBoxes sid={id} lv={lv} myId={user?.user_id} camGranted={!!cam?.granted} askCam={reqCam} />
 
-      <View style={{ flex: 1 }} pointerEvents="none" />
       <GiftLayer events={events} gifts={catalog.data?.gifts ?? []} ready={!!lv && !!catalog.data} sound={lv?.gift_sound !== false} animate={lv?.gift_anim !== false} topRank={topRank} onThank={isHost && isLive ? thankGifter : undefined} />
       {party && <TierConfetti key={party.id} name={party.name} avatar={party.avatar} tier={party.tier} />}
-      {isLive && !clean && <LiveLikes sid={id} likes={lv?.likes ?? 0} canLike={!isHost} />}
-      {!clean && <GuestPanel sid={id} lv={lv} isMinor={user?.is_minor} />}
       <ChatUserSheet sid={id} target={chatUser} lv={lv} hostId={st?.host.user_id} onClose={() => setChatUser(null)} onReport={(t) => { setChatUser(null); setReport(t); }} />
       <ReportSheet target={report} onClose={() => setReport(null)} />
       <ClipEditor sid={id} job={editJob} onClose={() => setEditJob(null)} />
@@ -572,18 +608,18 @@ export default function StreamScreen() {
         <LiveTutorial showTutorial={!user?.live_tutorial_done} onDone={() => { setStarted(true); api("/me/live-tutorial-done", { method: "POST" }).then(() => refreshUser()).catch(() => {}); }} />
       )}
       {!!shoutout && (
-        <View testID="security-shoutout" pointerEvents="none" style={[s.shout, { top: insets.top + 110 }]}>
+        <View testID="security-shoutout" pointerEvents="none" style={[s.shout, { top: headerH + spacing.sm }]}>
           <GoldRibbon size={20} /><Text style={s.shoutText}>Security has entered · {shoutout}</Text>
         </View>
       )}
-      {isLive && !clean && !!lv?.battle && (
-        <BattleOverlay battle={lv.battle} top={isHost && ctrlBottom ? ctrlBottom + spacing.sm : insets.top + (isHost ? 230 : 100)} isHost={isHost} mediaReady={!!(st as any)?.media_ready} onChange={() => live.refetch()} />
+      {battleShown && (
+        <BattleOverlay battle={lv!.battle!} top={headerH + spacing.xs} isHost={isHost} mediaReady={!!(st as any)?.media_ready} onChange={() => live.refetch()} onHeight={setBattleH} />
       )}
       {isHost && <BattleSheet sid={id} visible={battleOpen} onClose={() => setBattleOpen(false)} onSent={() => live.refetch()} />}
       {isHost && <FollowersSheet sid={id} visible={followersOpen} onClose={() => setFollowersOpen(false)} />}
       {!!lv?.offstream_call && (
-        <View testID="offstream-call-banner" style={[s.shout, { top: insets.top + 160 }]}>
-          <Icon name="call" size={18} color={WHITE} />
+        <View testID="offstream-call-banner" style={[s.shout, { top: headerH + 56 }]}>
+          <Icon name="call" size={18} color={LUX.pearl} />
           <Text style={s.shoutText}>{isHost ? "On an off-stream call · viewers only hear you" : "Streamer is on a private call · you only hear the streamer"}</Text>
           {isHost && !!lv.host_call_id && (
             <Pressable testID="host-end-call" hitSlop={12} style={{ minHeight: 44, minWidth: 44, justifyContent: "center", alignItems: "center" }} onPress={() => api(`/calls/${lv.host_call_id}/end`, { method: "POST" }).then(() => lv && toast("Call ended")).catch((e) => toast(e.message))}>
@@ -594,113 +630,83 @@ export default function StreamScreen() {
       )}
       <ViewersSheet sid={id} visible={viewersOpen} onClose={() => setViewersOpen(false)} onPick={(u) => { setViewersOpen(false); setChatUser({ user_id: u.user_id, name: u.username || u.name }); }} />
 
-      <FlatList
-        ref={list}
-        testID="stream-chat-list"
-        style={[s.chat, clean && { opacity: 0, height: 0 }]}
-        pointerEvents={clean ? "none" : "auto"}
-        data={lv?.chat ?? []}
-        keyExtractor={(m) => m.id}
-        onContentSizeChange={() => list.current?.scrollToEnd({ animated: true })}
-        contentContainerStyle={{ paddingHorizontal: spacing.lg, gap: spacing.xs }}
-        ListEmptyComponent={<Text style={s.chatText}>Welcome to the chat! Say hello.</Text>}
-        renderItem={({ item }) => {
-          const fb = (item as any).fb as FamilyBadgeData & { chat_color?: string; sub?: boolean } | null;
-          const perk = !!fb?.sub;
-          const pal = matching ? [colors.accent1, colors.accent2, colors.accent3, colors.accent4, colors.accent5] : CHAT_COLORS;
-          const c = (perk && fb?.chat_color) || pal[[...item.name].reduce((h, ch) => h + ch.charCodeAt(0), 0) % pal.length];
-          return (
-            <Pressable testID={`stream-chat-msg-${item.id}`} disabled={!item.user_id || item.user_id === user?.user_id}
-              onPress={() => setChatUser({ user_id: item.user_id!, name: item.name, msg_id: item.id })} onLongPress={() => translateChat(item.id, item.text)} style={[s.chatBubble, { backgroundColor: c }]}>
-              <View style={s.chatLine}>
-                {perk && item.kind !== "join" && <FamilyFramedAvatar testID={`chat-family-avatar-${item.id}`} uri={(item as any).fav} name={item.name} fb={fb!} />}
-                {item.sec && <GoldRibbon testID={`chat-security-ribbon-${item.id}`} size={15} />}
-                {!!item.user_id && topRank[item.user_id] && <RankTrophy rank={topRank[item.user_id]} testID={`chat-trophy-${item.id}`} />}
-                {!!fb && !(perk && item.kind !== "join") && <FamilyBadge testID={`chat-family-badge-${item.id}`} fb={(item as any).fb} size={15} />}
-                <Text style={[s.chatBubbleText, { flexShrink: 1 }]}>{item.sub && <Text testID="chat-sub-badge">★ </Text>}<Text style={[{ fontWeight: "900" }, nameTextStyle(item.ns)]}>{item.name}</Text>{!!item.fam && <Text testID={`chat-family-${item.id}`} style={s.famTag}> 👪{item.fam}</Text>}{item.kind === "thank_gift" || item.kind === "scheme_gift" ? <Text testID={`chat-${item.kind === "thank_gift" ? "thank-gift" : "scheme-gift"}-${item.id}`} style={{ fontWeight: "900" }}> {item.text}</Text> : item.kind === "tier_up" ? <Text testID={`chat-tier-up-${item.id}`} style={{ fontWeight: "900" }}> {item.text}</Text> : item.kind === "join" ? <Text testID={`chat-join-${item.id}`} style={{ fontStyle: "italic" }}> {item.sec ? "(security) " : ""}{item.text}</Text> : <><Text style={{ fontWeight: "900" }}>: </Text><UT>{chatTr[item.id] ?? item.text}</UT>{!!chatTr[item.id] && <Text testID={`chat-translated-${item.id}`}> 🌐</Text>}</>}</Text>
-              </View>
-            </Pressable>
-          );
-        }}
-      />
-      {isHost && isLive && boardOpen && <SoundBoard sid={id} onPlayed={(eid) => heardSfx.current?.add(eid)} />}
-      {isHost && filtersOpen && (
-        <View testID="filter-picker" style={s.filters}>
-          <Text style={s.filterHint}>Streamer level {me.data?.streamer_level ?? 1} · {(me.data?.streamer_level ?? 1) >= 12 ? "all filters unlocked" : "level up to unlock rare filters"}</Text>
-          <FilterPicker value={activeFilter} level={me.data?.streamer_level ?? 1} onChange={pickFilter} />
-          <View style={{ flexDirection: "row", gap: spacing.sm }}>
-            <Pressable testID="host-wallpaper-pick" style={s.wpBtn} onPress={pickWallpaper}>
-              <Icon name="image" size={16} color={WHITE} /><Text style={s.wpText}>{wpBusy ? "Checking photo…" : lv?.wallpaper ? "Change green screen" : "Green screen from gallery"}</Text>
-            </Pressable>
-            {!!lv?.wallpaper && (
-              <Pressable testID="host-wallpaper-remove" style={s.wpBtn} onPress={() => setWallpaper(null)}><Text style={s.wpText}>Remove</Text></Pressable>
+      {isHost && isLive && boardOpen && mode !== "clean" && <SoundBoard sid={id} onPlayed={(eid) => heardSfx.current?.add(eid)} />}
+      {lv?.subs_only_chat && !isHost && hostProfile.data && !hostProfile.data.is_subscribed && F.bar && (
+        <View testID="subs-only-prompt" style={{ paddingHorizontal: spacing.md, paddingBottom: spacing.sm }}>
+          {hostProfile.data.sub_enabled && !user?.is_minor ? <SubscribeButton info={hostProfile.data} uid={st!.host.user_id} name={st!.host.name} />
+            : <Text style={s.hint}>★ Chat is for subscribers only right now.</Text>}
+        </View>
+      )}
+      {mode === "clean" ? null : isLive === false ? (
+        <View testID="stream-ended-bar" style={[s.bar, { paddingBottom: insets.bottom + spacing.sm, justifyContent: "center" }]}>
+          <Text style={s.hint}>This live has ended</Text>
+        </View>
+      ) : F.bar ? (
+        <View testID="live-bottom-bar" style={[s.bar, { paddingBottom: insets.bottom + spacing.sm }]}>
+          <View style={s.inputWrap}>
+            <TextInput testID="stream-chat-input" style={s.input} placeholder={lv?.subs_only_chat && !isHost ? "★ Subscribers-only chat" : "Say something…"} placeholderTextColor={LUX.muted}
+              value={text} onChangeText={setText} onSubmitEditing={send} editable={!!isLive} returnKeyType="send" />
+            {!!text.trim() && (
+              <Pressable testID="stream-chat-send" accessibilityLabel="Send message" onPress={send} hitSlop={6} style={s.sendIn}><Icon name="arrow-up" size={16} color={LUX.obsidian} /></Pressable>
             )}
           </View>
+          {!!myGuest && (
+            <GlassButton testID="guest-quick-mute" icon={myGuest.muted ? "mic-off" : "mic"} label={myGuest.muted ? "Unmute myself" : "Mute myself"} on={!!myGuest.muted} size={44}
+              onPress={() => api(`/streams/${id}/guests/me/mute`, { method: "POST", body: { muted: !myGuest.muted } }).then(() => live.refetch()).catch((e) => toast(e.message))} />
+          )}
+          {!isHost && isLive && quick && (
+            <Pressable testID="quick-combo-button" accessibilityLabel={`Send ${quick.g.name} again`} onPress={() => sendGift(quick.g, "")} style={s.quick}>
+              <Icon name={quick.g.icon as any} size={14} color={LUX.obsidian} />
+              <Text style={s.quickText}>x{quick.n + 1}</Text>
+            </Pressable>
+          )}
+          {isLive && mode !== "cinematic" && <LiveLikes sid={id} likes={lv?.likes ?? 0} canLike={!isHost} inline />}
+          {!isHost && isLive && !user?.is_minor && (
+            <GlassButton testID="open-gift-sheet" icon="gift" label="Send a gift" size={44} tint={LUX.obsidian} onPress={() => setGiftOpen(true)} style={{ backgroundColor: LUX.gold, borderColor: LUX.gold }} />
+          )}
+          <GlassButton testID="stream-share-button" icon="share-outline" label="Share live" size={44} onPress={shareLive} />
         </View>
-      )}
-      {lv?.subs_only_chat && !isHost && hostProfile.data && !hostProfile.data.is_subscribed && (
-        <View testID="subs-only-prompt" style={{ paddingHorizontal: spacing.lg, paddingBottom: spacing.sm }}>
-          {hostProfile.data.sub_enabled && !user?.is_minor ? <SubscribeButton info={hostProfile.data} uid={st!.host.user_id} name={st!.host.name} />
-            : <Text style={s.chatText}>★ Chat is for subscribers only right now.</Text>}
+      ) : mode === "cinematic" && isLive && !isHost ? (
+        // Cinematic Mode keeps gifting and likes one tap away; chat stays hidden.
+        <View testID="cinematic-bar" style={[s.bar, { paddingBottom: insets.bottom + spacing.sm, justifyContent: "flex-end" }]}>
+          <LiveLikes sid={id} likes={lv?.likes ?? 0} canLike inline />
+          {!user?.is_minor && <GlassButton testID="open-gift-sheet" icon="gift" label="Send a gift" size={44} tint={LUX.obsidian} onPress={() => setGiftOpen(true)} style={{ backgroundColor: LUX.gold, borderColor: LUX.gold }} />}
         </View>
+      ) : null}
+
+      {/* Mode switch label */}
+      {!!modeFlash && (
+        <Animated.View key={modeFlash} entering={FadeIn.duration(150)} exiting={FadeOut.duration(250)} pointerEvents="none" style={[s.modeFlash, { top: insets.top + 96 }]}>
+          <Text testID="live-mode-label" style={s.modeFlashText}>{MODES.find((m) => m.id === mode)?.label} Mode</Text>
+        </Animated.View>
       )}
-      {clean ? null : isLive === false ? (
-        <View testID="stream-ended-bar" style={[s.bar, { paddingBottom: insets.bottom + spacing.sm, justifyContent: "center" }]}>
-          <Text style={s.chatText}>This live has ended</Text>
-        </View>
-      ) : (
-      <View style={[s.bar, { paddingBottom: insets.bottom + spacing.sm }]}>
-        <TextInput testID="stream-chat-input" style={s.input} placeholder={lv?.subs_only_chat && !isHost ? "★ Subscribers-only chat" : "Send a message"} placeholderTextColor="rgba(255,255,255,0.6)" value={text} onChangeText={setText} onSubmitEditing={send} editable={!!isLive} />
-        {!isHost && isLive && quick && (
-          <Pressable testID="quick-combo-button" onPress={() => sendGift(quick.g, "")} style={s.quick}>
-            <Icon name={quick.g.icon as any} size={16} color="#000000" />
-            <Text style={s.quickText}>x{quick.n + 1}</Text>
-          </Pressable>
-        )}
-        {!isHost && isLive && (
-          <Pressable testID={clipping ? "clip-stop-button" : "clip-live-button"} onPress={clip} style={[s.send, { backgroundColor: clipping ? "#EF4444" : "rgba(0,0,0,0.5)", borderColor: WHITE }]}>
-            <Icon name={clipping ? "radio-button-on" : "film-outline"} size={20} color={WHITE} />
-          </Pressable>
-        )}
-        {!isHost && isLive && (
-          <Pressable testID="open-scheme-gift" onPress={() => setSchemeGiftOpen(true)} style={[s.send, { backgroundColor: "rgba(0,0,0,0.5)", borderColor: WHITE }]}>
-            <Icon name="brush" size={20} color={WHITE} />
-          </Pressable>
-        )}
-        {!isHost && isLive && !user?.is_minor && (
-          <Pressable testID="open-gift-sheet" onPress={() => setGiftOpen(true)} style={[s.send, { backgroundColor: COIN, borderWidth: 0 }]}>
-            <Icon name="gift" size={20} color="#000000" />
-          </Pressable>
-        )}
-        <Pressable testID="stream-chat-send" onPress={send} style={s.send}><Icon name="send" size={18} color={WHITE} /></Pressable>
-      </View>
-      )}
+
       {isHost && <PollSheet sid={id} visible={pollOpen} onClose={() => setPollOpen(false)} onStarted={() => live.refetch()} />}
       <MixerSheet visible={mixerOpen} onClose={() => setMixerOpen(false)} role={isHost ? "host" : "viewer"} />
       {isLive && !isHost && !lv?.paused && ((lv as any)?.host_reconnecting ?? (st as any)?.host_reconnecting) && (
         <View testID="host-reconnecting-banner" style={[s.video, s.paused]} pointerEvents="none">
-          <ActivityIndicator color={WHITE} size="large" />
+          <ActivityIndicator color={LUX.pearl} size="large" />
           <Text style={s.pausedTitle}>Reconnecting…</Text>
           <Text style={s.pausedSub}>The streamer&apos;s connection dropped for a moment. Hang tight, the live will pick up right where it left off.</Text>
         </View>
       )}
       {isLive && !isHost && !lv?.paused && !currentFrame && ((st as any)?.media_trouble || ((st as any)?.media_ready && viewerMedia === "unavailable")) && (
         <View testID="live-trouble-banner" style={[s.video, s.paused]} pointerEvents="none">
-          <Icon name="videocam-off" size={48} color={WHITE} />
+          <Icon name="videocam-off" size={48} color={LUX.pearl} />
           <Text style={s.pausedTitle}>Live video is having trouble</Text>
           <Text style={s.pausedSub}>We&apos;re working on it. Chat and gifts still work, and the video will come back on its own.</Text>
         </View>
       )}
       {isLive && lv?.paused && !isHost && (
         <View testID="stream-paused-overlay" style={[s.video, s.paused]}>
-          <Icon name={lv.paused_reason === "background" || lv.paused_reason === "away" ? "pause-circle" : "shield-checkmark"} size={56} color={WHITE} />
+          <Icon name={lv.paused_reason === "background" || lv.paused_reason === "away" ? "pause-circle" : "shield-checkmark"} size={56} color={LUX.pearl} />
           <Text style={s.pausedTitle}>{lv.paused_reason === "background" || lv.paused_reason === "away" ? "Stream paused" : "Paused for safety"}</Text>
           <Text style={s.pausedSub}>{lv.paused_reason === "background" || lv.paused_reason === "away" ? `${st?.host.name} stepped away. Hang tight, they will be right back.` : "This live is paused for a moment."}</Text>
         </View>
       )}
       {isLive && isHost && lv?.paused_reason === "minor_detected" && (
         <View testID="minor-pause-overlay" style={[s.video, s.paused]}>
-          <Icon name="shield-checkmark" size={56} color={WHITE} />
+          <Icon name="shield-checkmark" size={56} color={LUX.pearl} />
           <Text style={s.pausedTitle}>Live paused for child safety</Text>
           <Text style={s.pausedSub}>A child appeared on camera for more than 30 seconds, so viewers cannot see your video right now. Resume when you are ready.</Text>
           <Pressable testID="resume-live-button" style={s.resumeBtn} onPress={resume}><Text style={s.resumeText}>Resume live</Text></Pressable>
@@ -708,7 +714,7 @@ export default function StreamScreen() {
       )}
       {isLive && isHost && lv?.paused_reason === "nudity_warning" && (
         <View testID="nudity-warning-overlay" style={[s.video, s.paused]}>
-          <Icon name="warning" size={56} color={COIN} />
+          <Icon name="warning" size={56} color={LUX.gold} />
           <Text style={s.pausedTitle}>Warning: nudity detected</Text>
           <Text style={s.pausedSub}>Nudity is not allowed on VlBΞ. Your live is paused and your account will be banned for 24 hours. A second strike means a permanent ban.</Text>
         </View>
@@ -720,6 +726,29 @@ export default function StreamScreen() {
           <MissedRecap sid={id} testID="stream-missed-recap" />
         </View>
       )}
+
+      {/* Grouped tool sheets */}
+      <GlassSheet testID={sheet ? `live-sheet-${sheet}` : undefined} visible={!!sheet && !!(hostItems[sheet] || sheet === "beauty")} title={sheetTitle[sheet ?? ""] ?? ""}
+        onClose={() => setSheet(null)} items={sheet ? hostItems[sheet] : undefined}>
+        {sheet === "beauty" && (
+          <View testID="filter-picker" style={{ gap: spacing.sm }}>
+            <Text style={g.muted}>Streamer level {me.data?.streamer_level ?? 1} · {(me.data?.streamer_level ?? 1) >= 12 ? "all filters unlocked" : "level up to unlock rare filters"}</Text>
+            <FilterPicker value={activeFilter} level={me.data?.streamer_level ?? 1} onChange={pickFilter} />
+          </View>
+        )}
+        {sheet === "more" && modePicker}
+      </GlassSheet>
+      <GlassSheet testID="live-sheet-viewer-more" visible={sheet === "viewer-more"} title="More" onClose={() => setSheet(null)} items={viewerItems}>{modePicker}</GlassSheet>
+      <GlassSheet testID="live-sheet-leaders" visible={sheet === "leaders"} title="Top gifters" onClose={() => setSheet(null)}>
+        {lv?.top_gifters?.length ? <TopGifters list={lv.top_gifters} /> : <Text style={g.muted}>No gifts yet. The first gifter takes the crown.</Text>}
+        <GoalBar goal={lv?.goal ?? null} />
+      </GlassSheet>
+      <GlassSheet testID="live-sheet-end" visible={sheet === "end"} title="End your live?" onClose={() => setSheet(null)}>
+        <Text style={g.muted}>Viewers and guests will leave. You can post the live to your page next.</Text>
+        <Pressable testID="end-stream-confirm" style={s.endConfirm} onPress={() => { setSheet(null); end(); }}><Text style={s.endConfirmText}>End live</Text></Pressable>
+        <Pressable testID="end-stream-cancel" style={s.keepBtn} onPress={() => setSheet(null)}><Text style={s.keepText}>Keep streaming</Text></Pressable>
+      </GlassSheet>
+
       {!!st && <SchemeGiftSheet visible={schemeGiftOpen} onClose={() => setSchemeGiftOpen(false)} streamId={st.stream_id} hostName={`@${st.host.username || st.host.name}`} />}
       <GiftSheet visible={giftOpen} onClose={() => setGiftOpen(false)} gifts={catalog.data?.gifts ?? []} balance={user?.role === "admin" ? Infinity : wallet.data?.coins ?? 0}
         onSend={sendGift} onGetCoins={() => { setGiftOpen(false); router.push("/wallet"); }} />
@@ -727,52 +756,37 @@ export default function StreamScreen() {
   );
 }
 
-const useStyles = makeStyles((c) => ({
-  root: { flex: 1, backgroundColor: "#000000" },
+const useStyles = makeStyles(() => ({
+  root: { flex: 1, backgroundColor: LUX.obsidian },
   video: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0 },
-  paused: { backgroundColor: "rgba(0,0,0,0.7)", alignItems: "center", justifyContent: "center", gap: spacing.sm, padding: spacing.xl },
-  pausedTitle: { color: WHITE, fontFamily: font, fontWeight: "800", fontSize: 20 },
-  pausedSub: { color: "rgba(255,255,255,0.8)", fontFamily: font, fontSize: 14, textAlign: "center" },
-  resumeBtn: { marginTop: spacing.md, backgroundColor: WHITE, borderRadius: radius.pill, paddingHorizontal: spacing.xl, height: 48, justifyContent: "center" },
-  resumeText: { color: "#000000", fontFamily: font, fontWeight: "800", fontSize: 15 },
-  quick: { flexDirection: "row", alignItems: "center", gap: 4, height: 44, paddingHorizontal: spacing.md, borderRadius: 22, backgroundColor: COIN },
-  quickText: { color: "#000000", fontFamily: font, fontWeight: "900", fontSize: 15 },
-  top: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: spacing.lg },
-  host: { flexDirection: "row", alignItems: "center", gap: spacing.sm, flexShrink: 1 },
-  hostName: { color: WHITE, fontFamily: font, fontWeight: "800", fontSize: 15 },
-  title: { color: "rgba(255,255,255,0.85)", fontFamily: font, fontSize: 12 },
-  badges: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: spacing.sm, paddingHorizontal: spacing.lg, marginTop: spacing.sm },
-  ended: { color: WHITE, fontFamily: font, fontWeight: "700", backgroundColor: c.scrim, paddingHorizontal: spacing.sm, borderRadius: radius.sm },
-  cat: { backgroundColor: "rgba(255,255,255,0.18)", borderRadius: radius.sm, paddingHorizontal: spacing.sm, paddingVertical: 2, maxWidth: 160 },
-  catText: { color: WHITE, fontFamily: font, fontSize: 11, fontWeight: "600" },
-  hostCtrls: { paddingHorizontal: spacing.md, marginTop: spacing.xs, gap: spacing.xs },
-  toolRow: { flexDirection: "row", alignItems: "center", gap: 2, padding: 4, borderRadius: radius.pill, backgroundColor: "rgba(12,10,6,0.45)", borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(245,194,74,0.5)" },
-  toolScroll: { gap: 6, padding: 4, paddingRight: spacing.lg },
-  viewerTools: { flexDirection: "row", gap: 6, marginLeft: "auto" },
-  tool: { width: 32, height: 32, borderRadius: 16, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(12,10,6,0.55)", borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(245,194,74,0.55)" },
-  ctrl: { minWidth: 40, height: 40, margin: 2, borderRadius: 20, backgroundColor: "rgba(255,255,255,0.14)", borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(245,194,74,0.45)", alignItems: "center", justifyContent: "center" },
-  ctrlWide: { flexDirection: "row", gap: spacing.xs, paddingHorizontal: spacing.md },
-  ctrlOn: { backgroundColor: "rgba(255,255,255,0.4)" },
-  ctrlText: { color: WHITE, fontFamily: font, fontWeight: "700", fontSize: 12 },
-  endBtn: { marginLeft: "auto", backgroundColor: c.live, borderRadius: radius.pill, paddingHorizontal: spacing.lg, height: 40, justifyContent: "center" },
-  endText: { color: c.onLive, fontFamily: font, fontWeight: "800" },
-  chat: { maxHeight: 200, flexGrow: 0 },
-  chatBubble: { alignSelf: "flex-start", maxWidth: "92%", borderRadius: 14, borderWidth: 2, borderColor: "#000000", paddingHorizontal: 10, paddingVertical: 4, marginBottom: 4 },
-  chatBubbleText: { color: "#000000", fontFamily: font, fontSize: 14, lineHeight: 19, fontWeight: "600" },
-  wpBtn: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 44, paddingHorizontal: spacing.md, borderRadius: 22, borderWidth: 2, borderColor: WHITE, backgroundColor: "rgba(0,0,0,0.5)" },
-  wpText: { fontFamily: font, fontWeight: "800", fontSize: 12, color: WHITE },
-  gsPreview: { position: "absolute", top: 220, right: 16, width: 96, height: 150, borderRadius: 14, overflow: "hidden", borderWidth: 2, borderColor: WHITE },
-  gsLabel: { position: "absolute", bottom: 0, left: 0, right: 0, textAlign: "center", color: WHITE, fontSize: 10, fontWeight: "800", backgroundColor: "rgba(0,0,0,0.5)", paddingVertical: 2 },
-  shout: { position: "absolute", alignSelf: "center", flexDirection: "row", alignItems: "center", gap: spacing.sm, paddingHorizontal: spacing.lg, minHeight: 44, borderRadius: 22,
-    backgroundColor: "#3A2A08", borderWidth: 2, borderColor: "#E2B04A", zIndex: 40 },
-  shoutText: { color: "#FFE9A8", fontFamily: font, fontWeight: "900", fontSize: 14 },
-  chatLine: { flexDirection: "row", alignItems: "center", gap: 4 },
-  famTag: { fontWeight: "900", fontSize: 11, color: "#FFFFFF", backgroundColor: "#3B2A4A", borderRadius: 6, overflow: "hidden" },
-  chatText: { color: WHITE, fontFamily: font, fontSize: 14, lineHeight: 20, textShadowColor: "rgba(0,0,0,0.6)", textShadowRadius: 4 },
-  chatName: { color: WHITE, fontWeight: "800" },
-  filters: { paddingTop: spacing.md, gap: spacing.sm },
-  filterHint: { color: "rgba(255,255,255,0.75)", fontFamily: font, fontSize: 11, paddingHorizontal: spacing.lg },
-  bar: { flexDirection: "row", alignItems: "center", gap: spacing.sm, paddingHorizontal: spacing.lg, paddingTop: spacing.md },
-  input: { flex: 1, minWidth: 0, height: 44, borderRadius: 22, backgroundColor: "rgba(255,255,255,0.16)", paddingHorizontal: spacing.lg, color: WHITE, fontFamily: font, fontSize: 15 },
-  send: { width: 44, height: 44, borderRadius: 22, backgroundColor: c.brand, borderWidth: 1, borderColor: "rgba(255,255,255,0.4)", alignItems: "center", justifyContent: "center" },
+  grad: { position: "absolute", left: 0, right: 0 },
+  middle: { flex: 1, flexDirection: "row", paddingHorizontal: spacing.md, paddingTop: spacing.sm, gap: spacing.sm },
+  left: { flex: 1, minWidth: 0, justifyContent: "space-between", paddingBottom: spacing.xs },
+  paused: { backgroundColor: "rgba(10,10,10,0.72)", alignItems: "center", justifyContent: "center", gap: spacing.sm, padding: spacing.xl },
+  pausedTitle: { color: LUX.pearl, fontFamily: font, fontWeight: "800", fontSize: 20 },
+  pausedSub: { color: LUX.muted, fontFamily: font, fontSize: 14, textAlign: "center" },
+  resumeBtn: { marginTop: spacing.md, backgroundColor: LUX.pearl, borderRadius: radius.pill, paddingHorizontal: spacing.xl, height: 48, justifyContent: "center" },
+  resumeText: { color: LUX.obsidian, fontFamily: font, fontWeight: "800", fontSize: 15 },
+  quick: { flexDirection: "row", alignItems: "center", gap: 3, height: 44, paddingHorizontal: spacing.sm, borderRadius: 22, backgroundColor: LUX.gold },
+  quickText: { color: LUX.obsidian, fontFamily: font, fontWeight: "900", fontSize: 13 },
+  ended: { color: LUX.pearl, fontFamily: font, fontWeight: "700", backgroundColor: LUX.glass, paddingHorizontal: spacing.sm, paddingVertical: 3, borderRadius: radius.sm, overflow: "hidden" },
+  gsPreview: { position: "absolute", width: 90, height: 140, borderRadius: 14, overflow: "hidden", borderWidth: 1, borderColor: LUX.line },
+  gsLabel: { position: "absolute", bottom: 0, left: 0, right: 0, textAlign: "center", color: LUX.pearl, fontSize: 10, fontWeight: "800", backgroundColor: "rgba(10,10,10,0.6)", paddingVertical: 2 },
+  shout: { position: "absolute", alignSelf: "center", flexDirection: "row", alignItems: "center", gap: spacing.sm, paddingHorizontal: spacing.lg, minHeight: 40, borderRadius: 20,
+    backgroundColor: LUX.glassStrong, borderWidth: StyleSheet.hairlineWidth, borderColor: LUX.gold, zIndex: 40 },
+  shoutText: { color: LUX.pearl, fontFamily: font, fontWeight: "800", fontSize: 13 },
+  hint: { color: LUX.pearl, fontFamily: font, fontSize: 14, textShadowColor: "rgba(0,0,0,0.6)", textShadowRadius: 4 },
+  bar: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: spacing.md, paddingTop: spacing.sm },
+  inputWrap: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", height: 44, borderRadius: 22, backgroundColor: LUX.glass, borderWidth: StyleSheet.hairlineWidth, borderColor: LUX.lineSoft, paddingRight: 4 },
+  input: { flex: 1, minWidth: 0, height: 44, paddingHorizontal: spacing.md, color: LUX.pearl, fontFamily: font, fontSize: 14 },
+  sendIn: { width: 34, height: 34, borderRadius: 17, backgroundColor: LUX.gold, alignItems: "center", justifyContent: "center" },
+  modeChip: { flexDirection: "row", alignItems: "center", gap: 5, minHeight: 44, paddingHorizontal: 12, borderRadius: 22, borderWidth: StyleSheet.hairlineWidth, borderColor: LUX.lineSoft, backgroundColor: "rgba(245,245,245,0.06)" },
+  modeChipOn: { borderColor: LUX.gold, backgroundColor: LUX.glassOn },
+  modeText: { color: LUX.pearl, fontFamily: font, fontWeight: "700", fontSize: 12 },
+  modeFlash: { position: "absolute", alignSelf: "center", paddingHorizontal: 14, paddingVertical: 6, borderRadius: 16, backgroundColor: LUX.glassStrong, borderWidth: StyleSheet.hairlineWidth, borderColor: LUX.line },
+  modeFlashText: { color: LUX.gold, fontFamily: font, fontWeight: "800", fontSize: 13, letterSpacing: 0.4 },
+  endConfirm: { height: 48, borderRadius: 24, backgroundColor: LUX.live, alignItems: "center", justifyContent: "center" },
+  endConfirmText: { color: LUX.pearl, fontFamily: font, fontWeight: "800", fontSize: 15 },
+  keepBtn: { height: 48, borderRadius: 24, borderWidth: StyleSheet.hairlineWidth, borderColor: LUX.line, alignItems: "center", justifyContent: "center" },
+  keepText: { color: LUX.pearl, fontFamily: font, fontWeight: "700", fontSize: 15 },
 }));

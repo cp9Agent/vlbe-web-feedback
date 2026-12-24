@@ -14,6 +14,7 @@ import { Avatar, Button } from "@/src/components/ui";
 import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 import { CinematicOverlay } from "@/src/components/CinematicOverlay";
 import { effectiveGiftQuality, getMixer, QUALITY_PARTICLES } from "@/src/liveMixer";
+import { FOCUS_RARITIES, LUX, setLiveUI } from "@/src/liveUI";
 
 // Gift/coin colors are item artwork: identical in light and dark themes.
 export const COIN = "#F5B301";
@@ -70,7 +71,7 @@ export function GiftSheet({ visible, onClose, gifts, balance, onSend, onGetCoins
             <Pressable testID="gift-get-coins" style={s.balance} onPress={onGetCoins}>
               <Coin size={16} />
               <Text testID="gift-balance" style={s.balanceText}>{balance.toLocaleString("en-US")}</Text>
-              <Ionicons name="add-circle" size={18} color={colors.onSurface} />
+              <Ionicons name="add-circle" size={18} color={LUX.gold} />
             </Pressable>
           </View>
           <ScrollView style={{ maxHeight: 300 }} contentContainerStyle={s.grid}>
@@ -81,15 +82,16 @@ export function GiftSheet({ visible, onClose, gifts, balance, onSend, onGetCoins
                   <GiftArt gift={g} size={56} live />
                   <Text numberOfLines={1} style={s.giftName}>{g.name}</Text>
                   <View style={s.cost}><Coin size={11} /><Text style={s.costText}>{g.coins.toLocaleString("en-US")}</Text></View>
-                  {g.tier >= 3 && <Text style={s.tier}>LEGENDARY</Text>}
+                  {!!g.rarity && g.rarity !== "common" && <Text style={s.tier}>{g.rarity.toUpperCase()}</Text>}
                 </Pressable>
               );
             })}
           </ScrollView>
           <TextInput testID="gift-note-input" style={s.note} value={note} onChangeText={setNote} maxLength={60}
-            placeholder="Add a personal note (pinned on screen)" placeholderTextColor={colors.muted} />
-          <Button testID="gift-send-button" title={!sel ? "Pick a gift" : combo > 0 ? `Send again · x${combo + 1} combo` : `Send ${sel.name}`}
-            disabled={!sel} onPress={send} />
+            placeholder="Add a personal note (pinned on screen)" placeholderTextColor={LUX.muted} />
+          <Pressable testID="gift-send-button" accessibilityRole="button" disabled={!sel} onPress={send} style={[s.sendBtn, !sel && { opacity: 0.45 }]}>
+            <Text style={s.sendText}>{!sel ? "Pick a gift" : combo > 0 ? `Send again · x${combo + 1} combo` : `Send ${sel.name}`}</Text>
+          </Pressable>
           <Text style={s.final}>All gifts are final and can&apos;t be reversed.</Text>
         </View>
       </KeyboardAvoidingView>
@@ -246,15 +248,17 @@ function Sparks({ p, gift }: { p: any; gift: Gift }) {
 }
 
 function BigGift({ ev, gift, onDone, sound }: { ev: GiftEvent; gift: Gift; onDone: () => void; sound: boolean }) {
+  const cinematic = !!gift.video_path && effectiveGiftQuality() !== "lite";
+  // a clip with its own motion-synced sound or timed cues plays its audio itself (no extra, unrelated sounds)
+  const ownAudio = cinematic && (!!gift.video_audio || !!gift.cues?.length);
   useEffect(() => {
-    if (sound) playGiftSound(gift);
+    if (sound && !ownAudio) playGiftSound(gift);
     if (Platform.OS !== "web" && gift.tier >= 2 && getMixer().haptics) Haptics.impactAsync(gift.tier >= 3 ? Haptics.ImpactFeedbackStyle.Heavy : Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const s = useStyles();
   const p = useSharedValue(0);
   const { flyers, core } = choreo(gift);
   const lvl = RARITY_LEVEL[gift.rarity ?? ""] ?? gift.tier;
-  const cinematic = !!gift.video_path && effectiveGiftQuality() !== "lite";
   const dur = cinematic ? Math.round((gift.duration ?? 5) * 1000) : 2600 + lvl * 450;
   // keep latest onDone in a ref so parent re-renders (polling) don't reset the dismiss timer
   const done = useRef(onDone);
@@ -299,7 +303,7 @@ function BigGift({ ev, gift, onDone, sound }: { ev: GiftEvent; gift: Gift; onDon
       {gift.tier >= 3 && <Ring p={p} d={0.34} color={COIN} />}
       {lvl >= 6 && <Ring p={p} d={0.42} color={WHITE} />}
       {lvl >= 7 && <Ring p={p} d={0.6} color={gift.color2 ?? COIN} />}
-      {cinematic && <CinematicOverlay path={gift.video_path!} />}
+      {cinematic && <CinematicOverlay path={gift.video_path!} hasAudio={!!gift.video_audio} cues={gift.cues} volume={gift.volume} sound={sound} />}
       <Sparks p={p} gift={gift} />
       {flyers.map((f, i) => <Flyer key={i} p={p} f={f} gift={gift} />)}
       {core !== "none" && (
@@ -375,6 +379,10 @@ export function GiftLayer({ events, gifts, ready, sound = true, animate = true, 
   }, [note]);
 
   const current = big[0];
+  // Legendary+ cinematics dim the chat and toolbar while they play (mute, end and report stay).
+  const focus = !!current && FOCUS_RARITIES.includes(map[current.gift_id]?.rarity ?? "");
+  useEffect(() => { setLiveUI({ giftFocus: focus }); }, [focus]);
+  useEffect(() => () => setLiveUI({ giftFocus: false }), []);
   return (
     <>
       {note && (
@@ -450,21 +458,23 @@ const useStyles = makeStyles((c) => ({
   glow: { position: "absolute", width: 260, height: 260, borderRadius: 130 },
   backdrop: { flex: 1, backgroundColor: c.scrim },
   wrap: { position: "absolute", left: 0, right: 0, bottom: 0 },
-  sheet: { backgroundColor: c.surface, borderTopLeftRadius: radius.lg, borderTopRightRadius: radius.lg, padding: spacing.lg, gap: spacing.md },
+  sheet: { backgroundColor: "rgba(12,12,12,0.97)", borderTopLeftRadius: 24, borderTopRightRadius: 24, borderTopWidth: StyleSheet.hairlineWidth, borderColor: LUX.line, padding: spacing.lg, gap: spacing.md },
+  sendBtn: { height: 48, borderRadius: 24, backgroundColor: LUX.gold, alignItems: "center", justifyContent: "center" },
+  sendText: { color: LUX.obsidian, fontFamily: font, fontWeight: "800", fontSize: 15 },
   head: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
-  title: { fontFamily: font, fontWeight: "800", fontSize: 18, color: c.onSurface },
-  balance: { flexDirection: "row", alignItems: "center", gap: 6, backgroundColor: c.surfaceTertiary, borderRadius: radius.pill, paddingHorizontal: spacing.md, height: 36 },
-  balanceText: { fontFamily: font, fontWeight: "800", fontSize: 14, color: c.onSurface },
+  title: { fontFamily: font, fontWeight: "800", fontSize: 18, color: LUX.pearl },
+  balance: { flexDirection: "row", alignItems: "center", gap: 6, backgroundColor: LUX.glass, borderWidth: StyleSheet.hairlineWidth, borderColor: LUX.line, borderRadius: radius.pill, paddingHorizontal: spacing.md, height: 36 },
+  balanceText: { fontFamily: font, fontWeight: "800", fontSize: 14, color: LUX.pearl },
   grid: { flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-start", columnGap: "2%", rowGap: spacing.sm },
   cell: { width: "23.5%", alignItems: "center", paddingVertical: spacing.sm, borderRadius: radius.md, borderWidth: 1.5, borderColor: "transparent", gap: 3 },
-  cellOn: { borderColor: c.onSurface, backgroundColor: c.surfaceSecondary },
+  cellOn: { borderColor: LUX.gold, backgroundColor: LUX.glassOn },
   giftIcon: { width: 48, height: 48, borderRadius: 24, alignItems: "center", justifyContent: "center" },
-  giftName: { fontFamily: font, fontWeight: "700", fontSize: 11, color: c.onSurface },
+  giftName: { fontFamily: font, fontWeight: "700", fontSize: 11, color: LUX.pearl },
   cost: { flexDirection: "row", alignItems: "center", gap: 3 },
-  costText: { fontFamily: font, fontSize: 11, color: c.muted, fontWeight: "600" },
-  tier: { fontFamily: font, fontSize: 7, fontWeight: "900", color: c.muted, letterSpacing: 0.5 },
-  note: { height: 44, borderRadius: radius.md, backgroundColor: c.surfaceTertiary, paddingHorizontal: spacing.lg, fontFamily: font, fontSize: 14, color: c.onSurface },
-  final: { fontFamily: font, fontSize: 11, color: c.muted, textAlign: "center" },
+  costText: { fontFamily: font, fontSize: 11, color: LUX.muted, fontWeight: "600" },
+  tier: { fontFamily: font, fontSize: 7, fontWeight: "900", color: LUX.gold, letterSpacing: 0.5 },
+  note: { height: 44, borderRadius: 22, backgroundColor: "rgba(245,245,245,0.06)", borderWidth: StyleSheet.hairlineWidth, borderColor: LUX.lineSoft, paddingHorizontal: spacing.lg, fontFamily: font, fontSize: 14, color: LUX.pearl },
+  final: { fontFamily: font, fontSize: 11, color: LUX.muted, textAlign: "center" },
   big: { alignItems: "center", justifyContent: "center", zIndex: 50 },
   bigCore: { alignItems: "center", gap: spacing.md },
   bigCircle: { width: 150, height: 150, borderRadius: 75, alignItems: "center", justifyContent: "center", shadowOpacity: 0.8, shadowRadius: 30, shadowOffset: { width: 0, height: 0 }, elevation: 20 },

@@ -7,7 +7,7 @@ import { useAuth } from "@/src/auth";
 import { AppWallpaper } from "@/src/components/Appearance";
 import { ProfileView } from "@/src/components/ProfileView";
 import { Header, IconButton } from "@/src/components/ui";
-import { usesNativeTabs } from "@/src/navigation";
+import { tabBarSpace, usesNativeTabs } from "@/src/navigation";
 import { useTheme } from "@/src/theme";
 
 export default function Profile() {
@@ -20,7 +20,7 @@ export default function Profile() {
     <View style={{ flex: 1, backgroundColor: colors.surface }}>
       <AppWallpaper />
       <Header large title={`@${user.username}`} titleStyle={handleTextStyle(user.style)} right={<IconButton testID="settings-button" name="settings-outline" onPress={() => router.push("/settings")} />} />
-      <ProfileView uid={user.user_id} bottomPad={usesNativeTabs ? insets.bottom : 0} />
+      <ProfileView uid={user.user_id} bottomPad={tabBarSpace(insets.bottom)} />
     </View>
   );
 }

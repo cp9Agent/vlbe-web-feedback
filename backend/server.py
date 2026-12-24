@@ -2316,6 +2316,22 @@ async def share_page(pid: str, request: Request):
     return Response(html, media_type="text/html")
 
 
+@api.get("/s/{sid}")
+async def share_live_page(sid: str):
+    st = await db.streams.find_one({"stream_id": sid}, {"_id": 0, "title": 1, "user_id": 1, "is_live": 1})
+    if not st:
+        return Response("<h2 style='font-family:sans-serif;text-align:center;padding:60px'>This live is no longer on VlBΞ.</h2>", media_type="text/html", status_code=404)
+    u = await db.users.find_one({"user_id": st["user_id"]}, {"_id": 0, "name": 1, "username": 1}) or {}
+    who = h(f"{u.get('name', 'Someone')} (@{u.get('username', '')})")
+    state = "is live now" if st.get("is_live") else "was live"
+    html = (f"<!doctype html><html><head><meta name='viewport' content='width=device-width,initial-scale=1'/><title>{who} on VlBΞ</title>"
+            f"<meta property='og:title' content='{who} {state} on VlBΞ'/><meta property='og:description' content='{h(st.get('title') or '')}'/></head>"
+            f"<body style='margin:0;background:#0A0A0A;color:#F5F5F5;font-family:-apple-system,sans-serif'><div style='max-width:520px;margin:0 auto;padding:40px 20px'>"
+            f"<h2 style='margin:0 0 4px;color:#D4AF37'>VlBΞ</h2><p style='opacity:.8'>{who} {state}</p><h3>{h(st.get('title') or '')}</h3>"
+            f"<p style='opacity:.6'>Open VlBΞ to watch, chat and send gifts.</p></div></body></html>")
+    return Response(html, media_type="text/html")
+
+
 @api.get("/p/{pid}/media")
 async def share_media(pid: str):
     p = await db.posts.find_one({"post_id": pid}, {"_id": 0, "image": 1})
@@ -3735,7 +3751,8 @@ async def post_stream_chat(sid: str, body: TextIn, user=Depends(current_user)):
     c = {"id": new_id("sc"), "stream_id": sid, "user_id": user["user_id"], "sub": is_sub, "name": "VlBΞ Team" if user.get("ghost") else (user.get("username") or user["name"]),
          "ns": None if user.get("ghost") else name_style(user), "fam": await family_tag(user["user_id"], st["user_id"]),
          "fb": None if user.get("ghost") else await family_badge(user["user_id"], st["user_id"]),
-         "sec": await is_stream_security(st["user_id"], user), "text": body.text.strip()[:300], "created_at": now()}
+         "sec": await is_stream_security(st["user_id"], user), "text": body.text.strip()[:300], "created_at": now(),
+         "av": None if user.get("ghost") else user.get("avatar"), "is_host": user["user_id"] == host}
     if c["fb"] and c["fb"].get("sub"):
         c["fav"] = user.get("avatar")  # family perk: emblem-framed avatar next to the message
         await tier_celebrate(sid, st["user_id"], user)
@@ -4452,7 +4469,11 @@ STUDIO_FIELDS = ("name", "coins", "rarity", "icon", "color", "color2", "anim", "
 async def all_gifts(include_drafts: bool = False) -> list:
     q = {} if include_drafts else {"published": True}
     studio = await db.studio_gifts.find(q, {"_id": 0}).sort("coins", 1).to_list(200)
-    return sorted(GIFTS + [{**g, "tier": 3 if g["coins"] >= 500 else 2 if g["coins"] >= 50 else 1, "studio": True} for g in studio], key=lambda g: g["coins"])
+    out = sorted(GIFTS + [{**g, "tier": 3 if g["coins"] >= 500 else 2 if g["coins"] >= 50 else 1, "studio": True} for g in studio], key=lambda g: g["coins"])
+    # published AI / uploaded media replaces each gift's look and sound (price and id never change)
+    assets = {a["gift_id"]: a for a in await db.gift_assets.find({"published": True}, {"_id": 0, "draft": 0}).to_list(500)}
+    return [{**g, **{k: a[k] for k in ("video_path", "video_audio", "sound_path", "cues", "volume") if a.get(k) is not None}, "asset_version": a.get("version")}
+            if (a := assets.get(g["id"])) else g for g in out]
 
 
 async def find_gift(gid: str) -> Optional[dict]:
@@ -4694,6 +4715,164 @@ async def studio_delete(gid: str, user=Depends(admin_only)):
     if not r.deleted_count:
         raise HTTPException(400, "Unpublish the gift before deleting it")
     return {"ok": True}
+
+
+# ---- AI gift media (every gift: cinematic clip, motion-synced sound, timed cues) ----
+import gift_media as gm
+
+
+class GiftGenIn(BaseModel):
+    kind: str  # clip | synced | sfx
+    prompt: str = ""
+    cue_t: Optional[float] = None  # sfx only: add as a timed cue at this second (else it becomes the main sound)
+    duration: Optional[float] = None
+
+
+class GiftCueIn(BaseModel):
+    id: str
+    t: float
+    sound_path: str
+    label: str = ""
+    volume: float = 0.9
+    pitch: float = 1.0
+
+
+class GiftAssetIn(BaseModel):
+    video_path: Optional[str] = None
+    video_audio: bool = False
+    sound_path: Optional[str] = None
+    cues: list[GiftCueIn] = []
+    volume: float = 0.85
+    action: str = "draft"  # draft (viewers keep the current version) | publish | unpublish
+
+
+async def gift_asset(gid: str) -> dict:
+    return await db.gift_assets.find_one({"gift_id": gid}, {"_id": 0}) or {"gift_id": gid, "cues": [], "published": False, "version": 0}
+
+
+async def _store_generated(gid: str, kind: str, data: bytes, owner: str) -> str:
+    ext, ctype = ("mp3", "audio/mpeg") if kind == "sfx" else ("mp4", "video/mp4")
+    path = f"{APP_NAME}/uploads/gift-assets/{gid}/{uuid.uuid4().hex}.{ext}"
+    res = await run_in_threadpool(put_object, path, data, ctype)
+    await db.files.insert_one({"storage_path": res["path"], "owner_id": owner, "content_type": ctype, "original_name": f"{gid}-{kind}.{ext}",
+                               "created_at": now(), "is_deleted": False, "gift_asset": gid})
+    return res["path"]
+
+
+async def _run_gift_gen(tid: str, gid: str, body: GiftGenIn, src_url: Optional[str], owner: str):
+    try:
+        if body.kind == "clip":
+            ep, payload = gm.EP_CLIP, gm.clip_payload(body.prompt)
+        elif body.kind == "synced":
+            ep, payload = gm.EP_SYNC, gm.synced_payload(src_url, body.prompt, body.duration or 5.0)
+        else:
+            ep, payload = gm.EP_SFX, gm.sfx_payload(body.prompt, body.duration)
+        res = await asyncio.to_thread(gm.run_media_generation, ep, payload)
+        url = gm.result_url(body.kind, res)
+        data = await asyncio.to_thread(gm.download, url)
+        path = await _store_generated(gid, body.kind, data, owner)
+        draft = await gift_asset(gid)
+        upd: dict = {"updated_at": now()}
+        if body.kind == "clip":
+            upd.update({"draft.video_path": path, "draft.video_audio": False, "video_src": url})
+        elif body.kind == "synced":
+            upd.update({"draft.video_path": path, "draft.video_audio": True, "video_src": url})
+        elif body.cue_t is not None:
+            cues = (draft.get("draft") or {}).get("cues") or draft.get("cues") or []
+            cues = sorted([*cues, {"id": uuid.uuid4().hex[:8], "t": round(max(0.0, body.cue_t), 2), "sound_path": path, "label": body.prompt[:60], "volume": 0.9, "pitch": 1.0}], key=lambda c: c["t"])
+            upd["draft.cues"] = cues
+        else:
+            upd["draft.sound_path"] = path
+        await db.gift_assets.update_one({"gift_id": gid}, {"$set": upd, "$setOnInsert": {"gift_id": gid, "published": False, "version": 0}}, upsert=True)
+        await db.gift_gen_tasks.update_one({"task_id": tid}, {"$set": {"status": "done", "path": path, "done_at": now()}})
+    except gm.InsufficientCreditsError:
+        await db.gift_gen_tasks.update_one({"task_id": tid}, {"$set": {"status": "failed", "error": "Your Universal Key balance is too low. Top it up in Emergent and try again."}})
+    except Exception as e:  # noqa: BLE001 - surface the provider error to the admin
+        logger.warning("gift media generation failed: %s", str(e)[:200])
+        await db.gift_gen_tasks.update_one({"task_id": tid}, {"$set": {"status": "failed", "error": str(e)[:300]}})
+
+
+def _asset_view(a: dict) -> dict:
+    d = a.get("draft") or {}
+    return {"gift_id": a["gift_id"], "published": a.get("published", False), "version": a.get("version", 0),
+            "live": {k: a.get(k) for k in ("video_path", "video_audio", "sound_path", "cues", "volume")},
+            "draft": {"video_path": d.get("video_path", a.get("video_path")), "video_audio": d.get("video_audio", a.get("video_audio", False)),
+                      "sound_path": d.get("sound_path", a.get("sound_path")), "cues": d.get("cues", a.get("cues") or []), "volume": d.get("volume", a.get("volume", 0.85))},
+            "has_source": bool(a.get("video_src"))}
+
+
+@api.get("/admin/gift-assets")
+async def gift_assets_list(user=Depends(admin_only)):
+    gifts = await all_gifts(include_drafts=True)
+    assets = {a["gift_id"]: a for a in await db.gift_assets.find({}, {"_id": 0}).to_list(500)}
+    tasks = await db.gift_gen_tasks.find({"status": "running"}, {"_id": 0}).to_list(50)
+    return {"gifts": [{**g, "brief": gm.BRIEFS.get(g["id"], (f"A luxurious {g['name']}", f"sound of {g['name']}")), "asset": _asset_view(assets.get(g["id"]) or {"gift_id": g["id"]})} for g in gifts],
+            "running": tasks}
+
+
+@api.post("/admin/gift-assets/{gid}/generate")
+async def gift_asset_generate(gid: str, body: GiftGenIn, user=Depends(admin_only)):
+    if not await find_gift(gid) and not await db.studio_gifts.find_one({"id": gid}, {"_id": 1}):
+        raise HTTPException(404, "Gift not found")
+    if body.kind not in ("clip", "synced", "sfx"):
+        raise HTTPException(400, "Unknown kind")
+    if len(body.prompt.strip()) < 4:
+        raise HTTPException(400, "Describe what to make")
+    # one generation at a time (Universal Key limit); stale runs (backend restart) are released after 20 minutes
+    await db.gift_gen_tasks.update_many({"status": "running", "created_at": {"$lt": now() - timedelta(minutes=20)}}, {"$set": {"status": "failed", "error": "Timed out"}})
+    if await db.gift_gen_tasks.find_one({"status": "running"}, {"_id": 1}):
+        raise HTTPException(409, "Another gift is still generating. Wait for it to finish.")
+    src = None
+    if body.kind == "synced":
+        a = await gift_asset(gid)
+        src = a.get("video_src")
+        if not src:
+            raise HTTPException(400, "Generate the cinematic clip first")
+    tid = new_id("gt")
+    await db.gift_gen_tasks.insert_one({"task_id": tid, "gift_id": gid, "kind": body.kind, "prompt": body.prompt[:500], "cue_t": body.cue_t,
+                                        "status": "running", "created_at": now(), "by": user["user_id"]})
+    asyncio.create_task(_run_gift_gen(tid, gid, body, src, user["user_id"]))
+    return {"task_id": tid, "status": "running"}
+
+
+@api.get("/admin/gift-tasks/{tid}")
+async def gift_task(tid: str, user=Depends(admin_only)):
+    t = await db.gift_gen_tasks.find_one({"task_id": tid}, {"_id": 0, "by": 0})
+    if not t:
+        raise HTTPException(404, "Not found")
+    return {**t, "created_at": iso(t["created_at"]), "done_at": iso(t["done_at"]) if t.get("done_at") else None}
+
+
+@api.put("/admin/gift-assets/{gid}")
+async def gift_asset_save(gid: str, body: GiftAssetIn, user=Depends(admin_only)):
+    if not await find_gift(gid) and not await db.studio_gifts.find_one({"id": gid}, {"_id": 1}):
+        raise HTTPException(404, "Gift not found")
+
+    async def check(p: Optional[str], kind: str):
+        if not p:
+            return
+        f = await db.files.find_one({"storage_path": p, "is_deleted": False}, {"_id": 0, "content_type": 1})
+        if not f or not (f.get("content_type") or "").startswith(kind):
+            raise HTTPException(400, f"That {'clip' if kind == 'video/' else 'sound'} isn't an uploaded or generated file")
+    await check(body.video_path, "video/")
+    await check(body.sound_path, "audio/")
+    for c in body.cues:
+        await check(c.sound_path, "audio/")
+    if body.action not in ("draft", "publish", "unpublish"):
+        raise HTTPException(400, "Unknown action")
+    if body.action == "publish" and not (body.video_path or body.sound_path):
+        raise HTTPException(400, "Add a clip or a sound before publishing")
+    if body.action == "publish" and body.cues and not body.video_path:
+        raise HTTPException(400, "Timed sounds play along a clip. Add a clip first, or remove the timed sounds")
+    cues = sorted([{**c.model_dump(), "t": round(max(0.0, min(30.0, c.t)), 2), "volume": max(0.0, min(1.0, c.volume)), "pitch": max(0.5, min(2.0, c.pitch))} for c in body.cues][:24], key=lambda c: c["t"])
+    vals = {"video_path": body.video_path, "video_audio": bool(body.video_path and body.video_audio), "sound_path": body.sound_path, "cues": cues, "volume": max(0.0, min(1.0, body.volume))}
+    upd: dict = {"draft": vals, "updated_at": now()}
+    if body.action == "publish":
+        upd.update({**vals, "published": True})  # what viewers get
+    elif body.action == "unpublish":
+        upd.update({"published": False, "video_path": None, "video_audio": False, "sound_path": None, "cues": [], "volume": None})
+    await db.gift_assets.update_one({"gift_id": gid}, {"$set": upd, "$inc": {"version": 1}, "$setOnInsert": {"gift_id": gid}}, upsert=True)
+    return _asset_view(await gift_asset(gid))
 
 
 @api.get("/wallet")
@@ -5135,7 +5314,7 @@ async def stream_live(sid: str, request: Request, since: Optional[str] = None, u
         "host_reconnecting": host_reconnecting(s),
         "started_at": iso(s["created_at"]) if s.get("created_at") else None,
         "goal": {"title": s["goal_title"], "target": s["goal_target"], "progress": s.get("goal_progress", 0)} if s.get("goal_target") else None,
-        "chat": [{"id": c["id"], "user_id": None if c.get("name") == "VlBΞ Team" else c.get("user_id"), "name": c["name"], "text": c["text"], "sub": c.get("sub", False), "ns": c.get("ns"), "fam": c.get("fam"), "fb": c.get("fb"), "fav": c.get("fav"), "tier": c.get("tier"), "gift": c.get("gift"), "sec": c.get("sec", False), "kind": c.get("kind"), "created_at": iso(c["created_at"])} for c in reversed(cs)],
+        "chat": [{"id": c["id"], "user_id": None if c.get("name") == "VlBΞ Team" else c.get("user_id"), "name": c["name"], "text": c["text"], "sub": c.get("sub", False), "ns": c.get("ns"), "fam": c.get("fam"), "fb": c.get("fb"), "fav": c.get("fav"), "av": c.get("av"), "is_host": c.get("is_host", False), "tier": c.get("tier"), "gift": c.get("gift"), "sec": c.get("sec", False), "kind": c.get("kind"), "created_at": iso(c["created_at"])} for c in reversed(cs)],
         **(await guest_state(s, user, role)),
         "gifts": [{**{k: v for k, v in gk.items() if k != "created_at"}, "created_at": iso(gk["created_at"])} for gk in reversed(gifts)],
         "sounds": [{"id": e["id"], "pad": e["pad"], "sound": e["sound"], "stop": e.get("stop", False), "created_at": iso(e["created_at"])} for e in reversed(sfx)],

@@ -15,7 +15,7 @@ import { WeeklyHighlights } from "@/src/components/WeeklyHighlights";
 import { Suggestions } from "@/src/components/Suggestions";
 import { Avatar, Button, Empty, Header, Icon, Loading, timeAgo, toast } from "@/src/components/ui";
 import { StyledName } from "@/src/components/NameText";
-import { usesNativeTabs } from "@/src/navigation";
+import { tabBarSpace, usesNativeTabs } from "@/src/navigation";
 import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 
 type Conv = { user: User; last_message: Message; request?: boolean; spam?: boolean };
@@ -27,7 +27,7 @@ export default function Buddies() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { user, refresh } = useAuth();
-  const bottomChrome = usesNativeTabs ? insets.bottom : 0;
+  const bottomChrome = tabBarSpace(insets.bottom);
   const [q, setQ] = useState("");
   const [awayOpen, setAwayOpen] = useState(false);
   const [section, setSection] = useState<"people" | "gamers">("people");

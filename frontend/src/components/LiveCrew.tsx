@@ -5,7 +5,7 @@ import { Image } from "expo-image";
 import { manipulateAsync, SaveFormat } from "expo-image-manipulator";
 import { useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
-import { Modal, Pressable, ScrollView, Text, View } from "react-native";
+import { Modal, Pressable, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { api, authHeader, BASE, guestFrameUrl, imgSrc, LiveState } from "@/src/api";
@@ -59,7 +59,7 @@ function MyGuestCam({ sid, granted, onAsk }: { sid: string; granted: boolean; on
 }
 
 // Up to 8 guest boxes on the stream.
-export function GuestBoxes({ sid, lv, myId, camGranted, askCam }: { sid: string; lv?: LiveState; myId?: string; camGranted: boolean; askCam: () => void }) {
+export function GuestBoxes({ sid, lv, myId, camGranted, askCam, width, big }: { sid: string; lv?: LiveState; myId?: string; camGranted: boolean; askCam: () => void; width: number; big?: boolean }) {
   const s = useStyles();
   const qc = useQueryClient();
   const [pick, setPick] = useState<Guest | null>(null);
@@ -68,27 +68,31 @@ export function GuestBoxes({ sid, lv, myId, camGranted, askCam }: { sid: string;
   const canMod = lv?.my_role === "host" || lv?.my_role === "security";
   const refresh = () => qc.invalidateQueries({ queryKey: ["live", sid] });
   if (!guests.length) return null;
+  // Responsive grid: 1-4 guests in one row, 5-8 in two rows of four; Guest Mode makes the boxes bigger.
+  const cols = Math.min(guests.length, 4);
+  const tw = Math.floor(Math.min(big ? 150 : 104, (width - 6 * (cols - 1)) / cols));
   return (
     <>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.row} style={{ flexGrow: 0 }} testID="guest-boxes">
+      <View style={[s.row, { width }]} testID="guest-boxes" pointerEvents="box-none">
         {guests.map((g) => {
           const mine = g.user_id === myId;
           return (
             <Pressable key={g.user_id} testID={`guest-box-${g.user_id}`} style={[s.box, tiles.connected && !g.audio_only && { backgroundColor: "transparent" },
-              tiles.speaking.includes(g.user_id) && { borderColor: "#F5C24A", borderWidth: 2 }]} onPress={() => (canMod || mine) && setPick(g)}>
+              { width: tw, height: Math.round(tw * 4 / 3) },
+              tiles.speaking.includes(g.user_id) && s.speaking]} onPress={() => (canMod || mine) && setPick(g)}>
               {g.audio_only ? <View testID={`guest-speaker-${g.user_id}`} style={s.empty}><Avatar uri={g.avatar} name={g.name} size={40} /><Icon name="mic" size={12} color={WHITE} /></View>
                 : tiles.connected ? <LiveTileSpot uid={g.user_id} />
                 : mine ? <MyGuestCam sid={sid} granted={camGranted} onAsk={askCam} />
                 : g.frame_seq ? <Image source={{ uri: guestFrameUrl(sid, g.user_id, g.frame_seq) }} style={{ flex: 1 }} contentFit="cover" transition={0} cachePolicy="none" />
                 : <View style={s.empty}><Avatar uri={g.avatar} name={g.name} size={36} /></View>}
               <View style={s.label}>
-                {g.muted && <Icon name="mic-off" size={11} color={WHITE} />}
+                <Icon name={g.muted ? "mic-off" : "mic"} size={11} color={g.muted ? "#E5484D" : tiles.speaking.includes(g.user_id) ? "#D4AF37" : WHITE} />
                 <Text numberOfLines={1} style={s.labelText}>@{g.username}</Text>
               </View>
             </Pressable>
           );
         })}
-      </ScrollView>
+      </View>
       <Sheet visible={!!pick} onClose={() => setPick(null)} title={pick ? `@${pick.username}` : ""}>
         {pick && pick.user_id === myId ? (
           <>
@@ -234,19 +238,20 @@ function Sheet({ visible, onClose, title, children }: { visible: boolean; onClos
 }
 
 const useStyles = makeStyles((c) => ({
-  row: { gap: spacing.sm, paddingHorizontal: spacing.lg, paddingVertical: spacing.sm },
-  box: { width: 84, height: 112, borderRadius: 12, borderWidth: 2, borderColor: WHITE, overflow: "hidden", backgroundColor: DIM },
+  row: { flexDirection: "row", flexWrap: "wrap", gap: 6, paddingVertical: 4 },
+  box: { borderRadius: 14, borderWidth: 1, borderColor: "rgba(212,175,55,0.42)", overflow: "hidden", backgroundColor: "rgba(10,10,10,0.5)" },
+  speaking: { borderColor: "#D4AF37", borderWidth: 2, shadowColor: "#D4AF37", shadowOpacity: 0.6, shadowRadius: 8, shadowOffset: { width: 0, height: 0 } },
   empty: { flex: 1, alignItems: "center", justifyContent: "center" },
-  label: { position: "absolute", left: 0, right: 0, bottom: 0, flexDirection: "row", alignItems: "center", gap: 2, paddingHorizontal: 4, paddingVertical: 2, backgroundColor: DIM },
+  label: { position: "absolute", left: 4, right: 4, bottom: 4, flexDirection: "row", alignItems: "center", gap: 3, paddingHorizontal: 6, paddingVertical: 2, borderRadius: 8, backgroundColor: "rgba(10,10,10,0.6)" },
   labelText: { flex: 1, fontFamily: font, fontWeight: "800", fontSize: 10, color: WHITE },
-  panel: { marginHorizontal: spacing.lg, padding: spacing.sm, borderRadius: 12, backgroundColor: DIM, gap: 6 },
+  panel: { padding: spacing.sm, borderRadius: 16, backgroundColor: "rgba(10,10,10,0.6)", borderWidth: 1, borderColor: "rgba(212,175,55,0.42)", gap: 6 },
   panelTitle: { fontFamily: font, fontWeight: "900", fontSize: 12, color: WHITE },
   reqRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
   reqName: { flex: 1, fontFamily: font, fontWeight: "700", fontSize: 13, color: WHITE },
   small: { minHeight: 36, paddingHorizontal: spacing.md, borderRadius: 18, borderWidth: 2, borderColor: WHITE, justifyContent: "center" },
   smallText: { fontFamily: font, fontWeight: "900", fontSize: 12, color: WHITE },
   yes: { backgroundColor: "#E2B957", borderColor: "#E2B957" },
-  joinBtn: { alignSelf: "flex-start", marginHorizontal: spacing.lg, flexDirection: "row", alignItems: "center", gap: 6, minHeight: 44, paddingHorizontal: spacing.md, borderRadius: 22, borderWidth: 2, borderColor: WHITE, backgroundColor: DIM },
+  joinBtn: { alignSelf: "flex-start", flexDirection: "row", alignItems: "center", gap: 6, minHeight: 40, paddingHorizontal: 12, borderRadius: 20, borderWidth: 1, borderColor: "rgba(212,175,55,0.42)", backgroundColor: "rgba(10,10,10,0.46)" },
   joinText: { fontFamily: font, fontWeight: "800", fontSize: 12, color: WHITE },
   sheet: { backgroundColor: "#15151C", borderTopLeftRadius: 20, borderTopRightRadius: 20, borderTopWidth: 2, borderColor: WHITE, padding: spacing.lg, gap: spacing.md },
   sheetTitle: { fontFamily: font, fontWeight: "900", fontSize: 18, color: WHITE },

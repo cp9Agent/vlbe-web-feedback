@@ -1,0 +1,39 @@
+{
+  "summary": "Tested the black-and-gold live screen redesign on web preview as viewer (ava) and host (maya) on TEST_ lives (live_7854ad5cda6c, live_481b56d3b7fb, plus a battle vs leo live_554564750f94). Everything I tested works. Backend: 5/5 pytest pass. /api/s/{sid} returns 200 HTML. Chat items carry av and is_host (true for the host, false for viewers). Viewer header: live-header, stream-host, leaderboard/more/close, open-viewers-list, live-viewer-count ('1 watching') and stream-category all render with no overlaps at 390x844, 375x667 and 844x390. The More sheet (live-sheet-viewer-more) shows clip/scheme-gift/mixer/share/report. Report opens the 'Report this live' sheet. All 7 mode chips work and live-mode-label shows '<X> Mode'. Minimal, Guest and Battle collapse chat to 92px and hide the category. Cinematic hides chat and the bottom bar. Clean hides everything and exit-clean-view restores the screen. A mouse drag of 150px on mode-swipe-area switches modes (Auto->Minimal->Guest, then back to Minimal). Chat: collapse, resize (maxHeight 130/210/320), hide and show all work. The HOST badge shows on maya's message and avatars render. The send button appears only when text is typed, and the sent message shows up in the list. Gift: Rose (1 coin) sent, quick-combo-button shows 'x2', a chat-gift row appears, the gift total shows '1 coin' and the leaderboard sheet lists ava. Host: host-rail with mute (label toggles), host-enable-camera (web has no camera), host-more-tools and 8 rail groups. Each opens live-sheet-<id> with all the expected testIDs, including filter-picker and the mode picker in rail-more. The end sheet's cancel closes it. Confirm ends the live (web confirm dialog, then home). Cinematic host keeps only mute and end. Guests: ava's request shows in guest-requests on the host side. Accept renders guest-boxes and guest-box-<ava>. In Auto the Guest Mode layout applies on both sides. Viewer gets guest-quick-mute (Mute myself <-> Unmute myself) and guest-leave-quick in More. Battle: battle-overlay, vote bar and clock render, and Auto picks the Battle layout. When the viewport is shrunk to mimic the keyboard, the bottom bar stays visible. No console errors. Not verified: the Legendary+ gift fade (to keep coin spend low; I only checked the code: giftFocus sets the rail to essential and fades the chat, header stays), the speaker highlight and real camera.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {"flow": "Web host leaves the page", "issue": "If the host's web page unloads (reload, tab close, or navigating to another URL in the same tab), LiveDock's pagehide handler POSTs /streams/{id}/end, so the live ends. This happened during testing when the host tab switched accounts. It is existing, intended behaviour, not caused by the redesign, but it is easy to trigger by accident.", "affected_testIDs": []}
+    ],
+    "design_issues": [
+      {"screen": "Host rail, landscape 844x390", "issues": ["With the rail expanded, only mic, camera and the tools toggle fit. The 8 group buttons are hidden inside a ScrollView with no scroll indicator (showsVerticalScrollIndicator=false), so streamers in landscape have no visible cue that more tools exist."]},
+      {"screen": "Host in Battle Mode", "issues": ["The BattleOverlay 'End battle' pill (bottom ~y456) touches the top of the host rail's mic button (rail top y452) at 390x844. The spacing is too tight."]},
+      {"screen": "Viewer in Cinematic Mode", "issues": ["The bottom bar is hidden, so viewers can't open the gift sheet or like in Cinematic Mode. Check this matches the intent of 'Video and gifts only'."]},
+      {"screen": "Exit Clean view", "issues": ["Tapping exit-clean-view always goes back to Auto (pickMode(null)), not the mode the user was in before Clean."]},
+      {"screen": "Gift sheet", "issues": ["The GiftSheet still uses the old app theme: a light sheet and a green 'Send Rose' button. It does not match the new obsidian/gold live design."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter88_live_redesign.py", "/app/backend/tests/live_helper_iter88.py", "/app/test_reports/pytest/pytest_iter88.xml"],
+  "action_items": [
+    "Optional: show a scroll cue for rail groups in landscape, or auto-collapse the extra buttons when the rail overflows.",
+    "Optional: add spacing between the BattleOverlay 'End battle' pill and the host rail.",
+    "Optional: restyle GiftSheet to obsidian/gold to match the redesign.",
+    "Optional: make exit-clean-view go back to the mode used before Clean.",
+    "Optional: split app/stream/[id].tsx (782 lines) into smaller modules, e.g. hostItems/viewerItems/modePicker hooks and the overlays."
+  ],
+  "critical_code_review_comments": [
+    "app/stream/[id].tsx is 782 lines, over the 700-line guideline.",
+    "Chat tool buttons are 28px with a hitSlop of 8 and sit 6px apart, so their effective 44px touch areas overlap each other.",
+    "In battle, GuestBoxes are hidden (battleShown). For a viewer who is a guest, the full-screen video looked like the guest's own (fake) camera while the host had no video. Low confidence; worth checking on a device.",
+    "tap() is a no-op, which matches the 'no button vibration' choice. Gift haptics still run only for tier>=2 gifts when the mixer haptics setting is on.",
+    "No deprecated Expo packages (expo-av, expo-barcode-scanner, expo-background-fetch) in package.json."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter88_live_redesign.py", "/app/backend/tests/live_helper_iter88.py"],
+  "success_rate": {"backend": "100%", "frontend": "100% of tested flows (Legendary gift fade and speaker highlight not exercised)"},
+  "seed_data_creation": "Started TEST_UI88 lives as maya (live_7854ad5cda6c, live_481b56d3b7fb) and leo (live_554564750f94), all ended afterwards. Created TEST_ chat messages in those lives. Ava sent 1 Rose (1 coin) and was a guest in live_481b56d3b7fb (ended).",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Web auth: localStorage auth_token=JSON.stringify(token), launch_intro_day=JSON.stringify('YYYY-M-D'). In /app/backend/tests run python live_helper_iter88.py start|battle|gift|end; it writes /tmp/iter88.json with keys a (maya live), b (leo live), ava_token and maya_token. Do NOT reload or navigate the host's tab, because pagehide ends the live. Use the API for host-side actions (guests/accept) and use the browser only for the viewer. On web the gift sheet tiles need dispatch_event('click') because of the slide-in animation."
+}

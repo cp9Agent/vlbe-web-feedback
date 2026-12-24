@@ -14,7 +14,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { api, imgSrc, Stream } from "@/src/api";
 import { Avatar, Button, Empty, Header, Loading } from "@/src/components/ui";
-import { usesNativeTabs } from "@/src/navigation";
+import { tabBarSpace, usesNativeTabs } from "@/src/navigation";
 import { font, makeStyles, radius, spacing } from "@/src/theme";
 
 const W = (Dimensions.get("window").width - spacing.lg * 2 - spacing.md) / 2;
@@ -34,7 +34,7 @@ export default function Live() {
   const router = useRouter();
   const { user } = useAuth();
   const insets = useSafeAreaInsets();
-  const bottomChrome = usesNativeTabs ? insets.bottom : 0;
+  const bottomChrome = tabBarSpace(insets.bottom);
   const [peek, setPeek] = useState<Stream | null>(null);
   const hover = useHoverPeek<Stream>(setPeek);
   const q = useQuery({ queryKey: ["streams"], queryFn: () => api<Stream[]>("/streams"), refetchInterval: 15000 });

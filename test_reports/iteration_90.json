@@ -1,0 +1,51 @@
+{
+  "summary": "Iteration 90: Gift Media backend 7/7 pytest pass, including ONE real paid fal sfx generation (heart cue at t=1.2s, done in ~55s, mp3 49.5KB stored and served as audio/mpeg). Validation passed: 400 unknown kind / short prompt / synced-without-clip, 404 unknown gift, 409 while a task runs, 403 non-admin. A catalog call made during the generation returned in 0.1s. The draft -> publish -> unpublish cycle works: the catalog leaves heart cues out while it is a draft, includes them once published with the price unchanged, and drops them again after unpublishing. Heart was left unpublished (draft = 1 cue only, v5). Rose was not touched. Frontend: the Gift Media list (14 rows), the rose editor (prompt prefilled, synced enabled, motion-synced text), heart cue rows, save draft and close all work. Preview is BROKEN on web: the clip never autoplays and the video is drawn at its native size (1080x1920) instead of fitting the screen. Cue time and volume fields cannot take decimals. Liquid Glass stage 1 passes: obsidian is the default, the chosen material survives a reload, the haptics toggle is off by default and toggles, tab aria-selected works, and landscape is fine. One problem: in light mode the active tab label is gold on white (about 2.1:1 contrast). The clean-view exit fix is verified (Minimal -> Clean -> exit shows 'Minimal Mode'). No deprecated packages detected (expo-av, expo-barcode-scanner and expo-background-fetch are absent).",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "PUT /api/admin/gift-assets/{gid}", "issue": "Every 'Save draft' (published:false) also sets published=false, so saving a draft edit on a gift that is already live takes it offline immediately. Expected: a draft save leaves the live version alone, and only gm-unpublish takes it down."},
+      {"endpoint": "PUT /api/admin/gift-assets/{gid}", "issue": "Publishing requires video_path or sound_path, so a gift with cues only cannot be published. This rule exists because cues only fire on a clip's clock, but the UI does not explain it."},
+      {"endpoint": "POST /api/admin/gift-assets/{gid}/generate (synced)", "issue": "has_source/video_src stores the fal CDN URL of the clip. If that URL expires, a later synced generation fails. Consider re-submitting an app-owned or signed URL instead."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "CinematicOverlay (web)", "issue": "The clip never starts on web. useVideoPlayer's setup calls p.play() before the VideoView mounts, and on web VideoPlayer.play() only plays mounted <video> elements, so the call does nothing. Observed: paused=true at currentTime 0 after 3s. A manual video.play() started playback fine, so this is not an autoplay policy block. Result: preview stays on the first frame, cues never fire, onEnd never runs. The same bug affects live gift overlays (src/components/gifts.tsx:306) and the Gift Studio preview on web. Fix: useEffect(() => { player.play(); }, [player]) after mount, or play on statusChange 'readyToPlay'. Reference: src/components/CinematicOverlay.tsx:26-32", "testID": "gm-preview-stage", "priority": "HIGH"},
+      {"component": "CinematicOverlay (web) sizing", "issue": "The <video> uses StyleSheet.absoluteFill only, with no width/height. A replaced element with all insets at 0 still renders at its intrinsic size (1080x1920), so a 390x844 screen shows a zoomed crop (the rose sits in the bottom-right corner). Add width:'100%', height:'100%'. Reference: src/components/CinematicOverlay.tsx:78-79", "testID": "gift-cinematic-overlay", "priority": "HIGH"},
+      {"component": "Gift Media cue/volume inputs", "issue": "Decimals cannot be typed. setCue stores Number(v)||0 and the volume field clamps Number(v) on every keystroke, so typing '1.5' gives '15' and typing '0.5' gives '1'. Keep the raw text while editing and parse on blur/save. Reference: app/gift-media.tsx:87,140-142,154", "testID": "gm-cue-t-<id>, gm-volume", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [
+      {"flow": "Timed cues without a clip", "issue": "Cues only play inside CinematicOverlay, which only renders when there is a video_path and quality is not 'lite' (gifts.tsx:251). The admin can still generate cues and publish a gift that has a main sound plus cues but no clip (e.g. heart); viewers would never hear those cues. Lite-quality viewers also lose cues.", "affected_testIDs": ["gm-gen-sfx", "gm-publish"]}
+    ],
+    "design_issues": [
+      {"screen": "Glass tab bar - Obsidian, light theme", "issues": ["Active tab label/icon is gold rgb(212,175,55) on a white/#F2F2F2 pill, about 2.1:1 contrast (fails WCAG AA). Use a darker gold or an obsidian label in light mode."]},
+      {"screen": "Gift Media list", "issues": ["Grammar: 'Rose · 1 coins' should be '1 coin'."]},
+      {"screen": "Accessibility (web)", "issues": ["glass-mode-* radios and glass-haptics-toggle have no aria-checked, and the live mode-* chips have no aria-selected; accessibilityState is not exposed. Add aria-checked/aria-selected props as was done for the tabs."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_gift_media_iter90.py", "/app/test_reports/pytest/pytest_iter90.xml"],
+  "action_items": [
+    "HIGH: CinematicOverlay: call player.play() after the VideoView mounts (useEffect) so clips, cues and onEnd work on web, including live gifts and the Gift Studio preview",
+    "HIGH: CinematicOverlay: give the web VideoView width:'100%', height:'100%' so the clip fits the screen instead of rendering at 1080x1920",
+    "MEDIUM: gift-media.tsx: keep raw string state for cue t/volume/pitch and gift volume so decimals can be typed",
+    "MEDIUM: Decide what happens to cue-only and sound-only gifts: fire cues from a timer when there is no clip (or in lite mode), or block or warn before publishing",
+    "MEDIUM: PUT gift-assets: 'Save draft' should not unpublish a gift that is already live (only gm-unpublish should)",
+    "LOW: CinematicOverlay cue preload cleanup removes the players but leaves them in cuePlayers.current. Clear the map in cleanup, otherwise a re-run (cues/sound change, or StrictMode) leaves removed players and cues stay silent",
+    "LOW: Obsidian light-mode active tab contrast; '1 coins' grammar; aria-checked on glass radios/switch",
+    "LOW: The Play button on cue rows and the cue volume/pitch inputs have no testIDs"
+  ],
+  "critical_code_review_comments": [
+    "server.py is 8481 lines; gift-asset routes would fit better in their own router module",
+    "_run_gift_gen correctly uses asyncio.to_thread for blocking fal calls; the server stayed responsive (0.1s) during generation",
+    "The submit is never retried and a 402 maps to a clear top-up message. Good",
+    "Cues past the clip length (t up to 30s, clip is 5s) never fire; there is no warning in the UI"
+  ],
+  "updated_files": ["/app/backend/tests/test_gift_media_iter90.py (new)"],
+  "success_rate": {"backend": "100% (7/7)", "frontend": "~80% (preview playback/sizing and decimal inputs fail; everything else passes)"},
+  "seed_data_creation": "1 paid sfx generation stored for heart (buddystream/uploads/gift-assets/heart/fe9051475cb54f14b62050f17189e14e.mp3) and kept as the heart draft cue (t=1.2). Heart is unpublished (v5). A TEST_iter90 live for maya (live_575bec4e16b2) was started and ended.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Login via localStorage auth_token=JSON.stringify(token) and launch_intro_day=JSON.stringify('YYYY-M-D'). ADMIN_PASSWORD is in the shell env. The glass prefs key is localStorage 'vibe.glass.v1'. Mode sheet chips need scroll_into_view before clicking. Do not regenerate heart sfx; reuse its existing cue. Rose has a draft clip (video_audio true) and must stay unpublished.",
+  "rca_of_issue": "Preview not playing: expo-video web VideoPlayer.play() iterates _mountedVideos, which is empty during the useVideoPlayer setup callback. Wrong size: CSS replaced elements ignore left/right/top/bottom stretching when width/height are auto."
+}
