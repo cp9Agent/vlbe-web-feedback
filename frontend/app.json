@@ -56,7 +56,8 @@
             ]
           }
         ]
-      }
+      },
+      "buildNumber": "2"
     },
     "android": {
       "adaptiveIcon": {
@@ -70,7 +71,8 @@
         "android.permission.READ_CONTACTS",
         "android.permission.READ_CALENDAR",
         "android.permission.WRITE_CALENDAR"
-      ]
+      ],
+      "versionCode": 2
     },
     "web": {
       "bundler": "metro",
