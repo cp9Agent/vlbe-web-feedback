@@ -117,7 +117,7 @@ export function MySpaceSections({ p, badges }: { p: MySpaceProfile; badges?: Rea
         <View style={s.grid}>
           {friends.map((f) => (
             <Pressable key={f.user_id} testID={`top-friend-${f.user_id}`} style={s.friend} onPress={() => router.push(`/user/${f.user_id}` as any)}>
-              <Avatar uri={f.avatar} name={f.name} size={56} online={f.online} />
+              <Avatar uri={f.avatar} name={f.name} size={56} online={f.online} status={f.status} />
               <Text numberOfLines={1} style={[s.friendName, tx]}>{f.name.split(" ")[0]}</Text>
             </Pressable>
           ))}

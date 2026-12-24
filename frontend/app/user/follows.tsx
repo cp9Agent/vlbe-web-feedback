@@ -50,7 +50,7 @@ export default function Follows() {
           ListEmptyComponent={<Empty icon="people-outline" title={kind === "followers" ? "No followers yet" : "Not following anyone yet"} />}
           renderItem={({ item }) => (
             <Pressable testID={`follows-row-${item.user_id}`} style={s.row} onPress={() => router.push(`/user/${item.user_id}` as any)}>
-              <Avatar uri={item.avatar} name={item.name} size={44} ring={item.online} />
+              <Avatar uri={item.avatar} name={item.name} size={44} online={item.online} status={item.status} />
               <View style={{ flex: 1 }}>
                 <Text numberOfLines={1} style={s.name}>{item.name}</Text>
                 <Text numberOfLines={1} style={s.handle}>@{item.username}{item.online ? "  ■ ONLINE" : ""}</Text>

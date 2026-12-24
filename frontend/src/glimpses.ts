@@ -1,6 +1,15 @@
 import type { User } from "@/src/api";
 
+export type Sticker =
+  | { id?: string; type: "poll"; question: string; options: string[]; my_vote?: number | null; counts?: number[] | null; total?: number | null }
+  | { id?: string; type: "question"; prompt: string; answer_count?: number }
+  | { id?: string; type: "mention"; username: string; user_id?: string }
+  | { id?: string; type: "countdown"; title: string; ends_at: string }
+  | { id?: string; type: "gif"; url: string; aspect: number }
+  | { id?: string; type: "music"; deezer_id?: string; ext_id?: string; title: string; artist: string; cover?: string | null; url?: string | null };
+
 export type Glimpse = {
+  stickers?: Sticker[];
   glimpse_id: string; user_id: string; media_path?: string | null; media_type: "image" | "video" | "text"; text: string; bg: string;
   audience: "all" | "close"; created_at: string; expires_at: string; seen: boolean; liked: boolean; my_reaction?: string | null;
   revibe?: { post_id: string; user_id: string; username: string; kind: "drop" | "rush" } | null;

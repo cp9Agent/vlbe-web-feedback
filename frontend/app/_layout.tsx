@@ -17,6 +17,7 @@ import { getLang, loadLanguage, setLanguage } from "@/src/i18n";
 import { PhoneGate } from "@/src/components/Notify";
 import { CallWatcher } from "@/src/components/CallWatcher";
 import { JoinAlertWatcher } from "@/src/components/JoinAlertWatcher";
+import { usePresenceHeartbeat } from "@/src/components/Presence";
 import { LiveDock } from "@/src/components/LiveDock";
 import { BannedGate } from "@/src/components/BannedGate";
 import { ErrorBoundary } from "@/src/components/error-boundary";
@@ -27,6 +28,11 @@ import { initGlass } from "@/src/glass/materials";
 import { queryClient } from "@/src/query-client";
 import { font, setColorScheme, setGiftedSchemes, useTheme } from "@/src/theme";
 import { storage } from "@/src/utils/storage";
+
+function PresenceBeat() {
+  usePresenceHeartbeat();
+  return null;
+}
 
 LogBox.ignoreAllLogs(true);
 
@@ -94,6 +100,7 @@ function Gate() {
       </Stack>
       {!!user && <CallWatcher />}
       {!!user && <JoinAlertWatcher />}
+      {!!user && <PresenceBeat />}
       {!!user && <LiveDock />}
       {!!user && <BannedGate />}
       <ToastHost />

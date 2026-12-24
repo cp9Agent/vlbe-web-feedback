@@ -14,11 +14,13 @@ import { ReportSheet, ReportTarget } from "@/src/components/ReportSheet";
 import { StyledHandle, StyledName } from "@/src/components/NameText";
 import { SubscribeButton, SubscriptionSetup } from "@/src/components/Subscriptions";
 import { GifterBoard } from "@/src/components/GifterBoard";
+import { AwayMessageSheet, StatusPill, StatusSheet } from "@/src/components/Presence";
+import { ProfileAvatar } from "@/src/components/ProfileAvatar";
 import { UpcomingLives } from "@/src/components/ScheduleLive";
 import { StreakRewards } from "@/src/components/StreakRewards";
 import { VibeLevelCard } from "@/src/components/VibeLevel";
 import { TopSupporters } from "@/src/components/TopSupporters";
-import { Avatar, Button, Empty, Icon, Loading, toast } from "@/src/components/ui";
+import { Button, Empty, Icon, Loading, toast } from "@/src/components/ui";
 import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 
 type Profile = User & StreamerInfo & { page_style?: PageStyle; profile_theme?: string; mood?: string; followers: number; following: number; posts_count: number; is_following: boolean; is_me: boolean; diamonds?: number | null };
@@ -37,6 +39,8 @@ export function ProfileView({ uid, bottomPad = 0 }: { uid: string; bottomPad?: n
   const prof = useQuery({ queryKey: ["user", uid], queryFn: () => api<Profile>(`/users/${uid}`) });
   const posts = useQuery({ queryKey: ["user-posts", uid], queryFn: () => api<Post[]>(`/users/${uid}/posts`) });
   const [tab, setTab] = useState<"post" | "video" | "live" | "gifters">("post");
+  const [awayOpen, setAwayOpen] = useState(false);
+  const [statusOpen, setStatusOpen] = useState(false);
   const shown = (posts.data ?? []).filter((x) => (x.kind ?? (x.media_type === "video" ? "video" : "post")) === tab);
 
   if (prof.isLoading) return <Loading />;
@@ -88,7 +92,7 @@ export function ProfileView({ uid, bottomPad = 0 }: { uid: string; bottomPad?: n
       {!!(p as any).banner && <Image testID="profile-banner" source={imgSrc((p as any).banner)} style={s.banner} contentFit="cover" />}
       <View style={[s.hero, bc, !!(p as any).banner && { borderTopWidth: 0 }]}>
       <View style={s.top}>
-        <Avatar testID="profile-avatar" uri={p.avatar} name={p.name} size={84} online={p.online} />
+        <ProfileAvatar uri={p.is_me ? me?.avatar ?? p.avatar : p.avatar} name={p.name} online={p.online} status={p.status} mine={!!p.is_me} />
         <View style={s.stats}>
           {[["posts", p.posts_count], ["followers", p.followers], ["following", p.following]].map(([k, v]) => (
             <Pressable key={k} testID={`profile-${k}-button`} style={s.stat} disabled={k === "posts"}
@@ -108,9 +112,21 @@ export function ProfileView({ uid, bottomPad = 0 }: { uid: string; bottomPad?: n
         </View>
       )}
       {!!p.bio && <Text style={[s.bio, { color: ink }]}>{p.bio}</Text>}
-      {!!p.away_message && (
-        <View style={s.away}><Text testID="profile-away-message" style={s.awayText}>“{p.away_message}”</Text></View>
+      {(() => {
+        const away = p.is_me ? me?.away_message : p.away_message;
+        return away ? (
+          <Pressable testID="profile-away-message" disabled={!p.is_me} onPress={() => setAwayOpen(true)} style={s.away}>
+            <Text style={s.awayText}><Text style={{ fontWeight: "900" }}>Away Message: </Text>{away}</Text>
+          </Pressable>
+        ) : null;
+      })()}
+      {(p.is_me || (p.status && p.status !== "offline")) && (
+        <View style={{ marginTop: spacing.sm }}>
+          <StatusPill testID="profile-status-pill" status={p.is_me ? (me?.status_choice ?? "online") : p.status} onPress={p.is_me ? () => setStatusOpen(true) : undefined} />
+        </View>
       )}
+      {p.is_me && <AwayMessageSheet visible={awayOpen} onClose={() => setAwayOpen(false)} />}
+      {p.is_me && <StatusSheet visible={statusOpen} onClose={() => setStatusOpen(false)} />}
       </View>
       </ThemeBackdrop>
       </View>

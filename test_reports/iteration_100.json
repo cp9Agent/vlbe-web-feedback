@@ -1,0 +1,50 @@
+{
+  "summary": "Tested presence, away message, status and privacy on backend and frontend (390x844, light and dark). Backend: 28/28 pytest cases pass. Covered: PATCH /me validation (151 chars -> 422; 150 OK; away_hours 5 -> 400; bad status or privacy -> 400), all 6 statuses, the self view fields, 8h expiry math, 'until removed' gives null away_until, heartbeat, everyone/followers/friends/nobody against real follow graphs, invisible (offline, last_seen null), expired away hidden, offline after 5 min disconnected, delete, presence in the follows list, glimpse_mention join-alert carrying glimpse_id, poll options non-list -> 400, gif non-numeric aspect -> 200. Frontend: Home away chip (avatar + status dot), away sheet (counter 0->24/150, expiry chips, save/delete, toasts, chip updates), Profile 'Away Message:' under bio (hidden when none, tap opens the sheet only on your own profile), status pill -> status sheet (busy/invisible/friends update the pill and avatar dot right away, with toasts). Maya viewing ava: hidden under friends privacy (offline dot, no pill), visible under everyone (Busy pill and purple dot). /buddies and the chat header show colored dots (DND red). Dark mode renders well. Issues found: editing resets the expiry to 'Until I remove it'; comments and follows lists show no status dot; some touch targets are under 44px. No deprecated Expo packages detected.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "PATCH /api/me", "issue": "away_hours is only validated when away_message is in the same body. PATCH {away_hours: 5} alone returns 200 and is silently ignored (server.py:907-911)."},
+      {"endpoint": "server.py:742 & 3782", "issue": "Two route handlers are both named `heartbeat` (/me/heartbeat and /streams/{sid}/heartbeat). Routing works because each is registered at decoration time, but the second def shadows the first. Rename one, e.g. me_heartbeat."},
+      {"endpoint": "public_user (server.py:343)", "issue": "With no _viewer contextvar set (e.g. a future unauthenticated route), every user shows as offline with no away message. Background tasks inherit the requester's viewer context, so push or alert payloads built in bg() show the sender's view of privacy, not the recipient's."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "AwayMessageSheet (Presence.tsx:56)", "issue": "On open, hours is reset to 0 ('Until I remove it') even when the current message has an expiry. Verified: saved with 8 hours, reopened, and 'Until I remove it' was selected. Saving an edit silently drops the expiry. Fix: derive the initial chip from user.away_until, or add a 'keep current expiry' state that omits away_hours.", "testID": "away-expiry-0", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [
+      {"flow": "Status dots in comments", "issue": "The spec says dots appear beside avatars in comments. app/post/[id].tsx:135 renders <Avatar> for comment authors without status/online, even though the backend returns status for them.", "affected_testIDs": []},
+      {"flow": "Status dots in friends lists", "issue": "app/user/follows.tsx:53 uses ring={item.online} and no status dot. Contacts (app/contacts.tsx:105) also has no dot.", "affected_testIDs": []}
+    ],
+    "design_issues": [
+      {"screen": "Profile / Status sheet / Away sheet", "issues": [
+        "profile-status-pill is 36px tall (< 44px touch target).",
+        "away-expiry-* and presence-privacy-* chips are 40px tall (< 44px).",
+        "The home away chip text is 11px and truncates the placeholder to 'Set an away message…'.",
+        "Pressable accessibilityState.selected doesn't expose aria-selected on web (no accessibilityRole on the chips), so the selected state isn't announced for expiry/privacy chips."
+      ]},
+      {"screen": "Status sheet", "issues": ["Status/privacy rows have no in-flight disabled state, so quick double taps fire several PATCH calls."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_presence_away_iter100.py", "/app/backend/tests/ui_prep_iter100.py", "/app/test_reports/pytest/pytest_iter100.xml"],
+  "action_items": [
+    "AwayMessageSheet: keep the existing expiry when editing. Preselect the chip from away_until, or omit away_hours unless the user picks a chip.",
+    "Add status={...} to comment-author avatars in app/post/[id].tsx:135 and to follows list avatars in app/user/follows.tsx:53 (spec: dots in comments and friends lists).",
+    "Validate away_hours even when sent without away_message (or document that it's ignored).",
+    "Rename the duplicate `heartbeat` function at server.py:742.",
+    "Raise profile-status-pill and chip heights to 44px (or add hitSlop)."
+  ],
+  "critical_code_review_comments": [
+    "Character counter uses JS UTF-16 length while the backend max_length counts code points. The frontend is stricter, so no 422 risk, but an emoji-heavy message hits the limit early.",
+    "current_user now runs 2 extra follows.distinct queries on every authenticated request, which adds cost on hot paths. Consider loading them lazily only when public_user needs privacy checks (any non-'everyone' user).",
+    "server.py is 9.2k lines; consider splitting presence into its own module."
+  ],
+  "updated_files": ["/app/backend/tests/test_presence_away_iter100.py (new)", "/app/backend/tests/ui_prep_iter100.py (new)"],
+  "success_rate": {"backend": "100% (28/28)", "frontend": "~90% (all requested flows work; expiry-reset bug; dots missing in comments/follows)"},
+  "seed_data_creation": "Temporary follows (maya<->ava, leo->ava) were inserted and then deleted by exact pair. Test glimpses were deleted by id. Restored ava/leo to status online, away '' (ava) and privacy everyone. maya/leo/sam now carry explicit status 'online' and presence_privacy 'everyone' fields (same as the defaults). A pre-existing glimpse_mention alert for maya (la_4cb04674534d, from E1's testing) was left untouched.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run tests/test_presence_away_iter100.py with -n 0. Use ui_prep_iter100.py <privacy> <leo_status> | restore to set state for UI runs. Ava uid user_07e1ded2b641, maya user_0c8bc5e6bf38, leo user_372b1f5ac9bb. The follows collection is empty in preview. Status dots expose aria-label = status label (e.g. 'Busy'); profile avatar dot testID is profile-avatar-status. Web login: wait 3s, then click and keyboard.type. Dark mode works via page.emulate_media(color_scheme='dark') before reload.",
+  "rca_of_issue": "Expiry reset: Presence.tsx:56 useEffect calls setHours(0) whenever the sheet opens, and Save always sends away_hours=hours. So the backend recomputes away_until=None (server.py:910) for any edit."
+}

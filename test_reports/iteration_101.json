@@ -1,0 +1,37 @@
+{
+  "summary": "Tested the profile picture feature on the backend and frontend (390x844). Also re-checked two earlier fixes: the away message 8-hour preselect and the status dots in the follows list. Backend: 8/8 pytest cases pass. Remove ('' -> null in /auth/me and in other users' views); own image/* upload accepted; the new path shows up in /users/{uid}, the following and followers lists, the posts author and the feed author; the file downloads for another user (200, image/jpeg); an unchanged value is accepted. These are rejected with 400: another user's upload, a missing path, an external URL and a text/plain upload. A request with no auth gets 401. Frontend: the camera badge sits bottom-left (x31,y154 on an 84px avatar) and the status dot bottom-right (x92,y155). Tapping the avatar or the badge opens avatar-menu with view/gallery/remove and no avatar-camera on web. The web file chooser opens avatar-editor with a circle preview; rotate-left/right, repick (opens the chooser again), cancel and save all work. Saving shows the toast 'Profile picture updated' and the new image appears on Profile, in the Home glimpse row and in maya's in-app banner. I checked the saved file: centre-cropped square JPEG (800x500 -> 500x500, about 4KB), and its rotation matches the preview (verified by pixel). Remove shows the 'A' initial and the toast 'Profile picture removed', and the menu then shows only 'Choose from gallery'. As maya on ava's profile: no camera badge; a tap opens avatar-viewer with the large image (320px); tapping anywhere closes it. Away sheet: after saving with 8 hours, reopening preselects '8 hours' (checked visually). In the /user/follows rows the status dot shows (aria-label 'Online'). One security gap found: SVG uploads are accepted as an avatar. Deprecated packages detected: none.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "PATCH /api/me (avatar) + POST /api/upload", "issue": "Any image/* content type counts as a valid avatar, including image/svg+xml. I uploaded an SVG containing <script>, set it as ava's avatar and got 200. /api/files then serves it from the app's own origin as image/svg+xml with no Content-Security-Policy and no X-Content-Type-Options header, which is a stored-XSS risk if anyone opens the file URL directly. The content type is also whatever the client declares; the server never checks the bytes."},
+      {"endpoint": "PATCH /api/me (avatar)", "issue": "Replaced or removed avatar files are never marked deleted or removed from storage, so old pictures pile up. Old copies also stay reachable by URL for any signed-in user."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Avatar editor (web)", "issues": ["Web has no zoom or reposition. expo-image-picker ignores allowsEditing on web, so the photo is always centre-cropped; you can only rotate or pick again. On native the system cropper handles zoom and move."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_profile_avatar_iter101.py", "/app/test_reports/pytest/pytest_iter101.xml"],
+  "action_items": [
+    "Restrict avatar files (and ideally all uploads) to image/jpeg, png, webp, heic and gif; reject image/svg+xml. Better still, check the bytes with PIL in /upload or PATCH /me. Add 'X-Content-Type-Options: nosniff' and a restrictive CSP (or Content-Disposition: attachment for SVG) on /api/files responses.",
+    "Optional: when the avatar changes or is removed, mark the previous uploaded file is_deleted (only if no post or glimpse uses it).",
+    "Optional: add zoom and pan to the web editor, or label the web preview as a centre crop.",
+    "Optional: expose aria-selected on the away-expiry chips (accessibilityRole='radio' or 'button' together with accessibilityState) so screen readers announce the selected chip."
+  ],
+  "critical_code_review_comments": [
+    "server.py ~912-918: the avatar check correctly requires owner_id == the caller, a file that isn't deleted and an image/* type, and accepts the unchanged value. The SVG and client-declared content-type gaps are noted above.",
+    "ProfileAvatar.tsx prepare(): rotate, then centre square crop, then resize to at most 1024, saved as JPEG at 0.82 quality. The saved output matches the preview's rotation.",
+    "ProfileAvatar.tsx: the new path is saved, then refresh() and qc.invalidateQueries() run, so the picture updates everywhere (verified on Profile, Home and a mention banner). The error toast covers network failures."
+  ],
+  "updated_files": ["/app/backend/tests/test_profile_avatar_iter101.py"],
+  "success_rate": {"backend": "100% (8/8)", "frontend": "100% of requested flows"},
+  "seed_data_creation": "Temporarily inserted a follow (maya -> ava, flagged TEST_) for the follows list UI test, then deleted it by exact pair. Restored ava's original avatar (Unsplash URL) and cleared her away message and away_until. Uploaded test files were soft-deleted by path.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run tests/test_profile_avatar_iter101.py with -n 0; it restores ava's avatar in teardown. Web avatar upload: use page.expect_file_chooser() around a click on avatar-gallery (repick also opens the chooser). Ava's original avatar is https://images.unsplash.com/photo-1438761681033-6461ffad8d80?w=200&q=80. Ava uid user_07e1ded2b641, maya uid user_0c8bc5e6bf38. On web the away-expiry chips don't expose aria-selected, so check the selection visually.",
+  "rca_of_issue": ""
+}

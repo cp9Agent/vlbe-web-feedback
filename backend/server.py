@@ -2,6 +2,7 @@ import time
 import io
 from pymongo.errors import DuplicateKeyError
 import asyncio
+import contextvars
 import os
 import logging
 import uuid
@@ -334,18 +335,54 @@ def new_id(prefix):
 
 
 ONLINE_WINDOW = timedelta(minutes=2)
+PRESENCE = ("online", "away", "dnd", "busy", "chat", "invisible")
+PRESENCE_PRIVACY = ("everyone", "followers", "friends", "nobody")
+_viewer: contextvars.ContextVar = contextvars.ContextVar("viewer", default=None)
+
+
+def _presence_visible(u: dict) -> bool:
+    v = _viewer.get()
+    if not v:
+        return False
+    me, following, followers = v
+    if u["user_id"] == me:
+        return True
+    p = u.get("presence_privacy") or "everyone"
+    if p == "nobody":
+        return False
+    if p == "followers":
+        return u["user_id"] in following
+    if p == "friends":
+        return u["user_id"] in following and u["user_id"] in followers
+    return True
 
 
 def public_user(u: dict) -> dict:
     last = u.get("last_seen")
     if isinstance(last, datetime) and last.tzinfo is None:
         last = last.replace(tzinfo=timezone.utc)
-    online = bool(last and now() - last < ONLINE_WINDOW)
+    connected = bool(last and now() - last < ONLINE_WINDOW)
+    v = _viewer.get()
+    self_view = bool(v and v[0] == u["user_id"])
+    visible = _presence_visible(u)
+    st = u.get("status") or "online"
+    until = u.get("away_until")
+    away = u.get("away_message", "") if not until or _aware(until) > now() else ""
+    if self_view:
+        status = st if connected or st == "invisible" else "offline"
+    elif not visible or st == "invisible" or not connected:
+        status = "offline"
+    else:
+        status = st
+    hide = not visible or (st == "invisible" and not self_view)
     return {
         "user_id": u["user_id"], "name": u.get("name", ""), "username": u.get("username", ""),
-        "avatar": u.get("avatar"), "bio": u.get("bio", ""), "away_message": u.get("away_message", ""),
-        "online": online, "last_seen": iso(last), **({"ghost": True} if u.get("ghost") else {}),
+        "avatar": u.get("avatar"), "bio": u.get("bio", ""), "away_message": "" if not visible else away,
+        "away_until": iso(until) if visible and away and until else None,
+        "online": status not in ("offline", "invisible"), "status": status,
+        "last_seen": None if hide else iso(last), **({"ghost": True} if u.get("ghost") else {}),
         "style": name_style(u),
+        **({"presence_privacy": u.get("presence_privacy") or "everyone", "status_choice": st} if self_view else {}),
     }
 
 
@@ -487,6 +524,10 @@ async def current_user(request: Request, authorization: Annotated[Optional[str],
         if msg:
             raise HTTPException(403, f"{msg} Your account can only view VlBΞ. Tap Contact admin to appeal.")
     await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"last_seen": now()}})
+    # who is looking: lets public_user apply each person's status / away-message privacy (Everyone, Followers, Friends, Nobody)
+    fl, fr = await asyncio.gather(db.follows.distinct("following_id", {"follower_id": user["user_id"]}),
+                                  db.follows.distinct("follower_id", {"following_id": user["user_id"]}))
+    _viewer.set((user["user_id"], set(fl), set(fr)))
     return user
 
 
@@ -697,6 +738,14 @@ async def apple_login(body: AppleIn):
 
 
 
+@api.post("/me/heartbeat")
+async def presence_heartbeat(user=Depends(current_user)):
+    """App open & connected: keeps you 'online' (current_user already stamps last_seen). Returns your presence so other devices stay in sync."""
+    u = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0})
+    p = public_user(u)
+    return {"status": p["status"], "status_choice": p.get("status_choice"), "away_message": p["away_message"], "away_until": p["away_until"], "presence_privacy": p.get("presence_privacy")}
+
+
 @api.get("/auth/me")
 async def me(user=Depends(current_user)):
     if user.get("email") == OWNER_EMAIL:
@@ -771,7 +820,10 @@ class ProfileIn(BaseModel):
     name: Optional[str] = None
     username: Optional[str] = None
     bio: Optional[str] = None
-    away_message: Optional[str] = None
+    away_message: Optional[str] = Field(None, max_length=150)
+    away_hours: Optional[int] = None  # 1, 8, 24 or 0 = until I remove it
+    status: Optional[str] = None
+    presence_privacy: Optional[str] = None
     avatar: Optional[str] = None
     comments_enabled: Optional[bool] = None
     photo_comments: Optional[bool] = None
@@ -846,6 +898,24 @@ async def update_me(body: ProfileIn, user=Depends(current_user)):
     for k, n in (("headline", 80), ("mood", 40), ("about_me", 1500), ("want_to_meet", 600)):
         if k in upd:
             upd[k] = upd[k].strip()[:n]
+    if "status" in upd and upd["status"] not in PRESENCE:
+        raise HTTPException(400, "Pick a status")
+    if "presence_privacy" in upd and upd["presence_privacy"] not in PRESENCE_PRIVACY:
+        raise HTTPException(400, "Pick who can see your status")
+    if "away_message" in upd:
+        upd["away_message"] = upd["away_message"].strip()[:150]
+        hrs = upd.pop("away_hours", None)
+        if hrs not in (None, 0, 1, 8, 24):
+            raise HTTPException(400, "Pick 1, 8 or 24 hours, or until you remove it")
+        upd["away_until"] = now() + timedelta(hours=hrs) if hrs and upd["away_message"] else None
+    upd.pop("away_hours", None)
+    if "avatar" in upd:  # only your own uploaded image; "" removes it (initial shows instead)
+        if not upd["avatar"]:
+            upd["avatar"] = None
+        elif upd["avatar"] != user.get("avatar"):
+            rec = await db.files.find_one({"storage_path": upd["avatar"], "owner_id": user["user_id"], "is_deleted": False}, {"_id": 0, "content_type": 1})
+            if not rec or not re.fullmatch(r"image/(jpeg|jpg|png|webp|heic|heif|gif)", (rec.get("content_type") or "").lower()):
+                raise HTTPException(400, "Upload a photo (JPG, PNG or WebP) first")
     if "language" in upd:
         upd["language"] = re.sub(r"[^\w\s()\-'.,]", "", upd["language"]).strip()[:40] or "English (US)"
         upd["language_set"] = True
@@ -1198,7 +1268,10 @@ async def age_report_action(rid: str, action: str, user=Depends(admin_only)):
 @api.post("/upload")
 async def upload(file: UploadFile = File(...), user=Depends(current_user)):
     data = await file.read()
-    ctype = file.content_type or "image/jpeg"
+    ctype = (file.content_type or "image/jpeg").lower()
+    # only media we display; SVG/HTML etc. could carry scripts when opened from our domain
+    if not (re.fullmatch(r"image/(jpeg|jpg|png|webp|heic|heif|gif)", ctype) or ctype.startswith(("video/", "audio/")) or ctype == "application/pdf"):
+        raise HTTPException(415, "That file type isn't supported. Use a photo, video or audio file.")
     limit = 60 if ctype.startswith("video/") else 20 if ctype.startswith("audio/") else 10
     if len(data) > limit * 1024 * 1024:
         raise HTTPException(413, f"File too large (max {limit}MB)")
@@ -1250,7 +1323,8 @@ async def download(path: str, request: Request, token: Optional[str] = None, aut
         if "/gift-assets/" in path or (rec.get("content_type") or "").startswith(("video/", "audio/")):
             _cache_put(path, content, ctype)
     mt = rec.get("content_type") or ctype
-    base = {"Cache-Control": "private, max-age=86400", "Referrer-Policy": "no-referrer", "Accept-Ranges": "bytes"}
+    base = {"Cache-Control": "private, max-age=86400", "Referrer-Policy": "no-referrer", "Accept-Ranges": "bytes",
+            "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'; sandbox"}
     # Byte ranges (206): iOS / Safari players need them to stream MP4 audio and video.
     rng = request.headers.get("range", "")
     m = re.match(r"bytes=(\d*)-(\d*)$", rng.strip())
@@ -3162,7 +3236,7 @@ async def deliver_join_alerts(host: dict, st: dict, users: list):
 async def my_join_alerts(user=Depends(current_user)):
     rows = await db.live_alerts.find({"user_id": user["user_id"], "seen": {"$ne": True}, "$or": [
         {"created_at": {"$gte": now() - timedelta(minutes=30)}},
-        {"kind": {"$in": ["shoutout", "nudge", "gamer_match", "game_night", "support_overdue", "livekit_down", "livekit_ok", "versus"]}, "created_at": {"$gte": now() - timedelta(hours=12)}}]},
+        {"kind": {"$in": ["shoutout", "nudge", "gamer_match", "game_night", "support_overdue", "livekit_down", "livekit_ok", "versus", "glimpse_mention"]}, "created_at": {"$gte": now() - timedelta(hours=12)}}]},
                                      {"_id": 0}).sort("created_at", -1).limit(5).to_list(5)
     live = set(await db.streams.distinct("stream_id", {"stream_id": {"$in": [r["stream_id"] for r in rows if r.get("stream_id")]}, "is_live": True}))
     upcoming = {x["schedule_id"]: x async for x in db.scheduled_lives.find(
@@ -3170,8 +3244,8 @@ async def my_join_alerts(user=Depends(current_user)):
     hosts = {u["user_id"]: public_user(u) async for u in db.users.find({"user_id": {"$in": [r["host_id"] for r in rows]}}, {"_id": 0})}
     return [{"alert_id": r["alert_id"], "kind": r.get("kind", "join"), "stream_id": r.get("stream_id"), "post_id": r.get("post_id"), "title": r["title"], "host": hosts.get(r["host_id"]),
              "starts_at": iso(upcoming[r["schedule_id"]]["starts_at"]) if r.get("kind") == "reminder" else iso(r["starts_at"]) if r.get("starts_at") else None, "post_id": r.get("post_id"),
-             "tag": r.get("tag"), "created_at": iso(r["created_at"])}
-            for r in rows if r["host_id"] in hosts and (r.get("stream_id") in live or r.get("schedule_id") in upcoming or r.get("kind") in ("shoutout", "nudge", "gamer_match", "game_night", "support_overdue", "livekit_down", "livekit_ok", "versus"))]
+             "tag": r.get("tag"), "glimpse_id": r.get("glimpse_id"), "created_at": iso(r["created_at"])}
+            for r in rows if r["host_id"] in hosts and (r.get("stream_id") in live or r.get("schedule_id") in upcoming or r.get("kind") in ("shoutout", "nudge", "gamer_match", "game_night", "support_overdue", "livekit_down", "livekit_ok", "versus", "glimpse_mention"))]
 
 
 @api.post("/me/join-alerts/{aid}/seen")
@@ -6865,6 +6939,86 @@ class GlimpseIn(BaseModel):
     bg: str = "obsidian"
     audience: str = "all"  # all | close (Close Friends only)
     revibe_post_id: Optional[str] = None  # ReVibe a Drop (post) or Rush (reel) into a Glimpse
+    stickers: List[dict] = Field(default_factory=list, max_length=6)
+
+
+GIPHY_MEDIA = re.compile(r"^https://media[0-9]?\.giphy\.com/[\w/\-.?=&%]+$")
+
+
+async def clean_stickers(user: dict, raw: List[dict]) -> List[dict]:
+    """Validate interactive stickers server-side: poll, question, mention, countdown, gif, music."""
+    out, kinds = [], set()
+    for s in raw:
+        k, sid = s.get("type"), new_id("st")
+        if k in kinds and k in ("poll", "question", "music", "countdown"):
+            raise HTTPException(400, f"Only one {k} sticker per Glimpse")
+        kinds.add(k)
+        if k == "poll":
+            q = str(s.get("question", "")).strip()[:80]
+            raw_opts = s.get("options")
+            if not isinstance(raw_opts, list):
+                raise HTTPException(400, "A poll needs a question and at least 2 options")
+            opts = [str(o).strip()[:30] for o in raw_opts if str(o).strip()][:4]
+            if not q or len(opts) < 2:
+                raise HTTPException(400, "A poll needs a question and at least 2 options")
+            await check_text(user, " ".join([q, *opts]), where="post")
+            out.append({"id": sid, "type": k, "question": q, "options": opts})
+        elif k == "question":
+            q = str(s.get("prompt", "")).strip()[:80] or "Ask me anything"
+            await check_text(user, q, where="post")
+            out.append({"id": sid, "type": k, "prompt": q})
+        elif k == "mention":
+            u = await db.users.find_one({"username": str(s.get("username", "")).lstrip("@").lower()}, {"_id": 0})
+            if not u or not await can_see(user, u["user_id"]) or await _glimpse_blocked(user["user_id"], u["user_id"]):
+                raise HTTPException(400, "Couldn't find that person to mention")
+            out.append({"id": sid, "type": k, "user_id": u["user_id"], "username": u.get("username") or u["name"]})
+        elif k == "countdown":
+            title = str(s.get("title", "")).strip()[:40] or "Countdown"
+            try:
+                ends = datetime.fromisoformat(str(s.get("ends_at")).replace("Z", "+00:00"))
+            except ValueError:
+                raise HTTPException(400, "Pick when the countdown ends")
+            ends = _aware(ends)
+            if not (now() < ends < now() + timedelta(days=365)):
+                raise HTTPException(400, "The countdown must end in the future (within a year)")
+            await check_text(user, title, where="post")
+            out.append({"id": sid, "type": k, "title": title, "ends_at": iso(ends)})
+        elif k == "gif":
+            url = str(s.get("url", ""))
+            if not GIPHY_MEDIA.match(url):
+                raise HTTPException(400, "Pick a GIF from the GIF search")
+            try:
+                aspect = float(s.get("aspect") or 1)
+            except (TypeError, ValueError):
+                aspect = 1.0
+            out.append({"id": sid, "type": k, "url": url, "aspect": max(0.3, min(3.0, aspect))})
+        elif k == "music":
+            t = await deezer_track(str(s.get("deezer_id", "")))
+            if not t:
+                raise HTTPException(400, "That song isn't available right now")
+            out.append({"id": sid, "type": k, "ext_id": str(s["deezer_id"]), "title": t["title"][:80], "artist": t["artist"][:60], "cover": str(s.get("cover") or "")[:300] or None})
+        else:
+            raise HTTPException(400, "Unknown sticker")
+    return out
+
+
+def sticker_out(g: dict, me: str) -> list:
+    votes = g.get("poll_votes") or {}
+    res = []
+    for s in g.get("stickers") or []:
+        if s["type"] == "poll":
+            counts = [0] * len(s["options"])
+            for v in votes.values():
+                if 0 <= v < len(counts):
+                    counts[v] += 1
+            mine = votes.get(me)
+            show = mine is not None or g["user_id"] == me  # results appear once you've voted
+            res.append({**s, "my_vote": mine, "counts": counts if show else None, "total": sum(counts) if show else None})
+        elif s["type"] == "question":
+            res.append({**s, **({"answer_count": g.get("answer_count", 0)} if g["user_id"] == me else {})})
+        else:
+            res.append(s)
+    return res
 
 
 async def _glimpse_blocked(a: str, b: str) -> bool:
@@ -6892,7 +7046,7 @@ def glimpse_out(g: dict, me: str) -> dict:
     return {"glimpse_id": g["glimpse_id"], "user_id": g["user_id"], "media_path": g.get("media_path"), "media_type": g.get("media_type", "text"),
             "text": g.get("text", ""), "bg": g.get("bg", "obsidian"), "audience": g.get("audience", "all"), "created_at": iso(g["created_at"]),
             "expires_at": iso(g["expires_at"]), "seen": me in (g.get("viewers") or []), "liked": me in (g.get("likes") or []),
-            "my_reaction": (g.get("reacted") or {}).get(me), "revibe": g.get("revibe"),
+            "my_reaction": (g.get("reacted") or {}).get(me), "revibe": g.get("revibe"), "stickers": sticker_out(g, me),
             **({"view_count": len(g.get("viewers") or []), "like_count": len(g.get("likes") or []), "reactions": g.get("reaction_counts") or {},
                 "reply_count": g.get("reply_count", 0)} if mine else {})}
 
@@ -6908,7 +7062,8 @@ async def create_glimpse(body: GlimpseIn, user=Depends(current_user)):
     if text:
         await check_text(user, text, where="post")
     g = {"glimpse_id": new_id("gl"), "user_id": user["user_id"], "text": text, "bg": body.bg, "audience": body.audience,
-         "created_at": now(), "expires_at": now() + timedelta(hours=GLIMPSE_HOURS), "viewers": [], "likes": [], "reacted": {}, "reaction_counts": {}}
+         "created_at": now(), "expires_at": now() + timedelta(hours=GLIMPSE_HOURS), "viewers": [], "likes": [], "reacted": {}, "reaction_counts": {},
+         "stickers": await clean_stickers(user, body.stickers), "poll_votes": {}}
     if body.revibe_post_id:
         p = await db.posts.find_one({"post_id": body.revibe_post_id, "auto_hidden": {"$ne": True}}, {"_id": 0})
         if not p or not await can_see(user, p["user_id"]) or await _glimpse_blocked(user["user_id"], p["user_id"]):
@@ -6925,11 +7080,15 @@ async def create_glimpse(body: GlimpseIn, user=Depends(current_user)):
         if not rec or not ct.startswith(("image/", "video/")):
             raise HTTPException(400, "Upload a photo or video first")
         g["media_path"], g["media_type"] = body.media_path, "video" if ct.startswith("video/") else "image"
-    elif not text:
+    elif not text and not g["stickers"]:
         raise HTTPException(400, "Add a photo, video or some text")
     else:
         g["media_type"] = "text"
     await db.glimpses.insert_one(dict(g))
+    for s in g["stickers"]:
+        if s["type"] == "mention" and s["user_id"] != user["user_id"]:
+            await db.live_alerts.insert_one({"alert_id": new_id("la"), "kind": "glimpse_mention", "user_id": s["user_id"], "host_id": user["user_id"],
+                                             "stream_id": None, "glimpse_id": g["glimpse_id"], "title": f"@{user.get('username') or user['name']} mentioned you in their Glimpse", "created_at": now()})
     if g.get("media_path") and not body.revibe_post_id:  # the file now follows the Glimpse's audience and expiry
         await db.files.update_one({"storage_path": g["media_path"]}, {"$set": {"glimpse_id": g["glimpse_id"]}})
     return glimpse_out(g, user["user_id"])
@@ -6948,7 +7107,8 @@ async def glimpse_feed(user=Depends(current_user)):
     ids = [me] + [u for u in following if u not in hid]
     rows = await _active_glimpses({"user_id": {"$in": ids}})
     owners = {u["user_id"]: u async for u in db.users.find({"user_id": {"$in": list({g["user_id"] for g in rows} | {me})}}, {"_id": 0})}
-    live = set(await db.streams.distinct("user_id", {"user_id": {"$in": ids}, "is_live": True}))
+    live_rows = {s["user_id"]: s["stream_id"] async for s in db.streams.find({"user_id": {"$in": ids}, "is_live": True}, {"_id": 0, "user_id": 1, "stream_id": 1})}
+    live = set(live_rows)
     groups: dict = {}
     for g in rows:
         o = owners.get(g["user_id"])
@@ -6962,10 +7122,7 @@ async def glimpse_feed(user=Depends(current_user)):
         gl = groups.get(uid, [])
         if not gl and uid != me and uid not in live:
             continue
-        sid = None
-        if uid in live:
-            s = await db.streams.find_one({"user_id": uid, "is_live": True}, {"_id": 0, "stream_id": 1})
-            sid = s and s["stream_id"]
+        sid = live_rows.get(uid)
         out.append({"user": public_user(owners.get(uid) or user), "glimpses": gl, "has_unseen": uid != me and any(not x["seen"] for x in gl),
                     "close": any(x["audience"] == "close" for x in gl), "live_stream_id": sid, "is_me": uid == me})
     return [out[0], *sorted(out[1:], key=lambda r: (not r["live_stream_id"], not r["has_unseen"]))] if out else []
@@ -6974,7 +7131,57 @@ async def glimpse_feed(user=Depends(current_user)):
 @api.get("/glimpses/user/{uid}")
 async def user_glimpses(uid: str, user=Depends(current_user)):
     rows = [g for g in await _active_glimpses({"user_id": uid}) if await glimpse_can_view(user, g)]
-    return [glimpse_out(g, user["user_id"]) for g in rows]
+    out = [glimpse_out(g, user["user_id"]) for g in rows]
+    for o in out:  # music stickers: fresh 30-second preview link (the library's links expire)
+        for s in o["stickers"]:
+            if s["type"] == "music":
+                t = await deezer_track(s["ext_id"])
+                s["url"] = t and t["preview"]
+    return out
+
+
+class VoteIn(BaseModel):
+    sticker_id: str
+    option: int
+
+
+@api.post("/glimpses/{gid}/vote")
+async def vote_glimpse(gid: str, body: VoteIn, user=Depends(current_user)):
+    g = await _glimpse_for(gid, user)
+    poll = next((s for s in g.get("stickers") or [] if s["id"] == body.sticker_id and s["type"] == "poll"), None)
+    if not poll or not 0 <= body.option < len(poll["options"]):
+        raise HTTPException(400, "Pick an option")
+    if g["user_id"] == user["user_id"]:
+        raise HTTPException(400, "You can't vote on your own poll")
+    # one vote per person: only set if they haven't voted yet
+    await db.glimpses.update_one({"glimpse_id": gid, f"poll_votes.{user['user_id']}": {"$exists": False}}, {"$set": {f"poll_votes.{user['user_id']}": body.option}})
+    g = await db.glimpses.find_one({"glimpse_id": gid}, {"_id": 0})
+    return next(s for s in sticker_out(g, user["user_id"]) if s["id"] == body.sticker_id)
+
+
+@api.post("/glimpses/{gid}/answer")
+async def answer_glimpse(gid: str, body: TextIn, user=Depends(current_user)):
+    """Question sticker answers go privately to the creator."""
+    g = await _glimpse_for(gid, user)
+    if not any(s["type"] == "question" for s in g.get("stickers") or []):
+        raise HTTPException(400, "This Glimpse has no question")
+    if g["user_id"] == user["user_id"]:
+        raise HTTPException(400, "You can't answer your own question")
+    text = body.text.strip()[:200]
+    if not text:
+        raise HTTPException(400, "Write an answer")
+    ai_limit(f"gl_answer:{user['user_id']}", 60, "You've sent a lot of answers this hour. Try again later.")
+    await check_text(user, text, where="comment")
+    await db.glimpse_answers.insert_one({"answer_id": new_id("ga"), "glimpse_id": gid, "owner_id": g["user_id"], "from_id": user["user_id"], "text": text, "created_at": now()})
+    await db.glimpses.update_one({"glimpse_id": gid}, {"$inc": {"answer_count": 1}})
+    return {"ok": True}
+
+
+@api.get("/glimpses/{gid}/answers")
+async def glimpse_answers(gid: str, user=Depends(current_user)):
+    rows = await db.glimpse_answers.find({"glimpse_id": gid, "owner_id": user["user_id"]}, {"_id": 0}).sort("created_at", -1).to_list(500)
+    us = {u["user_id"]: u async for u in db.users.find({"user_id": {"$in": [r["from_id"] for r in rows]}}, {"_id": 0})}
+    return [{"answer_id": r["answer_id"], "text": r["text"], "at": iso(r["created_at"]), "user": public_user(us[r["from_id"]])} for r in rows if r["from_id"] in us]
 
 
 async def _glimpse_for(gid: str, user: dict) -> dict:

@@ -131,7 +131,7 @@ export type User = {
   language?: string;
   language_set?: boolean;
   user_id: string; name: string; username: string; avatar?: string | null; bio: string; style?: NameStyle | null;
-  away_message: string; online: boolean; last_seen?: string; is_following?: boolean; email?: string; notice?: string | null; role?: string;
+  away_message: string; away_until?: string | null; online: boolean; status?: string; status_choice?: string; presence_privacy?: string; last_seen?: string; is_following?: boolean; email?: string; notice?: string | null; role?: string;
   needs_birthday?: boolean; is_minor?: boolean; needs_phone?: boolean;
   privacy?: { share_off: boolean; ai: boolean; voice: boolean; alerts: boolean };
   live_tutorial_done?: boolean;

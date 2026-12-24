@@ -106,7 +106,7 @@ export default function Buddies() {
           renderSectionHeader={({ section }) => <Text style={s.section}>{section.title} ({section.data.length})</Text>}
           renderItem={({ item }) => (
             <Pressable testID={`buddy-row-${item.user.user_id}`} style={({ pressed }) => [s.row, gc, s.rowGap, pressed && { opacity: 0.8 }]} onPress={() => router.push(`/chat/${item.user.user_id}` as any)}>
-              <Avatar uri={item.user.avatar} name={item.user.name} size={48} online={item.user.online} />
+              <Avatar uri={item.user.avatar} name={item.user.name} size={48} online={item.user.online} status={item.user.status} />
               <View style={{ flex: 1 }}>
                 <StyledName st={item.user.style} style={s.name}>{item.user.name}</StyledName>
                 {item.spam && <Text testID={`buddy-spam-${item.user.user_id}`} style={s.spam}>⚠ Looks like spam or a scam — be careful</Text>}

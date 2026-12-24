@@ -8,6 +8,7 @@ import Animated, { FadeInDown, FadeOutUp } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { imgSrc } from "@/src/api";
+import { presenceOf } from "@/src/presence";
 import { font, graffiti, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 
 export function Icon({ name, size = 24, color }: { name: IoniconsIconName; size?: number; color?: string }) {
@@ -15,9 +16,10 @@ export function Icon({ name, size = 24, color }: { name: IoniconsIconName; size?
   return <Ionicons name={name} size={size} color={color ?? colors.onSurface} />;
 }
 
-export function Avatar({ uri, name, size = 40, online, ring, testID }: { uri?: string | null; name?: string; size?: number; online?: boolean; ring?: boolean; testID?: string }) {
+export function Avatar({ uri, name, size = 40, online, status, ring, testID }: { uri?: string | null; name?: string; size?: number; online?: boolean; status?: string | null; ring?: boolean; testID?: string }) {
   const s = useStyles();
   const src = imgSrc(uri);
+  const pc = status ? presenceOf(status).color : null;
   return (
     <View testID={testID} style={[ring && s.ring, ring && { borderRadius: (size + 8) / 2, padding: 2 }]}>
       {src ? (
@@ -27,7 +29,8 @@ export function Avatar({ uri, name, size = 40, online, ring, testID }: { uri?: s
           <Text style={[s.initialsText, { fontSize: size * 0.4 }]}>{(name || "?").slice(0, 1).toUpperCase()}</Text>
         </View>
       )}
-      {online !== undefined && <View style={[s.dot, { width: size * 0.3, height: size * 0.3, borderRadius: size }, online ? s.dotOn : s.dotOff]} />}
+      {(online !== undefined || !!pc) && <View testID={testID ? `${testID}-status` : undefined} accessibilityLabel={pc ? presenceOf(status).label : online ? "Online" : "Offline"}
+        style={[s.dot, { width: size * 0.3, height: size * 0.3, borderRadius: size }, pc ? { backgroundColor: pc, boxShadow: status !== "offline" ? `0px 0px 6px ${pc}` : undefined } as any : online ? s.dotOn : s.dotOff]} />}
     </View>
   );
 }

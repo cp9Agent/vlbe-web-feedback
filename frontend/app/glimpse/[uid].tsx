@@ -1,4 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useAudioPlayer } from "expo-audio";
 import { Image } from "expo-image";
 import { LinearGradient } from "expo-linear-gradient";
 import { useLocalSearchParams, useRouter } from "expo-router";
@@ -9,6 +10,7 @@ import Animated, { cancelAnimation, Easing, useAnimatedStyle, useSharedValue, wi
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { api, imgSrc } from "@/src/api";
+import { StickerView } from "@/src/components/GlimpseStickers";
 import { useGlimpseFeed } from "@/src/components/GlimpsesRow";
 import { ReportSheet, type ReportTarget } from "@/src/components/ReportSheet";
 import { Avatar, Icon, timeAgo, toast } from "@/src/components/ui";
@@ -64,7 +66,14 @@ export default function GlimpseViewer() {
   const prog = useSharedValue(0);
   const pop = useSharedValue(0);
   const seen = useRef(new Set<string>());
-  const hold = paused || !!sheet || !!report || text.length > 0;
+  const [answering, setAnswering] = useState(false);
+  const hold = paused || !!sheet || !!report || text.length > 0 || answering;
+  const music = cur?.stickers?.find((s) => s.type === "music") as any;
+  const audio = useAudioPlayer(music?.url ? { uri: music.url } : null);
+  useEffect(() => {
+    if (!music?.url) return;
+    try { audio.muted = muted; if (hold) audio.pause(); else audio.play(); } catch {}
+  }, [music?.url, hold, muted, audio]);
 
   const close = () => { qc.invalidateQueries({ queryKey: ["glimpse-feed"] }); if (router.canGoBack()) router.back(); else router.replace("/"); };
   const nextUser = (dir: 1 | -1) => {
@@ -83,7 +92,7 @@ export default function GlimpseViewer() {
   }, [cur, mine]);
 
   // progress bar; videos report their own length
-  useEffect(() => { setDur(PHOTO_MS); prog.value = 0; }, [cur?.glimpse_id, prog]);
+  useEffect(() => { setDur(PHOTO_MS); prog.value = 0; setAnswering(false); }, [cur?.glimpse_id, prog]);
   useEffect(() => {
     if (!cur) return;
     if (hold) { cancelAnimation(prog); return; }
@@ -164,7 +173,7 @@ export default function GlimpseViewer() {
             <Text style={st.time}>{timeAgo(cur.created_at)}</Text>
             {cur.audience === "close" && <View style={st.cfTag}><Icon name="star" size={10} color="#0A0A0A" /><Text style={st.cfText}>Close Friends</Text></View>}
           </Pressable>
-          {cur.media_type === "video" && <Pressable testID="glimpse-sound-toggle" accessibilityLabel={muted ? "Sound on" : "Sound off"} onPress={() => setMuted(!muted)} style={st.iconBtn}><Icon name={muted ? "volume-mute" : "volume-high"} color={LUX.pearl} /></Pressable>}
+          {(cur.media_type === "video" || !!music) && <Pressable testID="glimpse-sound-toggle" accessibilityLabel={muted ? "Sound on" : "Sound off"} onPress={() => setMuted(!muted)} style={st.iconBtn}><Icon name={muted ? "volume-mute" : "volume-high"} color={LUX.pearl} /></Pressable>}
           <Pressable testID="glimpse-pause-toggle" accessibilityLabel={paused ? "Play" : "Pause"} onPress={() => setPaused(!paused)} style={st.iconBtn}><Icon name={paused ? "play" : "pause"} color={LUX.pearl} /></Pressable>
           <Pressable testID="glimpse-more" accessibilityLabel="More options" onPress={() => setSheet(group?.is_me ? "viewers" : "more")} style={st.iconBtn}><Icon name="ellipsis-horizontal" color={LUX.pearl} /></Pressable>
           <Pressable testID="glimpse-viewer-close" accessibilityLabel="Close" onPress={close} style={st.iconBtn}><Icon name="close" color={LUX.pearl} /></Pressable>
@@ -182,6 +191,11 @@ export default function GlimpseViewer() {
       </View>
 
       {!!burst && <Animated.Text pointerEvents="none" style={[st.burst, burstSt]}>{burst}</Animated.Text>}
+      {!!cur.stickers?.length && (
+        <View testID="glimpse-stickers" style={[st.stickers, { bottom: insets.bottom + (group?.is_me ? 90 : 150) }]} pointerEvents="box-none">
+          {cur.stickers.map((s) => <StickerView key={s.id} s={s} gid={cur.glimpse_id} mine={!!group?.is_me} onChanged={() => list.refetch()} onFocusInput={setAnswering} />)}
+        </View>
+      )}
 
       <View style={[st.bottom, { paddingBottom: insets.bottom + spacing.sm }]}>
         {group?.is_me ? (
@@ -226,6 +240,7 @@ type ViewerRow = { user: { user_id: string; name: string; username: string; avat
 function ViewersSheet({ gid, onClose, onDelete }: { gid: string | null; onClose: () => void; onDelete: () => void }) {
   const q = useQuery({ queryKey: ["glimpse-viewers", gid], queryFn: () => api<{ view_count: number; like_count: number; reply_count: number; reactions: Record<string, number>; viewers: ViewerRow[] }>(`/glimpses/${gid}/viewers`), enabled: !!gid });
   const d = q.data;
+  const answers = useQuery({ queryKey: ["glimpse-answers", gid], queryFn: () => api<{ answer_id: string; text: string; at: string; user: { name: string } }[]>(`/glimpses/${gid}/answers`), enabled: !!gid });
   const m = useMaterial();
   const tx = { color: m.text };
   return (
@@ -236,6 +251,12 @@ function ViewersSheet({ gid, onClose, onDelete }: { gid: string | null; onClose:
             <Text style={[st.stat, tx]}>👀 {d.view_count} views</Text><Text style={[st.stat, tx]}>❤️ {d.like_count}</Text><Text style={[st.stat, tx]}>💬 {d.reply_count}</Text>
             {Object.entries(d.reactions).filter(([, n]) => n > 0).map(([e, n]) => <Text key={e} style={[st.stat, tx]}>{e} {n}</Text>)}
           </View>
+          {!!answers.data?.length && (
+            <View testID="glimpse-answers" style={{ gap: 4 }}>
+              <Text style={[st.optText, tx]}>Answers (only you see these)</Text>
+              {answers.data.map((a) => <Text key={a.answer_id} style={[st.stat, tx]}>• {a.user.name}: {a.text}</Text>)}
+            </View>
+          )}
           <ScrollView style={{ maxHeight: 220 }}>
             {!d.viewers.length && <Text style={[st.stat, tx]}>No views yet.</Text>}
             {d.viewers.map((v) => (
@@ -276,6 +297,7 @@ const st = StyleSheet.create({
   iconBtn: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
   revibe: { alignSelf: "flex-start", flexDirection: "row", alignItems: "center", gap: 6, minHeight: 36, paddingHorizontal: 12, borderRadius: 18, backgroundColor: LUX.glassStrong, borderWidth: StyleSheet.hairlineWidth, borderColor: LUX.line },
   burst: { position: "absolute", alignSelf: "center", top: "40%", fontSize: 96 },
+  stickers: { position: "absolute", left: spacing.lg, right: spacing.lg, alignItems: "center", gap: spacing.sm },
   bottom: { position: "absolute", left: 0, right: 0, bottom: 0, paddingHorizontal: spacing.md, gap: spacing.sm },
   pill: { alignSelf: "center", flexDirection: "row", alignItems: "center", gap: 6, minHeight: 44, paddingHorizontal: 16, borderRadius: 22, backgroundColor: LUX.glassStrong, borderWidth: StyleSheet.hairlineWidth, borderColor: LUX.line },
   pillText: { color: LUX.pearl, fontFamily: font, fontWeight: "700", fontSize: 13 },

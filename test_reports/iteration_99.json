@@ -1,0 +1,44 @@
+{
+  "summary": "Tested Glimpse interactive stickers (poll, question, mention, countdown, gif, music) on both backend and frontend. Backend: 21 of 22 pytest cases pass. Covered: a sticker-only Glimpse with all 6 types, the 6-sticker max, one-each rules, every 400 validation case, the 4-option cap, hidden poll counts and fresh music url, vote once / owner can't vote / bad option, private answers (owner-only list, answer_count), the no-question 400, and the close-friends 404 on vote and answer. Failure: a non-numeric gif 'aspect' returns 500. Same root cause, found by curl: poll 'options' sent as an int also returns 500. Frontend at 390x844, all flows work: the tray, the poll editor (incl. add option), question, mention, countdown, the duplicate toast, sticker-remove, the GIF picker showing 'GIF search isn't set up yet.', song-library song-use, share (POST 200 with 5 stickers). Maya's viewer: countdown ticks, playback holds while typing (no auto-advance after 8s), vote shows 0%/100% and '1 vote', answer gives the 'Answer sent privately' toast, the music chip and sound toggle work, the mention opens /user/<maya>. Ava as owner sees counts and '1 answers', and the viewers sheet shows glimpse-answers. Main bug: the mention alert is stored but never delivered to the mentioned user. No deprecated Expo packages detected (uses expo-audio/expo-video).",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/glimpses (mention) -> GET /api/me/join-alerts", "issue": "The glimpse_mention live_alert is inserted (verified in DB) but never reaches the mentioned user. /me/join-alerts (server.py ~3163-3174) only returns alerts whose stream is live or whose kind is in a whitelist that doesn't include 'glimpse_mention'. Its output also has no glimpse_id. Maya's GET /me/join-alerts returned []. The UI promises 'They'll get an alert that you mentioned them'.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "POST /api/glimpses (gif sticker)", "issue": "Non-numeric 'aspect' (e.g. 'wide') -> float() ValueError -> 500. Should be 400 or default to 1. server.py:6913"},
+      {"endpoint": "POST /api/glimpses (poll sticker)", "issue": "'options' as an int -> TypeError 'int' object is not iterable -> 500. As a string 'abc' it is split into the options a, b, c and accepted. Validate that options is a list. server.py:6884"}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "JoinAlertWatcher.tsx", "issue": "No handling for kind 'glimpse_mention' (falls through to 'wants you to join their live'). There is also no route to /glimpse/<host_id>. Needs to be added together with the backend fix.", "testID": "join-alert-banner", "priority": "HIGH"},
+      {"component": "app/glimpse/[uid].tsx answering state", "issue": "'answering' is not reset when the current Glimpse changes. If a viewer focuses or types in the question input and the Glimpse then changes (e.g. via a tap area), the next Glimpse stays held or paused. Reset answering on cur.glimpse_id change.", "testID": "question-answer-input", "priority": "LOW"},
+      {"component": "GlimpseStickers.tsx question (owner)", "issue": "Pluralization: shows '1 answers · see them in Viewers'.", "testID": "sticker-question", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/glimpse/new canvas", "issues": ["Stickers stack bottom-up inside a canvas with overflow hidden. With 5 stickers the stack already reaches near the top (poll at y=104, canvas top at 60). Adding a 6th, especially a 150px GIF, will clip the top sticker. Consider scaling down or making the stack scrollable when there are many stickers.", "Countdown days/hours inputs are not reset after adding (minor)."]},
+      {"screen": "/glimpse/[uid] viewer", "issues": ["A photo/text Glimpse with a poll still auto-advances after 6s unless the viewer types. Little time to read and vote on a 4-option poll. Consider a longer duration for Glimpses with interactive stickers."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_glimpse_stickers_iter99.py", "/app/test_reports/pytest/pytest_iter99.xml"],
+  "action_items": [
+    "Deliver glimpse_mention alerts: include 'glimpse_mention' (and glimpse_id) in /me/join-alerts. Add a banner text and route (e.g. '@x mentioned you in their Glimpse' -> /glimpse/<host_id>) in JoinAlertWatcher.tsx.",
+    "clean_stickers: validate gif aspect (try/except -> default 1) and poll options as a list (isinstance check) so bad input returns 400, not 500.",
+    "Reset the 'answering' hold when the current Glimpse changes in app/glimpse/[uid].tsx.",
+    "Fix '1 answers' pluralization in GlimpseStickers.tsx:70."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 9148 lines. It should be split into modules (glimpses block is a natural candidate).",
+    "In the viewer, mine={!!group?.is_me} depends on the feed query. On the first render before the feed loads, the owner could briefly see the answer input and enabled poll options (voting would 400). Consider using cur.user_id === user.user_id.",
+    "new.tsx post(): router.back() with no history (deep link) logs 'GO_BACK not handled' and stays on the page. Use the canGoBack ? back : replace('/') pattern already used in the viewer."
+  ],
+  "updated_files": ["/app/backend/tests/test_glimpse_stickers_iter99.py (new)"],
+  "success_rate": {"backend": "95% (21/22)", "frontend": "95% (all requested flows pass; mention alert not delivered)"},
+  "seed_data_creation": "No seed data. Test Glimpses (ava), maya's vote/answer, views and mention alerts were deleted by id. Ava's close_friends were restored to [].",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run tests/test_glimpse_stickers_iter99.py with -n 0. Web login: wait ~3s after the login screen appears, then click and keyboard.type (page.fill doesn't update RN state). Ava uid user_07e1ded2b641, maya user_0c8bc5e6bf38. Maya does not follow ava, so /glimpse/<ava> closes after 6s unless held. Focus question-answer-input first to hold playback. Music search 'daft punk' works (Deezer).",
+  "rca_of_issue": "Mention alert: create_glimpse inserts live_alerts{kind:'glimpse_mention', stream_id:None}. my_join_alerts' final list comprehension keeps rows only if the stream is live, the schedule is upcoming, or the kind is in a fixed whitelist, so the row is dropped. Repro: ava posts a mention sticker for maya; maya GET /api/me/join-alerts -> []. Mitigation: add the kind to both whitelists (12h window), return glimpse_id, and handle it in JoinAlertWatcher."
+}

@@ -127,7 +127,7 @@ export function PostCard({ post, onDeleted }: { post: Post; onDeleted?: () => vo
           <Text testID={`post-repost-label-${post.post_id}`} style={s.repostLabel}>🔁 Reposted from @{post.repost_of.author?.username ?? "someone"}</Text>
         )}
         <Pressable testID={`post-author-${post.post_id}`} style={s.head} onPress={() => router.push(`/user/${a.user_id}` as any)}>
-          <Avatar uri={a.avatar} name={a.name} size={40} online={a.online} />
+          <Avatar uri={a.avatar} name={a.name} size={40} online={a.online} status={a.status} />
           <View style={{ flex: 1 }}>
             <StyledName st={a.style} numberOfLines={1} style={s.name}>{a.name}</StyledName>
             <StyledHandle st={a.style} style={s.handle}>@{a.username}</StyledHandle>

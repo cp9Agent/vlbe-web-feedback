@@ -172,7 +172,7 @@ function SwipeCard({ card, onSwipe }: { card: Card; onSwipe: (like: boolean) => 
           <Animated.Text style={[s.stamp, s.stampPass, passSt]}>PASS</Animated.Text>
           <ScrollView contentContainerStyle={{ gap: spacing.md, padding: spacing.lg }}>
             <View style={{ alignItems: "center", gap: spacing.sm }}>
-              <Avatar uri={card.user.avatar} name={card.user.name} size={110} online={card.user.online} />
+              <Avatar uri={card.user.avatar} name={card.user.name} size={110} online={card.user.online} status={card.user.status} />
               <StyledName st={card.user.style} style={s.cardName}>{card.user.name}</StyledName>
               <Text style={s.muted}>@{card.user.username}</Text>
               {!!card.looking_for && <Text style={s.looking}>🎯 {card.looking_for}</Text>}
@@ -329,7 +329,7 @@ function Matches() {
       ListEmptyComponent={<Empty icon="heart-outline" title="No matches yet — swipe right on gamers you'd play with" />}
       renderItem={({ item }) => (
         <Pressable testID={`gamer-match-${item.user.user_id}`} style={s.row} onPress={() => router.push(`/chat/${item.user.user_id}` as any)}>
-          <Avatar uri={item.user.avatar} name={item.user.name} size={48} online={item.user.online} />
+          <Avatar uri={item.user.avatar} name={item.user.name} size={48} online={item.user.online} status={item.user.status} />
           <View style={{ flex: 1 }}>
             <StyledName st={item.user.style} style={s.rowName}>{item.user.name}</StyledName>
             <Text numberOfLines={1} style={s.muted}>🎮 {(item.shared_games.length ? item.shared_games : item.games).join(", ")}</Text>
@@ -453,7 +453,7 @@ function Tribes({ onBrowse }: { onBrowse: (tag: string) => void }) {
                 </View>}
               renderItem={({ item }) => (
                 <Pressable testID={`tribe-member-${item.user_id}`} style={s.row} onPress={() => { setOpen(null); router.push(`/user/${item.user_id}` as any); }}>
-                  <Avatar uri={item.avatar} name={item.name} size={40} online={item.online} />
+                  <Avatar uri={item.avatar} name={item.name} size={40} online={item.online} status={item.status} />
                   <StyledName st={item.style} style={[s.rowName, { flex: 1 }]}>{item.name}</StyledName>
                 </Pressable>
               )} />

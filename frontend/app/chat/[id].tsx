@@ -103,7 +103,7 @@ export default function Chat() {
       <View style={[s.header, { paddingTop: insets.top + spacing.xs }]}>
         <IconButton testID="back-button" name="chevron-back" onPress={() => router.back()} />
         <Pressable testID="chat-header-profile" style={s.headerInfo} disabled={!!(other.data as any)?.admin_contact} onPress={() => router.push(`/user/${id}` as any)}>
-          <Avatar uri={o?.avatar} name={o?.name} size={36} online={o?.online} />
+          <Avatar uri={o?.avatar} name={o?.name} size={36} online={o?.online} status={o?.status} />
           <View style={{ flex: 1 }}>
             <Text numberOfLines={1} style={s.name}>{o?.name ?? ""}</Text>
             <Text testID="chat-status" numberOfLines={1} style={s.status}>{o ? (o.away_message ? `“${o.away_message}”` : o.online ? "Online" : "Offline") : ""}</Text>

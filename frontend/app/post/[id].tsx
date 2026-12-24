@@ -132,7 +132,7 @@ export default function PostDetail() {
           renderItem={({ item }) => (
             <View testID={`comment-${item.comment_id}`} style={[s.comment, !!item.parent_id && ids.has(item.parent_id) && s.reply]}>
               <Pressable onPress={() => router.push(`/user/${item.author.user_id}` as any)}>
-                <Avatar uri={item.author.avatar} name={item.author.name} size={32} />
+                <Avatar uri={item.author.avatar} name={item.author.name} size={32} status={item.author.status} />
               </Pressable>
               <View style={{ flex: 1 }}>
                 <Text style={s.text}><StyledName st={item.author.style} style={s.bold}>{item.author.username} </StyledName>{item.text}</Text>

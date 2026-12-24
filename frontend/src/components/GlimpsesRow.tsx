@@ -1,9 +1,13 @@
 import { useQuery } from "@tanstack/react-query";
 import { LinearGradient } from "expo-linear-gradient";
 import { useRouter } from "expo-router";
+import { useState } from "react";
 import { FlatList, Pressable, StyleSheet, Text, View } from "react-native";
 
 import { api } from "@/src/api";
+import { useAuth } from "@/src/auth";
+import { AwayMessageSheet } from "@/src/components/Presence";
+import { presenceOf } from "@/src/presence";
 import { Avatar, Icon } from "@/src/components/ui";
 import { glassHaptic } from "@/src/glass";
 import { useMaterial } from "@/src/glass/Surface";
@@ -17,12 +21,35 @@ export function GlimpsesRow() {
   const router = useRouter();
   const m = useMaterial();
   const q = useGlimpseFeed();
+  const { user } = useAuth();
+  const [awayOpen, setAwayOpen] = useState(false);
   const rows = q.data ?? [];
   if (!rows.length) return null;
+  const away = user?.away_message;
+  const pc = presenceOf(user?.status_choice ?? "online");
+  const awayChip = (
+    <Pressable testID="home-away-message" accessibilityRole="button" accessibilityLabel={away ? `Your away message: ${away}. Tap to edit` : "Set an away message"}
+      onPress={() => setAwayOpen(true)} style={[st.away, { borderColor: m.edge, backgroundColor: m.fillSolid }]}>
+      <View>
+        <Avatar uri={user?.avatar} name={user?.name} size={30} />
+        <View style={[st.awayDot, { backgroundColor: pc.color, borderColor: m.fillSolid, boxShadow: `0px 0px 6px ${pc.color}` } as any]} />
+      </View>
+      <Text numberOfLines={3} style={[st.awayText, { color: away ? m.text : m.textMuted }]}>{away || "Set an away message…"}</Text>
+    </Pressable>
+  );
   return (
+    <>
+    <AwayMessageSheet visible={awayOpen} onClose={() => setAwayOpen(false)} />
     <FlatList testID="glimpses-row" horizontal data={rows} keyExtractor={(r) => r.user.user_id} showsHorizontalScrollIndicator={false}
       contentContainerStyle={st.row} initialNumToRender={8} windowSize={5}
       renderItem={({ item: r }) => {
+        if (r.is_me) return <View style={{ flexDirection: "row", gap: spacing.md }}>{ringItem(r)}{awayChip}</View>;
+        return ringItem(r);
+      }} />
+    </>
+  );
+
+  function ringItem(r: GlimpseGroup) {
         const live = !!r.live_stream_id;
         const ring = live ? RING.live : !r.glimpses.length ? null : r.has_unseen ? (r.close ? RING.close : RING.unseen) : RING.seen;
         const label = r.is_me ? "Your Glimpse" : r.user.username || r.user.name;
@@ -52,11 +79,13 @@ export function GlimpsesRow() {
             <Text numberOfLines={1} style={[st.name, { color: m.text }]}>{label}</Text>
           </Pressable>
         );
-      }} />
-  );
+  }
 }
 
 const st = StyleSheet.create({
+  away: { width: 132, height: 70, flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 10, borderRadius: 20, borderWidth: StyleSheet.hairlineWidth, alignSelf: "flex-start" },
+  awayDot: { position: "absolute", right: -1, bottom: -1, width: 11, height: 11, borderRadius: 6, borderWidth: 2 },
+  awayText: { flex: 1, fontFamily: font, fontWeight: "600", fontSize: 11, lineHeight: 14 },
   row: { paddingHorizontal: spacing.lg, paddingVertical: spacing.sm, gap: spacing.md },
   item: { width: 72, alignItems: "center", gap: 4 },
   ring: { width: 70, height: 70, borderRadius: 35, alignItems: "center", justifyContent: "center" },

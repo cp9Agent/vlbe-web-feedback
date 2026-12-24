@@ -14,7 +14,8 @@ import { useAuth } from "@/src/auth";
 import { Avatar, Icon, pickImage, toast } from "@/src/components/ui";
 import { LiquidGlassBottomSheet } from "@/src/glass";
 import { useMaterial } from "@/src/glass/Surface";
-import { GLIMPSE_BGS } from "@/src/glimpses";
+import { GLIMPSE_BGS, type Sticker } from "@/src/glimpses";
+import { StickerTray, StickerView } from "@/src/components/GlimpseStickers";
 import { LUX } from "@/src/liveUI";
 import { font, spacing } from "@/src/theme";
 
@@ -38,6 +39,7 @@ export default function NewGlimpse() {
   const [busy, setBusy] = useState<"" | "upload" | "post">("");
   const [cfOpen, setCfOpen] = useState(false);
   const [camBlocked, setCamBlocked] = useState(false);
+  const [stickers, setStickers] = useState<Sticker[]>([]);
 
   const fromGallery = async () => {
     const r = await pickImage(undefined, ["images", "videos"], false);
@@ -53,7 +55,7 @@ export default function NewGlimpse() {
   };
 
   const post = async () => {
-    if (!media && !text.trim()) return toast("Add a photo, video or some text");
+    if (!media && !text.trim() && !stickers.length) return toast("Add a photo, video, text or a sticker");
     try {
       let path: string | undefined;
       if (media) {
@@ -61,7 +63,7 @@ export default function NewGlimpse() {
         path = await uploadImage({ uri: media.uri, fileName: media.fileName ?? (media.type === "video" ? "glimpse.mp4" : "glimpse.jpg"), mimeType: media.mimeType ?? (media.type === "video" ? "video/mp4" : "image/jpeg") });
       }
       setBusy("post");
-      await api("/glimpses", { method: "POST", body: { media_path: path, text: text.trim(), bg, audience } });
+      await api("/glimpses", { method: "POST", body: { media_path: path, text: text.trim(), bg, audience, stickers: stickers.map((s: any) => { if (s.type !== "music") return s; const { url: _u, ...r } = s; return r; }) } });
       qc.invalidateQueries({ queryKey: ["glimpse-feed"] });
       toast(audience === "close" ? "Shared with your Close Friends for 24 hours" : "Your Glimpse is up for 24 hours");
       router.back();
@@ -84,6 +86,7 @@ export default function NewGlimpse() {
             : media?.type === "video" ? <VideoPreview uri={media.uri} />
             : <LinearGradient colors={GLIMPSE_BGS[bg]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={StyleSheet.absoluteFill} />}
           {!!text.trim() && <View style={st.textWrap} pointerEvents="none"><Text style={[st.canvasText, media && st.canvasTextOver]}>{text}</Text></View>}
+          {!!stickers.length && <View style={st.stickerWrap} pointerEvents="none">{stickers.map((s, i) => <View key={i} style={{ transform: [{ scale: 0.8 }] }}><StickerView s={s} /></View>)}</View>}
           {!!media && <Pressable testID="glimpse-media-remove" accessibilityLabel="Remove photo or video" onPress={() => setMedia(null)} style={st.remove}><Icon name="trash-outline" size={18} color={LUX.pearl} /></Pressable>}
         </View>
         <View style={st.sources}>
@@ -107,6 +110,7 @@ export default function NewGlimpse() {
             ))}
           </ScrollView>
         )}
+        <StickerTray stickers={stickers} onChange={setStickers} />
         <Text style={st.label}>WHO CAN SEE IT</Text>
         <View style={st.segment}>
           {([["all", "Everyone", "earth-outline"], ["close", "Close Friends", "star"]] as const).map(([k, l, ic]) => (
@@ -162,6 +166,7 @@ const st = StyleSheet.create({
   title: { color: LUX.pearl, fontFamily: font, fontWeight: "800", fontSize: 17 },
   canvas: { aspectRatio: 9 / 16, maxHeight: 460, alignSelf: "center", width: "100%", maxWidth: 300, borderRadius: 24, overflow: "hidden", borderWidth: StyleSheet.hairlineWidth, borderColor: LUX.line, backgroundColor: "#111" },
   textWrap: { ...StyleSheet.absoluteFill, alignItems: "center", justifyContent: "center", padding: spacing.lg },
+  stickerWrap: { position: "absolute", left: 0, right: 0, bottom: spacing.md, alignItems: "center", gap: 4 },
   canvasText: { color: LUX.pearl, fontFamily: font, fontWeight: "900", fontSize: 24, textAlign: "center" },
   canvasTextOver: { fontSize: 18, backgroundColor: "rgba(0,0,0,0.45)", paddingHorizontal: 10, paddingVertical: 4, borderRadius: 10, overflow: "hidden" },
   remove: { position: "absolute", top: 10, right: 10, width: 40, height: 40, borderRadius: 20, backgroundColor: LUX.glass, alignItems: "center", justifyContent: "center" },
