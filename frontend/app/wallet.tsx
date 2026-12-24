@@ -12,7 +12,8 @@ import { AdminWalletCard } from "@/src/components/AdminWalletCard";
 import { useAuth } from "@/src/auth";
 import { Coin } from "@/src/components/gifts";
 import { Header, Icon, IconButton, Loading, timeAgo, toast } from "@/src/components/ui";
-import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
+import { BRAND, font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
+import { GlassSurface, useGlassCard } from "@/src/glass/Surface";
 
 type Pack = { id: string; coins: number; bonus: number; usd: number };
 type Wallet = {
@@ -24,6 +25,7 @@ const TX_LABEL: Record<string, string> = { purchase: "Coins purchased", gift_sen
 
 export default function WalletScreen() {
   const s = useStyles();
+  const gc = useGlassCard();
   const { colors } = useTheme();
   const router = useRouter();
   const insets = useSafeAreaInsets();
@@ -145,12 +147,14 @@ export default function WalletScreen() {
     <View style={s.root}>
       <Header title="Wallet" left={<IconButton testID="back-button" name="chevron-back" onPress={() => router.back()} />} />
       <ScrollView contentContainerStyle={{ padding: spacing.lg, gap: spacing.lg, paddingBottom: insets.bottom + spacing.xl }}>
+        <GlassSurface dark strong radius={24} style={s.heroGlass}>
         <View style={s.hero}>
           <Text style={s.heroLabel}>Coin balance</Text>
           <View style={s.heroRow}><Coin size={28} /><Text testID="wallet-coin-balance" style={s.heroNum}>{(d?.coins ?? 0).toLocaleString("en-US")}</Text></View>
           <Text style={s.heroSub}>Supporter level {d?.level} · {d?.gifted_total.toLocaleString("en-US")} coins gifted</Text>
           {pending && <Text testID="payment-pending" style={s.pending}>Confirming your payment…</Text>}
         </View>
+        </GlassSurface>
 
         {canBuy && <Text style={s.section}>Get coins</Text>}
         {canBuy && <>
@@ -186,11 +190,11 @@ export default function WalletScreen() {
 
         {user?.role === "admin" && <AdminWalletCard />}
         <Text style={s.section}>Streamer earnings</Text>
-        <View style={s.card}>
+        <View style={[s.card, gc]}>
           <View style={s.row}><Icon name="diamond" size={20} color={colors.info} /><Text testID="wallet-diamonds" style={s.cardNum}>{(d?.diamonds_balance ?? 0).toLocaleString("en-US")} diamonds</Text></View>
           <Text style={s.cardSub}>Worth about ${d?.cash_value.toFixed(2)} before the 10% VlBΞ platform fee · Lifetime {d?.diamonds_earned.toLocaleString("en-US")} earned</Text>
           {(d?.admin_gift_coins ?? 0) > 0 && (
-            <View testID="admin-gift-card" style={s.card}>
+            <View testID="admin-gift-card" style={[s.card, gc]}>
               <View style={s.row}><Icon name="gift" size={20} color={colors.live} /><Text testID="admin-gift-coins" style={s.cardNum}>{d!.admin_gift_coins.toLocaleString("en-US")} admin gift coins</Text></View>
               <Text style={{ fontFamily: font, color: colors.muted, marginVertical: spacing.sm }}>Gifts from VlBΞ. Turn them into coins to gift other streamers, or use them to speed up your next cash-out.</Text>
               <View style={s.row}>
@@ -208,7 +212,7 @@ export default function WalletScreen() {
         </View>
 
         <Text style={s.section}>Receipts</Text>
-        <View testID="wallet-store-purchases" style={s.card}>
+        <View testID="wallet-store-purchases" style={[s.card, gc]}>
           {!storeBuys.data?.length && <Text style={s.cardSub}>No coin packs bought yet.</Text>}
           {storeBuys.data?.map((p) => (
             <View key={p.id} testID={`store-purchase-${p.id}`} style={s.tx}>
@@ -223,7 +227,7 @@ export default function WalletScreen() {
         </View>
 
         <Text style={s.section}>Activity</Text>
-        <View testID="wallet-activity" style={s.card}>
+        <View testID="wallet-activity" style={[s.card, gc]}>
           {!d?.transactions.length && <Text style={s.cardSub}>No activity yet.</Text>}
           {d?.transactions.map((t) => (
             <View key={t.tx_id} style={s.tx}>
@@ -242,11 +246,12 @@ const useStyles = makeStyles((c) => ({
   method: { minHeight: 44, paddingHorizontal: spacing.md, justifyContent: "center", borderWidth: 2, borderColor: c.onSurface, borderRadius: 20 },
   methodText: { fontFamily: font, fontWeight: "800", fontSize: 13, color: c.onSurface },
   root: { flex: 1, backgroundColor: c.surface },
-  hero: { backgroundColor: c.surfaceInverse, borderRadius: radius.lg, padding: spacing.xl, gap: spacing.xs },
-  heroLabel: { color: c.onSurfaceInverse, opacity: 0.7, fontFamily: font, fontSize: 13 },
+  heroGlass: { borderWidth: 1, borderColor: "rgba(212,175,55,0.5)" },
+  hero: { padding: spacing.xl, gap: spacing.xs },
+  heroLabel: { color: BRAND.pearl, opacity: 0.7, fontFamily: font, fontSize: 13 },
   heroRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
-  heroNum: { color: c.onSurfaceInverse, fontFamily: font, fontWeight: "800", fontSize: 36 },
-  heroSub: { color: c.onSurfaceInverse, opacity: 0.7, fontFamily: font, fontSize: 12 },
+  heroNum: { color: BRAND.liquidGold, fontFamily: font, fontWeight: "800", fontSize: 36 },
+  heroSub: { color: BRAND.pearl, opacity: 0.7, fontFamily: font, fontSize: 12 },
   pending: { color: c.onSurfaceInverse, fontFamily: font, fontWeight: "700", fontSize: 13, marginTop: spacing.sm },
   section: { fontFamily: font, fontWeight: "800", fontSize: 13, color: c.muted, textTransform: "uppercase", letterSpacing: 0.6, marginBottom: -spacing.sm },
   packs: { flexDirection: "row", flexWrap: "wrap", gap: spacing.md },

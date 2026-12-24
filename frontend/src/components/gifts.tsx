@@ -53,6 +53,7 @@ export function GiftSheet({ visible, onClose, gifts, balance, onSend, onGetCoins
   const [sel, setSel] = useState<Gift | null>(null);
   const [note, setNote] = useState("");
   const [combo, setCombo] = useState(0);
+  const [preview, setPreview] = useState(false); // watch a gift's cinematic before sending (free, only on this phone)
   const comboTimer = useRef<any>(null);
 
   const send = async () => {
@@ -89,6 +90,11 @@ export function GiftSheet({ visible, onClose, gifts, balance, onSend, onGetCoins
                     <Text style={[s.tier, { fontSize: 10, color: RARITY_COLOR[sel.rarity ?? ""] ?? LUX.gold }]}>{(sel.rarity ?? "common").toUpperCase()}{sel.video_path ? " · CINEMATIC" : ""}</Text>
                     <View style={s.cost}><Coin size={14} /><Text style={[s.costText, { fontSize: 15, color: LUX.pearl }]}>{sel.coins.toLocaleString("en-US")}</Text></View>
                   </View>
+                  {!!sel.video_path && (
+                    <Pressable testID="gift-preview-button" accessibilityRole="button" accessibilityLabel={`Watch ${sel.name}`} onPress={() => setPreview(true)} style={s.watch}>
+                      <Ionicons name="play" size={16} color={LUX.obsidian} /><Text style={s.watchText}>Watch</Text>
+                    </Pressable>
+                  )}
                 </>
               ) : <Text style={[s.final, { flex: 1 }]}>Pick a gift to see it up close</Text>}
             </View>
@@ -107,6 +113,14 @@ export function GiftSheet({ visible, onClose, gifts, balance, onSend, onGetCoins
           <Text style={s.final}>All gifts are final and can&apos;t be reversed.</Text>
         </View>
       </KeyboardAvoidingView>
+      {preview && !!sel?.video_path && (
+        <Modal visible transparent animationType="fade" onRequestClose={() => setPreview(false)}>
+          <Pressable testID="gift-preview-stage" accessibilityLabel="Close preview" style={s.previewStage} onPress={() => setPreview(false)}>
+            <CinematicOverlay path={sel.video_path} hasAudio={!!sel.video_audio} cues={sel.cues} volume={(sel.volume ?? 0.85) * 0.8} onEnd={() => setPreview(false)} />
+            <Text style={s.previewHint}>Preview · only you see this · tap to close</Text>
+          </Pressable>
+        </Modal>
+      )}
     </Modal>
   );
 }
@@ -477,6 +491,10 @@ const useStyles = makeStyles((c) => ({
   backdrop: { flex: 1, backgroundColor: c.scrim },
   wrap: { position: "absolute", left: 0, right: 0, bottom: 0 },
   sheet: { backgroundColor: "rgba(12,12,12,0.97)", borderTopLeftRadius: 24, borderTopRightRadius: 24, borderTopWidth: StyleSheet.hairlineWidth, borderColor: LUX.line, padding: spacing.lg, gap: spacing.md },
+  watch: { flexDirection: "row", alignItems: "center", gap: 4, height: 44, paddingHorizontal: 14, borderRadius: 20, backgroundColor: LUX.gold },
+  watchText: { color: LUX.obsidian, fontFamily: font, fontWeight: "800", fontSize: 13 },
+  previewStage: { flex: 1, backgroundColor: "#08080C" },
+  previewHint: { position: "absolute", top: 60, alignSelf: "center", color: LUX.muted, fontFamily: font, fontSize: 12 },
   stage: { flex: 1, flexDirection: "row", alignItems: "center", gap: spacing.lg, paddingHorizontal: spacing.lg },
   sendBtn: { height: 48, borderRadius: 24, backgroundColor: LUX.gold, alignItems: "center", justifyContent: "center" },
   sendText: { color: LUX.obsidian, fontFamily: font, fontWeight: "800", fontSize: 15 },

@@ -1,0 +1,41 @@
+{
+  "summary": "Frontend test of Gift Previews, Big Love cinematic, and the Glass Everywhere pass (web preview 390x844; viewer ava in a TEST_UI94 live by maya, which was ended afterwards). GIFT PREVIEW: before a gift is picked there is no Watch button. Rose and heart both show a gold gift-preview-button (89x40) on the showroom stage and the stage label says 'COMMON · CINEMATIC'. Tapping Watch opens gift-preview-stage, which contains gift-cinematic-overlay with a <video> playing unmuted (vol 0.61, duration 5.04s), the hint 'Preview · only you see this · tap to close', and no sender spotlight. Tapping the stage closes the preview and the gift sheet stays open. The heart preview closes on its own at the end of the clip (last sample t=4.89, gone on the next). Star and fire show no Watch button. GET /api/wallet showed 1842 coins before and 1842 after both previews, and the sheet balance did not change either. SEND HEART: 1 send cost exactly 5 coins (1842 -> 1837, checked with the API). The cinematic played unmuted for 5.04s. gift-sender-spotlight 'ava | presents Big Love' showed from about 0.9s to 4.5s. gift-tier-title and gift-fullscreen-sender were absent the whole time (no 2D layers), and the overlay closed at the end of the clip. The heart MP4 has an mp4a audio track and is faststart; it also has 1 timed cue (a heartbeat mp3 at 1.2s). HOME FEED (light and dark): post-card-* have a 24px radius, a 1px rim with a lit top edge, and a soft shadow. The card body is rgb(236,236,239) in light and rgb(14,14,19) in dark. Timestamp contrast is 15.05 in light and 18.42 in dark (11px). The floating tab bar hides on scroll, and the last card ends at 730px, above the bar (top 770), so nothing overlaps. MESSAGES (light and dark): buddy-row-* are glass cards (radius 20, hairline rim, shadow, height 66, 8px apart). Names have high contrast (15-18). Tapping a row opens /chat/{user_id}. WALLET (light and dark): the hero is dark glass with a gold rim in both themes. The gold number #FFD700 has a contrast of 13.8 on dark. The 'Coin balance' label is pearl at 0.7 opacity. The other cards are glass (radius 22, hairline rim). Without the terms box ticked, a purchase shows the 'confirm that all sales are final' toast. With it ticked, POST /api/payments/checkout is called, but it returns 503 'Payments are temporarily unavailable'. The backend log shows that Stripe rejected the API key: 'Invalid API Key provided: Demons4d*nner'. There were no JS console errors apart from that 503 resource error. No backend files were touched and no generate or PUT calls were made.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/payments/checkout (provider=stripe)", "issue": "Returns 503 'Payments are temporarily unavailable'. Backend log: 'stripe checkout failed: Invalid API Key provided: Demons4d*nner'. The Stripe secret in this environment is not a valid Stripe key (it looks like a password was pasted in). This is environment/secret configuration, not a code bug, but card purchases cannot start.", "priority": "HIGH"}
+    ],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {"flow": "Wallet > buy coin pack (Card/Stripe)", "issue": "Checkout cannot start because the backend returns 503 (invalid Stripe key, see backend_issues). The UI handles it with a toast; there is no crash.", "affected_testIDs": ["coin-pack-coins_100", "terms-checkbox"]}
+    ],
+    "design_issues": [
+      {"screen": "Gift sheet", "issues": ["gift-preview-button (Watch) is 89x40. It should be at least 44 high to meet the touch-target guideline."]},
+      {"screen": "Messages (buddies)", "issues": ["buddy-row-* use marginHorizontal 12 (x=12), but the search bar, AI Buddy row and section headers are inset 16. The left edges are 4px out of line; use spacing.lg (16) to match.", "The row subtitle ('Last seen…', last message) at 13px has a contrast of about 4.0-4.1 in both themes, just under WCAG AA 4.5."]},
+      {"screen": "Home feed", "issues": ["The post cards are now soft glass, but the action buttons and Vibe chips inside them still use thick black neo-brutalist borders. This is a visual style mismatch inside the glass card (cosmetic, only if unintended)."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/tests/iter94/live94.py", "/app/tests/iter94/chk94.py", "/app/tests/iter94/probe94.py"],
+  "action_items": [
+    "Fix the Stripe secret in the environment. The current STRIPE key is rejected by Stripe ('Invalid API Key provided: Demons4d*nner'), so /api/payments/checkout returns 503 and coin purchases by card cannot start.",
+    "Make gift-preview-button at least 44px tall (it is 40 now).",
+    "Align buddy-row-* to a 16px horizontal inset (rowGap marginHorizontal: spacing.lg) so the rows line up with the search bar and section headers.",
+    "Optional: confirm that playing BOTH the heart clip's embedded audio track (video_audio=true) AND its timed heartbeat cue (mp3 at 1.2s) is intended. Both play in CinematicOverlay, which could double the heartbeat."
+  ],
+  "critical_code_review_comments": [
+    "gifts.tsx:116-123: the preview Modal is nested inside the gift sheet Modal. This works on web, and tap and onEnd both close it. Nested RN Modals on iOS can be flaky, so verify on device.",
+    "gifts.tsx:93: the Watch button is shown even when effectiveGiftQuality() is 'lite' (where sends skip the cinematic). This is acceptable because it is an explicit user action, but note that it plays a 6.5MB clip on low-tier/data-saver devices.",
+    "The preview does not duck or mute the live stream's audio while the clip plays its own sound.",
+    "Surface.tsx useGlassCard: it is clean and memoized. PostCard s.card still declares borderWidth 3 and borderColor, which gc overrides. That is harmless, but the dead style could be removed."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "N/A (frontend-only request; checkout 503 is env config)", "frontend": "95% - all requested flows pass; only the purchase checkout start fails, because of the invalid Stripe key"},
+  "seed_data_creation": "A TEST_UI94 Maya live was created and then ended. Ava spent 5 coins on 1 heart gift to maya, as requested. One checkout attempt failed with 503 before any order was created.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Login trick: localStorage auth_token=JSON.stringify(token), launch_intro_day=JSON.stringify('YYYY-M-D'). Live helper: /app/tests/iter94/live94.py start|end (writes /tmp/iter94.json). The gift catalog is GET /api/gifts/catalog. Rose and heart are both published with clips (video_audio=true); heart also has 1 heartbeat cue at 1.2s. The gift sheet slides in, so wait about 1.5s or use dispatch_event('click') on the gift options. Use page.emulate_media(color_scheme) to test light and dark. Stripe checkout currently returns 503 because of an invalid key.",
+  "rca_of_issue": "Checkout 503: in server.py around line 5001, the Stripe session create raises an error, which is mapped to a 503. The backend log shows a Stripe 401 'Invalid API Key provided: Demons4d*nner', so the Stripe secret value is wrong in this environment."
+}

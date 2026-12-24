@@ -15,7 +15,8 @@ import { WeeklyHighlights } from "@/src/components/WeeklyHighlights";
 import { Suggestions } from "@/src/components/Suggestions";
 import { Avatar, Button, Empty, Header, Icon, Loading, timeAgo, toast } from "@/src/components/ui";
 import { StyledName } from "@/src/components/NameText";
-import { tabBarSpace, usesNativeTabs } from "@/src/navigation";
+import { tabBarSpace } from "@/src/navigation";
+import { useGlassCard } from "@/src/glass/Surface";
 import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 
 type Conv = { user: User; last_message: Message; request?: boolean; spam?: boolean };
@@ -23,6 +24,7 @@ type Row = { user: User; sub: string; time?: string; spam?: boolean };
 
 export default function Buddies() {
   const s = useStyles();
+  const gc = useGlassCard(20);
   const { colors } = useTheme();
   const router = useRouter();
   const insets = useSafeAreaInsets();
@@ -103,7 +105,7 @@ export default function Buddies() {
           ListEmptyComponent={<Empty icon="people-outline" title={users.isError ? "Failed to load buddies" : "No buddies found"} />}
           renderSectionHeader={({ section }) => <Text style={s.section}>{section.title} ({section.data.length})</Text>}
           renderItem={({ item }) => (
-            <Pressable testID={`buddy-row-${item.user.user_id}`} style={({ pressed }) => [s.row, pressed && { backgroundColor: colors.surfaceSecondary }]} onPress={() => router.push(`/chat/${item.user.user_id}` as any)}>
+            <Pressable testID={`buddy-row-${item.user.user_id}`} style={({ pressed }) => [s.row, gc, s.rowGap, pressed && { opacity: 0.8 }]} onPress={() => router.push(`/chat/${item.user.user_id}` as any)}>
               <Avatar uri={item.user.avatar} name={item.user.name} size={48} online={item.user.online} />
               <View style={{ flex: 1 }}>
                 <StyledName st={item.user.style} style={s.name}>{item.user.name}</StyledName>
@@ -123,7 +125,7 @@ export default function Buddies() {
           <View style={[s.sheet, { paddingBottom: insets.bottom + spacing.lg }]}>
             <View style={s.grabber} />
             <Text style={s.sheetTitle}>Away message</Text>
-            <Text style={s.sheetSub}>Let your buddies know what you're up to.</Text>
+            <Text style={s.sheetSub}>Let your buddies know what you&apos;re up to.</Text>
             <TextInput testID="away-message-input" style={s.input} value={away} onChangeText={setAway} maxLength={80} placeholder="e.g. brb, grabbing coffee" placeholderTextColor={colors.muted} autoFocus />
             <Button testID="away-message-save" title="Save" onPress={saveAway} />
           </View>
@@ -146,9 +148,10 @@ const useStyles = makeStyles((c) => ({
   search: { flexDirection: "row", alignItems: "center", gap: spacing.sm, backgroundColor: c.surfaceTertiary, borderRadius: radius.md, paddingHorizontal: spacing.md, height: 44 },
   searchInput: { flex: 1, fontFamily: font, fontSize: 15, color: c.onSurface, height: 44 },
   section: { fontFamily: font, fontWeight: "800", fontSize: 12, color: c.muted, textTransform: "uppercase", letterSpacing: 0.8, paddingHorizontal: spacing.lg, paddingTop: spacing.lg, paddingBottom: spacing.sm },
+  rowGap: { marginHorizontal: spacing.lg, marginBottom: spacing.sm },
   row: { flexDirection: "row", alignItems: "center", gap: spacing.md, paddingHorizontal: spacing.lg, paddingVertical: spacing.sm, minHeight: 64 },
   name: { fontFamily: font, fontWeight: "700", fontSize: 15, color: c.onSurface },
-  sub: { fontFamily: font, fontSize: 13, color: c.muted, marginTop: 2 },
+  sub: { fontFamily: font, fontSize: 13, color: c.onSurface, opacity: 0.75, marginTop: 2 },
   time: { fontFamily: font, fontSize: 12, color: c.muted },
   spam: { fontFamily: font, fontWeight: "800", fontSize: 11, color: c.live, marginTop: 2 },
   aiRow: { flexDirection: "row", alignItems: "center", gap: spacing.md, minHeight: 60, paddingHorizontal: spacing.md, borderWidth: 2, borderColor: c.onSurface, backgroundColor: c.accent5, borderRadius: radius.md },

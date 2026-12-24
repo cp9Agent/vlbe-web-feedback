@@ -102,6 +102,7 @@ INDEXES: dict[str, list[IndexModel]] = {
     "stream_gifts": [IndexModel([("stream_id", ASCENDING), ("created_at", DESCENDING)], name="stream_created"),
                      IndexModel([("sender_id", ASCENDING), ("client_event_id", ASCENDING)], name="gift_dedupe", unique=True, partialFilterExpression={"client_event_id": {"$type": "string"}})],
     "stream_frames": [IndexModel([("stream_id", ASCENDING)], name="stream_id", unique=True)],
+    "stripe_events": [IndexModel([("event_id", ASCENDING)], name="event_id", unique=True)],
     "gift_claims": [IndexModel([("sender_id", ASCENDING), ("eid", ASCENDING)], name="claim", unique=True),
                     IndexModel([("created_at", ASCENDING)], name="claim_ttl", expireAfterSeconds=86400)],
     "orders": [IndexModel([("order_id", ASCENDING)], name="order_id", unique=True),
@@ -4467,6 +4468,7 @@ async def get_frame(sid: str, token: Optional[str] = None, authorization: Annota
 
 # ---------------- Coins, gifts & payments ----------------
 import stripe
+logging.getLogger("stripe").setLevel(logging.WARNING)  # never log request details from the Stripe client
 from collections import defaultdict, deque
 
 GIFTS = [
@@ -4981,7 +4983,7 @@ async def checkout(body: CheckoutIn, user=Depends(adult_user), user_agent: Annot
         return {"order_id": order_id, "checkout_url": url}
     if body.provider != "stripe":
         raise HTTPException(400, "Unknown payment method")
-    stripe.api_key = os.environ["STRIPE_API_KEY"]
+    stripe.api_key = _stripe_key()
     try:
         session = await run_in_threadpool(lambda: stripe.checkout.Session.create(
             mode="payment",
@@ -4997,7 +4999,7 @@ async def checkout(body: CheckoutIn, user=Depends(adult_user), user_agent: Annot
             idempotency_key=order_id,
         ))
     except Exception as e:
-        logger.error("stripe checkout failed: %s", e)
+        logger.error("stripe checkout failed: %s", type(e).__name__)
         raise HTTPException(503, "Payments are temporarily unavailable. Please try again later.")
     await db.orders.insert_one({**base, "stripe_session_id": session.id})
     return {"order_id": order_id, "checkout_url": session.url}
@@ -5024,11 +5026,11 @@ async def payment_status(order_id: str, user=Depends(current_user)):
         elif ok:
             o["status"] = "paid"
     elif o["status"] == "pending":
-        stripe.api_key = os.environ["STRIPE_API_KEY"]
+        stripe.api_key = _stripe_key()
         try:
             sess = await run_in_threadpool(lambda: stripe.checkout.Session.retrieve(o["stripe_session_id"]))
         except Exception as e:
-            logger.error("stripe status failed: %s", e)
+            logger.error("stripe status failed: %s", type(e).__name__)
             raise HTTPException(503, "Could not check payment right now")
         if sess.payment_status == "paid" and sess.amount_total == int(round(o["usd"] * 100)):
             # idempotency gate: only the request that flips credited False->True adds coins
@@ -5049,6 +5051,12 @@ async def credit_order(o: dict, extra: Optional[dict] = None) -> bool:
     await ensure_wallet(o["user_id"])
     await db.users.update_one({"user_id": o["user_id"]}, {"$inc": {"coins": o["coins"]}})
     await ledger(o["user_id"], "purchase", o["coins"], o["order_id"], {"usd": o["usd"]})
+    # coins still owed from an earlier refunded/charged-back purchase are settled first
+    owed = int(((await db.users.find_one({"user_id": o["user_id"]}, {"_id": 0, "coins_owed": 1})) or {}).get("coins_owed") or 0)
+    if owed > 0:
+        pay = min(owed, o["coins"])
+        await db.users.update_one({"user_id": o["user_id"]}, {"$inc": {"coins": -pay, "coins_owed": -pay}})
+        await ledger(o["user_id"], "owed_settled", -pay, o["order_id"], {})
     u = await db.users.find_one({"user_id": o["user_id"]}, {"_id": 0, "email": 1, "name": 1})
     price = f"₹{o['inr_paise'] // 100:,}" if o.get("provider") == "razorpay" else f"${o['usd']:.2f}"
     method = RECEIPT_METHOD.get(o.get("provider") or "", "Card")
@@ -5063,6 +5071,98 @@ async def credit_order(o: dict, extra: Optional[dict] = None) -> bool:
         f"<tr><td style='padding:2px 12px 2px 0;color:#777'>Date</td><td>{now().strftime('%b %d, %Y %H:%M UTC')}</td></tr></table>"
         f"<p>You can see all your receipts any time in Profile › Wallet › Receipts.</p>{store_note}")))
     return True
+
+
+def _stripe_key() -> str:
+    """Secret key from the backend environment only. A publishable key (pk_) can't create or verify payments."""
+    k = os.environ.get("STRIPE_API_KEY", "")
+    if not k.startswith(("sk_", "rk_")):
+        logger.error("STRIPE_API_KEY is not a secret key (it must start with sk_ or rk_); card payments are disabled")
+        raise HTTPException(503, "Payments are temporarily unavailable. Please try again later.")
+    return k
+
+
+async def reverse_order(o: dict, reason: str) -> bool:
+    """Idempotent refund/chargeback reversal: removes the purchased coins (never below zero; any shortfall is
+    recorded as owed so it isn't spent twice) and marks the order refunded."""
+    r = await db.orders.update_one({"order_id": o["order_id"], "credited": True, "refunded": {"$ne": True}},
+                                   {"$set": {"refunded": True, "status": "refunded", "refunded_at": now(), "refund_reason": reason}})
+    if not r.modified_count:
+        return False
+    u = await db.users.find_one({"user_id": o["user_id"]}, {"_id": 0, "coins": 1}) or {}
+    take = min(o["coins"], max(0, int(u.get("coins", 0))))
+    owed = o["coins"] - take
+    await db.users.update_one({"user_id": o["user_id"]}, {"$inc": {"coins": -take, "coins_owed": owed}})
+    await ledger(o["user_id"], "purchase_reversed", -take, o["order_id"], {"usd": o["usd"], "reason": reason, "owed": owed})
+    return True
+
+
+@api.post("/webhooks/stripe")
+async def stripe_webhook(request: Request, stripe_signature: Annotated[Optional[str], Header()] = None):
+    secret = os.environ.get("STRIPE_WEBHOOK_SECRET")
+    if not secret:
+        raise HTTPException(503, "Stripe webhook isn't configured")
+    payload = await request.body()
+    try:
+        ev = stripe.Webhook.construct_event(payload, stripe_signature or "", secret)  # verifies signature + timestamp (5 min tolerance)
+    except (ValueError, stripe.error.SignatureVerificationError):
+        raise HTTPException(400, "Invalid signature")
+    try:  # each Stripe event is processed once, even if Stripe retries it
+        await db.stripe_events.insert_one({"event_id": ev["id"], "type": ev["type"], "created_at": now()})
+    except DuplicateKeyError:
+        return {"ok": True, "duplicate": True}
+    obj = ev["data"]["object"]
+    t = ev["type"]
+    if t in ("checkout.session.completed", "checkout.session.async_payment_succeeded"):
+        o = await db.orders.find_one({"order_id": obj.get("client_reference_id"), "stripe_session_id": obj.get("id")}, {"_id": 0})
+        if o and obj.get("payment_status") == "paid" and obj.get("amount_total") == int(round(o["usd"] * 100)):
+            await credit_order(o, {"payment_intent": obj.get("payment_intent")})
+    elif t == "checkout.session.expired":
+        await db.orders.update_one({"stripe_session_id": obj.get("id"), "credited": False}, {"$set": {"status": "expired"}})
+    elif t in ("charge.refunded", "charge.dispute.created"):
+        o = await db.orders.find_one({"payment_intent": obj.get("payment_intent")}, {"_id": 0})
+        if o and (t == "charge.dispute.created" or obj.get("amount_refunded", 0) >= int(round(o["usd"] * 100))):
+            await reverse_order(o, "chargeback" if t == "charge.dispute.created" else "refund")
+    return {"ok": True}
+
+
+class RefundIn(BaseModel):
+    reason: str = "requested_by_customer"
+
+
+@api.post("/admin/orders/{order_id}/refund")
+async def admin_refund(order_id: str, body: RefundIn, user=Depends(admin_only)):
+    o = await db.orders.find_one({"order_id": order_id}, {"_id": 0})
+    if not o or o.get("provider", "stripe") != "stripe" or not o.get("payment_intent"):
+        raise HTTPException(404, "No card payment found for this order")
+    if o.get("refunded"):
+        return {"ok": True, "already": True}
+    stripe.api_key = _stripe_key()
+    try:  # idempotency key: a double tap can never refund twice
+        await run_in_threadpool(lambda: stripe.Refund.create(payment_intent=o["payment_intent"], reason=body.reason if body.reason in ("duplicate", "fraudulent", "requested_by_customer") else None,
+                                                             metadata={"order_id": order_id, "by": user["user_id"]}, idempotency_key=f"refund-{order_id}"))
+    except Exception as e:
+        logger.error("stripe refund failed: %s", type(e).__name__)
+        raise HTTPException(502, "Stripe couldn't refund this payment")
+    await reverse_order(o, "refund")
+    return {"ok": True}
+
+
+@api.get("/admin/payments/health")
+async def payments_health(user=Depends(admin_only)):
+    """Reports whether card payments can work, without revealing any key."""
+    k = os.environ.get("STRIPE_API_KEY", "")
+    out = {"key_type": "secret" if k.startswith(("sk_", "rk_")) else "publishable" if k.startswith("pk_") else "missing",
+           "mode": "test" if "_test_" in k[:8] else "live" if "_live_" in k[:8] else None, "webhook_secret": bool(os.environ.get("STRIPE_WEBHOOK_SECRET")),
+           "webhook_url_path": "/api/webhooks/stripe", "valid": False}
+    if out["key_type"] == "secret":
+        stripe.api_key = k
+        try:
+            await run_in_threadpool(lambda: stripe.checkout.Session.list(limit=1))
+            out["valid"] = True
+        except Exception as e:
+            out["error"] = type(e).__name__
+    return out
 
 
 @api.post("/payments/razorpay/webhook")

@@ -18,12 +18,14 @@ import { ReportSheet, ReportTarget } from "@/src/components/ReportSheet";
 import { speak } from "@/src/speech";
 import { TranslatableText } from "@/src/components/Translatable";
 import { font, makeStyles, spacing, useTheme } from "@/src/theme";
+import { useGlassCard } from "@/src/glass/Surface";
 
 const etaText = (h?: number | null) => (!h ? "a day" : h < 2 ? "an hour" : h < 24 ? `${h} hours` : h < 48 ? "a day" : `${Math.round(h / 24)} days`);
 
 
 export function PostCard({ post, onDeleted }: { post: Post; onDeleted?: () => void }) {
   const s = useStyles();
+  const gc = useGlassCard(24);
   const { colors } = useTheme();
   const router = useRouter();
   const { user } = useAuth();
@@ -118,11 +120,9 @@ export function PostCard({ post, onDeleted }: { post: Post; onDeleted?: () => vo
   };
   const video = post.media_type === "video";
   const mine = a.user_id === user?.user_id || user?.role === "admin";
-  const tint = SHADOWS[post.post_id.charCodeAt(post.post_id.length - 1) % SHADOWS.length](colors);
   return (
     <View testID={`post-card-${post.post_id}`} style={s.outer}>
-      <View style={[s.cardShadow, { backgroundColor: tint }]} />
-      <View style={s.card}>
+      <View style={[s.card, gc]}>
         {!!post.repost_of && (
           <Text testID={`post-repost-label-${post.post_id}`} style={s.repostLabel}>🔁 Reposted from @{post.repost_of.author?.username ?? "someone"}</Text>
         )}
@@ -132,7 +132,7 @@ export function PostCard({ post, onDeleted }: { post: Post; onDeleted?: () => vo
             <StyledName st={a.style} numberOfLines={1} style={s.name}>{a.name}</StyledName>
             <StyledHandle st={a.style} style={s.handle}>@{a.username}</StyledHandle>
           </View>
-          <View style={[s.timeChip, { backgroundColor: tint }]}><Text style={s.time}>{timeAgo(post.created_at)}</Text></View>
+          <View style={[s.timeChip, s.timeGlass]}><Text style={[s.time, { color: colors.onSurface }]}>{timeAgo(post.created_at)}</Text></View>
         </Pressable>
         {!!post.image && <View style={s.frame}>
           {video ? <PostVideo testID={`post-video-${post.post_id}`} path={post.image} style={s.image} /> : (
@@ -161,7 +161,7 @@ export function PostCard({ post, onDeleted }: { post: Post; onDeleted?: () => vo
           <View testID={`post-hidden-notice-${post.post_id}`} style={[s.liveStrip, { backgroundColor: colors.surfaceSecondary, gap: 6 }]}>
             <Text style={[s.caption, { fontWeight: "800" }]}>🙈 Hidden from feeds while we review reports. Only you can see it.</Text>
             {(post as any).review_requested || asked ? (
-              <Text testID={`post-review-requested-${post.post_id}`} style={s.caption}>📨 Second look requested — usually takes about {etaText(eta ?? (post as any).review_eta_hours)}. We'll message you.</Text>
+              <Text testID={`post-review-requested-${post.post_id}`} style={s.caption}>📨 Second look requested — usually takes about {etaText(eta ?? (post as any).review_eta_hours)}. We&apos;ll message you.</Text>
             ) : (
               <>
                 <Text testID={`post-review-eta-${post.post_id}`} style={s.caption}>A second look usually takes about {etaText((post as any).review_eta_hours)}.</Text>
@@ -195,7 +195,6 @@ export function PostCard({ post, onDeleted }: { post: Post; onDeleted?: () => vo
   );
 }
 
-const SHADOWS = [(c: any) => c.accent1, (c: any) => c.accent3, (c: any) => c.accent5, (c: any) => c.accent4, (c: any) => c.accent2];
 
 function Block({ id, label, onPress, on, icon, bg }: { id: string; label: string; onPress: () => void; on?: boolean; icon: any; bg?: string }) {
   const s = useStyles();
@@ -221,12 +220,12 @@ export function ClipFrames({ frames, style, testID, playing = true, onIndex }: {
 }
 
 const useStyles = makeStyles((c) => ({
-  outer: { marginHorizontal: spacing.lg, marginBottom: spacing.xl, paddingRight: 7, paddingBottom: 7 },
-  cardShadow: { position: "absolute", top: 7, left: 7, right: 0, bottom: 0, borderRadius: 24, borderWidth: 3, borderColor: c.onSurface },
+  outer: { marginHorizontal: spacing.lg, marginBottom: spacing.lg },
   card: { backgroundColor: c.surface, borderRadius: 24, borderWidth: 3, borderColor: c.onSurface, padding: spacing.md, gap: spacing.md },
   head: { flexDirection: "row", alignItems: "center", gap: spacing.md },
   name: { fontFamily: font, fontWeight: "900", fontSize: 16, color: c.onSurface },
   handle: { fontFamily: font, fontSize: 12, color: c.muted },
+  timeGlass: { backgroundColor: "transparent", borderWidth: 1, borderColor: "rgba(212,175,55,0.5)" },
   timeChip: { borderRadius: 12, borderWidth: 2, borderColor: c.onSurface, paddingHorizontal: 8, paddingVertical: 2 },
   time: { fontFamily: font, fontWeight: "800", fontSize: 11, color: c.onAccent },
   frame: { borderRadius: 18, borderWidth: 3, borderColor: c.onSurface, overflow: "hidden", backgroundColor: c.surfaceTertiary },

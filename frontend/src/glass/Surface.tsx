@@ -17,6 +17,16 @@ export function useMaterial(force?: "dark"): Material & { lite: boolean; native:
     [g.mode, g.tier, g.reduceTransparency, g.reduceMotion, scheme]);
 }
 
+// Style-only glass for list cards and rows on regular screens: tinted body, lit top rim, soft depth.
+// (No blur: on an opaque screen background there is nothing behind a card to blur, so it would only cost frames.)
+export function useGlassCard(radius = 22): ViewStyle {
+  const m = useMaterial();
+  return useMemo(() => ({
+    backgroundColor: m.fillSolid, borderRadius: radius, borderWidth: StyleSheet.hairlineWidth, borderColor: m.edge, borderTopColor: m.edgeHi,
+    ...(m.lite ? {} : { shadowColor: m.shadow, shadowOpacity: 1, shadowRadius: 12, shadowOffset: { width: 0, height: 4 }, elevation: 3 }),
+  }), [m, radius]);
+}
+
 /**
  * The single glass material every Liquid Glass component is built from.
  * - iOS 26+: Apple's native Liquid Glass (UIGlassEffect) with a brand tint.
