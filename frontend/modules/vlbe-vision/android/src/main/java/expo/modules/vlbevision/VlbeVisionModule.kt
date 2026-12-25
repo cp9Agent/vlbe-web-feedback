@@ -18,6 +18,7 @@ class VlbeVisionModule : Module() {
 
     Function("setSettings") { json: String -> VisionStore.set(json) }
     Function("getStats") { VisionStore.statsJson() }
+    Function("vitals") { VisionStore.vitals() }
     Function("capabilities") { "{\"face\":false,\"person\":true,\"registered\":true}" }
   }
 }

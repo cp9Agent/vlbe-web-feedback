@@ -10,6 +10,7 @@ import { api } from "@/src/api";
 import { Call } from "@/src/components/CallWatcher";
 import { PermissionCard } from "@/src/components/PermissionCard";
 import { LiveRoom } from "@/src/components/LiveRoom";
+import { resetLiveCamera, toggleFacing, useLiveCamera } from "@/src/liveCamera";
 import { Avatar, Icon, toast } from "@/src/components/ui";
 import { font, makeStyles, spacing, useTheme } from "@/src/theme";
 
@@ -28,7 +29,10 @@ export default function CallScreen() {
   const [mic, reqMic] = useMicrophonePermissions();
   const [muted, setMuted] = useState(false);
   const [camOff, setCamOff] = useState(false);
-  const [front, setFront] = useState(true);
+  const lens = useLiveCamera();
+  const front = lens.want === "front";
+  useEffect(() => { resetLiveCamera(); }, [id]);
+  useEffect(() => { if (lens.error) toast(lens.error); }, [lens.error]);
   const [tick, setTick] = useState(0);
   const [media, setMedia] = useState<"connecting" | "connected" | "unavailable">("connecting");
   const call = useQuery({ queryKey: ["call", id], queryFn: () => api<Call>(`/calls/${id}`), refetchInterval: 1500 });
@@ -76,9 +80,13 @@ export default function CallScreen() {
   return (
     <View testID="call-screen" style={[s.root, { paddingTop: insets.top + spacing.xl, paddingBottom: insets.bottom + spacing.xl }]}>
       {c?.status === "accepted" && c.media_ready && (
-        <LiveRoom roomType="call" id={id} video={video} muted={muted} cameraOff={camOff} front={front} style={s.full} onStatus={setMedia} />
+        <LiveRoom roomType="call" id={id} video={video} muted={muted} cameraOff={camOff} style={s.full} onStatus={setMedia} />
       )}
-      {showSelf && <CameraView testID="call-self-view" style={c.status === "accepted" ? s.pip : s.full} facing={front ? "front" : "back"} mute />}
+      {showSelf && ( // preview mirrors the front lens by itself; undo it when the Mirror setting is off
+        <View testID="call-self-view" style={[c.status === "accepted" ? s.pip : s.full, { overflow: "hidden", transform: [{ scaleX: front && !lens.mirrorPreview ? -1 : 1 }] }]}>
+          <CameraView style={{ flex: 1 }} facing={front ? "front" : "back"} mute />
+        </View>
+      )}
       <View style={s.top}>
         <Avatar uri={c?.other?.avatar} name={c?.other?.name} size={110} />
         <Text testID="call-name" style={s.name}>{c?.other?.name ?? ""}</Text>
@@ -121,7 +129,7 @@ export default function CallScreen() {
         <View style={s.row}>
           <CallBtn testID="call-mute" icon={muted ? "mic-off" : "mic"} label={muted ? "Unmute" : "Mute"} bg={colors.surfaceTertiary} fg={colors.onSurface} onPress={() => setMuted((m) => !m)} />
           {video && <CallBtn testID="call-camera-toggle" icon={camOff ? "videocam-off" : "videocam"} label="Camera" bg={colors.surfaceTertiary} fg={colors.onSurface} onPress={() => setCamOff((v) => !v)} />}
-          {video && <CallBtn testID="call-flip" icon="camera-reverse" label="Flip" bg={colors.surfaceTertiary} fg={colors.onSurface} onPress={() => setFront((f) => !f)} />}
+          {video && <CallBtn testID="call-flip" icon="camera-reverse" label="Flip" bg={colors.surfaceTertiary} fg={colors.onSurface} onPress={toggleFacing} />}
           <CallBtn testID="call-end" icon="close-circle" label="End" bg={colors.error} fg={colors.onError} onPress={() => act("end")} />
         </View>
       ) : <View style={{ height: 90 }} />}

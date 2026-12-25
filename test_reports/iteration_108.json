@@ -1,0 +1,27 @@
+{
+  "summary": "Frontend retest of the iteration 107 MEDIUM mirror bug, on the web at 390x844 with the Chromium fake camera. FIXED: on the host stream screen with the front lens, 'Mirror my preview: off' now sets the wrapper View around CameraView to matrix(-1,0,0,1,0,0). expo-camera's own video transform is also matrix(-1), so the net preview is un-mirrored. Switching it on sets the wrapper back to identity (net mirrored), and live_mirror_preview is saved ('0'/'1'). With the back lens, the wrapper is identity whether Mirror is on or off. Flipping back to front with Mirror off brings the -1 wrapper back. The call self-view (sam -> maya video call, ringing) follows the same rule: front + off gives wrapper -1 (net normal), front + on gives identity, back gives identity. The self-view still renders. One normal call-flip tap plus 7 fast taps did not crash the call screen. Seven fast host-flip-camera taps did not crash the host screen, the camera view stays, and the label settles on 'Switch to front camera' (odd count, correct). Regression: viewer leo sees no flip/mirror controls and the gift sheet opens (2,000 coins). Host chat send shows the message. End live -> confirm ends the live (is_live false, 'post this live' dialog shown). No page errors or console errors.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Mirror wrapper on desktop browsers (single webcam)", "issue": "LOW / edge case. The wrapper decides from the requested lens (camLens.want), but expo-camera web decides its own scaleX(-1) from the real track facingMode. Desktop webcams report no facingMode, so expo-camera treats them as 'front'. After 'Switch to back camera' on a laptop, the video stays mirrored and the wrapper is identity, so the preview is mirrored and the Mirror setting has no effect. This was seen in headless Chromium: back lens gives net -1 with Mirror both on and off. Real phones report 'environment' for the back lens, so they behave correctly. Possible fix: hide the flip control when there is only one video input, or read the track's facingMode. References: app/stream/[id].tsx:595, app/call/[id].tsx:86.", "testID": "host-camera-view", "priority": "LOW"},
+      {"component": "call-self-view testID", "issue": "expo-camera web does not pass testID through, so [data-testid=call-self-view] is not in the DOM. Put the testID on the wrapper View at app/call/[id].tsx:86 for testability.", "testID": "call-self-view", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/ui_prep_iter107.py", "/app/backend/tests/ui_prep_iter108.py"],
+  "action_items": [
+    "Optional (LOW): on web/desktop with one camera, hide or disable the flip control, or base the mirror wrapper on the real facing of the video track, so 'back' on a laptop webcam does not leave the preview mirrored with no way to turn it off.",
+    "Optional (LOW): move testID='call-self-view' onto the wrapper View in app/call/[id].tsx:86 (expo-camera web drops it)."
+  ],
+  "critical_code_review_comments": [
+    "stream/[id].tsx:595 and call/[id].tsx:86 use the requested lens (want), not expo-camera's real type. This is correct on mobile but not on single-camera desktops (see ui_bugs)."
+  ],
+  "updated_files": ["/app/backend/tests/ui_prep_iter108.py (new helper: sam -> maya video call)"],
+  "success_rate": {"backend": "N/A", "frontend": "100% of requested checks (5/5); 2 LOW findings"},
+  "seed_data_creation": "TEST_ lives live_f9069c6f714e and live_b30be30f384f (both ended), 3 sam->maya video calls (all ended), 1 chat message 'TEST_iter108 hello' on the ended live.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "The call screen ends a ringing call when the page navigates away, so create a new call per page.goto (page.request.post /api/calls with sam's token, callee maya user_0c8bc5e6bf38). To get the call-self-view video, select '[data-testid=call-screen] video' (state=attached), because the testID is not in the DOM. The host mirror wrapper is the parent's parent of '[data-testid=host-camera-view] video'. expo-camera's video always has matrix(-1) in headless Chromium, because desktop cameras report no facingMode. The backend restarted once during testing (a single 503 on login), which was transient."
+}

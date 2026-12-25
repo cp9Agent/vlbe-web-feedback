@@ -76,15 +76,19 @@ export default function PerfLab() {
       <Header title="Vibe Performance Lab" left={<IconButton testID="close-button" name="chevron-back" onPress={() => (router.canGoBack() ? router.back() : router.replace("/" as any))} />} />
       <ScrollView contentContainerStyle={{ padding: spacing.lg, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl }}>
         <View style={s.card}>
-          <View style={s.kv}><Text style={s.h}>Floating overlay</Text><Switch testID="perf-overlay-switch" value={overlay} onValueChange={setOverlay} /></View>
-          <Text style={s.p}>Shows live FPS, freezes, memory, heat and camera stats on top of every screen (only for admins).</Text>
+          <View style={[s.kv, { minHeight: 44 }]}><Text style={s.h}>Floating overlay</Text><Switch testID="perf-overlay-switch" value={overlay} onValueChange={setOverlay} /></View>
+          <Text style={s.p}>Shows live FPS, CPU, memory, battery, heat and camera stats on top of every screen (only for admins). Long-press it to close.</Text>
         </View>
         <View style={s.card}>
           <Text style={s.h}>Right now · {deviceName().slice(0, 40)} · v{Constants.expoConfig?.version} ({buildId()})</Text>
           {row("FPS now / avg / min", L ? `${L.fps.current} / ${L.fps.avg} / ${L.fps.min ?? "–"}` : null)}
           {row("Frame time", L?.fps.frame_ms != null ? `${L.fps.frame_ms} ms · ${L.fps.dropped_pct}% dropped` : null)}
           {row("Freezes · crashes", L ? `${L.stability.freezes} · ${L.stability.crashes}` : null)}
-          {row("JS memory", L?.memory ? `${L.memory.used_mb} MB of ${L.memory.limit_mb} MB` : null)}
+          {row("CPU (app, all cores)", L?.cpu_pct != null ? `${L.cpu_pct}%` : null)}
+          {row("GPU", null)}
+          {row(L?.memory?.source === "native" ? "RAM (app)" : "JS memory", L?.memory ? `${L.memory.used_mb} MB${L.memory.limit_mb ? ` of ${L.memory.limit_mb} MB` : ""}${L.memory.peak_mb ? ` · peak ${L.memory.peak_mb}` : ""}${L.memory.growth_mb != null ? ` · growth ${L.memory.growth_mb >= 0 ? "+" : ""}${L.memory.growth_mb}` : ""}` : null)}
+          {row("Battery", L?.battery ? `${L.battery.pct}%${L.battery.charging ? " charging" : ""}${L.battery.low_power ? " · Low Power" : ""}${L.battery.drain_pct_per_hr != null ? ` · ${L.battery.drain_pct_per_hr}%/h` : " · drain after ~3 min"}${L.battery.current_ma != null ? ` · ${L.battery.current_ma} mA` : ""}` : null)}
+          {row("Smart Live Quality", L ? (L.struggling ? `easing off (lag ${L.lag_ms} ms)` : "normal") : null)}
           {row("Thermal state", L?.thermal)}
           {row("Startup (JS → first screen)", L?.startup_ms != null ? `${L.startup_ms} ms` : null)}
           {row("Camera engine", L?.camera ? `${L.camera.engine} · ${L.camera.fps} fps · ${L.camera.ms} ms · level ${L.camera.level}` : null)}

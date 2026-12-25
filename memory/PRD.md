@@ -326,3 +326,16 @@ User asked to replace floating guest boxes (GuestBoxes in app/stream/[id].tsx + 
 - Own crash log: global JS error handler + freeze detector (>3 s) → perf_crashes.
 - /vision-lab is now admin-only. iOS buildNumber 3, Android versionCode 3.
 - Tests: backend/tests/test_iter105_perf_lab.py (9 passed).
+
+## Iteration 106 (Dec 2026) – Phone Vitals + Smart Live Quality + readiness review
+- Native `vitals()` in modules/vlbe-vision: iOS (mach thread CPU, phys_footprint RAM, UIDevice battery, thermal, Low Power), Android (process CPU time, PSS RAM, BatteryManager %/current, thermal, power save). GPU = no public API (shown as unavailable). Lab shows CPU, RAM peak/growth, battery %/drain per hour.
+- Smart Live Quality: modes cap stream quality at connect (saver→360p, lowlat→540p, balanced→720p) and gift quality (saver/lowlat→lite, balanced/struggling→performance); mid-live encoder easing (60% bitrate, 24 fps) after 5 s of struggling (UI lag >120 ms, hot, Low Power, camera engine level 0), restored after 20 s calm. Lag watcher runs on stream screen for everyone.
+- Overlay moved left, long-press closes it.
+- App Store readiness (source review): no blockers found; account deletion + Apple token revoke, privacy manifest, purpose strings, IAP via App Store only on phones, Sign in with Apple, support chat all present.
+
+## Live camera system (Dec 2026)
+- `src/liveCamera.ts`: single store for lens (want/actual), local preview mirror setting (persisted), switching state, last switch ms, errors.
+- Lens switches in place on the published LiveKit track (native: react-native-webrtc applyConstraints on same capturer; web: LocalVideoTrack.restartTrack). Serialised, coalesces rapid taps, recovers previous lens on failure, keeps size/fps (orientation/aspect).
+- Mirroring only in local renderer (LiveKit VideoTrack mirror / web scaleX / expo-camera preview wrapper). Published video never mirrored. Rear lens never mirrored.
+- Host, co-host, guest (guest-flip-camera), and calls share it. Mirror toggle: Tools › Camera › tool-mirror-preview.
+- Physical-device verification pending (front/rear, viewer sees unmirrored text, <500ms switch).

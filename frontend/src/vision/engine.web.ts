@@ -279,3 +279,4 @@ export function attachVision(track: any) {
 }
 export function detachVision() { current = null; stats = { ...stats, running: false }; }
 export const visionStats = () => stats;
+export const nativeVitals = (): Record<string, any> | null => null;

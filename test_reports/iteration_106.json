@@ -1,0 +1,34 @@
+{
+  "summary": "Frontend test of Phone Vitals and Smart Live Quality, on the web at 390x844. As admin, /perf-lab shows the new rows: CPU (app, all cores) = 'not available', GPU = 'not available', Battery = 'not available', Smart Live Quality = 'normal'. The JS memory row works (23 MB of 3586 MB). The 'Not measured' line lists 'GPU % (no public iOS/Android API), CPU %, battery, exact RAM (needs the new phone build)' plus thermal state, end-to-end delay and A/V sync. The overlay turns on and shows 'CPU n/a · RAM 23 MB · heat n/a · mode auto'. The modes saver, lowlat and auto all select, with no page errors. perf_mode is saved to storage and the overlay shows the current mode. Home still lists lives. With perf_mode=saver, maya can open leo's TEST_ live: the stream screen loads and the gift sheet opens (balance 2,213, no gift sent). The mode was then reset to auto. Home, wallet and stream screens load with no red screens and no page errors. The only require-cycle warning is the old theme.ts <-> glass/materials.ts one; none involves perf/monitor. One HIGH UI bug: while the overlay is on, it covers the switch that turns it off.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "PerfOverlay over the Perf Lab 'Floating overlay' switch", "issue": "The overlay sits at top: insets.top+60, right: 8. Expanded it covers x219-382, y60-144. Shrunk it covers x321-382, y60-104. The switch (perf-overlay-switch) is at x322-362, y89-109, so either way the overlay covers it. A normal tap on the switch is caught by the overlay, which only shrinks or grows. On a 390px phone the admin cannot turn the overlay off from the Lab. A Playwright normal click timed out because another element received the click, and a forced click toggled the overlay instead. Reference: frontend/src/components/PerfOverlay.tsx:33 and frontend/app/perf-lab.tsx:79", "testID": "perf-overlay-switch", "priority": "HIGH"},
+      {"component": "Perf Lab overlay Switch", "issue": "The touch target is 40x20 on web, below 44x44. Wrap it in a 44px hitSlop or a bigger Pressable row.", "testID": "perf-overlay-switch", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/ui_prep_iter106.py"],
+  "action_items": [
+    "HIGH: Make the Perf Lab overlay switch reachable while the overlay is on. Options: render the overlay lower or on the left on the perf-lab screen, move the switch into the card body, or let a long press on the overlay turn it off.",
+    "MEDIUM: struggling() reads vitalsCache.v, but that value is only refreshed by vitals(), which only snapshot() calls (Perf Lab or overlay open). On native builds, regular users' thermal and low_power readings never reach Smart Live Quality, so the gift cap and encoder easing ignore them. Call vitals() inside the startLagWatch tick, or inside struggling().",
+    "MEDIUM: startLagWatch runs only while the host is on air (stream/[id].tsx:142). For viewers lagEma stays 0, so giftCap() on a struggling viewer phone only reacts to visionStats, which doesn't run for viewers, and to stale native vitals. If viewers' gift animations should also lighten when the phone struggles, start the lag watcher for viewers too.",
+    "LOW: In Battery Saver, liveQualityCap already caps the stream at 360p / 450 kbps. tuneSender then cuts bitrate to 60% (~270 kbps) after 5 s, because s = struggling() || mode==='saver' (monitor.ts:109). Confirm this double reduction is intended.",
+    "LOW: stopLag() doesn't clear camTrack or restore the encoder, so a stale track reference lingers after a live ends (monitor.ts:115)."
+  ],
+  "critical_code_review_comments": [
+    "No circular import: monitor.ts imports only api and vision/engine(.web/.native). Neither imports store, liveMixer or videoQuality. Metro logs show no new require cycle.",
+    "nativeVitals on web returns null (engine.web.ts:282), so every vitals row correctly falls back to 'not available'.",
+    "giftCap: saver/lowlat -> lite (cinematic gift videos disabled, 0.15 particles); balanced -> performance; max/cinematic/stress -> no cap; auto -> performance only while struggling. Logic matches the spec.",
+    "No deprecated Expo packages (expo-av, expo-barcode-scanner, expo-background-fetch) in package.json."
+  ],
+  "updated_files": ["/app/backend/tests/ui_prep_iter106.py (new test helper only)"],
+  "success_rate": {"backend": "N/A (not requested)", "frontend": "92% (all requested checks pass; the overlay-off step only works by resetting storage, because the overlay covers the switch)"},
+  "seed_data_creation": "leo started two TEST_ lives (live_9bfe25f1bc0f, live_168065129b03) via ui_prep_iter106.py golive. Both were ended through the API (is_live False). No gifts were sent.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Admin token: login with os.environ['ADMIN_PASSWORD'] read from the backend uvicorn process environ (/proc/<pid>/environ). Inject the token on web with localStorage.setItem('auth_token', JSON.stringify(token)). perf_mode and perf_overlay are raw localStorage strings. For a viewable live: python tests/ui_prep_iter106.py golive (leo), then keep it alive with 'beat <sid>' every 5 s (the sweep ends lives after 60 s without a heartbeat), then 'endlive <sid>'. Gift sheet: open-gift-sheet -> gift-sheet.",
+  "rca_of_issue": "Overlay vs switch: PerfOverlay is absolutely positioned at right:8, top:insets.top+60 with zIndex 9999 and is a Pressable, so it catches every tap in its box. The Perf Lab header plus the first card put the switch at y~89-109, right edge 362, inside the overlay's area in both its expanded and shrunk sizes."
+}

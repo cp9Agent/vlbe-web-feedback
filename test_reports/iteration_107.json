@@ -1,0 +1,33 @@
+{
+  "summary": "Frontend test of the live camera upgrade (src/liveCamera.ts), on the web at 390x844. The Chromium fake camera fed the expo-camera CameraView. The app loads with no page errors and no console errors from liveCamera.ts. The only warning is the old theme.ts <-> glass/materials.ts require cycle. Host maya on a TEST_ live: Tools > Camera shows tool-flip-camera ('Switch to back camera'), tool-mirror-preview ('Mirror my preview: on', hint 'Viewers always see you unmirrored'), screen share and clean view. The mirror toggle switches on/off and saves live_mirror_preview ('0'/'1') to localStorage. After a full page load on a new live, the label reads 'Mirror my preview: off'. Six tool-flip-camera taps alternate the label correctly. Seven very fast host-flip-camera taps settle on 'Switch to front camera' (odd count, correct), with no crash and the camera view still shown. Viewers see no flip/mirror controls. The call screen (sam -> maya video call, ringing) shows call-flip; six fast taps did not crash it. Regression: host chat send works, viewer (leo) gift sheet opens (balance 2,000, no gift sent), and End live -> end-stream-confirm ends the live (is_live false, post-to-page confirm appears). One functional gap: on web the Mirror setting has no visible effect. The host preview on web is always the expo-camera CameraView, because hostMedia starts as 'unavailable' on web so the LiveKit path never runs. That video stays transform matrix(-1,0,0,1,0,0) after switching Mirror off. The call self-view is the same.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Mirror my preview (CameraView previews)", "issue": "The mirror setting only reaches the LiveKit renderers (LiveRoom.web/native). Hosts on web, and native hosts when LiveKit is unavailable, use the expo-camera CameraView (stream/[id].tsx:594). The call self-view also uses it (call/[id].tsx:84). expo-camera always mirrors the front camera and ignores the setting. Verified on web: the preview video stays scaleX(-1) after 'Mirror my preview: off'.", "testID": "tool-mirror-preview", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "call/[id] ringing with camera self-view", "issues": ["The call-name / call-status text (dark on light theme) sits directly on the full-screen camera feed. Contrast is low on bright video. Add a scrim or use light text with a shadow."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/ui_prep_iter107.py"],
+  "action_items": [
+    "Apply the mirror preference to CameraView previews too. On web, wrap the CameraView in a View with transform scaleX(-1) when previewMirror() is false and the front lens is on, to cancel expo-camera's built-in front mirror. On native, flip the wrapper the same way. Cover stream/[id].tsx:594, the call self-view at call/[id].tsx:84 and any guest fallback preview.",
+    "liveCamera.syncLens: when the 4 s timeout fires, the original applyFacing is still running while the recovery applyFacing(prev) starts. Two restartTrack/applyConstraints calls can then race, and the final lens is undefined. Track and await or cancel the first one, or skip recovery until it settles.",
+    "liveCamera.syncLens returns early while a switch is running, so a newly published camera track (for example after setCameraEnabled re-creates it) is ignored until the next want change. Keep a ref to the latest track and use it inside the loop.",
+    "Flipping while the camera is off or paused (cameraOff / lv.paused) still calls syncLens on the muted track. On web restartTrack may turn the camera back on; on native applyConstraints on a stopped track can fail and show 'Couldn't switch camera'. Skip the switch while the camera is off; the new lens is applied when the camera is turned back on.",
+    "The call screen shows no camLens.error toast, so a failed flip or a one-camera device fails silently on calls. Mirror the stream screen's error effect in call/[id].tsx."
+  ],
+  "critical_code_review_comments": [
+    "src/liveCamera.ts: the store is clean (useSyncExternalStore; separate want/actual/mirror state; flips serialized with a while loop that settles on the latest request). Viewers' video is never mirrored: the remote/main and guest tiles use transform 'none', and only the local camera tile uses previewMirror.",
+    "On web, takePictureAsync snapshots (stream/[id].tsx:281) default to isImageMirror=false, so frames sent to viewers in snapshot mode are not mirrored. This is correct.",
+    "app/stream/[id].tsx is 897 lines (over 700). Split it (existing debt)."
+  ],
+  "updated_files": ["/app/backend/tests/ui_prep_iter107.py (new UI prep helper only)"],
+  "success_rate": {"backend": "N/A (frontend only)", "frontend": "92% (12/13 checks; mirror setting has no visible effect on CameraView preview)"},
+  "seed_data_creation": "Created 5 TEST_camera lens live streams for maya (all ended), one ended video call sam->maya, and one TEST_cam hello chat message in an ended TEST_ live.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Headless Chromium has a fake camera (green test pattern) after page.context.grant_permissions(['camera','microphone']). Inject auth with localStorage.setItem('auth_token', JSON.stringify(token)). Reloading or navigating away from the host stream screen ends the live (LiveDock pagehide handler), so create a new live via POST /api/streams before each page.goto. live_mirror_preview is stored JSON-encoded ('\"0\"'/'\"1\"'). On web, hosts never use LiveKit (hostMedia starts 'unavailable'); the preview is the expo-camera CameraView. Calls need a follow: sam follows maya, so sam can call maya. Wait about 1.5 s after end-stream-button before clicking end-stream-confirm (sheet animation), and await dialog.dismiss() for the 'post this live' confirm. Helper: python /app/backend/tests/ui_prep_iter107.py [golive|beat sid|endlive sid|token|status sid]."
+}

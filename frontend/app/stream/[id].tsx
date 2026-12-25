@@ -43,6 +43,8 @@ import { useTiles } from "@/src/liveTiles";
 import { VisionStudio } from "@/src/components/vision/VisionStudio";
 import { replaceVision, useVision, visionBurst } from "@/src/vision/store";
 import { DEFAULT_VISION, isActive, type Vision } from "@/src/vision/types";
+import { startLagWatch } from "@/src/perf/monitor";
+import { resetLiveCamera, setMirrorPreview, toggleFacing, useLiveCamera } from "@/src/liveCamera";
 import { enqueueSpeak, stopSpeaking } from "@/src/speech";
 import { SoundBoard, useSoundSetup } from "@/src/components/SoundBoard";
 import { PAD_MAX_MS, playSound, setGiftSoundOverrides, SoundRef, stopSound } from "@/src/giftSound";
@@ -70,7 +72,10 @@ export default function StreamScreen() {
   const camRef = useRef<CameraView>(null);
   const [text, setText] = useState("");
   const [cam, reqCam] = useCameraPermissions();
-  const [facing, setFacing] = useState<"front" | "back">("front");
+  const camLens = useLiveCamera(); // shared lens + preview-mirror state (hosts, co-hosts and guests)
+  const facing = camLens.want;
+  useEffect(() => { resetLiveCamera(); }, [id]);
+  useEffect(() => { if (camLens.error) toast(camLens.error); }, [camLens.error]);
   const [camReady, setCamReady] = useState(false);
   const [giftOpen, setGiftOpen] = useState(false);
   const [schemeGiftOpen, setSchemeGiftOpen] = useState(false);
@@ -138,6 +143,7 @@ export default function StreamScreen() {
   const onAir = !!stream.data && (stream.data.host.user_id === user?.user_id || (live.data?.guests ?? []).some((x) => x.user_id === user?.user_id));
   const sigDone = useRef(false);
   useEffect(() => () => replaceVision({ ...DEFAULT_VISION }), []);
+  useEffect(() => startLagWatch(), []); // Smart Live Quality: watches this phone for streamers, guests and viewers
   useEffect(() => {
     if (!onAir || sigDone.current) return;
     sigDone.current = true;
@@ -503,7 +509,8 @@ export default function StreamScreen() {
   ];
   const hostItems: Record<string, ToolItem[]> = {
     camera: [
-      { testID: "tool-flip-camera", label: facing === "front" ? "Switch to back camera" : "Switch to front camera", icon: "camera-reverse-outline", onPress: run(() => setFacing(facing === "front" ? "back" : "front")), hidden: !cam?.granted },
+      { testID: "tool-flip-camera", label: facing === "front" ? "Switch to back camera" : "Switch to front camera", icon: "camera-reverse-outline", onPress: run(toggleFacing), hidden: !cam?.granted },
+      { testID: "tool-mirror-preview", label: camLens.mirrorPreview ? "Mirror my preview: on" : "Mirror my preview: off", icon: "swap-horizontal-outline", on: camLens.mirrorPreview, hint: "Viewers always see you unmirrored", onPress: () => setMirrorPreview(!camLens.mirrorPreview) },
       { testID: "tool-screen-share", label: sharing ? "Stop screen share" : "Share my screen", icon: "phone-portrait-outline", on: sharing, onPress: run(() => setGameOpen(true)) },
       { testID: "clean-view-button", label: "Clean view", icon: "eye-off-outline", onPress: run(() => pickMode("clean")) },
     ],
@@ -581,10 +588,13 @@ export default function StreamScreen() {
       {/* Green screen: with a wallpaper on, the server cuts the streamer out of each frame and places them over it */}
       <View style={StyleSheet.absoluteFill}>
       {broadcasting && lkHost ? (
-        <LiveRoom roomType="stream" id={id} video cameraOff={!!lv?.paused} muted={!!lv?.host_muted} screenShare={sharing} hostId={user?.user_id} front={facing === "front"} style={s.video} onStatus={setHostMedia} onStats={setHealth} />
+        <LiveRoom roomType="stream" id={id} video cameraOff={!!lv?.paused} muted={!!lv?.host_muted} screenShare={sharing} hostId={user?.user_id} style={s.video} onStatus={setHostMedia} onStats={setHealth} />
       ) : broadcasting ? (
         <View testID="host-camera-view" style={s.video}>
-          <CameraView ref={camRef} style={{ flex: 1 }} facing={facing} onCameraReady={() => setCamReady(true)} animateShutter={false} />
+          {/* the camera preview mirrors the front lens by itself; undo that when Mirror my preview is off */}
+          <View style={{ flex: 1, transform: [{ scaleX: facing === "front" && !camLens.mirrorPreview ? -1 : 1 }] }}>
+            <CameraView ref={camRef} style={{ flex: 1 }} facing={facing} onCameraReady={() => setCamReady(true)} animateShutter={false} />
+          </View>
         </View>
       ) : currentFrame && isLive ? (
         <Image testID="stream-video-frame" source={{ uri: currentFrame }} placeholder={prevFrame ? { uri: prevFrame } : undefined}
@@ -667,7 +677,7 @@ export default function StreamScreen() {
             </View>
           </View>
           {showRail && (
-            <HostRail muted={!!lv?.host_muted} onMute={toggleMute} camGranted={!!cam?.granted} onFlip={() => setFacing(facing === "front" ? "back" : "front")} onEnableCam={reqCam}
+            <HostRail muted={!!lv?.host_muted} onMute={toggleMute} camGranted={!!cam?.granted} onFlip={toggleFacing} onEnableCam={reqCam}
               groups={groups} open={railOpen} onToggle={() => { tap(); setRailOpen(!railOpen); }} onGroup={openSheet} onEnd={() => openSheet("end")}
               essential={railEssential} guestBadge={(lv?.guest_requests ?? []).length} onFull={() => { tap(); setRailOpen(false); setFullView(true); }} />
           )}
@@ -737,6 +747,9 @@ export default function StreamScreen() {
               <Pressable testID="stream-chat-send" accessibilityLabel="Send message" onPress={send} hitSlop={6} style={s.sendIn}><Icon name="arrow-up" size={16} color={LUX.obsidian} /></Pressable>
             )}
           </View>
+          {!!myGuest && !myGuest.audio_only && (
+            <GlassButton testID="guest-flip-camera" icon="camera-reverse-outline" label={facing === "front" ? "Switch to back camera" : "Switch to front camera"} size={44} onPress={toggleFacing} />
+          )}
           {!!myGuest && (
             <GlassButton testID="guest-vision" icon="aperture-outline" label="VlBΞ Vision camera effects" on={visionOn} size={44} onPress={() => setVisionOpen(true)} />
           )}

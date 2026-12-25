@@ -45,6 +45,10 @@ export function attachVision(t: any) {
   apply();
 }
 export function detachVision() { track = null; attached = false; }
+/** Phone vitals from the native module (null in Expo Go / older builds). */
+export function nativeVitals(): Record<string, any> | null {
+  try { return Native?.vitals ? JSON.parse(Native.vitals()) : null; } catch { return null; }
+}
 export function visionStats(): VisionStats {
   try { return { ...JSON.parse(Native?.getStats() ?? "{}"), running: attached }; } catch { return { engine: "native", fps: 0, ms: 0, level: 2, luma: 0.5, warmth: 0, running: attached }; }
 }

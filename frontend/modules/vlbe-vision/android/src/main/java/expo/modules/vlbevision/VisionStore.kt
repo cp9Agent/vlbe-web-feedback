@@ -50,5 +50,27 @@ object VisionStore {
   }
   /** 0 nominal .. 4+ severe/critical/emergency (Android 10+). */
   fun thermal(): Int = if (Build.VERSION.SDK_INT >= 29) power?.currentThermalStatus ?: 0 else 0
+  private var lastCpu = -1L; private var lastWall = 0L
+  /** Phone vitals for the Performance Lab: process CPU, PSS memory, battery and heat. No public GPU-usage API exists. */
+  fun vitals(): String {
+    val j = JSONObject().put("gpu_pct", JSONObject.NULL)
+    val cores = Runtime.getRuntime().availableProcessors(); j.put("cores", cores)
+    val cpu = android.os.Process.getElapsedCpuTime(); val wall = android.os.SystemClock.elapsedRealtime()
+    if (lastCpu >= 0 && wall > lastWall) j.put("cpu_pct", (cpu - lastCpu) * 100.0 / (wall - lastWall) / cores)
+    lastCpu = cpu; lastWall = wall
+    val mi = android.os.Debug.MemoryInfo(); android.os.Debug.getMemoryInfo(mi); j.put("mem_mb", mi.totalPss / 1024.0)
+    (ctx?.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager)?.let { am ->
+      val m = android.app.ActivityManager.MemoryInfo(); am.getMemoryInfo(m); j.put("total_mb", m.totalMem / 1048576.0); j.put("low_memory", m.lowMemory)
+    }
+    (ctx?.getSystemService(Context.BATTERY_SERVICE) as? android.os.BatteryManager)?.let { bm ->
+      j.put("battery_pct", bm.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY))
+      val ua = bm.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CURRENT_NOW)
+      if (ua != Int.MIN_VALUE && ua != 0) j.put("current_ma", ua / 1000.0)
+      if (Build.VERSION.SDK_INT >= 23) j.put("charging", bm.isCharging)
+    }
+    j.put("low_power", power?.isPowerSaveMode == true)
+    j.put("thermal", listOf("nominal", "light", "moderate", "severe", "critical", "emergency", "shutdown").getOrElse(thermal()) { "unknown" })
+    return j.toString()
+  }
   fun shader(): String = shaderSrc ?: (ctx?.assets?.open("vlbe_vision.frag")?.bufferedReader()?.use { it.readText() } ?: "").also { shaderSrc = it }
 }

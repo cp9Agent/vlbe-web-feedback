@@ -7,16 +7,19 @@ import { autoGuard, qualityName } from "@/src/smartStream";
 import { getMixer, useMixer } from "@/src/liveMixer";
 import { getTiles, setMediaConnected, setQuality, setSpeaking, subscribeTiles } from "@/src/liveTiles";
 import { attachVision, detachVision } from "@/src/vision/engine";
-import { setLiveStats } from "@/src/perf/monitor";
+import { setCamTrack, setLiveStats } from "@/src/perf/monitor";
+import { cameraPublished, facingMode, getLiveCamera, previewMirror, syncLens, useLiveCamera } from "@/src/liveCamera";
 import { loadVideoQuality, qualityOptions, readSenderStats, readViewerStats, StreamStats } from "@/src/videoQuality";
 
 // Web / desktop browser (Mac or PC): real-time video + voice with LiveKit, including screen sharing.
-export function LiveRoom({ roomType, id, video, muted, cameraOff, front = true, screenShare, hostId, style, onStatus, onStats, secondary }: LiveRoomProps) {
+export function LiveRoom({ roomType, id, video, muted, cameraOff, screenShare, hostId, style, onStatus, onStats, secondary }: LiveRoomProps) {
   const [audioBlocked, setAudioBlocked] = useState(false);
   const holder = useRef<any>(null);
   const roomRef = useRef<any>(null);
   const publishRef = useRef(false);
   const audioOnlyRef = useRef(false);
+  const drawRef = useRef<() => void>(() => {});
+  const camState = useLiveCamera();
 
   useEffect(() => {
     let alive = true;
@@ -34,7 +37,8 @@ export function LiveRoom({ roomType, id, video, muted, cameraOff, front = true, 
         audioOnlyRef.current = mode === "audio";
         roomRef.current = room;
         publishRef.current = auth.publish;
-        const draw = () => render(lk, room, holder.current, video, hostId, front);
+        const draw = () => render(lk, room, holder.current, video, hostId);
+        drawRef.current = draw;
         // redraw on guest-box moves only (speaking changes don't touch the media elements)
         let tileKey = "";
         if (!secondary) cleanups.push(subscribeTiles(() => { const k = JSON.stringify(getTiles().rects); if (k !== tileKey) { tileKey = k; draw(); } }));
@@ -50,15 +54,16 @@ export function LiveRoom({ roomType, id, video, muted, cameraOff, front = true, 
         setAudioBlocked(!room.canPlaybackAudio);
         if (auth.publish) {
           // VlBΞ Vision: process the real outgoing camera track (set up before the camera is first published)
-          if (!secondary) room.on(lk.RoomEvent.LocalTrackPublished, (pub: any) => { if (pub?.source === lk.Track.Source.Camera && pub.track) attachVision(pub.track); });
+          if (!secondary) room.on(lk.RoomEvent.LocalTrackPublished, (pub: any) => { if (pub?.source === lk.Track.Source.Camera && pub.track) { attachVision(pub.track); setCamTrack(pub.track); } });
+          room.on(lk.RoomEvent.LocalTrackPublished, (pub: any) => { if (pub?.source === lk.Track.Source.Camera && pub.track) { cameraPublished(pub.track); syncLens(pub.track); draw(); } });
           await room.localParticipant.setMicrophoneEnabled(!muted);
-          if (video) await room.localParticipant.setCameraEnabled(!cameraOff && !audioOnlyRef.current, { facingMode: front ? "user" : "environment" });
+          if (video) await room.localParticipant.setCameraEnabled(!cameraOff && !audioOnlyRef.current, { facingMode: facingMode(getLiveCamera().want) });
           // SmartStream: connection quality, reconnects and sender stats for the streamer dashboard
           let st: StreamStats = { quality: "unknown", audioOnly: audioOnlyRef.current };
           const push = (p: Partial<StreamStats>) => { st = { ...st, ...p }; onStats?.(st); if (!secondary) setLiveStats(st as any); };
           const guard = autoGuard(mode, (ao) => {
             audioOnlyRef.current = ao;
-            if (video) room.localParticipant.setCameraEnabled(!cameraOff && !ao, { facingMode: front ? "user" : "environment" }).catch(() => {});
+            if (video) room.localParticipant.setCameraEnabled(!cameraOff && !ao, { facingMode: facingMode(getLiveCamera().want) }).catch(() => {});
           });
           room.on(lk.RoomEvent.ConnectionQualityChanged, (q: any, p: any) => { if (p?.isLocal) push({ quality: qualityName(q), audioOnly: guard(qualityName(q)) }); })
             .on(lk.RoomEvent.Reconnecting, () => push({ reconnecting: true })).on(lk.RoomEvent.Reconnected, () => push({ reconnecting: false }));
@@ -97,21 +102,21 @@ export function LiveRoom({ roomType, id, video, muted, cameraOff, front = true, 
         if (alive) onStatus?.("unavailable");
       }
     })();
-    return () => { alive = false; clearInterval(timer); cleanups.forEach((f) => f()); if (!secondary) { setMediaConnected(false); setSpeaking([]); detachVision(); } room?.disconnect(); roomRef.current = null; };
+    return () => { alive = false; clearInterval(timer); cleanups.forEach((f) => f()); if (!secondary) { setMediaConnected(false); setSpeaking([]); detachVision(); setCamTrack(null); } room?.disconnect(); roomRef.current = null; };
   }, [roomType, id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => { if (publishRef.current) roomRef.current?.localParticipant.setMicrophoneEnabled(!muted).catch(() => {}); }, [muted]);
   useEffect(() => {
-    if (publishRef.current && video) roomRef.current?.localParticipant.setCameraEnabled(!cameraOff && !audioOnlyRef.current, { facingMode: front ? "user" : "environment" }).catch(() => {});
-  }, [cameraOff, video]); // eslint-disable-line react-hooks/exhaustive-deps
-  const firstFace = useRef(true);
-  useEffect(() => { // Flip: restart the camera track with the other lens (phones/tablets in a browser)
-    if (firstFace.current) { firstFace.current = false; return; }
+    if (publishRef.current && video) roomRef.current?.localParticipant.setCameraEnabled(!cameraOff && !audioOnlyRef.current, { facingMode: facingMode(getLiveCamera().want) })
+      .then((pub: any) => { if (pub?.track && !cameraOff) syncLens(pub.track); }).catch(() => {}); // a flip tapped while the camera was off
+  }, [cameraOff, video]);
+  useEffect(() => { // Lens switch: LiveKit restarts the capture under the same published track (no reconnect, mic untouched)
     const room = roomRef.current;
     if (!publishRef.current || !video || !room) return;
     const cam: any = (Array.from(room.localParticipant.trackPublications.values()) as any[]).find((p: any) => p.source === "camera")?.track;
-    cam?.restartTrack?.({ facingMode: front ? "user" : "environment" }).catch(() => {});
-  }, [front, video]);
+    if (cam) syncLens(cam);
+  }, [camState.want, video]);
+  useEffect(() => { drawRef.current(); }, [camState.actual, camState.mirrorPreview]); // preview mirror follows the real lens
   const mix = useMixer();
   useEffect(() => { // viewer mixer: streamer and guest voices at their own volumes
     const room = roomRef.current;
@@ -137,7 +142,9 @@ export function LiveRoom({ roomType, id, video, muted, cameraOff, front = true, 
 }
 
 // Show the main picture (screen share / game feed > host camera > my camera), each guest's live video in their box, and play everyone's audio once.
-function render(lk: any, room: any, el: HTMLElement | null, video: boolean, hostId?: string, front?: boolean) {
+function render(lk: any, room: any, el: HTMLElement | null, video: boolean, hostId?: string) {
+  // Only MY camera preview may be mirrored (front lens + Mirror setting on). Remote video and screen shares never are.
+  const mirror = previewMirror(getLiveCamera()) ? "scaleX(-1)" : "none";
   if (!el || !room) return;
   // Reuse one media element per track (no re-creating audio/video on every redraw → no glitches, no leaks)
   const cache: Map<string, HTMLMediaElement> = ((el as any).__lk ??= new Map());
@@ -168,7 +175,7 @@ function render(lk: any, room: any, el: HTMLElement | null, video: boolean, host
   const track = pick?.pub.track ?? localScreen?.track ?? (iAmGuest ? undefined : localCam?.track);
   if (track) {
     const v = get(track, `main:${track.sid}`) as HTMLVideoElement;
-    Object.assign(v.style, { position: "static", left: "", top: "", borderRadius: "0", width: "100%", height: "100%", objectFit: "cover", transform: !pick && !localScreen && front ? "scaleX(-1)" : "none" });
+    Object.assign(v.style, { position: "static", left: "", top: "", borderRadius: "0", width: "100%", height: "100%", objectFit: "cover", transform: !pick && !localScreen ? mirror : "none" });
     v.muted = true;
     el.appendChild(v);
   }
@@ -180,7 +187,7 @@ function render(lk: any, room: any, el: HTMLElement | null, video: boolean, host
     if (!t) continue;
     const v = get(t, `tile:${uid}:${t.sid}`) as HTMLVideoElement;
     Object.assign(v.style, { position: "absolute", left: `${r.x - box.left}px`, top: `${r.y - box.top}px`, width: `${r.w}px`, height: `${r.h}px`, objectFit: "cover", borderRadius: `${r.r ?? 12}px`,
-      transform: uid === room.localParticipant.identity ? "scaleX(-1)" : "none" });
+      transform: uid === room.localParticipant.identity ? mirror : "none" });
     v.muted = true;
     el.appendChild(v);
   }

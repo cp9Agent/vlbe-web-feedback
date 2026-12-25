@@ -7,6 +7,8 @@ import { autoGuard, qualityName } from "@/src/smartStream";
 import { getMixer, setMixer, useMixer } from "@/src/liveMixer";
 import { setMediaConnected, setQuality, setSpeaking, useTiles } from "@/src/liveTiles";
 import { attachVision, detachVision } from "@/src/vision/engine";
+import { setCamTrack } from "@/src/perf/monitor";
+import { cameraPublished, facingMode, getLiveCamera, previewMirror, syncLens, useLiveCamera } from "@/src/liveCamera";
 import { loadVideoQuality, qualityOptions, readSenderStats, readViewerStats, StreamStats, VideoQuality } from "@/src/videoQuality";
 import type { LiveRoomProps } from "@/src/components/LiveRoom";
 
@@ -25,7 +27,7 @@ function loadKit() {
   return kit;
 }
 
-export function LiveRoom({ roomType, id, video, muted, cameraOff, front = true, screenShare, hostId, style, onStatus, onStats, secondary }: LiveRoomProps) {
+export function LiveRoom({ roomType, id, video, muted, cameraOff, screenShare, hostId, style, onStatus, onStats, secondary }: LiveRoomProps) {
   const [auth, setAuth] = useState<{ server_url: string; token: string; publish: boolean } | null>(null);
   const [quality, setQuality] = useState<VideoQuality | null>(null);
   useEffect(() => { loadVideoQuality().then(setQuality); }, []);
@@ -62,12 +64,12 @@ export function LiveRoom({ roomType, id, video, muted, cameraOff, front = true, 
   return (
     <LiveKitRoom serverUrl={auth.server_url} token={auth.token} connect audio={auth.publish && !muted} video={auth.publish && video && !cameraOff && quality !== "audio"}
       options={qualityOptions(quality, lkClient.VideoPresets) as any} onConnected={() => onStatus?.("connected")} onError={() => onStatus?.("unavailable")}>
-      <Tracks style={style} publish={auth.publish} video={video} muted={!!muted} cameraOff={!!cameraOff} front={front} screenShare={screenShare} hostId={hostId} mode={quality} onStats={onStats} secondary={!!secondary} />
+      <Tracks style={style} publish={auth.publish} video={video} muted={!!muted} cameraOff={!!cameraOff} screenShare={screenShare} hostId={hostId} mode={quality} onStats={onStats} secondary={!!secondary} />
     </LiveKitRoom>
   );
 }
 
-function Tracks({ style, publish, video, muted, cameraOff, front, screenShare, hostId, mode, onStats, secondary }: { style: any; publish: boolean; video: boolean; muted: boolean; cameraOff: boolean; front: boolean; screenShare?: boolean; hostId?: string; mode: VideoQuality; onStats?: (s: StreamStats) => void; secondary: boolean }) {
+function Tracks({ style, publish, video, muted, cameraOff, screenShare, hostId, mode, onStats, secondary }: { style: any; publish: boolean; video: boolean; muted: boolean; cameraOff: boolean; screenShare?: boolean; hostId?: string; mode: VideoQuality; onStats?: (s: StreamStats) => void; secondary: boolean }) {
   const { useTracks, VideoTrack, isTrackReference, useLocalParticipant, useRoomContext } = kit;
   const { localParticipant } = useLocalParticipant();
   const room = useRoomContext();
@@ -156,24 +158,25 @@ function Tracks({ style, publish, video, muted, cameraOff, front, screenShare, h
     if (!publish || !localParticipant) return;
     localParticipant.setMicrophoneEnabled(!muted).catch(() => {});
   }, [muted, publish, localParticipant]);
-  const frontRef = useRef(front);
-  frontRef.current = front;
+  const camState = useLiveCamera();
   useEffect(() => {
     if (!publish || !video || !localParticipant) return;
-    localParticipant.setCameraEnabled(!cameraOff && !audioOnly, { facingMode: frontRef.current ? "user" : "environment" })
-      .then((pub: any) => { if (!secondary && pub?.track) attachVision(pub.track); }).catch(() => {}); // VlBΞ Vision on the outgoing camera
+    localParticipant.setCameraEnabled(!cameraOff && !audioOnly, { facingMode: facingMode(getLiveCamera().want) })
+      .then((pub: any) => {
+        if (!pub?.track) return;
+        cameraPublished(pub.track); // record the lens actually in use
+        syncLens(pub.track); // a flip tapped while the camera was starting
+        if (!secondary) { attachVision(pub.track); setCamTrack(pub.track); } // VlBΞ Vision on the outgoing camera
+      }).catch(() => {});
   }, [cameraOff, audioOnly, publish, video, localParticipant]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => () => { if (!secondary) detachVision(); }, [secondary]);
-  const firstFace = useRef(true);
-  useEffect(() => { // Flip: switch the real camera (front ↔ back) on the live track, without republishing
-    if (firstFace.current) { firstFace.current = false; return; }
+  useEffect(() => () => { if (!secondary) { detachVision(); setCamTrack(null); } }, [secondary]);
+  useEffect(() => { // Lens switch on the live track in place: same track, same publication, mic and effects untouched
     if (!publish || !video || !localParticipant) return;
     const cam: any = localParticipant.getTrackPublication?.(lkClient.Track.Source.Camera)?.track;
-    if (!cam) return;
-    const ms: any = cam.mediaStreamTrack;
-    if (typeof ms?._switchCamera === "function") ms._switchCamera(); // react-native-webrtc hardware switch
-    else cam.restartTrack?.({ facingMode: front ? "user" : "environment" }).catch(() => {});
-  }, [front, publish, video, localParticipant]);
+    if (cam) syncLens(cam);
+  }, [camState.want, publish, video, localParticipant]);
+  // Mirroring happens only here, on MY preview, only for the front lens. The published track is never flipped.
+  const mirror = previewMirror(camState);
   if (!video) return null;
   const all = tracks.filter((t: any) => isTrackReference(t) && !t.participant.isLocal);
   const meId = localParticipant?.identity;
@@ -189,10 +192,10 @@ function Tracks({ style, publish, video, muted, cameraOff, front, screenShare, h
   return (
     <View style={style} pointerEvents="none">
       {main ? <VideoTrack trackRef={main} style={{ flex: 1 }} objectFit="cover" />
-        : local && !iAmGuest ? <VideoTrack trackRef={local} style={{ flex: 1 }} objectFit="cover" mirror={front} /> : null}
+        : local && !iAmGuest ? <VideoTrack trackRef={local} style={{ flex: 1 }} objectFit="cover" mirror={mirror} /> : null}
       {meHost && main && local && (
         <View style={{ position: "absolute", top: 70, right: 16, width: 110, height: 160, borderRadius: 16, overflow: "hidden" }}>
-          <VideoTrack trackRef={local} style={{ flex: 1 }} objectFit="cover" mirror={front} />
+          <VideoTrack trackRef={local} style={{ flex: 1 }} objectFit="cover" mirror={mirror} />
         </View>
       )}
       {!secondary && Object.entries(tiles.rects).map(([uid, r]) => {
@@ -200,7 +203,7 @@ function Tracks({ style, publish, video, muted, cameraOff, front, screenShare, h
         if (!t) return null;
         return (
           <View key={uid} style={{ position: "absolute", left: r.x - origin.x, top: r.y - origin.y, width: r.w, height: r.h, borderRadius: r.r ?? 12, overflow: "hidden" }}>
-            <VideoTrack trackRef={t} style={{ flex: 1 }} objectFit="cover" mirror={uid === meId && front} />
+            <VideoTrack trackRef={t} style={{ flex: 1 }} objectFit="cover" mirror={uid === meId && mirror} />
           </View>
         );
       })}

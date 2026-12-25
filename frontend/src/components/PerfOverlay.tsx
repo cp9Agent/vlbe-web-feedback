@@ -30,13 +30,16 @@ export function PerfOverlay() {
   if (!on || !s) return null;
   const fpsColor = s.fps.current >= 50 ? "#22C55E" : s.fps.current >= 30 ? "#F5A524" : LUX.live;
   return (
-    <Pressable testID="perf-overlay" accessibilityLabel="Performance overlay, tap to shrink" onPress={() => setSmall(!small)} style={[st.box, { top: insets.top + 60 }]}>
+    <Pressable testID="perf-overlay" accessibilityLabel="Performance overlay, tap to shrink, long-press to close" onPress={() => setSmall(!small)} onLongPress={() => setOverlay(false)} style={[st.box, { top: insets.top + 60 }]}>
       <Text style={[st.big, { color: fpsColor }]}>{s.fps.current} fps</Text>
       {!small && (
         <>
           <Text style={st.t}>avg {s.fps.avg} · min {s.fps.min ?? "–"} · {s.fps.frame_ms ?? "–"} ms</Text>
           <Text style={st.t}>dropped {s.fps.dropped_pct}% · freezes {s.stability.freezes}</Text>
-          <Text style={st.t}>RAM {s.memory ? `${s.memory.used_mb} MB` : "n/a"} · heat {s.thermal ?? "n/a"}</Text>
+          <Text style={st.t}>CPU {s.cpu_pct != null ? `${s.cpu_pct}%` : "n/a"} · RAM {s.memory ? `${s.memory.used_mb} MB` : "n/a"} · heat {s.thermal ?? "n/a"}</Text>
+          {!!s.battery && <Text style={st.t}>battery {s.battery.pct}%{s.battery.drain_pct_per_hr != null ? ` · ${s.battery.drain_pct_per_hr}%/h` : ""}</Text>}
+          <Text style={[st.t, { color: LUX.muted }]}>long-press to close</Text>
+          {s.struggling && <Text style={[st.t, { color: "#F5A524" }]}>easing off quality</Text>}
           {!!s.camera && <Text style={st.t}>camera {s.camera.fps}fps {s.camera.ms}ms L{s.camera.level}</Text>}
           {!!s.live && <Text style={st.t}>live {s.live.quality ?? "?"}{s.live.bitrateKbps ? ` · ${s.live.bitrateKbps} kbps` : ""}{s.live.rttMs ? ` · ${s.live.rttMs} ms` : ""}</Text>}
           <Text style={st.t}>mode {getMode()}</Text>
@@ -47,7 +50,7 @@ export function PerfOverlay() {
 }
 
 const st = StyleSheet.create({
-  box: { position: "absolute", right: 8, zIndex: 9999, padding: 8, borderRadius: 12, backgroundColor: "rgba(10,10,10,0.82)", borderWidth: 1, borderColor: LUX.line, minWidth: 48, minHeight: 44 },
+  box: { position: "absolute", left: 8, zIndex: 9999, padding: 8, borderRadius: 12, backgroundColor: "rgba(10,10,10,0.82)", borderWidth: 1, borderColor: LUX.line, minWidth: 48, minHeight: 44 },
   big: { fontFamily: font, fontWeight: "900", fontSize: 14 },
   t: { color: LUX.pearl, fontFamily: font, fontSize: 10 },
 });

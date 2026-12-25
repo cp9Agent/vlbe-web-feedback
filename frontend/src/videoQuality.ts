@@ -1,4 +1,5 @@
 import { storage } from "@/src/utils/storage";
+import { liveQualityCap } from "@/src/perf/monitor";
 
 // Vibe SmartStream modes. "auto" is the default: 720p30 that adapts, with simulcast layers for viewers and an
 // automatic step down to voice-only when the connection stays poor (and back up once it recovers).
@@ -37,7 +38,10 @@ const SPEC: Record<Exclude<VideoQuality, "audio">, { preset: string; bitrate: nu
 
 // Capture + send settings shared by the phone app and the web/desktop browser version.
 export function qualityOptions(q: VideoQuality, presets: any) {
-  const sp = SPEC[q === "audio" ? "saver" : q];
+  const order = ["saver", "performance", "auto", "ultra"] as const;
+  const cap = liveQualityCap(); // Smart Live Quality: the Performance Lab mode caps the stream
+  const want = q === "audio" ? "saver" : q;
+  const sp = SPEC[cap && order.indexOf(want) > order.indexOf(cap) ? cap : want];
   const base = presets[sp.preset] ?? presets.h720;
   return {
     // Real-time engine: viewers only receive the layer their screen needs (adaptive stream), unused layers stop
