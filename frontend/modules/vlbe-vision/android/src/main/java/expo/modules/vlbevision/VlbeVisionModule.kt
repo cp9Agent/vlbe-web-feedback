@@ -3,6 +3,7 @@ package expo.modules.vlbevision
 import com.oney.WebRTCModule.videoEffects.ProcessorProvider
 import com.oney.WebRTCModule.videoEffects.VideoFrameProcessorFactoryInterface
 import expo.modules.kotlin.modules.Module
+import com.facebook.react.bridge.ReactContext
 import expo.modules.kotlin.modules.ModuleDefinition
 
 // JS bridge for VlBΞ Vision on Android. Registers a WebRTC VideoFrameProcessor named "vlbe_vision"; JS turns it on
@@ -19,12 +20,19 @@ class VlbeVisionModule : Module() {
     Function("setSettings") { json: String -> VisionStore.set(json) }
     Function("getStats") { VisionStore.statsJson() }
     Function("vitals") { VisionStore.vitals() }
-    // WebRTC owns the Camera2 session on Android, so zoom is a GPU crop in our capture processor (viewers see it)
-    // and a tap meters brightness on that spot. Hardware focus stays on the camera's continuous autofocus.
-    Function("cameraZoom") { z: Double, _front: Boolean -> VisionStore.zoom = z.toFloat().coerceIn(1f, VisionStore.MAX_ZOOM); VisionStore.MAX_ZOOM.toDouble() }
-    Function("cameraFocus") { x: Double, y: Double, _front: Boolean ->
-      VisionStore.meter = if (x < 0) null else floatArrayOf(x.toFloat(), y.toFloat()); if (x < 0) "none" else "brightness"
+    // Camera controls on the live track's running Camera2 session (CamCtl). Where a phone can't, JS falls back to the
+    // GPU versions below: crop zoom and spot brightness in the capture processor (viewers see both).
+    Function("cameraInfo") { id: String, _front: Boolean -> CamCtl.info(appContext.reactContext as? ReactContext, id) }
+    Function("cameraZoom") { z: Double, id: String, _front: Boolean -> CamCtl.setZoom(appContext.reactContext as? ReactContext, id, z.toFloat()) }
+    Function("cameraFocus") { x: Double, y: Double, id: String, _front: Boolean ->
+      if (CamCtl.focus(appContext.reactContext as? ReactContext, id, x.toFloat(), y.toFloat())) "hardware" else "none"
     }
+    Function("cameraExposure") { ev: Double, id: String, _front: Boolean -> CamCtl.setEv(appContext.reactContext as? ReactContext, id, ev.toFloat()) }
+    Function("cameraTorch") { on: Boolean, id: String, _front: Boolean -> CamCtl.setTorch(appContext.reactContext as? ReactContext, id, on) }
+    // GPU fallbacks
+    Function("gpuZoom") { z: Double -> VisionStore.zoom = z.toFloat().coerceIn(1f, VisionStore.MAX_ZOOM) }
+    Function("gpuMeter") { x: Double, y: Double -> VisionStore.meter = if (x < 0) null else floatArrayOf(x.toFloat(), y.toFloat()) }
+    Function("gpuEv") { ev: Double -> VisionStore.ev = ev.toFloat().coerceIn(-2f, 2f) }
     Function("capabilities") { "{\"face\":false,\"person\":true,\"registered\":true}" }
   }
 }

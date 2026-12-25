@@ -280,6 +280,10 @@ export function attachVision(track: any) {
 export function detachVision() { current = null; stats = { ...stats, running: false }; }
 export const visionStats = () => stats;
 export const nativeVitals = (): Record<string, any> | null => null;
-// Browsers control zoom / focus through the camera track itself (see src/liveCamera.ts).
-export const cameraZoomNative = (_z: number, _front: boolean): number | null => null;
-export const cameraFocusNative = (_x: number, _y: number, _front: boolean): "hardware" | "brightness" | null => null;
+// Browsers control zoom / focus / torch through the camera track itself (see src/liveCamera.ts).
+export type CamInfo = { hw: boolean; minZoom: number; maxZoom: number; torch: boolean; evMin: number; evMax: number; ultraWide?: string | null; isUltraWide?: boolean };
+export const camInfo = (_id: string, _front: boolean): CamInfo | null => null;
+export const camZoom = (_z: number, _id: string, _front: boolean, _gpuOnly = false) => {};
+export const camFocus = (_x: number, _y: number, _id: string, _front: boolean): "hardware" | "brightness" | null => null;
+export const camExposure = (_ev: number, _id: string, _front: boolean) => false;
+export const camTorch = (_on: boolean, _id: string, _front: boolean) => false;

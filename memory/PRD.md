@@ -342,3 +342,5 @@ User asked to replace floating guest boxes (GuestBoxes in app/stream/[id].tsx + 
 - Pinch zoom (host): iOS real lens zoom (AVCaptureDevice videoZoomFactor, ≤10x); Android GPU crop in VlBΞ Vision capture processor (≤4x, viewers see it); browser: track zoom capability; preview fallback: expo-camera zoom prop. Zoom chip resets.
 - Tap to focus: iOS hardware focus+exposure point; Android brightness metering on tapped spot (GPU exposure); browser pointsOfInterest when supported. Focus ring UI.
 - Browser webcam picker: Tools › Camera › Choose camera (restartTrack deviceId, persisted, fallback on failure).
+- Zoom presets .5×/1×/2× (iOS ultra-wide lens via deviceId; Android CONTROL_ZOOM_RATIO via CamCtl reflection on Camera2Session, GPU fallback), torch (iOS AVCaptureDevice; Android FLASH_MODE_TORCH via CamCtl; browser torch constraint), exposure slider after tap (iOS exposure bias, Android AE compensation or GPU), guests get pinch/tap-focus in their own grid box.
+- Every-live filter preset: Vision Studio › Custom Filters › "Every live" (vision.live_preset {custom_id, filter}); applied at live start before Signature.

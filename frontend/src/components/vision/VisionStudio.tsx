@@ -18,7 +18,8 @@ import { getVision, replaceVision, setCompare, setVision, useVision } from "@/sr
 import { ALL_LOOKS, CATEGORIES, changesAppearance, DEFAULT_VISION, isActive, lookOff, lookOn, type Category, type Look, type Vision } from "@/src/vision/types";
 
 type Custom = { id: string; name: string; settings: Vision };
-type Prefs = { settings: Vision | null; signature: boolean; favorites: string[]; recent: string[]; custom: Custom[] };
+type LivePreset = { custom_id: string | null; filter: string | null } | null;
+type Prefs = { settings: Vision | null; signature: boolean; favorites: string[]; recent: string[]; custom: Custom[]; live_preset?: LivePreset };
 type MarketItem = { filter_id: string; name: string; settings: Vision; uses: number; mine: boolean; owner: { username: string } };
 
 type Knob = { k: keyof Vision; label: string; min?: number; max?: number };
@@ -52,7 +53,7 @@ function LookTile({ l, on, fav, disabled, onPress, onLong, idPrefix = "vision-lo
   );
 }
 
-export function VisionStudio({ visible, onClose, sid, isHost, sync }: { visible: boolean; onClose: () => void; sid?: string; isHost?: boolean; sync?: { settings: Vision } | null }) {
+export function VisionStudio({ visible, onClose, sid, isHost, sync, beautyFilter }: { visible: boolean; onClose: () => void; sid?: string; isHost?: boolean; sync?: { settings: Vision } | null; beautyFilter?: string }) {
   const insets = useSafeAreaInsets();
   const qc = useQueryClient();
   const v = useVision();
@@ -82,7 +83,7 @@ export function VisionStudio({ visible, onClose, sid, isHost, sync }: { visible:
 
   const putPrefs = (body: Partial<Prefs>) => {
     qc.setQueryData<Prefs>(["vision-prefs"], (o) => (o ? { ...o, ...body } : o));
-    api("/me/vision", { method: "PUT", body }).catch((e) => toast(e.message));
+    api("/me/vision", { method: "PUT", body }).catch((e) => { toast(e.message); qc.invalidateQueries({ queryKey: ["vision-prefs"] }); });
   };
   const blocked = (l: Look) => (l.needs === "face" && !sup.face) || (l.needs === "person" && !sup.person);
   const tap = (l: Look) => {
@@ -114,7 +115,16 @@ export function VisionStudio({ visible, onClose, sid, isHost, sync }: { visible:
   };
   const saveCustom = async () => {
     if (!saveName.trim()) return toast("Name your filter");
+    if (!isActive(v)) return toast("Turn on at least one effect first, then save");
     try { await api("/me/vision/custom", { method: "POST", body: { name: saveName.trim(), settings: v } }); setSaveName(""); prefs.refetch(); toast("Saved to Custom Filters"); } catch (e: any) { toast(e.message); }
+  };
+  // Every-live preset: this saved filter (plus the Beauty Studio filter you have on now) starts every live you go on
+  const presetId = p?.live_preset?.custom_id ?? null;
+  const togglePreset = (c: Custom) => {
+    const off = presetId === c.id;
+    const flt = beautyFilter && beautyFilter !== "none" ? beautyFilter : null;
+    putPrefs({ live_preset: off ? { custom_id: null, filter: null } : { custom_id: c.id, filter: flt } });
+    toast(off ? "No preset: your lives start with your last look" : `"${c.name}"${flt ? " + your beauty filter" : ""} will start every live`);
   };
   const publish = async (c: Custom) => {
     try { await api("/vision/market", { method: "POST", body: { custom_id: c.id } }); market.refetch(); toast(`"${c.name}" is now in the Marketplace (free)`); } catch (e: any) { toast(e.message); }
@@ -220,6 +230,11 @@ export function VisionStudio({ visible, onClose, sid, isHost, sync }: { visible:
                 {(p?.custom ?? []).map((c) => (
                   <View key={c.id} testID={`vision-custom-${c.id}`} style={st.row}>
                     <Pressable style={{ flex: 1, minHeight: 44, justifyContent: "center" }} onPress={() => { replaceVision({ ...DEFAULT_VISION, ...c.settings, on: true }); toast(`Using "${c.name}"`); }}><Text style={st.label}>✦ {c.name}</Text></Pressable>
+                    <Pressable testID={`vision-live-preset-${c.id}`} accessibilityLabel={presetId === c.id ? `${c.name} starts every live, tap to stop` : `Use ${c.name} for every live`} onPress={() => togglePreset(c)}
+                      style={[st.pill, presetId === c.id && { borderColor: LUX.gold, backgroundColor: "rgba(212,175,55,0.18)" }]}>
+                      <Icon name={presetId === c.id ? "star" : "star-outline"} size={14} color={presetId === c.id ? LUX.gold : LUX.pearl} />
+                      <Text style={[st.pillText, presetId === c.id && { color: LUX.gold }]}>Every live</Text>
+                    </Pressable>
                     <Pressable testID={`vision-publish-${c.id}`} onPress={() => publish(c)} style={st.pill}><Text style={st.pillText}>Publish</Text></Pressable>
                     <Pressable testID={`vision-remove-${c.id}`} accessibilityLabel={`Delete ${c.name}`} onPress={() => api(`/me/vision/custom/${c.id}/remove`, { method: "POST", body: {} }).then(() => prefs.refetch()).catch((e) => toast(e.message))} style={st.pill}><Icon name="trash-outline" size={14} color={LUX.pearl} /></Pressable>
                   </View>

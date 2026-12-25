@@ -54,23 +54,45 @@ export function visionStats(): VisionStats {
   try { return { ...JSON.parse(Native?.getStats() ?? "{}"), running: attached }; } catch { return { engine: "native", fps: 0, ms: 0, level: 2, luma: 0.5, warmth: 0, running: attached }; }
 }
 
-/** Live camera zoom. iOS: real lens zoom. Android: GPU crop in the capture processor. Returns the max zoom, or null without the module. */
-export function cameraZoomNative(z: number, front: boolean): number | null {
-  if (!Native?.cameraZoom) return null;
-  try {
-    const max = Native.cameraZoom(z, front);
-    if (Platform.OS === "android") { zoomOn = z > 1.01; assist = zoomOn || meterOn; apply(); }
-    return max;
-  } catch { return null; }
+// ---- live camera controls (iOS: AVCaptureDevice; Android: the running Camera2 session, else GPU fallbacks) ----
+// id: iOS the capture deviceId, Android the camera track id.
+export type CamInfo = { hw: boolean; minZoom: number; maxZoom: number; torch: boolean; evMin: number; evMax: number; ultraWide?: string | null; isUltraWide?: boolean };
+let gpu = { zoom: false, meter: false, ev: false };
+const syncAssist = () => { assist = gpu.zoom || gpu.meter || gpu.ev; apply(); };
+const call = <T,>(f: () => T, fb: T): T => { try { return f(); } catch { return fb; } };
+const android = Platform.OS === "android";
+
+export function camInfo(id: string, front: boolean): CamInfo | null {
+  if (!Native?.cameraInfo) return null;
+  const r = call(() => JSON.parse(Native.cameraInfo(id, front)), null);
+  if (!r) return null;
+  // Android phones without hardware zoom control get the GPU zoom (up to 4x)
+  if (android && (!r.hw || !(r.maxZoom > 1))) { r.minZoom = 1; r.maxZoom = 4; r.gpuZoom = true; }
+  if (android && !r.hw) { r.evMin = -2; r.evMax = 2; } // GPU brightness
+  return r;
 }
-let meterOn = false;
-let zoomOn = false;
-/** Tap to focus / brightness. x,y: true upright picture 0..1 (x < 0 clears). "hardware" (iOS focus + exposure), "brightness" (Android) or null. */
-export function cameraFocusNative(x: number, y: number, front: boolean): "hardware" | "brightness" | null {
+export function camZoom(z: number, id: string, front: boolean, gpuOnly = false) {
+  if (!Native?.cameraZoom) return;
+  if (android && gpuOnly) { call(() => Native.gpuZoom(z), undefined); gpu = { ...gpu, zoom: z > 1.01 }; syncAssist(); return; }
+  call(() => Native.cameraZoom(z, id, front), false);
+}
+/** Tap to focus / brightness. x,y: true upright picture 0..1 (x < 0 back to automatic). */
+export function camFocus(x: number, y: number, id: string, front: boolean): "hardware" | "brightness" | null {
   if (!Native?.cameraFocus) return null;
-  try {
-    const r = Native.cameraFocus(x, y, front);
-    if (Platform.OS === "android") { meterOn = x >= 0; assist = zoomOn || meterOn; apply(); }
-    return r === "none" ? null : r;
-  } catch { return null; }
+  const r = call(() => Native.cameraFocus(x, y, id, front), "none");
+  if (!android) return r === "hardware" ? "hardware" : null;
+  const hw = r === "hardware";
+  call(() => Native.gpuMeter(hw ? -1 : x, y), undefined); // no hardware regions: meter brightness on that spot on the GPU
+  gpu = { ...gpu, meter: !hw && x >= 0 }; syncAssist();
+  return x < 0 ? null : hw ? "hardware" : "brightness";
+}
+export function camExposure(ev: number, id: string, front: boolean): boolean {
+  if (!Native?.cameraExposure) return false;
+  if (call(() => Native.cameraExposure(ev, id, front), false)) return true;
+  if (!android) return false;
+  call(() => Native.gpuEv(ev), undefined); gpu = { ...gpu, ev: Math.abs(ev) > 0.01 }; syncAssist();
+  return true;
+}
+export function camTorch(on: boolean, id: string, front: boolean): boolean {
+  return !!Native?.cameraTorch && call(() => Native.cameraTorch(on, id, front), false);
 }

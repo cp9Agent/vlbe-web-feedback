@@ -44,7 +44,7 @@ import { VisionStudio } from "@/src/components/vision/VisionStudio";
 import { replaceVision, useVision, visionBurst } from "@/src/vision/store";
 import { DEFAULT_VISION, isActive, type Vision } from "@/src/vision/types";
 import { startLagWatch } from "@/src/perf/monitor";
-import { focusAt, getLiveCamera, previewZoomProp, resetLiveCamera, setMirrorPreview, setZoom, toggleFacing, useLiveCamera } from "@/src/liveCamera";
+import { clearCameraError, focusAt, getLiveCamera, previewZoomProp, resetLiveCamera, setMirrorPreview, setTorch, setZoom, toggleFacing, useLiveCamera } from "@/src/liveCamera";
 import { CameraAssist, CameraPickerSheet } from "@/src/components/live/CameraAssist";
 import { enqueueSpeak, stopSpeaking } from "@/src/speech";
 import { SoundBoard, useSoundSetup } from "@/src/components/SoundBoard";
@@ -76,7 +76,7 @@ export default function StreamScreen() {
   const camLens = useLiveCamera(); // shared lens + preview-mirror state (hosts, co-hosts and guests)
   const facing = camLens.want;
   useEffect(() => { resetLiveCamera(); }, [id]);
-  useEffect(() => { if (camLens.error) toast(camLens.error); }, [camLens.error]);
+  useEffect(() => { if (camLens.error) { toast(camLens.error); clearCameraError(); } }, [camLens.error]);
   const [camReady, setCamReady] = useState(false);
   const [giftOpen, setGiftOpen] = useState(false);
   const [schemeGiftOpen, setSchemeGiftOpen] = useState(false);
@@ -149,7 +149,17 @@ export default function StreamScreen() {
   useEffect(() => {
     if (!onAir || sigDone.current) return;
     sigDone.current = true;
-    api<{ settings: Vision | null; signature: boolean }>("/me/vision").then((r) => { if (r.signature && r.settings) replaceVision(r.settings); }).catch(() => {});
+    // Every-live preset first (a saved filter + beauty filter), else VlBΞ Signature (the last look)
+    api<{ settings: Vision | null; signature: boolean; custom: { id: string; settings: Vision }[]; live_preset?: { custom_id: string | null; filter: string | null } | null }>("/me/vision").then((r) => {
+      const pre = r.live_preset?.custom_id ? r.custom?.find((c) => c.id === r.live_preset?.custom_id) : null;
+      if (pre) replaceVision({ ...DEFAULT_VISION, ...pre.settings, on: true });
+      else if (r.signature && r.settings) replaceVision(r.settings);
+      const fid = r.live_preset?.filter;
+      if (fid && stream.data?.host.user_id === user?.user_id) {
+        setFilter(fid);
+        api(`/streams/${id}/filter`, { method: "POST", body: { filter_id: fid } }).catch(() => setFilter(null));
+      }
+    }).catch(() => {});
   }, [onAir]);
   // gift-triggered effect: a gift to you makes your camera effect flare up on the real outgoing video
   const lastGift = useRef<string | null>(null);
@@ -484,7 +494,7 @@ export default function StreamScreen() {
   };
   const tapTile = (p: GridPerson) => {
     const g = guests.find((x) => x.user_id === p.user_id);
-    if (p.user_id === user?.user_id) { if (g) setManage(g); return; }
+    if (p.user_id === user?.user_id) { if (g && !camLens.live) setManage(g); return; } // with a live camera, a tap on your box focuses (long-press manages)
     if (isHost) { if (g) setManage(g); return; }
     if (user?.is_minor) return;
     setGiftTo(p); setGiftOpen(true);
@@ -514,6 +524,7 @@ export default function StreamScreen() {
     camera: [
       { testID: "tool-flip-camera", label: facing === "front" ? "Switch to back camera" : "Switch to front camera", icon: "camera-reverse-outline", onPress: run(toggleFacing), hidden: !cam?.granted },
       { testID: "tool-camera-picker", label: "Choose camera", icon: "videocam-outline", hint: "Webcams and capture cards", onPress: run(() => setCamPickOpen(true)), hidden: Platform.OS !== "web" || !cam?.granted || !camLens.live },
+      { testID: "tool-torch", label: camLens.torch ? "Light on" : "Phone light", icon: camLens.torch ? "flashlight" : "flashlight-outline", on: camLens.torch, hint: camLens.torchOk ? "Back camera" : "Back camera only", onPress: () => setTorch(!camLens.torch), hidden: !cam?.granted },
       { testID: "tool-zoom-reset", label: camLens.zoom > 1.01 ? `Zoom ${camLens.zoom.toFixed(1)}× (reset)` : "Pinch the video to zoom", icon: "search-outline", hint: "Tap to focus", onPress: () => setZoom(1), hidden: !cam?.granted },
       { testID: "tool-mirror-preview", label: camLens.mirrorPreview ? "Mirror my preview: on" : "Mirror my preview: off", icon: "swap-horizontal-outline", on: camLens.mirrorPreview, hint: "Viewers see unmirrored", onPress: () => setMirrorPreview(!camLens.mirrorPreview) },
       { testID: "tool-screen-share", label: sharing ? "Stop screen share" : "Share my screen", icon: "phone-portrait-outline", on: sharing, onPress: run(() => setGameOpen(true)) },
@@ -587,12 +598,22 @@ export default function StreamScreen() {
   const swipe = Gesture.Pan().activeOffsetX([-28, 28]).failOffsetY([-18, 18]).runOnJS(true)
     .onEnd((e) => { if (Math.abs(e.translationX) > 60) pickMode(cycleMode(mode, e.translationX < 0 ? 1 : -1)); });
   // Streamer camera: pinch to zoom, tap to focus + set brightness on that spot (full-screen camera only; tiles keep their own taps)
-  const camTouch = !!broadcasting && !sharing;
+  // Hosts on their full-screen camera, and guests (and a host in a split-screen tile) inside their own box
+  const myRect = user?.user_id ? tiles.rects[user.user_id] : undefined;
+  const guestCam = !!myGuest && !myGuest.audio_only && camLens.live;
+  const camTouch = (!!broadcasting && !sharing) || guestCam;
   const pinch = Gesture.Pinch().enabled(camTouch).runOnJS(true)
     .onBegin(() => { zoomBase.current = getLiveCamera().zoom; })
     .onUpdate((e) => setZoom(zoomBase.current * e.scale));
-  const focusTap = Gesture.Tap().enabled(camTouch && !gridOn).maxDuration(250).maxDistance(10).runOnJS(true)
-    .onEnd((e, ok) => { if (ok) focusAt(e.x / width, e.y / winH); });
+  const focusTap = Gesture.Tap().enabled(camTouch && (!!myRect || !gridOn)).maxDuration(250).maxDistance(10).runOnJS(true)
+    .onEnd((e, ok) => {
+      if (!ok) return;
+      const r = myRect;
+      if (r) { // my own box: focus on the spot inside it
+        if (e.absoluteX < r.x || e.absoluteX > r.x + r.w || e.absoluteY < r.y || e.absoluteY > r.y + r.h) return;
+        focusAt((e.absoluteX - r.x) / r.w, (e.absoluteY - r.y) / r.h, e.absoluteX, e.absoluteY);
+      } else focusAt(e.x / width, e.y / winH, e.x, e.y);
+    });
   const camGestures = Gesture.Simultaneous(swipe, pinch, focusTap);
 
   return (
@@ -873,7 +894,7 @@ export default function StreamScreen() {
       <GuestActions sid={id} pick={manage} myId={user?.user_id} onClose={() => setManage(null)} />
       {camTouch && <CameraAssist width={width} height={winH} top={headerH + spacing.md} />}
       <CameraPickerSheet visible={camPickOpen} onClose={() => setCamPickOpen(false)} />
-      <VisionStudio visible={visionOpen} onClose={() => setVisionOpen(false)} sid={id} isHost={isHost} sync={lv?.vision_sync ?? null} />
+      <VisionStudio visible={visionOpen} onClose={() => setVisionOpen(false)} sid={id} isHost={isHost} sync={lv?.vision_sync ?? null} beautyFilter={activeFilter} />
     </KeyboardAvoidingView>
   );
 }

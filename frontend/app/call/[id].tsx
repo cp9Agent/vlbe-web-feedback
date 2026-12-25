@@ -10,7 +10,7 @@ import { api } from "@/src/api";
 import { Call } from "@/src/components/CallWatcher";
 import { PermissionCard } from "@/src/components/PermissionCard";
 import { LiveRoom } from "@/src/components/LiveRoom";
-import { resetLiveCamera, toggleFacing, useLiveCamera } from "@/src/liveCamera";
+import { clearCameraError, resetLiveCamera, toggleFacing, useLiveCamera } from "@/src/liveCamera";
 import { Avatar, Icon, toast } from "@/src/components/ui";
 import { font, makeStyles, spacing, useTheme } from "@/src/theme";
 
@@ -32,7 +32,7 @@ export default function CallScreen() {
   const lens = useLiveCamera();
   const front = lens.want === "front";
   useEffect(() => { resetLiveCamera(); }, [id]);
-  useEffect(() => { if (lens.error) toast(lens.error); }, [lens.error]);
+  useEffect(() => { if (lens.error) { toast(lens.error); clearCameraError(); } }, [lens.error]);
   const [tick, setTick] = useState(0);
   const [media, setMedia] = useState<"connecting" | "connected" | "unavailable">("connecting");
   const call = useQuery({ queryKey: ["call", id], queryFn: () => api<Call>(`/calls/${id}`), refetchInterval: 1500 });

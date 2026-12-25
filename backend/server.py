@@ -5920,13 +5920,14 @@ class VisionPrefsIn(BaseModel):
     signature: Optional[bool] = None  # restore these settings automatically every time you go live
     favorites: Optional[List[str]] = None
     recent: Optional[List[str]] = None
+    live_preset: Optional[dict] = None  # {"custom_id": "vf_..." | None, "filter": beauty filter id | None}: used at the start of every live
 
 
 @api.get("/me/vision")
 async def my_vision(user=Depends(current_user)):
     v = user.get("vision") or {}
     return {"settings": v.get("settings"), "signature": bool(v.get("signature", True)), "favorites": v.get("favorites") or [],
-            "recent": v.get("recent") or [], "custom": v.get("custom") or []}
+            "recent": v.get("recent") or [], "custom": v.get("custom") or [], "live_preset": v.get("live_preset")}
 
 
 @api.put("/me/vision")
@@ -5940,6 +5941,20 @@ async def save_vision(body: VisionPrefsIn, user=Depends(current_user)):
         upd["vision.favorites"] = [str(x)[:40] for x in body.favorites][:60]
     if body.recent is not None:
         upd["vision.recent"] = [str(x)[:40] for x in body.recent][:12]
+    if body.live_preset is not None:
+        cid = body.live_preset.get("custom_id")
+        flt = body.live_preset.get("filter")
+        if (cid is not None and not isinstance(cid, str)) or (flt is not None and not isinstance(flt, str)):
+            raise HTTPException(400, "Invalid preset")
+        if flt is not None and flt not in FILTER_LEVELS:
+            raise HTTPException(400, "Unknown filter")
+        if flt and flt != "none" and FILTER_LEVELS.get(flt, 99) > streamer_level(user.get("diamonds_earned", 0)):
+            raise HTTPException(403, f"That beauty filter unlocks at streamer level {FILTER_LEVELS.get(flt)}")
+        if cid and not any(c.get("id") == cid for c in (user.get("vision") or {}).get("custom") or []):
+            raise HTTPException(404, "Custom filter not found")
+        if flt is not None and flt not in FILTER_LEVELS:
+            raise HTTPException(400, "Unknown filter")
+        upd["vision.live_preset"] = {"custom_id": cid or None, "filter": flt if flt and flt != "none" else None} if (cid or (flt and flt != "none")) else None
     if upd:
         await db.users.update_one({"user_id": user["user_id"]}, {"$set": upd})
     return {"ok": True}
@@ -5965,7 +5980,10 @@ async def save_custom_look(body: VisionCustomIn, user=Depends(current_user)):
 
 @api.post("/me/vision/custom/{fid}/remove")
 async def remove_custom_look(fid: str, user=Depends(current_user)):
-    await db.users.update_one({"user_id": user["user_id"]}, {"$pull": {"vision.custom": {"id": fid}}})
+    upd: dict = {"$pull": {"vision.custom": {"id": fid}}}
+    if ((user.get("vision") or {}).get("live_preset") or {}).get("custom_id") == fid:
+        upd["$set"] = {"vision.live_preset": None}  # deleting the every-live preset turns it off
+    await db.users.update_one({"user_id": user["user_id"]}, upd)
     return {"ok": True}
 
 

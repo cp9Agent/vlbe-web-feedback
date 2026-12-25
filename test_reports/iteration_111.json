@@ -1,0 +1,41 @@
+{
+  "summary": "Iteration 111 tested the Every-live Vision preset (backend and frontend), the camera tools on the web fallback, and regressions. Backend: 9/9 pytest pass. live_preset is null by default, save/GET works, an unknown custom_id gives 404, an unknown filter gives 400, {null,null} clears it, other PUT fields keep it, and removing the preset's filter clears it. One minor 500: a non-string filter such as a list. Frontend at 390x844 (maya host, leo viewer, Chromium fake camera with permission granted): Vision Studio > Custom Filters saves a filter. vision-live-preset-<id> turns on (gold border, star, aria-label 'starts every live', toast '\"X\" + your beauty filter will start every live', API {custom_id, filter:'glow'}), then off (toast 'No preset...', API null). On a NEW live with a preset that has real effects (smooth 50, grade obsidian), rail-vision and rail-beauty are gold on load and the stream's DB filter is 'glow'. Tools > Camera shows tool-torch 'Phone light / Back camera only'. Tapping it gives a toast and no crash. A second tap with the same error shows NO toast (bug). After flipping to the back camera, the web fallback still says 'Switch to the back camera to use the light' (wrong message). Tapping the video shows focus-ring 'Not on this camera'. exposure-slider is absent (the fake cam has no exposureCompensation) and the ring is gone in about 3s. zoom-preset-* and torch-quick are hidden. A CDP pinch causes no crash and no zoom-chip. Regression passes: flip changes the label both ways, mirror toggles on/off/on, swiping changes the mode (Minimal Mode), host and viewer chat cross-deliver, the viewer gift sheet opens with options, and end live (confirm) returns the host home while the viewer sees stream-ended. The viewer sees no focus-ring, exposure, zoom presets, torch or rail-camera. No pageerrors or console errors. Native zoom presets, torch, exposure and guest box tap-focus were not testable on the web (no LiveKit camera track on web, camLens.live=false).",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "PUT /api/me/vision", "issue": "live_preset.filter as a non-hashable value (e.g. {\"live_preset\":{\"filter\":[\"x\"]}}) returns 500 TypeError (flt not in FILTER_LEVELS). Validate the type (str) and return 400. server.py ~5946-5949"},
+      {"endpoint": "PUT /api/me/vision", "issue": "live_preset.filter is not checked against the streamer level (FILTER_LEVELS need). A locked filter (e.g. prism lvl 12) can be saved, and at go-live POST /streams/{id}/filter then returns 403 and the preset filter is silently dropped (setFilter(null), no toast)."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Torch error toast (stream/[id].tsx:79)", "issue": "useEffect(() => toast(camLens.error), [camLens.error]) only fires when the error string changes. Tapping tool-torch a 2nd time (same 'Switch to the back camera...' error) shows no feedback. Repeated failing taps of flip/torch are silent. Fix: clear the error after toasting (set error null) or use an error counter/timestamp.", "testID": "tool-torch", "priority": "MEDIUM"},
+      {"component": "liveCamera.setTorch on camera-preview fallback", "issue": "Without a LiveKit track (web/expo-camera fallback), flip only changes state.want and state.actual stays 'front'. So after switching to the back camera, tapping the light still says 'Switch to the back camera to use the light'. Use state.want when !current. liveCamera.ts:163", "testID": "tool-torch", "priority": "LOW"},
+      {"component": "VisionStudio save custom filter", "issue": "You can save a custom filter with no effects (all defaults). Making it the Every-live preset then gives a live where Vision shows OFF (isActive false), which looks like the preset didn't apply. Consider blocking/warning 'Turn on an effect first'.", "testID": "vision-save-custom", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter111_live_preset.py", "/app/test_reports/pytest/pytest_iter111.xml"],
+  "action_items": [
+    "PUT /me/vision: validate live_preset.custom_id/filter are strings (400 otherwise), and optionally reject filters above the user's streamer level",
+    "stream/[id].tsx:79: make the camLens.error toast fire on every failure (reset the error after toasting or key it by timestamp)",
+    "liveCamera.setTorch: use the wanted lens when there is no published track so the back-camera message is correct on the preview fallback",
+    "Optional: show a toast when the preset beauty filter fails to apply at go-live (currently silent)",
+    "Code review (iOS): zoomPresets shows 2x while on the ultra-wide (maxZoom=1). Tapping 2x calls switchUltra(false) and lands at 1x, not 2x (needs a 2nd tap). liveCamera.ts:117,131",
+    "Code review (web): setTorch on web always reports success (applyConstraints rejection swallowed in webApply), so the UI can show 'Light on' when it isn't"
+  ],
+  "critical_code_review_comments": [
+    "liveCamera.ts:117 iOS: setZoom(2) from 0.5x only leaves the ultra-wide and returns, landing at 1x instead of 2x",
+    "liveCamera.ts:75/164 webApply swallows applyConstraints errors, so web torch is always 'ok'",
+    "stream/[id].tsx 936 lines (>700): consider splitting",
+    "No deprecated Expo packages (expo-av/expo-barcode-scanner/expo-background-fetch) found"
+  ],
+  "updated_files": ["/app/backend/tests/test_iter111_live_preset.py"],
+  "success_rate": {"backend": "100% (9/9; 1 minor 500 on malformed input found by an extra curl)", "frontend": "~90% (all requested flows work; torch repeat-toast and wrong back-camera message are minor)"},
+  "seed_data_creation": "TEST_ custom filters (maya, leo) and TEST_ lives were created and removed/ended. maya's and leo's vision docs were restored to their original value (null).",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Grant camera permission or the camera tools are hidden (cam.granted false): await page.context.grant_permissions(['camera','microphone'], origin=BASE) before goto, which gives the Chromium fake_device_0 (no zoom/torch/exposureCompensation caps). Inject the token via localStorage 'auth_token' (JSON.stringify). Rail 'on' state: aria-selected is not rendered, so check the caption color rgb(212,175,55) inside the rail-<id> parent. Tool inner_text starts with an icon glyph line. GET /streams/{sid} doesn't expose 'filter'; check db.streams.filter. Saving a custom filter from a default Vision gives an all-default filter (Vision shows off). Create one with effects via the API to verify the preset."
+}

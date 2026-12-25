@@ -187,7 +187,7 @@ private class VisionGl(frag: String) {
     val target = if (VisionStore.meter != null) min(1.2f, max(-0.9f, (0.45f - meterLuma) * 2.2f)) // tap-to-brightness
       else if (s.autoLow) min(1.2f, max(0f, (0.42f - luma) * 2.6f)) else 0f
     autoEV += (target - autoEV) * 0.08f
-    u("uAutoEV", autoEV)
+    u("uAutoEV", autoEV + VisionStore.ev * 0.5f)
     GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, slot.fbo)
     GLES20.glViewport(0, 0, w, h)
     GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)

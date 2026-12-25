@@ -2,7 +2,7 @@ import { useSyncExternalStore } from "react";
 import { Platform } from "react-native";
 
 import { storage } from "@/src/utils/storage";
-import { cameraFocusNative, cameraZoomNative } from "@/src/vision/engine";
+import { camExposure, camFocus, camInfo, camTorch, camZoom } from "@/src/vision/engine";
 
 // One source of truth for the live/call camera, shared by hosts, co-hosts, guests and calls.
 // Three independent things:
@@ -17,9 +17,12 @@ export type FocusMark = { x: number; y: number; at: number; mode: "hardware" | "
 export type CameraChoice = { id: string; label: string };
 type State = {
   want: Facing; actual: Facing; mirrorPreview: boolean; switching: boolean; lastMs: number | null; error: string | null;
-  zoom: number; maxZoom: number; focus: FocusMark | null; cameraId: string | null; live: boolean; // live: a LiveKit camera track is running (zoom/focus/picker act on it) // cameraId: a browser webcam picked by the streamer
+  // zoom is what the streamer sees on the buttons (0.5 = ultra-wide). live: a LiveKit camera track is running.
+  zoom: number; minZoom: number; maxZoom: number; focus: FocusMark | null; cameraId: string | null; live: boolean;
+  torch: boolean; torchOk: boolean; ev: number; evMin: number; evMax: number;
 };
-let state: State = { want: "front", actual: "front", mirrorPreview: true, switching: false, lastMs: null, error: null, zoom: 1, maxZoom: Platform.OS === "web" ? 1 : 5, focus: null, cameraId: null, live: false };
+const FALLBACK = { zoom: 1, minZoom: 1, maxZoom: Platform.OS === "web" ? 1 : 5, focus: null, torch: false, torchOk: false, ev: 0, evMin: 0, evMax: 0 };
+let state: State = { want: "front", actual: "front", mirrorPreview: true, switching: false, lastMs: null, error: null, cameraId: null, live: false, ...FALLBACK };
 const subs = new Set<() => void>();
 const set = (p: Partial<State>) => { state = { ...state, ...p }; subs.forEach((f) => f()); };
 
@@ -37,10 +40,11 @@ export function setMirrorPreview(on: boolean) {
   storage.setItem("live_mirror_preview", on ? "1" : "0").catch(() => {});
 }
 /** Ask for a lens. Rapid taps just update the target; the switcher runs one switch at a time and settles on the latest. */
+export function clearCameraError() { if (state.error) set({ error: null }); }
 export function requestFacing(f: Facing) { set({ want: f, error: null }); }
 export const toggleFacing = () => requestFacing(state.want === "front" ? "back" : "front");
 /** Fresh session (a new live or call): start on the front lens, nothing pending. */
-export function resetLiveCamera() { current = null; set({ want: "front", actual: "front", switching: false, error: null, zoom: 1, maxZoom: Platform.OS === "web" ? 1 : 5, focus: null, live: false }); }
+export function resetLiveCamera() { current = null; ultra = null; set({ want: "front", actual: "front", switching: false, error: null, live: false, ...FALLBACK }); }
 
 export const facingMode = (f: Facing) => (f === "front" ? "user" : "environment");
 const fromMode = (m?: string): Facing | null => (m === "user" ? "front" : m === "environment" ? "back" : null);
@@ -59,53 +63,112 @@ export function cameraPublished(track: any) {
 /** Capture options for starting the camera: the picked browser webcam, else the wanted lens. */
 export const captureOptions = () => (Platform.OS === "web" && state.cameraId ? { deviceId: state.cameraId } : { facingMode: facingMode(state.want) });
 
-// ---- zoom ----
-const webCaps = (): any => { try { return current?.mediaStreamTrack?.getCapabilities?.() ?? {}; } catch { return {}; } };
-/** New lens / new track: zoom back to 1x and learn how far this lens can zoom. */
+// ---- zoom, focus, brightness, light ----
+const web = Platform.OS === "web";
+const ms = () => current?.mediaStreamTrack;
+const webCaps = (): any => { try { return ms()?.getCapabilities?.() ?? {}; } catch { return {}; } };
+/** Native control id: iOS the capture deviceId, Android the camera track id. */
+const nid = () => { try { return (Platform.OS === "ios" ? ms()?.getSettings?.()?.deviceId : ms()?.id) ?? ""; } catch { return ""; } };
+const front = () => state.actual === "front";
+let ultra: { id: string; on: boolean } | null = null; // iPhone 0.5x: the separate ultra-wide lens
+let gpuZoom = false;
+let webAdv: any = {};
+const webApply = (p: any): Promise<void> => { webAdv = { ...webAdv, ...p }; return (ms()?.applyConstraints?.({ advanced: [webAdv] }) ?? Promise.resolve()).catch((e: any) => { throw e; }); };
+
+/** New lens / new track: zoom back to 1x, focus automatic, light off, and learn what this lens can do. */
 function lensReady() {
-  const front = state.actual === "front";
-  let max = Platform.OS === "web" ? 1 : 5; // camera preview fallback (no live track yet); browsers can't zoom that preview
-  if (current) {
-    if (Platform.OS === "web") { const z = webCaps().zoom; max = z?.max ? z.max / (z.min || 1) : 1; }
-    else max = cameraZoomNative(1, front) ?? 1;
-    if (Platform.OS !== "web") cameraFocusNative(-1, -1, front);
+  webAdv = {};
+  if (!current) { set({ ...FALLBACK, live: false }); return; }
+  if (web) {
+    const c = webCaps();
+    set({ ...FALLBACK, live: true, maxZoom: c.zoom?.max ? c.zoom.max / (c.zoom.min || 1) : 1, torchOk: !!c.torch,
+      evMin: c.exposureCompensation ? Math.max(-2, c.exposureCompensation.min) : 0, evMax: c.exposureCompensation ? Math.min(2, c.exposureCompensation.max) : 0 });
+    if (c.zoom) webApply({ zoom: c.zoom.min || 1 }).catch(() => {});
+    return;
   }
-  set({ zoom: 1, maxZoom: Math.max(1, max), focus: null, live: !!current });
-  if (Platform.OS === "web" && current && webCaps().zoom) setZoom(1);
+  const i = camInfo(nid(), front());
+  gpuZoom = !!(i as any)?.gpuZoom;
+  if (Platform.OS === "ios" && i?.ultraWide && !i.isUltraWide) ultra = { id: i.ultraWide, on: false };
+  const onUltra = !!ultra?.on && !!i?.isUltraWide;
+  set({ ...FALLBACK, live: true, zoom: onUltra ? 0.5 : 1,
+    minZoom: onUltra || ultra ? 0.5 : Math.min(1, i?.minZoom ?? 1), maxZoom: onUltra ? 1 : Math.max(1, i?.maxZoom ?? 1),
+    torchOk: !!i?.torch, evMin: i?.evMin ?? 0, evMax: i?.evMax ?? 0 });
+  camFocus(-1, -1, nid(), front());
 }
+
+let lensBusy = false;
+/** iPhone: move between the ultra-wide (0.5x) and the main lens. Same track, the capturer reopens on the other lens. */
+async function switchUltra(on: boolean) {
+  if (!ultra || ultra.on === on || lensBusy || !ms()?.applyConstraints) return;
+  lensBusy = true;
+  const c: any = { ...(ms().getSettings?.() ?? {}) };
+  delete c.groupId;
+  if (on) { c.deviceId = ultra.id; delete c.facingMode; } else { delete c.deviceId; c.facingMode = "environment"; }
+  try { await timeout(ms().applyConstraints(c), 3000); ultra.on = on; } catch { set({ error: "Couldn't change lens" }); }
+  lensBusy = false;
+  lensReady();
+}
+
 let zoomQ: any = null;
-/** Pinch zoom on the live camera, 1x..maxZoom. iOS: lens zoom. Android: GPU crop. Browser: the camera's own zoom when it has one. */
+/** Pinch / preset zoom on the live camera. iOS: lens zoom (0.5x = ultra-wide lens). Android: the camera's zoom
+ *  (0.5x where the phone exposes it), else a GPU crop. Browser: the camera's own zoom when it has one. */
 export function setZoom(z: number) {
-  const v = Math.max(1, Math.min(state.maxZoom, Math.round(z * 20) / 20));
+  if (Platform.OS === "ios" && ultra && current) {
+    if (z < 0.95 && !ultra.on && state.minZoom <= 0.5) { set({ zoom: 0.5 }); switchUltra(true); return; }
+    if (z > 1.02 && ultra.on) { switchUltra(false).then(() => { if (z > 1.05 && !ultra?.on) setZoom(z); }); return; } // e.g. 2x from 0.5x: main lens, then zoom
+  }
+  const lo = Platform.OS === "ios" && ultra && !ultra.on ? 1 : state.minZoom; // below 1x on iPhone means the ultra-wide lens
+  const v = Math.max(lo, Math.min(state.maxZoom, Math.round(z * 20) / 20));
   if (v === state.zoom) return;
   set({ zoom: v });
   if (!current) return; // camera preview fallback: the screen passes zoom to the camera view
-  if (Platform.OS !== "web") { cameraZoomNative(v, state.actual === "front"); return; }
+  if (!web) { camZoom(Platform.OS === "ios" && ultra?.on ? v * 2 : v, nid(), front(), gpuZoom); return; }
   const c = webCaps().zoom;
   if (!c) return;
   clearTimeout(zoomQ); // browsers apply constraints slowly: coalesce pinch updates
-  zoomQ = setTimeout(() => { current?.mediaStreamTrack?.applyConstraints?.({ advanced: [{ zoom: Math.min(c.max, (c.min || 1) * state.zoom) }] }).catch(() => {}); }, 40);
+  zoomQ = setTimeout(() => webApply({ zoom: Math.min(c.max, (c.min || 1) * state.zoom) }).catch(() => {}), 40);
 }
+/** One-tap framing: 0.5x (when the phone has it), 1x and 2x. */
+export const zoomPresets = (s: State = state) => [0.5, 1, 2].filter((z) => z >= s.minZoom - 0.01 && (z <= s.maxZoom + 0.01 || (z === 2 && Platform.OS === "ios" && !!ultra)));
 /** expo-camera's zoom prop (0..1 of the lens's digital range) for the preview fallback. */
-export const previewZoomProp = (z: number) => Math.min(1, (z - 1) / 20);
+export const previewZoomProp = (z: number) => Math.min(1, Math.max(0, (z - 1) / 20));
 
-// ---- tap to focus / brightness ----
-/** x,y: where the streamer tapped on their full-screen preview, 0..1 from the top-left. */
-export function focusAt(x: number, y: number) {
+/** x,y: where the streamer tapped on their preview (full screen, or their guest box), 0..1 from the top-left. sx/sy: screen point for the ring. */
+export function focusAt(x: number, y: number, sx?: number, sy?: number) {
   const tx = previewMirror() ? 1 - x : x; // the preview may be mirrored, the camera picture is not
   let mode: FocusMark["mode"] = null;
-  if (current && Platform.OS !== "web") mode = cameraFocusNative(tx, y, state.actual === "front");
+  if (current && !web) mode = camFocus(tx, y, nid(), front());
   else if (current) {
     const caps = webCaps();
     if (caps.focusMode || caps.exposureMode || caps.pointsOfInterest) {
       const adv: any = { pointsOfInterest: [{ x: tx, y }] };
       if (caps.focusMode?.includes?.("single-shot")) adv.focusMode = "single-shot";
       if (caps.exposureMode?.includes?.("continuous")) adv.exposureMode = "continuous";
-      current.mediaStreamTrack.applyConstraints({ advanced: [adv] }).catch(() => {});
+      webApply(adv).catch(() => {});
       mode = "hardware";
     }
   }
-  set({ focus: { x, y, at: Date.now(), mode } });
+  set({ focus: { x: sx ?? x, y: sy ?? y, at: Date.now(), mode }, ev: 0 });
+  if (state.evMax > state.evMin) setExposure(0);
+}
+/** Brightness slider after a tap, in EV stops. */
+export function setExposure(ev: number) {
+  const v = Math.max(state.evMin, Math.min(state.evMax, Math.round(ev * 10) / 10));
+  set({ ev: v });
+  if (!current) return;
+  if (web) { if (webCaps().exposureCompensation) webApply({ exposureCompensation: v }).catch(() => {}); return; }
+  camExposure(v, nid(), front());
+}
+/** The phone's light (back camera). */
+export function setTorch(on: boolean) {
+  const back = current ? state.actual === "back" : state.want === "back";
+  if (!current || !state.torchOk) { set({ error: !back ? "Switch to the back camera to use the light" : "This camera has no light" }); return; }
+  if (web) {
+    webApply({ torch: on }).then(() => set({ torch: on, error: null })).catch(() => { webAdv = { ...webAdv, torch: false }; set({ torch: false, error: "The light couldn't turn on on this camera" }); });
+    return;
+  }
+  if (camTorch(on, nid(), front())) set({ torch: on, error: null });
+  else set({ torch: false, error: "The light couldn't turn on on this phone" });
 }
 
 // ---- browser webcam picker ----
@@ -135,6 +198,7 @@ async function applyFacing(track: any, f: Facing) {
   if (Platform.OS !== "web" && typeof ms?.applyConstraints === "function") {
     // react-native-webrtc: change the lens on the running capturer. Keeping the current size/frame rate
     // keeps the orientation and aspect ratio; the track, its video effects and the publication are unchanged.
+    if (ultra) ultra.on = false;
     const c: any = { ...(ms.getSettings?.() ?? {}) };
     delete c.deviceId;
     delete c.groupId;

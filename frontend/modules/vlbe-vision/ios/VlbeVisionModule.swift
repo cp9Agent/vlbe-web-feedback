@@ -41,10 +41,14 @@ public class VlbeVisionModule: Module {
     return r
   }
 
-  // The live camera is AVFoundation's wide-angle lens (what WebRTC's capturer uses); AVCaptureDevice objects are
-  // shared, so configuring it here changes the running capture session: real optical/sensor zoom, focus and exposure.
-  private func device(_ front: Bool) -> AVCaptureDevice? {
-    AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: front ? .front : .back)
+  // The live camera is the AVCaptureDevice WebRTC is capturing from (its uniqueID comes from the track settings).
+  // AVCaptureDevice objects are shared, so configuring it here changes the running capture session:
+  // real lens zoom, focus, exposure and torch, with no restart.
+  private func device(_ id: String, _ front: Bool) -> AVCaptureDevice? {
+    AVCaptureDevice(uniqueID: id) ?? AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: front ? .front : .back)
+  }
+  private func configure(_ d: AVCaptureDevice, _ f: (AVCaptureDevice) -> Void) -> Bool {
+    do { try d.lockForConfiguration(); f(d); d.unlockForConfiguration(); return true } catch { return false }
   }
 
   public func definition() -> ModuleDefinition {
@@ -67,27 +71,55 @@ public class VlbeVisionModule: Module {
       return d.flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
     }
 
-    // Zoom the live camera. Returns the max zoom this lens allows (capped at 10x for quality).
-    Function("cameraZoom") { (z: Double, front: Bool) -> Double in
-      guard let d = self.device(front) else { return 1 }
+    // What this lens can do: zoom range, torch, exposure bias range, and the 0.5x ultra-wide lens if the phone has one.
+    Function("cameraInfo") { (id: String, front: Bool) -> String in
+      guard let d = self.device(id, front) else { return "{}" }
+      let uw = front ? nil : AVCaptureDevice.default(.builtInUltraWideCamera, for: .video, position: .back)
+      let r: [String: Any] = ["hw": true, "minZoom": 1, "maxZoom": max(1, min(Double(d.activeFormat.videoMaxZoomFactor), 10)),
+                              "torch": d.hasTorch && d.isTorchModeSupported(.on), "evMin": max(-2, Double(d.minExposureTargetBias)), "evMax": min(2, Double(d.maxExposureTargetBias)),
+                              "ultraWide": uw?.uniqueID ?? NSNull(), "isUltraWide": d.deviceType == .builtInUltraWideCamera]
+      let j = try? JSONSerialization.data(withJSONObject: r)
+      return j.flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+    }
+
+    Function("cameraZoom") { (z: Double, id: String, front: Bool) -> Bool in
+      guard let d = self.device(id, front) else { return false }
       let mx = max(1, min(Double(d.activeFormat.videoMaxZoomFactor), 10))
-      do { try d.lockForConfiguration(); d.videoZoomFactor = CGFloat(max(1, min(z, mx))); d.unlockForConfiguration() } catch {}
-      return mx
+      return self.configure(d) { $0.videoZoomFactor = CGFloat(max(1, min(z, mx))) }
     }
 
     // Focus + expose on a spot. x/y are the true (un-mirrored) upright picture, 0..1 from the top-left.
-    Function("cameraFocus") { (x: Double, y: Double, front: Bool) -> String in
-      guard let d = self.device(front), x >= 0 else { return "none" }
+    Function("cameraFocus") { (x: Double, y: Double, id: String, front: Bool) -> String in
+      guard let d = self.device(id, front) else { return "none" }
       let p = CGPoint(x: y, y: 1 - x) // upright portrait -> sensor (landscape) coordinates
       var did = false
-      do {
-        try d.lockForConfiguration()
+      let ok = self.configure(d) { d in
+        if x < 0 { // back to automatic, centred
+          if d.isFocusModeSupported(.continuousAutoFocus) { d.focusMode = .continuousAutoFocus }
+          if d.isExposureModeSupported(.continuousAutoExposure) { d.exposureMode = .continuousAutoExposure }
+          d.setExposureTargetBias(0, completionHandler: nil)
+          return
+        }
         if d.isFocusPointOfInterestSupported && d.isFocusModeSupported(.autoFocus) { d.focusPointOfInterest = p; d.focusMode = .autoFocus; did = true }
         if d.isExposurePointOfInterestSupported && d.isExposureModeSupported(.continuousAutoExposure) { d.exposurePointOfInterest = p; d.exposureMode = .continuousAutoExposure; did = true }
         d.isSubjectAreaChangeMonitoringEnabled = false
-        d.unlockForConfiguration()
-      } catch { return "none" }
-      return did ? "hardware" : "none"
+      }
+      return ok && did ? "hardware" : "none"
+    }
+
+    // Fine brightness after a tap: exposure bias in EV stops (-2..2).
+    Function("cameraExposure") { (ev: Double, id: String, front: Bool) -> Bool in
+      guard let d = self.device(id, front) else { return false }
+      let v = Float(max(Double(d.minExposureTargetBias), min(Double(d.maxExposureTargetBias), ev)))
+      return self.configure(d) { $0.setExposureTargetBias(v, completionHandler: nil) }
+    }
+
+    // The phone's light (back lens only), kept on while the camera runs.
+    Function("cameraTorch") { (on: Bool, id: String, front: Bool) -> Bool in
+      guard let d = self.device(id, front), d.hasTorch, d.isTorchModeSupported(on ? .on : .off) else { return false }
+      return self.configure(d) { d in
+        if on { try? d.setTorchModeOn(level: min(1, AVCaptureDevice.maxAvailableTorchLevel)) } else { d.torchMode = .off }
+      }
     }
 
     Function("capabilities") { () -> String in

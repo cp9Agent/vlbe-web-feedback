@@ -21,6 +21,7 @@ android {
 dependencies {
   // WebRTC video-effects API (ProcessorProvider / VideoFrameProcessor) and the prefixed livekit.org.webrtc classes
   implementation project(':livekit_react-native-webrtc')
+  implementation 'com.facebook.react:react-android' // ReactContext: reach the WebRTC module's live camera session
   // on-device person segmentation (background removal / blur, silhouette effects)
   implementation 'com.google.mlkit:segmentation-selfie:16.0.0-beta6'
 }
