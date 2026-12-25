@@ -339,3 +339,6 @@ User asked to replace floating guest boxes (GuestBoxes in app/stream/[id].tsx + 
 - Mirroring only in local renderer (LiveKit VideoTrack mirror / web scaleX / expo-camera preview wrapper). Published video never mirrored. Rear lens never mirrored.
 - Host, co-host, guest (guest-flip-camera), and calls share it. Mirror toggle: Tools › Camera › tool-mirror-preview.
 - Physical-device verification pending (front/rear, viewer sees unmirrored text, <500ms switch).
+- Pinch zoom (host): iOS real lens zoom (AVCaptureDevice videoZoomFactor, ≤10x); Android GPU crop in VlBΞ Vision capture processor (≤4x, viewers see it); browser: track zoom capability; preview fallback: expo-camera zoom prop. Zoom chip resets.
+- Tap to focus: iOS hardware focus+exposure point; Android brightness metering on tapped spot (GPU exposure); browser pointsOfInterest when supported. Focus ring UI.
+- Browser webcam picker: Tools › Camera › Choose camera (restartTrack deviceId, persisted, fallback on failure).

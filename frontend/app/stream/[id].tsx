@@ -44,7 +44,8 @@ import { VisionStudio } from "@/src/components/vision/VisionStudio";
 import { replaceVision, useVision, visionBurst } from "@/src/vision/store";
 import { DEFAULT_VISION, isActive, type Vision } from "@/src/vision/types";
 import { startLagWatch } from "@/src/perf/monitor";
-import { resetLiveCamera, setMirrorPreview, toggleFacing, useLiveCamera } from "@/src/liveCamera";
+import { focusAt, getLiveCamera, previewZoomProp, resetLiveCamera, setMirrorPreview, setZoom, toggleFacing, useLiveCamera } from "@/src/liveCamera";
+import { CameraAssist, CameraPickerSheet } from "@/src/components/live/CameraAssist";
 import { enqueueSpeak, stopSpeaking } from "@/src/speech";
 import { SoundBoard, useSoundSetup } from "@/src/components/SoundBoard";
 import { PAD_MAX_MS, playSound, setGiftSoundOverrides, SoundRef, stopSound } from "@/src/giftSound";
@@ -68,7 +69,7 @@ export default function StreamScreen() {
   const insets = useSafeAreaInsets();
   const { user, refresh: refreshUser } = useAuth();
   const qc = useQueryClient();
-  const { width } = useWindowDimensions();
+  const { width, height: winH } = useWindowDimensions();
   const camRef = useRef<CameraView>(null);
   const [text, setText] = useState("");
   const [cam, reqCam] = useCameraPermissions();
@@ -139,6 +140,7 @@ export default function StreamScreen() {
   const vision = useVision();
   const visionOn = isActive(vision);
   const [visionOpen, setVisionOpen] = useState(false);
+  const [camPickOpen, setCamPickOpen] = useState(false);
   // VlBΞ Signature: when you start broadcasting (streamer or guest), your saved camera look comes back automatically
   const onAir = !!stream.data && (stream.data.host.user_id === user?.user_id || (live.data?.guests ?? []).some((x) => x.user_id === user?.user_id));
   const sigDone = useRef(false);
@@ -460,6 +462,7 @@ export default function StreamScreen() {
     return () => clearTimeout(t);
   }, [viewerMedia, mediaTrouble]);
 
+  const zoomBase = useRef(1); // pinch zoom start level (hook must stay above the early return)
   if (stream.isLoading) return <View style={s.root}><Loading /></View>;
 
   const events = [...(lv?.gifts ?? []), ...extra.filter((e) => !(lv?.gifts ?? []).some((g) => g.id === e.id))];
@@ -510,7 +513,9 @@ export default function StreamScreen() {
   const hostItems: Record<string, ToolItem[]> = {
     camera: [
       { testID: "tool-flip-camera", label: facing === "front" ? "Switch to back camera" : "Switch to front camera", icon: "camera-reverse-outline", onPress: run(toggleFacing), hidden: !cam?.granted },
-      { testID: "tool-mirror-preview", label: camLens.mirrorPreview ? "Mirror my preview: on" : "Mirror my preview: off", icon: "swap-horizontal-outline", on: camLens.mirrorPreview, hint: "Viewers always see you unmirrored", onPress: () => setMirrorPreview(!camLens.mirrorPreview) },
+      { testID: "tool-camera-picker", label: "Choose camera", icon: "videocam-outline", hint: "Webcams and capture cards", onPress: run(() => setCamPickOpen(true)), hidden: Platform.OS !== "web" || !cam?.granted || !camLens.live },
+      { testID: "tool-zoom-reset", label: camLens.zoom > 1.01 ? `Zoom ${camLens.zoom.toFixed(1)}× (reset)` : "Pinch the video to zoom", icon: "search-outline", hint: "Tap to focus", onPress: () => setZoom(1), hidden: !cam?.granted },
+      { testID: "tool-mirror-preview", label: camLens.mirrorPreview ? "Mirror my preview: on" : "Mirror my preview: off", icon: "swap-horizontal-outline", on: camLens.mirrorPreview, hint: "Viewers see unmirrored", onPress: () => setMirrorPreview(!camLens.mirrorPreview) },
       { testID: "tool-screen-share", label: sharing ? "Stop screen share" : "Share my screen", icon: "phone-portrait-outline", on: sharing, onPress: run(() => setGameOpen(true)) },
       { testID: "clean-view-button", label: "Clean view", icon: "eye-off-outline", onPress: run(() => pickMode("clean")) },
     ],
@@ -581,6 +586,14 @@ export default function StreamScreen() {
   );
   const swipe = Gesture.Pan().activeOffsetX([-28, 28]).failOffsetY([-18, 18]).runOnJS(true)
     .onEnd((e) => { if (Math.abs(e.translationX) > 60) pickMode(cycleMode(mode, e.translationX < 0 ? 1 : -1)); });
+  // Streamer camera: pinch to zoom, tap to focus + set brightness on that spot (full-screen camera only; tiles keep their own taps)
+  const camTouch = !!broadcasting && !sharing;
+  const pinch = Gesture.Pinch().enabled(camTouch).runOnJS(true)
+    .onBegin(() => { zoomBase.current = getLiveCamera().zoom; })
+    .onUpdate((e) => setZoom(zoomBase.current * e.scale));
+  const focusTap = Gesture.Tap().enabled(camTouch && !gridOn).maxDuration(250).maxDistance(10).runOnJS(true)
+    .onEnd((e, ok) => { if (ok) focusAt(e.x / width, e.y / winH); });
+  const camGestures = Gesture.Simultaneous(swipe, pinch, focusTap);
 
   return (
     <KeyboardAvoidingView behavior="padding" style={s.root}>
@@ -593,7 +606,7 @@ export default function StreamScreen() {
         <View testID="host-camera-view" style={s.video}>
           {/* the camera preview mirrors the front lens by itself; undo that when Mirror my preview is off */}
           <View style={{ flex: 1, transform: [{ scaleX: facing === "front" && !camLens.mirrorPreview ? -1 : 1 }] }}>
-            <CameraView ref={camRef} style={{ flex: 1 }} facing={facing} onCameraReady={() => setCamReady(true)} animateShutter={false} />
+            <CameraView ref={camRef} style={{ flex: 1 }} facing={facing} zoom={previewZoomProp(camLens.zoom)} onCameraReady={() => setCamReady(true)} animateShutter={false} />
           </View>
         </View>
       ) : currentFrame && isLive ? (
@@ -622,7 +635,7 @@ export default function StreamScreen() {
         </>
       )}
       {/* Swipe left/right anywhere on the video to change the interface mode (media keeps running) */}
-      <GestureDetector gesture={swipe}>
+      <GestureDetector gesture={camGestures}>
         <View testID="mode-swipe-area" style={StyleSheet.absoluteFill}>
           {gridOn && hostPerson && (
             <LiveGrid lv={lv} host={hostPerson} myId={user?.user_id} isHost={isHost} showLabels={mode !== "clean"}
@@ -858,6 +871,8 @@ export default function StreamScreen() {
         title={giftTo ? `Gift @${giftTo.username}` : undefined}
         onSend={sendGift} onGetCoins={() => { setGiftOpen(false); router.push("/wallet"); }} />
       <GuestActions sid={id} pick={manage} myId={user?.user_id} onClose={() => setManage(null)} />
+      {camTouch && <CameraAssist width={width} height={winH} top={headerH + spacing.md} />}
+      <CameraPickerSheet visible={camPickOpen} onClose={() => setCamPickOpen(false)} />
       <VisionStudio visible={visionOpen} onClose={() => setVisionOpen(false)} sid={id} isHost={isHost} sync={lv?.vision_sync ?? null} />
     </KeyboardAvoidingView>
   );

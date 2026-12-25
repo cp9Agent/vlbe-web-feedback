@@ -8,7 +8,7 @@ import { getMixer, setMixer, useMixer } from "@/src/liveMixer";
 import { setMediaConnected, setQuality, setSpeaking, useTiles } from "@/src/liveTiles";
 import { attachVision, detachVision } from "@/src/vision/engine";
 import { setCamTrack } from "@/src/perf/monitor";
-import { cameraPublished, facingMode, getLiveCamera, previewMirror, syncLens, useLiveCamera } from "@/src/liveCamera";
+import { cameraPublished, captureOptions, getLiveCamera, previewMirror, syncLens, useLiveCamera } from "@/src/liveCamera";
 import { loadVideoQuality, qualityOptions, readSenderStats, readViewerStats, StreamStats, VideoQuality } from "@/src/videoQuality";
 import type { LiveRoomProps } from "@/src/components/LiveRoom";
 
@@ -161,7 +161,7 @@ function Tracks({ style, publish, video, muted, cameraOff, screenShare, hostId, 
   const camState = useLiveCamera();
   useEffect(() => {
     if (!publish || !video || !localParticipant) return;
-    localParticipant.setCameraEnabled(!cameraOff && !audioOnly, { facingMode: facingMode(getLiveCamera().want) })
+    localParticipant.setCameraEnabled(!cameraOff && !audioOnly, captureOptions())
       .then((pub: any) => {
         if (!pub?.track) return;
         cameraPublished(pub.track); // record the lens actually in use

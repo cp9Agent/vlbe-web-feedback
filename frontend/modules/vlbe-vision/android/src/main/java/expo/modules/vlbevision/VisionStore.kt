@@ -37,6 +37,11 @@ class VisionSettings(j: JSONObject) {
 
 object VisionStore {
   @Volatile var settings: VisionSettings? = null
+  const val MAX_ZOOM = 4f
+  @Volatile var zoom = 1f // live camera zoom (GPU crop), 1 = off
+  @Volatile var meter: FloatArray? = null // tap-to-brightness spot: true upright picture, 0..1 from top-left
+  val NEUTRAL by lazy { VisionSettings(JSONObject("{}")) } // no effects: zoom / brightness only
+  val assist get() = zoom > 1.01f || meter != null
   @Volatile private var stats: String = "{}"
   private var power: PowerManager? = null
   private var shaderSrc: String? = null

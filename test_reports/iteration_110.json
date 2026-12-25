@@ -1,0 +1,28 @@
+{
+  "summary": "Frontend retest of Pinch Zoom Live, Tap to Focus and Camera Picker on the web at 390x844, with maya as host, leo as viewer and the Chromium fake camera. All requested checks pass. The fast-swipe fix works: fast mouse swipes left and right (6 steps x 15ms, 160px) and a fast CDP touch swipe all change the mode (live-mode-label shows 'Minimal Mode' / 'Creator Mode') with no focus-ring. A plain mouse tap and a touch tap still show focus-ring, which is gone by 2.3s. The focus ring label is 12px, 14px tall (one line, 108px wide inside the 120px ring) and reads 'Not on this camera'. On the web expo-camera fallback, a two-finger CDP pinch shows no zoom-chip, and the tool label stays 'Pinch the video to zoom'. Tools > Camera hides tool-camera-picker (count 0) and still shows tool-zoom-reset, tool-flip-camera and tool-mirror-preview. The stream screen loads with no ErrorBoundary or hook errors for host and viewer, and there are no pageerrors or console errors. zoomBase useRef is at line 465, above the early return at 466, and no hooks come after it. Regression: flip works (label changes front/back and the sheet closes), mirror toggles on/off, host and viewer chat work, and end live returns home with is_live=false in the DB. The viewer sees no focus ring or zoom chip, and swiping changes the viewer's mode.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Host Tools > Camera sheet", "issues": ["Tile hints are cut off on one line at 390px: 'Tap the video to f…' (tool-zoom-reset) and 'Viewers always se…' (tool-mirror-preview). Cosmetic, LOW."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/ui_prep_iter107.py"],
+  "action_items": [
+    "LOW (optional): let the Camera sheet tile hints wrap to 2 lines, or shorten them, so 'Tap the video to focus' and 'Viewers always see you unmirrored' are readable."
+  ],
+  "critical_code_review_comments": [
+    "app/stream/[id].tsx is still 915 lines (over 700). Split out the gesture and camera-assist wiring when convenient.",
+    "liveCamera.ts: maxZoom is 1 on web until a LiveKit track reports zoom capability. setZoom clamps to 1, so the fallback CameraView zoom prop stays 0. This is correct.",
+    "tool-camera-picker is hidden when !camLens.live. The live flag is set in lensReady() from `current`. Make sure cameraPublished() is called every time the LiveKit track is (re)published, or the picker stays hidden on web lives that use LiveKit."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "N/A", "frontend": "100% (all 5 requested check groups pass)"},
+  "seed_data_creation": "TEST_ lives live_ef455c4c1c1e, live_8039eceff92d, live_d76a29ab10e9 and live_0a61272d7845 (all ended). Chat messages 'TEST_iter110 host hello' and 'TEST_iter110 viewer hi'.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Login via UI fill was flaky (hydration). Instead, inject the token: localStorage.setItem('auth_token', JSON.stringify(token)), then goto /stream/<sid>. Get the token with `python ui_prep_iter107.py token`. Create a fresh live with `python ui_prep_iter107.py golive` right before each host page (a closed page ends the live). Tools: host-more-tools then rail-camera opens live-sheet-camera. CDP Input.dispatchTouchEvent works for pinch and touch swipe.",
+  "rca_of_issue": "All iteration 109 findings are verified fixed: the hooks order (useRef above the early return), the fast swipe firing focus (Tap.maxDistance(10)), the picker on the web fallback (hidden unless a LiveKit track is live) and the zoom chip on the web fallback (maxZoom 1 without zoom capability)."
+}

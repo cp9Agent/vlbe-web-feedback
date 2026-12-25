@@ -19,6 +19,12 @@ class VlbeVisionModule : Module() {
     Function("setSettings") { json: String -> VisionStore.set(json) }
     Function("getStats") { VisionStore.statsJson() }
     Function("vitals") { VisionStore.vitals() }
+    // WebRTC owns the Camera2 session on Android, so zoom is a GPU crop in our capture processor (viewers see it)
+    // and a tap meters brightness on that spot. Hardware focus stays on the camera's continuous autofocus.
+    Function("cameraZoom") { z: Double, _front: Boolean -> VisionStore.zoom = z.toFloat().coerceIn(1f, VisionStore.MAX_ZOOM); VisionStore.MAX_ZOOM.toDouble() }
+    Function("cameraFocus") { x: Double, y: Double, _front: Boolean ->
+      VisionStore.meter = if (x < 0) null else floatArrayOf(x.toFloat(), y.toFloat()); if (x < 0) "none" else "brightness"
+    }
     Function("capabilities") { "{\"face\":false,\"person\":true,\"registered\":true}" }
   }
 }

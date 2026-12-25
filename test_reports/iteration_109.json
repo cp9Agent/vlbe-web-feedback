@@ -1,0 +1,36 @@
+{
+  "summary": "Frontend test of Pinch Zoom Live, Tap to Focus and Laptop Camera Picker on the web at 390x844, with maya as host, leo as viewer and the Chromium fake camera. CRITICAL bug found and fixed: the stream screen crashed for everyone with 'Rendered more hooks than during the previous render'. The cause was the new `const zoomBase = useRef(1)` at app/stream/[id].tsx:590, which ran after the early return `if (stream.isLoading) return ...` at line 465. I moved it above the early return. After the fix, all requested checks pass. Tools > Camera shows the picker ('Choose camera'), zoom ('Pinch the video to zoom'), flip and mirror tools. The picker sheet lists 'fake_device_0 / In use'. Tapping a camera closes the sheet and saves live_camera_id in localStorage. Tapping the video shows the focus ring at the tap point with 'Not on this camera' (expected on the web fallback); it is gone by 2.1s. A CDP two-finger pinch shows zoom-chip '1.7×' and the tool label 'Zoom 1.7× (reset)'; tapping the chip resets zoom and hides it. Pinching in at 1× shows no chip. Swipe left/right still changes the mode with mouse and touch. Flip and mirror work, host chat works, and end live works. Viewer leo sees no focus ring or zoom chip, and chat and the gift sheet work. New MEDIUM bug: a fast swipe (under 250ms) changes the mode and also fires tap-to-focus.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Stream screen hooks order", "issue": "CRITICAL (FIXED by testing agent). useRef(1) for zoomBase came after the stream.isLoading early return. The screen crashed into the ErrorBoundary ('Rendered more hooks than during the previous render') on every stream open, for host and viewer. Moved above the early return at app/stream/[id].tsx:465.", "testID": "mode-swipe-area", "priority": "CRITICAL"},
+      {"component": "Gesture composition: swipe + focusTap", "issue": "A quick horizontal swipe (about 150ms, 160px) changes the mode AND shows focus-ring, because Gesture.Simultaneous(swipe, pinch, focusTap) runs the Tap's onEnd with ok=true. Tap has maxDuration(250) but no maxDistance. Reproduced with both mouse and CDP touch. A slow swipe (about 500ms) is fine. On native, this would re-meter focus/exposure (cameraFocusNative) on every quick mode swipe. Fix: add .maxDistance(10) to focusTap, or use Gesture.Exclusive(swipe, focusTap) / requireExternalGestureToFail(swipe). Reference: app/stream/[id].tsx:594-596", "testID": "focus-ring", "priority": "MEDIUM"},
+      {"component": "Camera picker on the web CameraView fallback", "issue": "On web, the host uses the expo-camera CameraView fallback (no LiveKit track, current=null). pickCamera() only stores cameraId and returns, because there is no restartTrack. CameraView (stream/[id].tsx:609) is not given the deviceId, so with 2+ webcams the preview never changes, but the sheet marks the chosen camera 'In use'. This could not be checked visually because Chromium has only one fake device. Fix: pass the chosen camera to the fallback preview, or hide or label the picker when no LiveKit track is published. Reference: src/liveCamera.ts:118-122", "testID": "camera-choice-0", "priority": "MEDIUM"},
+      {"component": "Zoom chip on the web fallback", "issue": "On the web fallback, maxZoom stays 5 and the chip shows e.g. 1.7×. The fake webcam has no zoom capability, so the picture does not visibly change. The chip suggests a zoom that isn't happening. Fix: on web, gate zoom on the track or device zoom capability. Reference: src/liveCamera.ts:67,82", "testID": "zoom-chip", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Host live focus ring", "issues": ["The ring label is 10px and wraps onto 2 lines ('Not on this camera') in an 80px-wide box. It is readable with the text shadow, but small; consider 11-12px and a wider label."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/ui_prep_iter107.py"],
+  "action_items": [
+    "Review the hooks-order fix in app/stream/[id].tsx: zoomBase useRef moved above the `if (stream.isLoading) return` early return. Keep all new hooks above that line.",
+    "MEDIUM: stop quick swipes from triggering tap-to-focus. Add .maxDistance(10) to focusTap, or compose with Gesture.Exclusive / requireExternalGestureToFail(swipe) (app/stream/[id].tsx:594-596).",
+    "MEDIUM: the camera picker does nothing on the web CameraView fallback (no LiveKit track). Pass the deviceId to the preview, or hide/disable the picker until a LiveKit track exists.",
+    "LOW: on web, show the zoom chip and pinch only when the camera supports zoom (or do a CSS scale on the fallback preview)."
+  ],
+  "critical_code_review_comments": [
+    "app/stream/[id].tsx is 916 lines (over 700). Consider splitting out the gesture and camera-assist wiring.",
+    "liveCamera.ts focusAt: the mirrored x-flip and the 0..1 normalisation use width/winH of the full screen. That is fine because mode-swipe-area is absoluteFill.",
+    "resetLiveCamera() keeps cameraId on purpose (it is saved per browser). After a picked webcam is unplugged, captureOptions() will request a missing deviceId. Make sure there is a fallback to facingMode."
+  ],
+  "updated_files": ["/app/frontend/app/stream/[id].tsx (moved `const zoomBase = useRef(1)` above the isLoading early return: fixes the crash)"],
+  "success_rate": {"backend": "N/A", "frontend": "100% of requested checks after the crash fix (6/6 groups), 1 MEDIUM gesture bug, 1 MEDIUM and 1 LOW code-review finding"},
+  "seed_data_creation": "TEST_ lives live_a429c8596a42, live_50494a15dfee, live_9b33464afbf3, live_f8aeb63b069d, live_9af8f714eba8 and live_8e4e5da01a86 (all ended). Chat messages 'TEST_iter109 host hello' and 'TEST_iter109 viewer hi' on the TEST_ lives.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Pinch on web: use a CDP session (page.context.new_cdp_session(page)) with Input.dispatchTouchEvent, two touchPoints (id 1/2) moving apart on mode-swipe-area. RNGH picks it up and zoom-chip appears. Swipe: a fast swipe (6 steps x 15ms) also fires focus ring (bug); a slow swipe (12 x 40ms) does not. The mode label testID is live-mode-label (shows ~1.3s). The mirror toggle doesn't close the Camera sheet, but flip and picker do. Each page.goto/close ends the host live, so create a new one with ui_prep_iter107.py golive. Viewer tests work on a live started by the API alone.",
+  "rca_of_issue": "Crash: React hooks order. The new useRef was placed after a conditional early return, so the hook count changed between the loading render and the loaded render. Fixed by moving the hook up. Quick-swipe focus: RNGH Tap without maxDistance still succeeds after the pointer moves, as long as the gesture ends within maxDuration. With Simultaneous composition, both Pan and Tap succeed."
+}

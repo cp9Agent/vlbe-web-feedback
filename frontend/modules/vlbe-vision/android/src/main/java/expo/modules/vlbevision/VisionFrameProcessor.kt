@@ -37,9 +37,10 @@ class VisionFrameProcessor : VideoFrameProcessor {
   private var fails = 0
 
   override fun process(frame: VideoFrame, helper: SurfaceTextureHelper): VideoFrame {
-    val s = VisionStore.settings
+    val cfg = VisionStore.settings
+    val s = if (cfg?.on == true) cfg else if (VisionStore.assist) VisionStore.NEUTRAL else null
     val buf = frame.buffer
-    if (s == null || !s.on || fails > 5 || buf !is VideoFrame.TextureBuffer || Looper.myLooper() != helper.handler.looper) {
+    if (s == null || fails > 5 || buf !is VideoFrame.TextureBuffer || Looper.myLooper() != helper.handler.looper) {
       frame.retain(); return frame // the caller releases what we return, so a pass-through needs its own reference
     }
     return try {
@@ -93,6 +94,7 @@ private class VisionGl(frag: String) {
   private var bgXf = floatArrayOf(1f, 1f, 0f, 0f); private var bgAvg = floatArrayOf(0.3f, 0.3f, 0.3f); private var bgAspect = 1f
   @Volatile private var faceC = floatArrayOf(0.5f, 0.6f)
   @Volatile private var luma = 0.5f
+  private var zoomCur = 1f; @Volatile private var meterLuma = 0.45f
   private var autoEV = 0f; private var n = 0; private var level = 2; private var avgMs = 10.0
   private val t0 = SystemClock.elapsedRealtime(); private var frames = 0; private var fpsT = SystemClock.elapsedRealtime()
 
@@ -164,7 +166,11 @@ private class VisionGl(frag: String) {
     val oes = buf.type == VideoFrame.TextureBuffer.Type.OES
     prog = if (oes) progOes else progRgb
     GLES20.glUseProgram(prog)
-    val texMat = RendererCommon.convertMatrixFromAndroidGraphicsMatrix(buf.transformMatrix)
+    // smooth zoom: crop around the centre of the camera texture before everything else
+    zoomCur += (VisionStore.zoom - zoomCur) * 0.35f
+    val m = android.graphics.Matrix(buf.transformMatrix)
+    if (zoomCur > 1.005f) { m.preTranslate(0.5f, 0.5f); m.preScale(1f / zoomCur, 1f / zoomCur); m.preTranslate(-0.5f, -0.5f) }
+    val texMat = RendererCommon.convertMatrixFromAndroidGraphicsMatrix(m)
     GLES20.glUniformMatrix4fv(loc("uTexMat"), 1, false, texMat, 0)
     GLES20.glActiveTexture(GLES20.GL_TEXTURE0); GLES20.glBindTexture(if (oes) GLES11Ext.GL_TEXTURE_EXTERNAL_OES else GLES20.GL_TEXTURE_2D, buf.textureId); GLES20.glUniform1i(loc("uTex"), 0)
     GLES20.glActiveTexture(GLES20.GL_TEXTURE1); GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texMask); GLES20.glUniform1i(loc("uMask"), 1)
@@ -174,11 +180,12 @@ private class VisionGl(frag: String) {
 
     // small neutral copy for AI segmentation + scene brightness (every few frames, off the GL thread afterwards)
     val wantSeg = s.needsPerson && level > 0 && !segBusy && n % (if (level == 2) 2 else 4) == 0
-    if (wantSeg || n % 15 == 0) readSmall(w, h, rot, wantSeg)
+    if (wantSeg || n % (if (VisionStore.meter != null) 6 else 15) == 0) readSmall(w, h, rot, wantSeg)
 
     val upW = if (rot % 180 == 0) w else h; val upH = if (rot % 180 == 0) h else w
     setUniforms(s, w, h, rot, upW.toFloat() / upH)
-    val target = if (s.autoLow) min(1.2f, max(0f, (0.42f - luma) * 2.6f)) else 0f
+    val target = if (VisionStore.meter != null) min(1.2f, max(-0.9f, (0.45f - meterLuma) * 2.2f)) // tap-to-brightness
+      else if (s.autoLow) min(1.2f, max(0f, (0.42f - luma) * 2.6f)) else 0f
     autoEV += (target - autoEV) * 0.08f
     u("uAutoEV", autoEV)
     GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, slot.fbo)
@@ -235,6 +242,16 @@ private class VisionGl(frag: String) {
     var sum = 0L
     for (i in 0 until sw * sh step 7) { val o = i * 4; sum += (px.get(o).toInt() and 255) * 299 + (px.get(o + 1).toInt() and 255) * 587 + (px.get(o + 2).toInt() and 255) * 114 }
     luma = sum / 1000f / 255f / ((sw * sh + 6) / 7)
+    VisionStore.meter?.let { (tx, ty) -> // tapped spot (upright, top-left) -> buffer pixel (GL rows bottom-first)
+      val ux = tx; val uy = 1f - ty
+      val (bx, by) = when (rot) { 90 -> Pair(1f - uy, ux); 180 -> Pair(1f - ux, 1f - uy); 270 -> Pair(uy, 1f - ux); else -> Pair(ux, uy) }
+      val cx = (bx * sw).roundToInt(); val cy = (by * sh).roundToInt(); val r = max(4, sw / 16)
+      var ls = 0L; var lc = 0
+      for (yy in max(0, cy - r) until min(sh, cy + r)) for (xx in max(0, cx - r) until min(sw, cx + r)) {
+        val o = (yy * sw + xx) * 4; ls += (px.get(o).toInt() and 255) * 299 + (px.get(o + 1).toInt() and 255) * 587 + (px.get(o + 2).toInt() and 255) * 114; lc++
+      }
+      if (lc > 0) meterLuma = ls / 1000f / 255f / lc
+    }
     if (!seg) return
     segBusy = true
     px.position(0)

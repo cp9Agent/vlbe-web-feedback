@@ -280,3 +280,6 @@ export function attachVision(track: any) {
 export function detachVision() { current = null; stats = { ...stats, running: false }; }
 export const visionStats = () => stats;
 export const nativeVitals = (): Record<string, any> | null => null;
+// Browsers control zoom / focus through the camera track itself (see src/liveCamera.ts).
+export const cameraZoomNative = (_z: number, _front: boolean): number | null => null;
+export const cameraFocusNative = (_x: number, _y: number, _front: boolean): "hardware" | "brightness" | null => null;

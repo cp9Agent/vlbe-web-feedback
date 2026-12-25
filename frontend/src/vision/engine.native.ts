@@ -14,6 +14,7 @@ const EFFECT = "vlbe_vision";
 let track: any = null;
 let attached = false;
 let last: Vision | null = null;
+let assist = false; // Android: zoom / tap-brightness run in the same capture processor
 
 export function visionSupport(): VisionSupport {
   if (!Native) return { available: false, face: false, person: false, reason: "Needs the latest VlBΞ app build (not available in Expo Go)" };
@@ -25,7 +26,7 @@ export function visionSupport(): VisionSupport {
 
 function apply() {
   if (!Native || !track) return;
-  const want = !!last && isActive(last);
+  const want = (!!last && isActive(last)) || assist;
   const ms = track.mediaStreamTrack ?? track;
   try {
     if (want && !attached) { ms._setVideoEffects?.([EFFECT]); attached = true; }
@@ -51,4 +52,25 @@ export function nativeVitals(): Record<string, any> | null {
 }
 export function visionStats(): VisionStats {
   try { return { ...JSON.parse(Native?.getStats() ?? "{}"), running: attached }; } catch { return { engine: "native", fps: 0, ms: 0, level: 2, luma: 0.5, warmth: 0, running: attached }; }
+}
+
+/** Live camera zoom. iOS: real lens zoom. Android: GPU crop in the capture processor. Returns the max zoom, or null without the module. */
+export function cameraZoomNative(z: number, front: boolean): number | null {
+  if (!Native?.cameraZoom) return null;
+  try {
+    const max = Native.cameraZoom(z, front);
+    if (Platform.OS === "android") { zoomOn = z > 1.01; assist = zoomOn || meterOn; apply(); }
+    return max;
+  } catch { return null; }
+}
+let meterOn = false;
+let zoomOn = false;
+/** Tap to focus / brightness. x,y: true upright picture 0..1 (x < 0 clears). "hardware" (iOS focus + exposure), "brightness" (Android) or null. */
+export function cameraFocusNative(x: number, y: number, front: boolean): "hardware" | "brightness" | null {
+  if (!Native?.cameraFocus) return null;
+  try {
+    const r = Native.cameraFocus(x, y, front);
+    if (Platform.OS === "android") { meterOn = x >= 0; assist = zoomOn || meterOn; apply(); }
+    return r === "none" ? null : r;
+  } catch { return null; }
 }

@@ -8,7 +8,7 @@ import { getMixer, useMixer } from "@/src/liveMixer";
 import { getTiles, setMediaConnected, setQuality, setSpeaking, subscribeTiles } from "@/src/liveTiles";
 import { attachVision, detachVision } from "@/src/vision/engine";
 import { setCamTrack, setLiveStats } from "@/src/perf/monitor";
-import { cameraPublished, facingMode, getLiveCamera, previewMirror, syncLens, useLiveCamera } from "@/src/liveCamera";
+import { cameraPublished, captureOptions, getLiveCamera, previewMirror, syncLens, useLiveCamera } from "@/src/liveCamera";
 import { loadVideoQuality, qualityOptions, readSenderStats, readViewerStats, StreamStats } from "@/src/videoQuality";
 
 // Web / desktop browser (Mac or PC): real-time video + voice with LiveKit, including screen sharing.
@@ -57,13 +57,13 @@ export function LiveRoom({ roomType, id, video, muted, cameraOff, screenShare, h
           if (!secondary) room.on(lk.RoomEvent.LocalTrackPublished, (pub: any) => { if (pub?.source === lk.Track.Source.Camera && pub.track) { attachVision(pub.track); setCamTrack(pub.track); } });
           room.on(lk.RoomEvent.LocalTrackPublished, (pub: any) => { if (pub?.source === lk.Track.Source.Camera && pub.track) { cameraPublished(pub.track); syncLens(pub.track); draw(); } });
           await room.localParticipant.setMicrophoneEnabled(!muted);
-          if (video) await room.localParticipant.setCameraEnabled(!cameraOff && !audioOnlyRef.current, { facingMode: facingMode(getLiveCamera().want) });
+          if (video) await room.localParticipant.setCameraEnabled(!cameraOff && !audioOnlyRef.current, captureOptions());
           // SmartStream: connection quality, reconnects and sender stats for the streamer dashboard
           let st: StreamStats = { quality: "unknown", audioOnly: audioOnlyRef.current };
           const push = (p: Partial<StreamStats>) => { st = { ...st, ...p }; onStats?.(st); if (!secondary) setLiveStats(st as any); };
           const guard = autoGuard(mode, (ao) => {
             audioOnlyRef.current = ao;
-            if (video) room.localParticipant.setCameraEnabled(!cameraOff && !ao, { facingMode: facingMode(getLiveCamera().want) }).catch(() => {});
+            if (video) room.localParticipant.setCameraEnabled(!cameraOff && !ao, captureOptions()).catch(() => {});
           });
           room.on(lk.RoomEvent.ConnectionQualityChanged, (q: any, p: any) => { if (p?.isLocal) push({ quality: qualityName(q), audioOnly: guard(qualityName(q)) }); })
             .on(lk.RoomEvent.Reconnecting, () => push({ reconnecting: true })).on(lk.RoomEvent.Reconnected, () => push({ reconnecting: false }));
@@ -107,7 +107,7 @@ export function LiveRoom({ roomType, id, video, muted, cameraOff, screenShare, h
 
   useEffect(() => { if (publishRef.current) roomRef.current?.localParticipant.setMicrophoneEnabled(!muted).catch(() => {}); }, [muted]);
   useEffect(() => {
-    if (publishRef.current && video) roomRef.current?.localParticipant.setCameraEnabled(!cameraOff && !audioOnlyRef.current, { facingMode: facingMode(getLiveCamera().want) })
+    if (publishRef.current && video) roomRef.current?.localParticipant.setCameraEnabled(!cameraOff && !audioOnlyRef.current, captureOptions())
       .then((pub: any) => { if (pub?.track && !cameraOff) syncLens(pub.track); }).catch(() => {}); // a flip tapped while the camera was off
   }, [cameraOff, video]);
   useEffect(() => { // Lens switch: LiveKit restarts the capture under the same published track (no reconnect, mic untouched)

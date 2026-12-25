@@ -1,3 +1,4 @@
+import AVFoundation
 import Darwin
 import ExpoModulesCore
 import UIKit
@@ -40,6 +41,12 @@ public class VlbeVisionModule: Module {
     return r
   }
 
+  // The live camera is AVFoundation's wide-angle lens (what WebRTC's capturer uses); AVCaptureDevice objects are
+  // shared, so configuring it here changes the running capture session: real optical/sensor zoom, focus and exposure.
+  private func device(_ front: Bool) -> AVCaptureDevice? {
+    AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: front ? .front : .back)
+  }
+
   public func definition() -> ModuleDefinition {
     Name("VlbeVision")
 
@@ -58,6 +65,29 @@ public class VlbeVisionModule: Module {
     Function("vitals") { () -> String in
       let d = try? JSONSerialization.data(withJSONObject: self.vitals())
       return d.flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+    }
+
+    // Zoom the live camera. Returns the max zoom this lens allows (capped at 10x for quality).
+    Function("cameraZoom") { (z: Double, front: Bool) -> Double in
+      guard let d = self.device(front) else { return 1 }
+      let mx = max(1, min(Double(d.activeFormat.videoMaxZoomFactor), 10))
+      do { try d.lockForConfiguration(); d.videoZoomFactor = CGFloat(max(1, min(z, mx))); d.unlockForConfiguration() } catch {}
+      return mx
+    }
+
+    // Focus + expose on a spot. x/y are the true (un-mirrored) upright picture, 0..1 from the top-left.
+    Function("cameraFocus") { (x: Double, y: Double, front: Bool) -> String in
+      guard let d = self.device(front), x >= 0 else { return "none" }
+      let p = CGPoint(x: y, y: 1 - x) // upright portrait -> sensor (landscape) coordinates
+      var did = false
+      do {
+        try d.lockForConfiguration()
+        if d.isFocusPointOfInterestSupported && d.isFocusModeSupported(.autoFocus) { d.focusPointOfInterest = p; d.focusMode = .autoFocus; did = true }
+        if d.isExposurePointOfInterestSupported && d.isExposureModeSupported(.continuousAutoExposure) { d.exposurePointOfInterest = p; d.exposureMode = .continuousAutoExposure; did = true }
+        d.isSubjectAreaChangeMonitoringEnabled = false
+        d.unlockForConfiguration()
+      } catch { return "none" }
+      return did ? "hardware" : "none"
     }
 
     Function("capabilities") { () -> String in
