@@ -44,8 +44,8 @@ export function Coin({ size = 14 }: { size?: number }) {
   );
 }
 
-export function GiftSheet({ visible, onClose, gifts, balance, onSend, onGetCoins }: {
-  visible: boolean; onClose: () => void; gifts: Gift[]; balance: number;
+export function GiftSheet({ visible, onClose, gifts, balance, onSend, onGetCoins, title }: {
+  visible: boolean; onClose: () => void; gifts: Gift[]; balance: number; title?: string;
   onSend: (g: Gift, note: string) => Promise<boolean>; onGetCoins: () => void;
 }) {
   const s = useStyles();
@@ -72,7 +72,7 @@ export function GiftSheet({ visible, onClose, gifts, balance, onSend, onGetCoins
       <KeyboardAvoidingView behavior="padding" style={s.wrap}>
         <View testID="gift-sheet" style={[s.sheet, { paddingBottom: insets.bottom + spacing.lg }]}>
           <View style={s.head}>
-            <Text style={s.title}>Send a gift</Text>
+            <Text testID="gift-sheet-title" numberOfLines={1} style={[s.title, { flexShrink: 1 }]}>{title ?? "Send a gift"}</Text>
             <Pressable testID="gift-get-coins" style={s.balance} onPress={onGetCoins}>
               <Coin size={16} />
               <Text testID="gift-balance" style={s.balanceText}>{balance.toLocaleString("en-US")}</Text>

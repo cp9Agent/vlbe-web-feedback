@@ -125,12 +125,16 @@ export default function Admin() {
           )}
         />
       )}
+      <Pressable testID="admin-perf-lab" onPress={() => router.push("/perf-lab" as any)} style={{ minHeight: 48, justifyContent: "center", paddingHorizontal: 16, marginHorizontal: 16, marginVertical: 8, borderRadius: 12, borderWidth: 1, borderColor: "#D4AF37" }}>
+        <Text style={{ fontWeight: "800", color: "#D4AF37" }}>⚡ Vibe Performance Lab · device tests, overlay, crash log</Text>
+      </Pressable>
       {tab === "Payouts" && (
         <FlatList
           testID="admin-payout-list"
           data={payouts.data ?? []}
           keyExtractor={(p) => p.payout_id}
-          ListHeaderComponent={<View><OwnerEarningsCard /><AdminWalletCard /></View>}
+          ListHeaderComponent={<View>
+            <OwnerEarningsCard /><AdminWalletCard /></View>}
           contentContainerStyle={{ padding: spacing.lg, gap: spacing.sm, paddingBottom: insets.bottom + spacing.xl }}
           ListEmptyComponent={<Text style={s.muted}>No cash-out requests yet.</Text>}
           renderItem={({ item }) => (

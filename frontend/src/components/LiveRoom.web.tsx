@@ -5,7 +5,9 @@ import { api } from "@/src/api";
 import type { LiveRoomProps } from "@/src/components/LiveRoom";
 import { autoGuard, qualityName } from "@/src/smartStream";
 import { getMixer, useMixer } from "@/src/liveMixer";
-import { getTiles, setMediaConnected, setSpeaking, subscribeTiles } from "@/src/liveTiles";
+import { getTiles, setMediaConnected, setQuality, setSpeaking, subscribeTiles } from "@/src/liveTiles";
+import { attachVision, detachVision } from "@/src/vision/engine";
+import { setLiveStats } from "@/src/perf/monitor";
 import { loadVideoQuality, qualityOptions, readSenderStats, readViewerStats, StreamStats } from "@/src/videoQuality";
 
 // Web / desktop browser (Mac or PC): real-time video + voice with LiveKit, including screen sharing.
@@ -39,6 +41,7 @@ export function LiveRoom({ roomType, id, video, muted, cameraOff, front = true, 
         room.on(lk.RoomEvent.TrackSubscribed, draw).on(lk.RoomEvent.TrackUnsubscribed, draw).on(lk.RoomEvent.LocalTrackPublished, draw)
           .on(lk.RoomEvent.LocalTrackUnpublished, draw).on(lk.RoomEvent.Disconnected, () => { if (!secondary) setMediaConnected(false); if (alive) onStatus?.("unavailable"); })
           .on(lk.RoomEvent.ActiveSpeakersChanged, (sp: any[]) => { if (!secondary) setSpeaking(sp.map((p) => p.identity)); })
+          .on(lk.RoomEvent.ConnectionQualityChanged, (q: any, p: any) => { if (!secondary && p?.identity) setQuality(p.identity, qualityName(q)); })
           // Browsers block sound until the viewer taps: show a "Tap for sound" button instead of silent video
           .on(lk.RoomEvent.AudioPlaybackStatusChanged, () => setAudioBlocked(!room.canPlaybackAudio));
         await room.connect(auth.server_url, auth.token);
@@ -46,11 +49,13 @@ export function LiveRoom({ roomType, id, video, muted, cameraOff, front = true, 
         if (!secondary) setMediaConnected(true);
         setAudioBlocked(!room.canPlaybackAudio);
         if (auth.publish) {
+          // VlBΞ Vision: process the real outgoing camera track (set up before the camera is first published)
+          if (!secondary) room.on(lk.RoomEvent.LocalTrackPublished, (pub: any) => { if (pub?.source === lk.Track.Source.Camera && pub.track) attachVision(pub.track); });
           await room.localParticipant.setMicrophoneEnabled(!muted);
           if (video) await room.localParticipant.setCameraEnabled(!cameraOff && !audioOnlyRef.current, { facingMode: front ? "user" : "environment" });
           // SmartStream: connection quality, reconnects and sender stats for the streamer dashboard
           let st: StreamStats = { quality: "unknown", audioOnly: audioOnlyRef.current };
-          const push = (p: Partial<StreamStats>) => { st = { ...st, ...p }; onStats?.(st); };
+          const push = (p: Partial<StreamStats>) => { st = { ...st, ...p }; onStats?.(st); if (!secondary) setLiveStats(st as any); };
           const guard = autoGuard(mode, (ao) => {
             audioOnlyRef.current = ao;
             if (video) room.localParticipant.setCameraEnabled(!cameraOff && !ao, { facingMode: front ? "user" : "environment" }).catch(() => {});
@@ -92,7 +97,7 @@ export function LiveRoom({ roomType, id, video, muted, cameraOff, front = true, 
         if (alive) onStatus?.("unavailable");
       }
     })();
-    return () => { alive = false; clearInterval(timer); cleanups.forEach((f) => f()); if (!secondary) { setMediaConnected(false); setSpeaking([]); } room?.disconnect(); roomRef.current = null; };
+    return () => { alive = false; clearInterval(timer); cleanups.forEach((f) => f()); if (!secondary) { setMediaConnected(false); setSpeaking([]); detachVision(); } room?.disconnect(); roomRef.current = null; };
   }, [roomType, id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => { if (publishRef.current) roomRef.current?.localParticipant.setMicrophoneEnabled(!muted).catch(() => {}); }, [muted]);
@@ -156,10 +161,10 @@ function render(lk: any, room: any, el: HTMLElement | null, video: boolean, host
   const vids = pubs.filter(({ pub }) => pub.track && pub.kind === "video");
   const pick = vids.find(({ pub }) => pub.source === lk.Track.Source.ScreenShare)
     ?? vids.find(({ p }) => p.identity.endsWith("_game"))
-    ?? (meHost ? undefined : vids.find(({ p }) => !hostId || p.identity === hostId) ?? vids.find(({ p }) => !getTiles().rects[p.identity]));
+    ?? (meHost ? undefined : vids.find(({ p }) => (!hostId || p.identity === hostId) && !getTiles().rects[p.identity]) ?? vids.find(({ p }) => !getTiles().rects[p.identity]));
   const localScreen = Array.from(room.localParticipant.trackPublications.values()).find((pub: any) => pub.source === lk.Track.Source.ScreenShare && pub.track) as any;
   const localCam = Array.from(room.localParticipant.trackPublications.values()).find((pub: any) => pub.source === lk.Track.Source.Camera && pub.track) as any;
-  const iAmGuest = !meHost && !!getTiles().rects[room.localParticipant.identity];
+  const iAmGuest = !!getTiles().rects[room.localParticipant.identity]; // in a tile (guest box or split screen): not full screen
   const track = pick?.pub.track ?? localScreen?.track ?? (iAmGuest ? undefined : localCam?.track);
   if (track) {
     const v = get(track, `main:${track.sid}`) as HTMLVideoElement;
@@ -174,7 +179,7 @@ function render(lk: any, room: any, el: HTMLElement | null, video: boolean, host
       : vids.find(({ p, pub }) => p.identity === uid && pub.source === lk.Track.Source.Camera)?.pub.track;
     if (!t) continue;
     const v = get(t, `tile:${uid}:${t.sid}`) as HTMLVideoElement;
-    Object.assign(v.style, { position: "absolute", left: `${r.x - box.left}px`, top: `${r.y - box.top}px`, width: `${r.w}px`, height: `${r.h}px`, objectFit: "cover", borderRadius: "12px",
+    Object.assign(v.style, { position: "absolute", left: `${r.x - box.left}px`, top: `${r.y - box.top}px`, width: `${r.w}px`, height: `${r.h}px`, objectFit: "cover", borderRadius: `${r.r ?? 12}px`,
       transform: uid === room.localParticipant.identity ? "scaleX(-1)" : "none" });
     v.muted = true;
     el.appendChild(v);

@@ -5,7 +5,8 @@ import { api } from "@/src/api";
 import { setLiveAudio } from "@/src/giftSound";
 import { autoGuard, qualityName } from "@/src/smartStream";
 import { getMixer, setMixer, useMixer } from "@/src/liveMixer";
-import { setMediaConnected, setSpeaking, useTiles } from "@/src/liveTiles";
+import { setMediaConnected, setQuality, setSpeaking, useTiles } from "@/src/liveTiles";
+import { attachVision, detachVision } from "@/src/vision/engine";
 import { loadVideoQuality, qualityOptions, readSenderStats, readViewerStats, StreamStats, VideoQuality } from "@/src/videoQuality";
 import type { LiveRoomProps } from "@/src/components/LiveRoom";
 
@@ -80,7 +81,7 @@ function Tracks({ style, publish, video, muted, cameraOff, front, screenShare, h
     let okHits = 0;
     const push = (p: Partial<StreamStats>) => { statRef.current = { ...statRef.current, ...p }; onStats?.(statRef.current); };
     const E = lkClient.RoomEvent;
-    const onQ = (q: any, p: any) => { if (p?.isLocal) push({ quality: qualityName(q), audioOnly: publish ? guard(qualityName(q)) : false }); };
+    const onQ = (q: any, p: any) => { if (!secondary && p?.identity) setQuality(p.identity, qualityName(q)); if (p?.isLocal) push({ quality: qualityName(q), audioOnly: publish ? guard(qualityName(q)) : false }); };
     const log = (m: string) => [...(statRef.current.log ?? []), `${new Date().toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", second: "2-digit" })} ${m}`].slice(-6);
     const onRec = () => push({ reconnecting: true, log: log("Connection dropped, reconnecting") });
     const onBack = () => { reconnects += 1; push({ reconnecting: false, reconnects, log: log("Reconnected, audio + video restored") }); }; // Wi-Fi ↔ cellular switches resume here
@@ -159,8 +160,10 @@ function Tracks({ style, publish, video, muted, cameraOff, front, screenShare, h
   frontRef.current = front;
   useEffect(() => {
     if (!publish || !video || !localParticipant) return;
-    localParticipant.setCameraEnabled(!cameraOff && !audioOnly, { facingMode: frontRef.current ? "user" : "environment" }).catch(() => {});
-  }, [cameraOff, audioOnly, publish, video, localParticipant]);
+    localParticipant.setCameraEnabled(!cameraOff && !audioOnly, { facingMode: frontRef.current ? "user" : "environment" })
+      .then((pub: any) => { if (!secondary && pub?.track) attachVision(pub.track); }).catch(() => {}); // VlBΞ Vision on the outgoing camera
+  }, [cameraOff, audioOnly, publish, video, localParticipant]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => { if (!secondary) detachVision(); }, [secondary]);
   const firstFace = useRef(true);
   useEffect(() => { // Flip: switch the real camera (front ↔ back) on the live track, without republishing
     if (firstFace.current) { firstFace.current = false; return; }
@@ -178,10 +181,11 @@ function Tracks({ style, publish, video, muted, cameraOff, front, screenShare, h
   // main picture: screen share / game feed first, then the streamer's camera. Guests never take over the main picture:
   // each guest's own real-time track is drawn in their guest box (below), so nothing is decoded twice.
   const special = all.filter((t: any) => t.source === lkClient.Track.Source.ScreenShare || t.participant.identity.endsWith("_game"));
-  const hostCam = all.find((t: any) => t.source === lkClient.Track.Source.Camera && (!hostId || t.participant.identity === hostId));
+  // Split screen: when the streamer has a tile of their own, their camera is drawn in that tile instead of full screen.
+  const hostCam = all.find((t: any) => t.source === lkClient.Track.Source.Camera && (!hostId || t.participant.identity === hostId) && !tiles.rects[t.participant.identity]);
   const main = special[0] ?? (meHost ? undefined : hostCam ?? (secondary ? all[0] : undefined));
   const local = tracks.find((t: any) => isTrackReference(t) && t.participant.isLocal && t.source === lkClient.Track.Source.Camera);
-  const iAmGuest = !!meId && !meHost && !!tiles.rects[meId];
+  const iAmGuest = !!meId && !!tiles.rects[meId];
   return (
     <View style={style} pointerEvents="none">
       {main ? <VideoTrack trackRef={main} style={{ flex: 1 }} objectFit="cover" />
@@ -195,7 +199,7 @@ function Tracks({ style, publish, video, muted, cameraOff, front, screenShare, h
         const t = uid === meId ? local : all.find((x: any) => x.participant.identity === uid && x.source === lkClient.Track.Source.Camera);
         if (!t) return null;
         return (
-          <View key={uid} style={{ position: "absolute", left: r.x - origin.x, top: r.y - origin.y, width: r.w, height: r.h, borderRadius: 12, overflow: "hidden" }}>
+          <View key={uid} style={{ position: "absolute", left: r.x - origin.x, top: r.y - origin.y, width: r.w, height: r.h, borderRadius: r.r ?? 12, overflow: "hidden" }}>
             <VideoTrack trackRef={t} style={{ flex: 1 }} objectFit="cover" mirror={uid === meId && front} />
           </View>
         );

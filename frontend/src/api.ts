@@ -189,7 +189,11 @@ export type LiveState = {
   guest_requests?: { user_id: string; name: string; username: string; avatar?: string | null }[];
   my_role?: "host" | "security" | "guest" | "viewer"; invited?: boolean; requested?: boolean; wallpaper?: string | null; gifts: GiftEvent[]; top_gifters: TopGifter[]; offstream_call?: boolean; host_call_id?: string | null;
   battle?: import("@/src/components/LiveBattle").Battle | null;
+  tile_gifts?: Record<string, { coins: number; count: number }>; // split screen: gifts each person on screen received this live
+  vision_sync?: { settings: import("@/src/vision/types").Vision; at: string } | null; // VlBΞ Sync: the streamer's shared camera look
+  grid?: { layout: GridLayout; order: string[]; spotlight?: string | null };
 };
+export type GridLayout = "auto" | "split_v" | "split_h" | "spotlight" | "classic";
 export type Badge = { id: string; name: string; icon: string; level: number; color: string; earned: boolean };
 export type StreamerInfo = { streamer_level: number; diamonds_earned: number; next_level_at: number; badges: Badge[] };
 

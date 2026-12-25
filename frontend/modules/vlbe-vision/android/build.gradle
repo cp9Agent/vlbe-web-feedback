@@ -1,0 +1,26 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'expo.modules.vlbevision'
+version = '1.0.0'
+
+expoModule {
+  v2 true
+}
+
+android {
+  namespace "expo.modules.vlbevision"
+  defaultConfig {
+    versionCode 1
+    versionName '1.0.0'
+  }
+}
+
+dependencies {
+  // WebRTC video-effects API (ProcessorProvider / VideoFrameProcessor) and the prefixed livekit.org.webrtc classes
+  implementation project(':livekit_react-native-webrtc')
+  // on-device person segmentation (background removal / blur, silhouette effects)
+  implementation 'com.google.mlkit:segmentation-selfie:16.0.0-beta6'
+}

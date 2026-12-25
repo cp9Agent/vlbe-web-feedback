@@ -1,0 +1,41 @@
+{
+  "summary": "Vibe Performance Lab + Vision studio regression. Backend: 9 pytest cases, 8 passed. The 1 failure is a real bug: the crash rate limit is never enforced. Frontend as admin: Perf Lab opens from Admin > Payouts tab (admin-perf-lab), live metrics update, the 'Not measured' line lists CPU/GPU/battery, all 7 modes select, the overlay switch shows perf-overlay on other screens (home, wallet) and it shrinks when tapped, baseline (20s) and network tests both showed the toast 'Score 100/100 · PASS' and the reports were listed as perf-report-<id>. Non-admin maya: /perf-lab and /vision-lab show 'Admins only.' and the overlay never shows, even with perf_overlay=1 in storage. Vision studio as maya on her live: opening it sent 0 PUT /api/me/vision; vision-recent-<id> shows after tapping a look (no duplicate testID); marketplace use count went from 0 to 1 uses without a reload; vision-market-unpublish removes the row; Publish/Use/Unpublish targets are 44px tall.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/perf/crash", "issue": "The rate limit is never enforced. server.py:5817 keeps `[...][-19:] + [t]`, so the list never holds more than 20 entries, and `len > 20` is never true. 24 quick posts were all stored (dropped=0). Fix: check `len(recent) >= 20` before appending, or slice [-20:] and compare > 20."},
+      {"endpoint": "POST /api/perf/crash", "issue": "kind is free text (max 20 chars), not limited to crash/freeze/error. The UI calls .toUpperCase() on it, so this is harmless, but it could be a Literal."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "perf-lab back button", "issue": "If /perf-lab is opened directly (no history), router.back() does nothing. Use router.canGoBack() ? back() : replace('/admin'). The stream screen already does this.", "testID": "close-button", "priority": "low"},
+      {"component": "VisionStudio custom row", "issue": "The delete pill vision-remove-<id> is 40px wide (<44). The custom filter name Pressable has minHeight 40 (VisionStudio.tsx:222).", "testID": "vision-remove-<id>", "priority": "low"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Admin control", "issues": ["The Performance Lab entry (admin-perf-lab) only appears in the Payouts tab header, which is hard to find. Better in Setup or at the top."]},
+      {"screen": "Perf Lab", "issues": ["Before the first snapshot, the 'Not measured on this build:' line shows 'undefined.' for about 1s, because L is null."]},
+      {"screen": "VisionStudio marketplace", "issues": ["Says '1 uses'. Should pluralise to '1 use'."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter105_perf_lab.py", "/app/test_reports/pytest/pytest_iter105.xml"],
+  "action_items": [
+    "Fix the crash rate limit off-by-one in report_crash (server.py ~5817) so that more than 20 posts per minute are dropped.",
+    "Optional: perf-lab back fallback when there is no history; move the admin-perf-lab entry out of the Payouts tab; vision-remove width to 44; '1 use' plural; hide the 'Not measured' line until the first snapshot."
+  ],
+  "critical_code_review_comments": [
+    "Report verdict logic is correct. Tested: pass, warn (score drop of 10-20), fail (drop over 20, score under 50, crashes), FPS -15% and latency reasons, the same build is never compared with itself, 413 for reports over 200KB, 422 for a non-dict report, a non-numeric score is treated as 0 and gives fail.",
+    "403 for maya on all 4 admin perf routes. Without auth: 401/403. Crash field max lengths give 422.",
+    "Crash log: the admin list contains a 'crash' entry from user_e1fb436ac3f2: 'Requiring unknown module \"2071\"'. This is a Metro HMR artefact from the dev session, not a product bug, and was not created by this test.",
+    "The overlay and test mode are stored per device in AsyncStorage (client only). The overlay also checks role === 'admin', so a non-admin on the same device never sees it (verified)."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter105_perf_lab.py (new)"],
+  "success_rate": {"backend": "89% (8/9; 1 real rate-limit bug)", "frontend": "100% of requested flows"},
+  "seed_data_creation": "Created and cleaned up: TEST_ perf reports (pytest plus 2 from the UI, deleted by report_id), maya's TEST_iter105 crashes (deleted), maya's TEST live live_6453871024ef (ended), the custom filter and market filter TEST_iter105 (removed in the UI, market doc deleted by filter_id), maya's users.vision field (unset). The admin overlay flag was only in throwaway browser contexts.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "On web, inject auth: localStorage.setItem('auth_token', JSON.stringify(token)). Get tokens via the _admin_pw()/_login helpers in tests/test_iter105_perf_lab.py. Perf Lab entry: /admin > admin-tab-payouts > admin-perf-lab. Host Vision: /stream/<sid> > host-more-tools > rail-vision. Make a live with `python tests/ui_prep_iter103.py golive` and end it with `endlive <sid>`. The perf_overlay AsyncStorage value is the raw '1'.",
+  "rca_of_issue": "Crash rate limit: the list is trimmed to the last 19 items before appending, so its length is capped at 20, while the guard checks > 20. Repro: send 24 quick POST /api/perf/crash; all 24 are stored."
+}

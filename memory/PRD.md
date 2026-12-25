@@ -301,3 +301,28 @@ User asked to replace floating guest boxes (GuestBoxes in app/stream/[id].tsx + 
 - Live split screen: still NOT built (see NEXT section). Architecture notes: LiveRoom.native/web draw host into container style and guest tracks at rects registered via liveTiles.setTileRect (LiveTileSpot onLayout). Grid needs host rect support in LiveRoom (web: video element style; native: VideoTrack view) without remounting.
 - Iter 102 fixes (12/12 backend pass): post media also 404 for blocked pairs; /feed hides blocked users; upload limit counted after type check; Glimpse gift note supported; gift alert kind "glimpse_gift" (opens your own Glimpses); viewer gift sheet uses /wallet balance and closes after sending so the 🎁 burst is visible.
 - Note: there is no "private account" setting in the app yet (privacy = blocks, age groups, Close Friends, presence privacy).
+
+## Iteration 103 (Dec 2026)
+- Live split screen: edge-to-edge grid (src/components/live/LiveGrid.tsx) for streamer + up to 8 guests; layouts auto/split_v/split_h/spotlight/classic (POST /api/streams/{sid}/grid, host only, synced via /live `grid`); double-tap spotlight (host = everyone, viewer = local); gold speaking glow; per-tile mic, connection quality, gift total (`tile_gifts`) and "+N" gift pop; tap a guest to gift them (`to_user` on /streams/{sid}/gift – diamonds go to that guest). Reuses existing LiveKit tracks via liveTiles rects (no reconnects). Grid only when LiveKit media is connected; otherwise classic guest boxes.
+- Private accounts: `is_private` via PATCH /api/me; follow requests (/api/me/follow-requests, approve/decline); locked profiles/posts/media/Glimpses/feed for non-approved users; going public auto-approves waiting requests. UI: PrivateAccountCard in Edit Profile, /follow-requests screen.
+- Glimpse gift thank-yous: POST /api/glimpses/{gid}/thank sends DM + alert to each un-thanked gifter; gifters list in Glimpse viewers sheet.
+- Storage purge: NOT possible — Emergent object storage has no delete API; switched-off avatars stay inaccessible but bytes remain.
+
+## Iteration 104 (Dec 2026) – VlBΞ Vision camera engine (own engine, no Banuba)
+- Shared settings (src/vision/types.ts, store.ts) drive 3 engines that process the REAL outgoing LiveKit camera track:
+  - Web: src/vision/engine.web.ts – LiveKit TrackProcessor, WebGL shader (src/vision/shader.ts) + MediaPipe selfie segmenter & face landmarker loaded from CDN at runtime. Verified in /vision-lab (synthetic track): grade/warmth/exposure/ring light/vignette/animated bg change output pixels; "all off" returns the original track.
+  - iOS: modules/vlbe-vision/ios (ObjC Core Image + Vision processor registered with livekit-react-native-webrtc ProcessorProvider as "vlbe_vision"; Swift Expo module bridge).
+  - Android: modules/vlbe-vision/android (Kotlin GLES2 processor using the same shader asset – regenerate with `node scripts/vision-shader.js`; ML Kit selfie segmentation). No face landmarks on Android (eyes/teeth/makeup disabled there).
+  - Native code NOT compiled/tested here – needs a new build; Expo Go = untouched camera.
+- Features: beauty (skin smoothing w/ texture preservation, blemish), eyes/teeth/lips/blush (web+iOS), 10 cinematic grades (3D LUT), HDR, auto low-light, exposure/contrast/sat/WB, sharpen/denoise/vignette, depth blur, virtual lighting (ring/studio/RGB/cinematic, follows face), background blur/colour/photo/4 animated scenes + light matching, silhouette effects (aura/fire/lightning/smoke/stardust), gift-triggered flare, AI Director (scene-based auto look), Fusion (stacking), Studio custom filters, Signature (auto-restore on going live), Marketplace (free), Sync (host shares look with guests), favorites/recent/search, hold-to-compare, master off, adaptive quality (frame time + thermal), fail-safe to original.
+- Backend: /api/me/vision (GET/PUT), /api/me/vision/custom (+/{id}/remove), /api/vision/market (GET/POST, /{id}/use, /{id}/remove soft), /api/streams/{sid}/vision-sync; live state `vision_sync`.
+- UI: src/components/vision/VisionStudio.tsx; host rail "VlBΞ Vision", guest button testID guest-vision.
+- NOT done: 3D masks/crowns/wings (need 3D face mesh rendering), hair colouring, facial sculpting, hand/gesture & music-reactive triggers, photo/video/post/story camera (only lives & guest boxes now), real-device FPS/thermal measurements.
+
+## Iteration 105 (Dec 2026) – Vibe Performance Lab
+- Admin-only /perf-lab (entry: Settings > Admin control, button above tabs): live FPS now/avg/min, frame time, dropped %, freezes, crashes, JS heap (web only), thermal (from camera engine), startup (JS→first screen), camera engine stats, LiveKit sender stats (web), network probe (latency/jitter/loss). Unmeasurable metrics listed as "not measured" (CPU, GPU, battery, true E2E delay, A/V sync).
+- Floating admin overlay (src/components/PerfOverlay.tsx), 7 modes (cap VlBΞ Vision AI level via `maxLevel` on web/iOS/Android), stress tests (baseline, camera max, gift bursts, memory pressure, network, 5-min), reports with score/100, problems and fixes.
+- Backend: /api/perf/crash (all users, 20/min), /api/admin/perf/crashes, /api/admin/perf/ping, /api/admin/perf/reports (verdict pass/warn/fail vs previous build, warn only – cannot block Publish).
+- Own crash log: global JS error handler + freeze detector (>3 s) → perf_crashes.
+- /vision-lab is now admin-only. iOS buildNumber 3, Android versionCode 3.
+- Tests: backend/tests/test_iter105_perf_lab.py (9 passed).

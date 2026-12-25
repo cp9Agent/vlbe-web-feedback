@@ -1,0 +1,53 @@
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { useEffect, useState, useSyncExternalStore } from "react";
+import { Pressable, StyleSheet, Text } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+
+import { useAuth } from "@/src/auth";
+import { LUX } from "@/src/liveUI";
+import { font } from "@/src/theme";
+import { getMode, snapshot, startMonitor, stopMonitor } from "@/src/perf/monitor";
+
+// Floating admin-only performance overlay (Vibe Performance Lab). Off by default; turned on from the Lab.
+let visible = false;
+const subs = new Set<() => void>();
+export const useOverlayOn = () => useSyncExternalStore((f) => { subs.add(f); return () => { subs.delete(f); }; }, () => visible, () => visible);
+export function setOverlay(on: boolean) { visible = on; AsyncStorage.setItem("perf_overlay", on ? "1" : "0").catch(() => {}); subs.forEach((f) => f()); }
+AsyncStorage.getItem("perf_overlay").then((v) => { if (v === "1") setOverlay(true); }).catch(() => {});
+
+export function PerfOverlay() {
+  const { user } = useAuth();
+  const on = useOverlayOn() && user?.role === "admin";
+  const insets = useSafeAreaInsets();
+  const [s, setS] = useState<ReturnType<typeof snapshot> | null>(null);
+  const [small, setSmall] = useState(false);
+  useEffect(() => {
+    if (!on) return;
+    startMonitor();
+    const t = setInterval(() => setS(snapshot()), 1000);
+    return () => { clearInterval(t); stopMonitor(); };
+  }, [on]);
+  if (!on || !s) return null;
+  const fpsColor = s.fps.current >= 50 ? "#22C55E" : s.fps.current >= 30 ? "#F5A524" : LUX.live;
+  return (
+    <Pressable testID="perf-overlay" accessibilityLabel="Performance overlay, tap to shrink" onPress={() => setSmall(!small)} style={[st.box, { top: insets.top + 60 }]}>
+      <Text style={[st.big, { color: fpsColor }]}>{s.fps.current} fps</Text>
+      {!small && (
+        <>
+          <Text style={st.t}>avg {s.fps.avg} · min {s.fps.min ?? "–"} · {s.fps.frame_ms ?? "–"} ms</Text>
+          <Text style={st.t}>dropped {s.fps.dropped_pct}% · freezes {s.stability.freezes}</Text>
+          <Text style={st.t}>RAM {s.memory ? `${s.memory.used_mb} MB` : "n/a"} · heat {s.thermal ?? "n/a"}</Text>
+          {!!s.camera && <Text style={st.t}>camera {s.camera.fps}fps {s.camera.ms}ms L{s.camera.level}</Text>}
+          {!!s.live && <Text style={st.t}>live {s.live.quality ?? "?"}{s.live.bitrateKbps ? ` · ${s.live.bitrateKbps} kbps` : ""}{s.live.rttMs ? ` · ${s.live.rttMs} ms` : ""}</Text>}
+          <Text style={st.t}>mode {getMode()}</Text>
+        </>
+      )}
+    </Pressable>
+  );
+}
+
+const st = StyleSheet.create({
+  box: { position: "absolute", right: 8, zIndex: 9999, padding: 8, borderRadius: 12, backgroundColor: "rgba(10,10,10,0.82)", borderWidth: 1, borderColor: LUX.line, minWidth: 48, minHeight: 44 },
+  big: { fontFamily: font, fontWeight: "900", fontSize: 14 },
+  t: { color: LUX.pearl, fontFamily: font, fontSize: 10 },
+});

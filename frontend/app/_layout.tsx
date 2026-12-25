@@ -21,6 +21,8 @@ import { usePresenceHeartbeat } from "@/src/components/Presence";
 import { LiveDock } from "@/src/components/LiveDock";
 import { BannedGate } from "@/src/components/BannedGate";
 import { ErrorBoundary } from "@/src/components/error-boundary";
+import { PerfOverlay } from "@/src/components/PerfOverlay";
+import { installCrashHandlers, markFirstScreen } from "@/src/perf/monitor";
 import { Button, ToastHost } from "@/src/components/ui";
 import { LogoLoader } from "@/src/components/GoldLogo";
 import { LaunchIntro } from "@/src/components/LaunchIntro";
@@ -44,6 +46,8 @@ function Gate() {
     loadPalette();
     loadLanguage();
     initGlass();
+    installCrashHandlers();
+    markFirstScreen();
   }, []);
   const giftedKey = ((user as any)?.gifted_schemes ?? []).map((g: { id: string }) => g.id).join(",");
   useEffect(() => { setGiftedSchemes(giftedKey ? giftedKey.split(",") : []); }, [giftedKey]);
@@ -98,6 +102,7 @@ function Gate() {
           <Stack.Screen name="forgot" />
         </Stack.Protected>
       </Stack>
+      <PerfOverlay />
       {!!user && <CallWatcher />}
       {!!user && <JoinAlertWatcher />}
       {!!user && <PresenceBeat />}

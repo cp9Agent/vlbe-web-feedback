@@ -261,8 +261,19 @@ export default function GlimpseViewer() {
 }
 
 type ViewerRow = { user: { user_id: string; name: string; username: string; avatar?: string | null }; at: string; liked: boolean; reaction?: string | null };
+type GifterRow = { user: ViewerRow["user"]; coins: number; count: number; thanked: boolean };
 function ViewersSheet({ gid, onClose, onDelete }: { gid: string | null; onClose: () => void; onDelete: () => void }) {
-  const q = useQuery({ queryKey: ["glimpse-viewers", gid], queryFn: () => api<{ view_count: number; like_count: number; reply_count: number; reactions: Record<string, number>; viewers: ViewerRow[] }>(`/glimpses/${gid}/viewers`), enabled: !!gid });
+  const q = useQuery({ queryKey: ["glimpse-viewers", gid], queryFn: () => api<{ view_count: number; like_count: number; reply_count: number; reactions: Record<string, number>; viewers: ViewerRow[]; gifters?: GifterRow[] }>(`/glimpses/${gid}/viewers`), enabled: !!gid });
+  const [thanking, setThanking] = useState(false);
+  const thank = async () => {
+    setThanking(true);
+    try {
+      const r = await api<{ thanked: number }>(`/glimpses/${gid}/thank`, { method: "POST", body: {} });
+      toast(`Thank-you sent to ${r.thanked} gifter${r.thanked === 1 ? "" : "s"} 💖`);
+      q.refetch();
+    } catch (e: any) { toast(e.message); }
+    setThanking(false);
+  };
   const d = q.data;
   const answers = useQuery({ queryKey: ["glimpse-answers", gid], queryFn: () => api<{ answer_id: string; text: string; at: string; user: { name: string } }[]>(`/glimpses/${gid}/answers`), enabled: !!gid });
   const m = useMaterial();
@@ -275,6 +286,23 @@ function ViewersSheet({ gid, onClose, onDelete }: { gid: string | null; onClose:
             <Text style={[st.stat, tx]}>👀 {d.view_count} views</Text><Text style={[st.stat, tx]}>❤️ {d.like_count}</Text><Text style={[st.stat, tx]}>💬 {d.reply_count}</Text>
             {Object.entries(d.reactions).filter(([, n]) => n > 0).map(([e, n]) => <Text key={e} style={[st.stat, tx]}>{e} {n}</Text>)}
           </View>
+          {!!d.gifters?.length && (
+            <View testID="glimpse-gifters" style={{ gap: 4 }}>
+              <Text style={[st.optText, tx]}>🎁 Gifters</Text>
+              {d.gifters.map((x) => (
+                <View key={x.user.user_id} testID={`glimpse-gifter-${x.user.user_id}`} style={st.opt}>
+                  <Avatar uri={x.user.avatar} name={x.user.name} size={30} />
+                  <Text style={[st.optText, tx, { flex: 1 }]} numberOfLines={1}>{x.user.name}</Text>
+                  <Text style={[st.stat, tx]}>🪙 {x.coins.toLocaleString("en-US")}{x.thanked ? " · 💖 thanked" : ""}</Text>
+                </View>
+              ))}
+              {d.gifters.some((x) => !x.thanked) ? (
+                <Pressable testID="glimpse-thank-gifters" disabled={thanking} onPress={thank} style={[st.pill, { backgroundColor: LUX.gold, borderColor: LUX.gold, opacity: thanking ? 0.6 : 1 }]}>
+                  {thanking ? <ActivityIndicator color={LUX.obsidian} /> : <Text style={[st.pillText, { color: LUX.obsidian }]}>💖 Thank everyone who gifted</Text>}
+                </Pressable>
+              ) : <Text testID="glimpse-all-thanked" style={[st.stat, tx]}>Everyone has been thanked 💖</Text>}
+            </View>
+          )}
           {!!answers.data?.length && (
             <View testID="glimpse-answers" style={{ gap: 4 }}>
               <Text style={[st.optText, tx]}>Answers (only you see these)</Text>

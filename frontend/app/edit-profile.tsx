@@ -10,6 +10,7 @@ import { useAuth } from "@/src/auth";
 import { AIWriteButton } from "@/src/components/AI";
 import { ColorField } from "@/src/components/ColorWheel";
 import { handleTextStyle } from "@/src/components/NameText";
+import { PrivateAccountCard } from "@/src/components/PrivateAccountCard";
 import { Avatar, Button, Header, IconButton, pickImage, toast } from "@/src/components/ui";
 import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 
@@ -89,6 +90,7 @@ export default function EditProfile() {
         <TextInput testID="edit-bio-input" style={[s.input, { height: 90, paddingTop: spacing.md, textAlignVertical: "top" }]} value={bio} onChangeText={setBio} multiline maxLength={160} placeholder="Tell people about you" placeholderTextColor={colors.muted} />
         <Text style={s.label}>Away message</Text>
         <TextInput testID="edit-away-input" style={s.input} value={away} onChangeText={setAway} maxLength={80} placeholder="brb…" placeholderTextColor={colors.muted} />
+        <PrivateAccountCard />
         <Button testID="save-profile-button" title="Save" loading={busy} onPress={save} style={{ marginTop: spacing.md }} />
       </KeyboardAwareScrollView>
     </View>

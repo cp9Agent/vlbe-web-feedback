@@ -135,6 +135,8 @@ INDEXES: dict[str, list[IndexModel]] = {
     "battles": [IndexModel([("battle_id", ASCENDING)], name="battle_id", unique=True), IndexModel([("stream_ids", ASCENDING), ("status", ASCENDING)], name="stream_status")],
     "studio_gifts": [IndexModel([("id", ASCENDING)], name="id", unique=True)],
     "game_champs": [IndexModel([("week", ASCENDING)], name="week", unique=True)],
+    "follow_requests": [IndexModel([("from_id", ASCENDING), ("to_id", ASCENDING)], name="pair", unique=True), IndexModel([("to_id", ASCENDING), ("created_at", DESCENDING)], name="to_time")],
+    "vision_market": [IndexModel([("filter_id", ASCENDING)], name="fid", unique=True), IndexModel([("removed", ASCENDING), ("uses", DESCENDING)], name="browse")],
 }
 
 
@@ -447,6 +449,27 @@ async def can_see(user: dict, uid: str) -> bool:
     return uid == user["user_id"] or uid not in await hidden_for(user)
 
 
+async def private_locked(viewer: dict, owner_id: str) -> bool:
+    """Private account: only the owner, approved followers and admins see their posts, Glimpses and photos."""
+    if owner_id == viewer["user_id"] or viewer.get("role") == "admin":
+        return False
+    o = await db.users.find_one({"user_id": owner_id}, {"_id": 0, "is_private": 1})
+    if not (o or {}).get("is_private"):
+        return False
+    return not await db.follows.find_one({"follower_id": viewer["user_id"], "following_id": owner_id}, {"_id": 1})
+
+
+async def locked_ids(viewer: dict) -> list:
+    """Private accounts this viewer doesn't follow (their content stays out of every feed)."""
+    if viewer.get("role") == "admin":
+        return []
+    priv = [u["user_id"] async for u in db.users.find({"is_private": True, "user_id": {"$ne": viewer["user_id"]}}, {"_id": 0, "user_id": 1})]
+    if not priv:
+        return []
+    fol = set(await db.follows.distinct("following_id", {"follower_id": viewer["user_id"], "following_id": {"$in": priv}}))
+    return [p for p in priv if p not in fol]
+
+
 # ---------------- Auth ----------------
 def issue_token(user_id: str, tv: int = 0) -> str:
     return jwt.encode({"sub": user_id, "tv": tv, "exp": now() + timedelta(days=JWT_DAYS)}, JWT_SECRET, algorithm=JWT_ALG)
@@ -757,7 +780,7 @@ async def me(user=Depends(current_user)):
             "phone": user.get("phone"), "phone_verified": bool(user.get("phone_verified")), "wallpaper": user.get("wallpaper"),
             "email_digest": bool(user.get("email_digest")), "sms_alerts": bool(user.get("sms_alerts")),
             "shared_scheme": user.get("shared_scheme") or None, "shared_scheme_uses": user.get("shared_scheme_uses", 0),
-            "safety_checkin_seen": bool(user.get("safety_checkin_seen")),
+            "safety_checkin_seen": bool(user.get("safety_checkin_seen")), "is_private": bool(user.get("is_private")),
             "logins": login_methods(user),
             "logins_off": [k for k in ("google", "apple") if user.get(f"{k}_unlinked")],
             **({"support_waiting": await support_waiting_count()} if user.get("role") == "admin" else {}),
@@ -846,6 +869,7 @@ class ProfileIn(BaseModel):
     style: Optional[dict] = None  # name/@ colours, fonts, page background, card colours, section layout
     tts_voice: Optional[str] = None
     family_name: Optional[str] = None  # streamer's subscriber family, "" to remove
+    is_private: Optional[bool] = None  # private account: only approved followers see posts, Glimpses and photos
 
 
 PROFILE_THEMES = ("midnight", "bubblegum", "toxic", "sunset", "ocean", "glitter")
@@ -961,6 +985,12 @@ async def update_me(body: ProfileIn, user=Depends(current_user)):
         if await db.users.find_one({"username": un, "user_id": {"$ne": user["user_id"]}}):
             raise HTTPException(409, "That @username is taken")
         upd["username"] = un
+    if upd.get("is_private") is False and user.get("is_private"):  # going public: everyone waiting is let in
+        reqs = [r["from_id"] async for r in db.follow_requests.find({"to_id": user["user_id"]}, {"_id": 0, "from_id": 1})]
+        for rid in reqs:
+            with suppress(DuplicateKeyError):
+                await db.follows.insert_one({"follower_id": rid, "following_id": user["user_id"], "created_at": now()})
+        await db.follow_requests.delete_many({"to_id": user["user_id"], "from_id": {"$in": reqs}})
     if upd:
         await db.users.update_one({"user_id": user["user_id"]}, {"$set": upd})
         old = user.get("avatar")
@@ -1323,7 +1353,7 @@ async def download(path: str, request: Request, token: Optional[str] = None, aut
     elif viewer.get("role") != "admin" and rec.get("owner_id") != viewer["user_id"]:
         # media inside a post follows the post owner's privacy (private accounts, blocks, age groups)
         p = await db.posts.find_one({"$or": [{"image": path}, {"thumbnail": path}, {"video": path}]}, {"_id": 0, "user_id": 1})
-        if p and (not await can_see(viewer, p["user_id"]) or await _glimpse_blocked(viewer["user_id"], p["user_id"])):
+        if p and (not await can_see(viewer, p["user_id"]) or await _glimpse_blocked(viewer["user_id"], p["user_id"]) or await private_locked(viewer, p["user_id"])):
             raise HTTPException(404, "Not found")
     cached = _MEDIA_CACHE.get(path)
     if cached:
@@ -1392,6 +1422,9 @@ async def get_user(uid: str, family_of: Optional[str] = None, user=Depends(curre
             "following": await db.follows.count_documents({"follower_id": uid}),
             "posts_count": await db.posts.count_documents({"user_id": uid}),
             "is_following": bool(await db.follows.find_one({"follower_id": user["user_id"], "following_id": uid})),
+            "is_private": bool(u.get("is_private")), "locked": await private_locked(user, uid),
+            "follow_requested": bool(await db.follow_requests.find_one({"from_id": user["user_id"], "to_id": uid}, {"_id": 1})),
+            **({"follow_requests": await db.follow_requests.count_documents({"to_id": uid})} if uid == user["user_id"] else {}),
             "is_me": uid == user["user_id"], **(await streamer_info(u)),
             # earnings balance is private: only you (or an admin) see it
             "diamonds": u.get("diamonds_balance", 0) if (uid == user["user_id"] or user.get("role") == "admin") and u.get("email") != OWNER_EMAIL else None,
@@ -1526,8 +1559,43 @@ async def toggle_follow(uid: str, user=Depends(current_user)):
     if await db.follows.find_one(q):
         await db.follows.delete_one(q)
         return {"is_following": False}
+    if await private_locked(user, uid):  # private account: ask first (tap again to cancel the request)
+        rq = {"from_id": user["user_id"], "to_id": uid}
+        if await db.follow_requests.find_one(rq):
+            await db.follow_requests.delete_one(rq)
+            return {"is_following": False, "requested": False}
+        await db.follow_requests.insert_one({**rq, "created_at": now()})
+        await db.live_alerts.insert_one({"alert_id": new_id("la"), "kind": "follow_request", "user_id": uid, "host_id": user["user_id"], "stream_id": None,
+                                         "title": f"@{user.get('username') or user['name']} asked to follow you", "created_at": now()})
+        return {"is_following": False, "requested": True}
     await db.follows.insert_one({**q, "created_at": now()})
     return {"is_following": True}
+
+
+@api.get("/me/follow-requests")
+async def follow_requests(user=Depends(current_user)):
+    """People waiting to follow your private account (newest first)."""
+    rows = await db.follow_requests.find({"to_id": user["user_id"]}, {"_id": 0}).sort("created_at", -1).limit(200).to_list(200)
+    hid = set(await hidden_for(user))
+    us = {u["user_id"]: u async for u in db.users.find({"user_id": {"$in": [r["from_id"] for r in rows if r["from_id"] not in hid]}}, {"_id": 0})}
+    return [{"user": public_user(us[r["from_id"]]), "at": iso(r["created_at"])} for r in rows if r["from_id"] in us]
+
+
+class FollowAnswerIn(BaseModel):
+    approve: bool
+
+
+@api.post("/me/follow-requests/{uid}")
+async def answer_follow_request(uid: str, body: FollowAnswerIn, user=Depends(current_user)):
+    r = await db.follow_requests.delete_one({"from_id": uid, "to_id": user["user_id"]})
+    if not r.deleted_count:
+        raise HTTPException(404, "This request isn't waiting anymore")
+    if body.approve:
+        with suppress(DuplicateKeyError):
+            await db.follows.insert_one({"follower_id": uid, "following_id": user["user_id"], "created_at": now()})
+        await db.live_alerts.insert_one({"alert_id": new_id("la"), "kind": "follow_approved", "user_id": uid, "host_id": user["user_id"], "stream_id": None,
+                                         "title": f"@{user.get('username') or user['name']} accepted your follow request", "created_at": now()})
+    return {"ok": True, "approved": body.approve}
 
 
 # ---------------- Posts ----------------
@@ -2179,7 +2247,7 @@ async def repost(pid: str, body: RepostIn, user=Depends(current_user)):
 
 @api.get("/feed")
 async def feed(topic: Optional[str] = None, user=Depends(current_user)):
-    hidden = list(set(await hidden_for(user)) | set(await blocked_pairs(user["user_id"])))
+    hidden = list(set(await hidden_for(user)) | set(await blocked_pairs(user["user_id"])) | set(await locked_ids(user)))
     if topic:
         if topic not in POST_TOPICS:
             raise HTTPException(400, "Unknown topic")
@@ -2221,7 +2289,7 @@ async def top_supporters(uid: str, period: str = "week", stream_id: Optional[str
 
 @api.get("/users/{uid}/posts")
 async def user_posts(uid: str, user=Depends(current_user)):
-    if not await can_see(user, uid):
+    if not await can_see(user, uid) or await private_locked(user, uid):
         return []
     q = {"user_id": uid} if uid == user["user_id"] else {"user_id": uid, "auto_hidden": {"$ne": True}}  # reported posts stay visible to their owner
     posts = await db.posts.find(q, {"_id": 0}).sort("created_at", -1).limit(60).to_list(60)
@@ -2234,7 +2302,7 @@ async def get_post(pid: str, request: Request, user=Depends(current_user)):
     if not p or (p.get("auto_hidden") and p["user_id"] != user["user_id"] and user.get("role") != "admin"):  # hidden pending review
         raise HTTPException(404, "Post not found")
     owner = await db.users.find_one({"user_id": p["user_id"]}, {"_id": 0}) or {}
-    if not await can_see(user, p["user_id"]):
+    if not await can_see(user, p["user_id"]) or await private_locked(user, p["user_id"]):
         raise HTTPException(404, "Post not found")
     opts = {k: owner.get(f"{k}_comments", True) is not False for k in ("photo", "gif", "voice")}
     return {**(await hydrate_posts([p], user["user_id"]))[0], "comment_opts": {"comments": owner.get("comments_enabled", True) is not False, **opts},
@@ -2250,7 +2318,7 @@ def public_base(req: Request) -> str:
 @api.post("/posts/{pid}/like")
 async def like(pid: str, user=Depends(current_user)):
     p = await db.posts.find_one({"post_id": pid}, {"_id": 0, "likes": 1, "user_id": 1})
-    if not p or not await can_see(user, p["user_id"]):
+    if not p or not await can_see(user, p["user_id"]) or await private_locked(user, p["user_id"]):
         raise HTTPException(404, "Post not found")
     liked = user["user_id"] in p.get("likes", [])
     await db.posts.update_one({"post_id": pid}, {"$pull" if liked else "$addToSet": {"likes": user["user_id"]}})
@@ -5458,6 +5526,7 @@ class GiftIn(BaseModel):
     gift_id: str
     note: Optional[str] = None
     event_id: Optional[str] = None  # client-made id: a retried send (bad network / reconnect) is never charged twice
+    to_user: Optional[str] = None  # live split screen: gift one guest directly (default: the streamer)
 
 
 @api.post("/streams/{sid}/gift")
@@ -5493,8 +5562,14 @@ async def _send_gift(sid: str, body: GiftIn, user: dict, eid: Optional[str]):
     s = await db.streams.find_one({"stream_id": sid, "is_live": True}, {"_id": 0})
     if not s:
         raise HTTPException(404, "This stream is not live")
-    if s["user_id"] == user["user_id"]:
+    to = body.to_user if body.to_user and body.to_user != s["user_id"] else None
+    if to and not any(gu["user_id"] == to for gu in s.get("guests") or []):
+        raise HTTPException(400, "That person isn't on screen anymore")
+    if to == user["user_id"]:
+        raise HTTPException(400, "You can't gift yourself")
+    if s["user_id"] == user["user_id"] and not to:
         raise HTTPException(400, "You can't gift your own stream")
+    rcpt = to or s["user_id"]
     q = _gift_rate[user["user_id"]]
     t = now().timestamp()
     while q and t - q[0] > 5:
@@ -5511,8 +5586,8 @@ async def _send_gift(sid: str, body: GiftIn, user: dict, eid: Optional[str]):
                                       {"$inc": {"coins": -g["coins"], "gifted_total": g["coins"]}})
         if not r.modified_count:
             raise HTTPException(402, "Not enough coins")
-        await ensure_wallet(s["user_id"])
-        await db.users.update_one({"user_id": s["user_id"]}, {"$inc": {"diamonds_earned": g["coins"], "diamonds_balance": g["coins"]}})
+        await ensure_wallet(rcpt)
+        await db.users.update_one({"user_id": rcpt}, {"$inc": {"diamonds_earned": g["coins"], "diamonds_balance": g["coins"]}})
     last = await db.stream_gifts.find_one({"stream_id": sid, "sender_id": user["user_id"]}, {"_id": 0}, sort=[("created_at", -1)])
     combo = 1
     if last and last["sender_id"] == user["user_id"] and last["gift_id"] == g["id"]:
@@ -5520,18 +5595,23 @@ async def _send_gift(sid: str, body: GiftIn, user: dict, eid: Optional[str]):
         if (now() - lt).total_seconds() < 8:
             combo = last["combo"] + 1
     if test:  # admin gifts: the streamer gets convertible "admin gift coins"
-        await db.users.update_one({"user_id": s["user_id"]}, {"$inc": {"admin_gift_coins": g["coins"]}})
-        await ledger(s["user_id"], "admin_gift_received", g["coins"], new_id("agc"), {"gift_id": g["id"], "stream_id": sid})
+        await db.users.update_one({"user_id": rcpt}, {"$inc": {"admin_gift_coins": g["coins"]}})
+        await ledger(rcpt, "admin_gift_received", g["coins"], new_id("agc"), {"gift_id": g["id"], "stream_id": sid})
+    to_name = None
+    if to:
+        tu = await db.users.find_one({"user_id": to}, {"_id": 0, "username": 1, "name": 1}) or {}
+        to_name = tu.get("username") or tu.get("name") or ""
     ev = {"id": new_id("gift"), "stream_id": sid, "sender_id": user["user_id"], "sender_name": "Test gift" if test else (user.get("username") or user["name"]),
           "sender_avatar": None if test else user.get("avatar"), "gift_id": g["id"], "coins": 0 if test else g["coins"], "combo": combo, "note": note,
-          "test": test, "created_at": now(), **({"client_event_id": eid} if eid else {})}
+          "test": test, "created_at": now(), **({"client_event_id": eid} if eid else {}), **({"to_user": to, "to_name": to_name} if to else {})}
     await db.stream_gifts.insert_one(dict(ev))
     asyncio.create_task(hype_check(s, gift=True, uid=user["user_id"]))
     if not test:
-        await db.streams.update_one({"stream_id": sid}, {"$inc": {"gift_total": g["coins"], "goal_progress": g["coins"]}})
-        await battle_gift_points(sid, g["coins"])
-        await ledger(user["user_id"], "gift_sent", -g["coins"], ev["id"], {"gift_id": g["id"], "stream_id": sid})
-        await ledger(s["user_id"], "gift_received", g["coins"], ev["id"], {"gift_id": g["id"], "stream_id": sid, "from": user["user_id"]})
+        if not to:  # the streamer's own total, goal and battle score only count gifts sent to the streamer
+            await db.streams.update_one({"stream_id": sid}, {"$inc": {"gift_total": g["coins"], "goal_progress": g["coins"]}})
+            await battle_gift_points(sid, g["coins"])
+        await ledger(user["user_id"], "gift_sent", -g["coins"], ev["id"], {"gift_id": g["id"], "stream_id": sid, **({"to": to} if to else {})})
+        await ledger(rcpt, "gift_received", g["coins"], ev["id"], {"gift_id": g["id"], "stream_id": sid, "from": user["user_id"]})
     bal = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0, "coins": 1})
     ev.pop("_id", None)
     return {**ev, "created_at": iso(ev["created_at"]), "balance": bal["coins"]}
@@ -5663,7 +5743,12 @@ async def stream_live(sid: str, request: Request, since: Optional[str] = None, u
     top = await db.stream_gifts.aggregate([{"$match": {"stream_id": sid, "test": {"$ne": True}}}, {"$group": {"_id": "$sender_id", "coins": {"$sum": "$coins"},
                                            "name": {"$last": "$sender_name"}, "avatar": {"$last": "$sender_avatar"}}},
                                            {"$sort": {"coins": -1}}, {"$limit": 3}]).to_list(3)
+    tg = await db.stream_gifts.aggregate([{"$match": {"stream_id": sid, "test": {"$ne": True}}},
+                                          {"$group": {"_id": {"$ifNull": ["$to_user", s["user_id"]]}, "coins": {"$sum": "$coins"}, "count": {"$sum": 1}}}]).to_list(20)
     return {
+        "tile_gifts": {t["_id"]: {"coins": t["coins"], "count": t["count"]} for t in tg},
+        "vision_sync": s.get("vision_sync"),
+        "grid": {"layout": (s.get("grid") or {}).get("layout", "auto"), "order": (s.get("grid") or {}).get("order") or [], "spotlight": (s.get("grid") or {}).get("spotlight")},
         "is_live": s["is_live"], "viewers": await db.stream_viewers.count_documents({"stream_id": sid, "last_seen": {"$gte": now() - timedelta(seconds=25)}}) if s["is_live"] else s.get("viewers", 0),
         "frame_seq": s.get("frame_seq", 0), "gift_total": s.get("gift_total", 0), "host_muted": bool(s.get("host_muted")), "ingress": bool(s.get("ingress_id")),
         "gift_sound": s.get("gift_sound", True), "gift_anim": s.get("gift_anim", True), "subs_only_chat": s.get("subs_only_chat", False), "likes": s.get("likes", 0), "filter": s.get("filter", "none"), "wallpaper": s.get("wallpaper"), "paused": bool(s.get("paused")), "paused_reason": s.get("paused_reason"),
@@ -5682,6 +5767,267 @@ async def stream_live(sid: str, request: Request, since: Optional[str] = None, u
         "poll": poll_out(s, user["user_id"]),
         "server_time": iso(now().replace(tzinfo=None)),
     }
+
+
+GRID_LAYOUTS = ("auto", "split_v", "split_h", "spotlight", "classic")
+
+
+class GridIn(BaseModel):
+    layout: str
+    order: Optional[List[str]] = None
+    spotlight: Optional[str] = None
+
+
+@api.post("/streams/{sid}/grid")
+async def set_grid(sid: str, body: GridIn, user=Depends(current_user)):
+    """Live split screen: the streamer picks the layout, who is spotlighted and the tile order; every viewer follows it."""
+    s = await db.streams.find_one({"stream_id": sid, "user_id": user["user_id"], "is_live": True}, {"_id": 0, "guests": 1, "user_id": 1})
+    if not s:
+        raise HTTPException(404, "Only the streamer can change the layout")
+    if body.layout not in GRID_LAYOUTS:
+        raise HTTPException(400, "Pick a layout")
+    on = {s["user_id"], *[g["user_id"] for g in s.get("guests") or []]}
+    order = [u for u in dict.fromkeys(body.order or []) if u in on][:9]
+    spot = body.spotlight if body.spotlight in on else None
+    await db.streams.update_one({"stream_id": sid}, {"$set": {"grid": {"layout": body.layout, "order": order, "spotlight": spot}}})
+    return {"layout": body.layout, "order": order, "spotlight": spot}
+
+
+# ---------- Vibe Performance Lab (admin-only diagnostics, own crash log, build regression checks) ----------
+class CrashIn(BaseModel):
+    kind: str = Field("error", max_length=20)  # crash | freeze | error
+    message: str = Field("", max_length=600)
+    stack: str = Field("", max_length=4000)
+    screen: str = Field("", max_length=120)
+    app_version: str = Field("", max_length=30)
+    build: str = Field("", max_length=30)
+    platform: str = Field("", max_length=20)
+    device: str = Field("", max_length=120)
+    os: str = Field("", max_length=60)
+
+
+_crash_rate: dict = {}
+
+
+@api.post("/perf/crash")
+async def report_crash(body: CrashIn, user=Depends(current_user)):
+    """VlBΞ's own crash log: the app reports crashes, JS errors and frozen screens (no personal content)."""
+    k = user["user_id"]
+    t = time.time()
+    _crash_rate[k] = [x for x in _crash_rate.get(k, []) if t - x < 60]
+    if len(_crash_rate) > 5000:
+        _crash_rate.clear()
+        _crash_rate[k] = []
+    if len(_crash_rate[k]) >= 20:
+        return {"ok": True, "dropped": True}
+    _crash_rate[k].append(t)
+    await db.perf_crashes.insert_one({"crash_id": new_id("cr"), "user_id": k, **body.model_dump(), "created_at": now()})
+    return {"ok": True}
+
+
+@api.get("/admin/perf/crashes")
+async def list_crashes(user=Depends(admin_only)):
+    rows = await db.perf_crashes.find({}, {"_id": 0}).sort("created_at", -1).limit(100).to_list(100)
+    return [{**r, "created_at": iso(r["created_at"])} for r in rows]
+
+
+@api.post("/admin/perf/ping")
+async def perf_ping(user=Depends(admin_only)):
+    return {"t": time.time()}
+
+
+class PerfReportIn(BaseModel):
+    report: dict
+
+
+def _num(d, *path, default=None):
+    for p in path:
+        d = d.get(p) if isinstance(d, dict) else None
+    return d if isinstance(d, (int, float)) and not isinstance(d, bool) else default
+
+
+@api.post("/admin/perf/reports")
+async def save_perf_report(body: PerfReportIn, user=Depends(admin_only)):
+    """Store a test report and compare it with the latest report from an earlier build on the same platform."""
+    r = body.report
+    if len(json.dumps(r, default=str)) > 200_000:
+        raise HTTPException(413, "Report too large")
+    plat, build = str(r.get("platform", ""))[:20], str(r.get("build", ""))[:30]
+    prev = await db.perf_reports.find_one({"platform": plat, "build": {"$ne": build}}, {"_id": 0}, sort=[("created_at", -1)])
+    reasons, verdict = [], "pass"
+    score = _num(r, "score", default=0)
+    if score < 50:
+        reasons.append(f"Score {score}/100 is below the 50 release minimum"); verdict = "fail"
+    if (_num(r, "stability", "crashes", default=0) or 0) > 0:
+        reasons.append("Crashes happened during the test"); verdict = "fail"
+    if prev:
+        ps = _num(prev, "report", "score", default=0)
+        if score < ps - 10:
+            reasons.append(f"Score dropped from {ps} to {score} vs build {prev.get('build')}"); verdict = "fail" if score < ps - 20 else max(verdict, "warn", key=["pass", "warn", "fail"].index)
+        pf, cf = _num(prev, "report", "fps", "avg"), _num(r, "fps", "avg")
+        if pf and cf and cf < pf * 0.85:
+            reasons.append(f"Average FPS fell {round(100 - cf / pf * 100)}% ({pf} → {cf})"); verdict = max(verdict, "warn", key=["pass", "warn", "fail"].index)
+        pl, cl = _num(prev, "report", "network", "latency_ms"), _num(r, "network", "latency_ms")
+        if pl and cl and cl > pl * 1.5 + 20:
+            reasons.append(f"Network latency rose ({pl} → {cl} ms)"); verdict = max(verdict, "warn", key=["pass", "warn", "fail"].index)
+    doc = {"report_id": new_id("pr"), "platform": plat, "build": build, "app_version": str(r.get("app_version", ""))[:30], "mode": str(r.get("mode", ""))[:30],
+           "report": r, "verdict": verdict, "reasons": reasons, "compared_to": prev.get("report_id") if prev else None, "by": user["user_id"], "created_at": now()}
+    await db.perf_reports.insert_one(dict(doc))
+    doc.pop("_id", None)
+    return {**doc, "created_at": iso(doc["created_at"])}
+
+
+@api.get("/admin/perf/reports")
+async def list_perf_reports(user=Depends(admin_only)):
+    rows = await db.perf_reports.find({}, {"_id": 0}).sort("created_at", -1).limit(50).to_list(50)
+    return [{**r, "created_at": iso(r["created_at"])} for r in rows]
+
+
+# ---------- VlBΞ Vision: camera looks (Signature, Studio custom filters, Marketplace, Sync) ----------
+VISION_NUM = {"gradeAmt": (0, 100), "exposure": (-100, 100), "contrast": (-100, 100), "saturation": (-100, 100), "warmth": (-100, 100),
+              "sharpen": (0, 100), "denoise": (0, 100), "vignette": (0, 100), "hdr": (0, 100), "smooth": (0, 100), "blemish": (0, 100),
+              "eyes": (0, 100), "teeth": (0, 100), "lips": (0, 100), "blush": (0, 100), "lightAmt": (0, 100), "lightAngle": (0, 360),
+              "shadows": (0, 100), "bgAmt": (0, 100), "bgMatch": (0, 100), "depth": (0, 100), "fxAmt": (0, 100)}
+VISION_ENUM = {"light": ("none", "ring", "studio", "rgb", "cinematic"), "bg": ("none", "blur", "image", "color"),
+               "fx": ("none", "aura", "fire", "lightning", "smoke", "sparkle")}
+VISION_COLORS = ("lipColor", "lightColor", "lightColor2", "bgColor", "fxColor")
+VISION_GRADES = ("none", "obsidian", "blockbuster", "film", "noir", "crystal", "velvet", "neon", "moon", "golden", "holo")
+
+
+def clean_vision(v: dict) -> dict:
+    """Keep only known camera settings, clamped; background photos must be https links or a built-in animated scene."""
+    if not isinstance(v, dict):
+        raise HTTPException(400, "Invalid camera settings")
+    out: dict = {"on": bool(v.get("on", True)), "autoLow": bool(v.get("autoLow", False))}
+    for k, (lo, hi) in VISION_NUM.items():
+        if isinstance(v.get(k), (int, float)) and not isinstance(v.get(k), bool):
+            out[k] = max(lo, min(hi, float(v[k])))
+    for k, opts in VISION_ENUM.items():
+        if v.get(k) in opts:
+            out[k] = v[k]
+    for k in VISION_COLORS:
+        if isinstance(v.get(k), str) and re.fullmatch(r"#[0-9A-Fa-f]{6}", v[k]):
+            out[k] = v[k]
+    if v.get("grade") in VISION_GRADES:
+        out["grade"] = v["grade"]
+    url = v.get("bgUrl")
+    out["bgUrl"] = url if isinstance(url, str) and len(url) <= 600 and (url.startswith("https://") or url in ("anim:aurora", "anim:galaxy", "anim:gold", "anim:club")) else None
+    return out
+
+
+class VisionPrefsIn(BaseModel):
+    settings: Optional[dict] = None
+    signature: Optional[bool] = None  # restore these settings automatically every time you go live
+    favorites: Optional[List[str]] = None
+    recent: Optional[List[str]] = None
+
+
+@api.get("/me/vision")
+async def my_vision(user=Depends(current_user)):
+    v = user.get("vision") or {}
+    return {"settings": v.get("settings"), "signature": bool(v.get("signature", True)), "favorites": v.get("favorites") or [],
+            "recent": v.get("recent") or [], "custom": v.get("custom") or []}
+
+
+@api.put("/me/vision")
+async def save_vision(body: VisionPrefsIn, user=Depends(current_user)):
+    upd = {}
+    if body.settings is not None:
+        upd["vision.settings"] = clean_vision(body.settings)
+    if body.signature is not None:
+        upd["vision.signature"] = body.signature
+    if body.favorites is not None:
+        upd["vision.favorites"] = [str(x)[:40] for x in body.favorites][:60]
+    if body.recent is not None:
+        upd["vision.recent"] = [str(x)[:40] for x in body.recent][:12]
+    if upd:
+        await db.users.update_one({"user_id": user["user_id"]}, {"$set": upd})
+    return {"ok": True}
+
+
+class VisionCustomIn(BaseModel):
+    name: str = Field(..., min_length=1, max_length=30)
+    settings: dict
+
+
+@api.post("/me/vision/custom")
+async def save_custom_look(body: VisionCustomIn, user=Depends(current_user)):
+    """VlBΞ Studio: save the current mix of effects as your own named filter."""
+    name = body.name.strip()
+    await check_text(user, name, where="vision_filter")
+    custom = (user.get("vision") or {}).get("custom") or []
+    if len(custom) >= 50:
+        raise HTTPException(400, "You can keep up to 50 custom filters")
+    item = {"id": new_id("vf"), "name": name, "settings": clean_vision(body.settings), "created_at": iso(now())}
+    await db.users.update_one({"user_id": user["user_id"]}, {"$push": {"vision.custom": item}})
+    return item
+
+
+@api.post("/me/vision/custom/{fid}/remove")
+async def remove_custom_look(fid: str, user=Depends(current_user)):
+    await db.users.update_one({"user_id": user["user_id"]}, {"$pull": {"vision.custom": {"id": fid}}})
+    return {"ok": True}
+
+
+class VisionPublishIn(BaseModel):
+    custom_id: str
+
+
+@api.post("/vision/market")
+async def publish_look(body: VisionPublishIn, user=Depends(current_user)):
+    """VlBΞ Marketplace (free sharing for now): publish one of your custom filters for everyone."""
+    item = next((c for c in (user.get("vision") or {}).get("custom") or [] if c.get("id") == body.custom_id), None)
+    if not item:
+        raise HTTPException(404, "Save the filter in Studio first")
+    if await db.vision_market.find_one({"owner_id": user["user_id"], "custom_id": body.custom_id, "removed": {"$ne": True}}, {"_id": 1}):
+        raise HTTPException(409, "This filter is already published")
+    doc = {"filter_id": new_id("vm"), "owner_id": user["user_id"], "custom_id": body.custom_id, "name": item["name"], "name_lc": item["name"].lower(),
+           "settings": item["settings"], "uses": 0, "created_at": now()}
+    await db.vision_market.insert_one(dict(doc))
+    return {"filter_id": doc["filter_id"], "name": doc["name"]}
+
+
+@api.get("/vision/market")
+async def browse_looks(q: str = "", user=Depends(current_user)):
+    hid = list(set(await hidden_for(user)) | set(await blocked_pairs(user["user_id"])))
+    flt = {"removed": {"$ne": True}, "owner_id": {"$nin": hid}}
+    if q.strip():
+        flt["name_lc"] = {"$regex": re.escape(q.strip().lower()[:30])}
+    rows = await db.vision_market.find(flt, {"_id": 0, "name_lc": 0}).sort([("uses", -1), ("created_at", -1)]).limit(60).to_list(60)
+    us = {u["user_id"]: u async for u in db.users.find({"user_id": {"$in": list({r["owner_id"] for r in rows})}}, {"_id": 0})}
+    return [{**r, "created_at": iso(r["created_at"]), "mine": r["owner_id"] == user["user_id"], "owner": public_user(us[r["owner_id"]])} for r in rows if r["owner_id"] in us]
+
+
+@api.post("/vision/market/{fid}/use")
+async def use_look(fid: str, user=Depends(current_user)):
+    r = await db.vision_market.find_one_and_update({"filter_id": fid, "removed": {"$ne": True}}, {"$inc": {"uses": 1}}, projection={"_id": 0, "settings": 1, "name": 1, "owner_id": 1})
+    if not r or r["owner_id"] in await blocked_pairs(user["user_id"]):
+        raise HTTPException(404, "This filter isn't available")
+    return {"name": r["name"], "settings": r["settings"]}
+
+
+@api.post("/vision/market/{fid}/remove")
+async def unpublish_look(fid: str, user=Depends(current_user)):
+    q = {"filter_id": fid} if user.get("role") == "admin" else {"filter_id": fid, "owner_id": user["user_id"]}
+    r = await db.vision_market.update_one(q, {"$set": {"removed": True, "removed_at": now()}})
+    if not r.matched_count:
+        raise HTTPException(404, "Filter not found")
+    return {"ok": True}
+
+
+class VisionSyncIn(BaseModel):
+    settings: Optional[dict] = None  # null = stop sharing
+
+
+@api.post("/streams/{sid}/vision-sync")
+async def vision_sync(sid: str, body: VisionSyncIn, user=Depends(current_user)):
+    """VlBΞ Sync: the streamer offers their camera look to guests, who can apply it with one tap."""
+    s = await db.streams.find_one({"stream_id": sid, "user_id": user["user_id"], "is_live": True}, {"_id": 1})
+    if not s:
+        raise HTTPException(404, "Only the streamer can share a look")
+    val = {"settings": clean_vision(body.settings), "at": iso(now())} if body.settings else None
+    await db.streams.update_one({"stream_id": sid}, {"$set": {"vision_sync": val}})
+    return {"vision_sync": val}
 
 
 # ---------- Live polls ----------
@@ -7060,7 +7406,7 @@ async def glimpse_can_view(viewer: dict, g: dict) -> bool:
         return True
     if _aware(g["expires_at"]) <= now():
         return False
-    if not await can_see(viewer, g["user_id"]) or await _glimpse_blocked(viewer["user_id"], g["user_id"]):
+    if not await can_see(viewer, g["user_id"]) or await _glimpse_blocked(viewer["user_id"], g["user_id"]) or await private_locked(viewer, g["user_id"]):
         return False
     if g.get("audience") == "close":
         owner = await db.users.find_one({"user_id": g["user_id"]}, {"_id": 0, "close_friends": 1}) or {}
@@ -7328,9 +7674,42 @@ async def glimpse_viewers(gid: str, user=Depends(current_user)):
     views = await db.glimpse_views.find({"glimpse_id": gid}, {"_id": 0}).sort("at", -1).to_list(1000)
     us = {u["user_id"]: u async for u in db.users.find({"user_id": {"$in": [v["viewer_id"] for v in views]}}, {"_id": 0})}
     likes, reacted = set(g.get("likes") or []), g.get("reacted") or {}
-    return {"view_count": len(views), "like_count": len(likes), "reply_count": g.get("reply_count", 0), "reactions": g.get("reaction_counts") or {},
+    gifters = await db.glimpse_gifts.aggregate([{"$match": {"glimpse_id": gid}}, {"$group": {"_id": "$sender_id", "coins": {"$sum": "$coins"}, "count": {"$sum": 1}}},
+                                                {"$sort": {"coins": -1}}]).to_list(200)
+    gu = {u["user_id"]: u async for u in db.users.find({"user_id": {"$in": [x["_id"] for x in gifters]}}, {"_id": 0})}
+    thanked = set(g.get("thanked") or [])
+    return {"gifters": [{"user": public_user(gu[x["_id"]]), "coins": x["coins"], "count": x["count"], "thanked": x["_id"] in thanked} for x in gifters if x["_id"] in gu],
+            "view_count": len(views), "like_count": len(likes), "reply_count": g.get("reply_count", 0), "reactions": g.get("reaction_counts") or {},
             "viewers": [{"user": public_user(us[v["viewer_id"]]), "at": iso(v["at"]), "liked": v["viewer_id"] in likes, "reaction": reacted.get(v["viewer_id"])}
                         for v in views if v["viewer_id"] in us]}
+
+
+class GlimpseThanksIn(BaseModel):
+    text: Optional[str] = Field(None, max_length=150)
+
+
+@api.post("/glimpses/{gid}/thank")
+async def thank_glimpse_gifters(gid: str, body: GlimpseThanksIn, user=Depends(current_user)):
+    """One tap: the creator sends a thank-you message to everyone who gifted this Glimpse and hasn't been thanked yet."""
+    g = await db.glimpses.find_one({"glimpse_id": gid, "user_id": user["user_id"], "deleted": {"$ne": True}}, {"_id": 0, "glimpse_id": 1, "thanked": 1})
+    if not g:
+        raise HTTPException(404, "This Glimpse isn't available")
+    text = (body.text or "").strip()[:150] or "💖 Thank you so much for the gift on my Glimpse!"
+    await check_text(user, text, where="glimpse_thanks")
+    done = set(g.get("thanked") or [])
+    blocked = set(await blocked_pairs(user["user_id"]))
+    todo = [x for x in await db.glimpse_gifts.distinct("sender_id", {"glimpse_id": gid}) if x not in done and x not in blocked and x != user["user_id"]]
+    if not todo:
+        raise HTTPException(409, "Everyone who gifted this Glimpse has been thanked")
+    me = user["user_id"]
+    name = user.get("username") or user["name"]
+    for rid in todo:
+        await db.messages.insert_one({"message_id": new_id("msg"), "conv_id": conv_id(me, rid), "sender_id": me, "recipient_id": rid,
+                                      "text": text, "glimpse_id": gid, "created_at": now()})
+        await db.live_alerts.insert_one({"alert_id": new_id("la"), "kind": "glimpse_thanks", "user_id": rid, "host_id": me, "stream_id": None,
+                                         "title": f"💖 @{name} thanked you for your gift: {text[:80]}", "created_at": now()})
+    await db.glimpses.update_one({"glimpse_id": gid}, {"$addToSet": {"thanked": {"$each": todo}}})
+    return {"thanked": len(todo)}
 
 
 @api.delete("/glimpses/{gid}")

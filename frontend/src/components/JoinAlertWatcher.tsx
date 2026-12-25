@@ -9,7 +9,7 @@ import { useAuth } from "@/src/auth";
 import { Avatar } from "@/src/components/ui";
 import { font, radius, spacing } from "@/src/theme";
 
-type JoinAlert = { alert_id: string; kind: "join" | "reminder" | "shoutout" | "nudge" | "gamer_match" | "squad" | "game_night" | "support_overdue" | "livekit_down" | "livekit_ok" | "versus" | "glimpse_mention" | "glimpse_gift"; post_id?: string | null; tag?: string | null; stream_id: string | null; title: string; host: User; starts_at?: string | null; created_at: string };
+type JoinAlert = { alert_id: string; kind: "join" | "reminder" | "shoutout" | "nudge" | "gamer_match" | "squad" | "game_night" | "support_overdue" | "livekit_down" | "livekit_ok" | "versus" | "glimpse_mention" | "glimpse_gift" | "glimpse_thanks" | "follow_request" | "follow_approved"; post_id?: string | null; tag?: string | null; stream_id: string | null; title: string; host: User; starts_at?: string | null; created_at: string };
 
 // Fixed colors: this banner floats over any screen.
 const WHITE = "#FFFFFF";
@@ -51,6 +51,9 @@ export function JoinAlertWatcher() {
           : a.kind === "support_overdue" ? `⏰ @${a.host.username} has waited over 2 hours for help`
           : a.kind === "glimpse_mention" ? `✨ @${a.host.username} mentioned you in their Glimpse`
           : a.kind === "glimpse_gift" ? `🎁 @${a.host.username} sent you a gift on your Glimpse`
+          : a.kind === "glimpse_thanks" ? `💖 @${a.host.username} thanked you for your gift`
+          : a.kind === "follow_request" ? `🔒 @${a.host.username} asked to follow you`
+          : a.kind === "follow_approved" ? `✅ @${a.host.username} accepted your follow request`
           : a.kind === "versus" ? "⚔️ Vibe Versus"
           : a.kind === "livekit_down" ? "🔴 Live video stopped working"
           : a.kind === "livekit_ok" ? "✅ Live video is working again"
@@ -59,7 +62,7 @@ export function JoinAlertWatcher() {
         {a.kind === "nudge" && <Text numberOfLines={2} style={s.sub}>Go live on schedule before the week ends</Text>}
       </View>
       <Pressable testID="join-alert-dismiss" hitSlop={8} style={s.later} onPress={() => close()}><Text style={s.laterText}>Later</Text></Pressable>
-      <Pressable testID="join-alert-join" style={s.join} onPress={() => { close(); router.push((a.kind === "glimpse_gift" && me ? `/glimpse/${me}` : a.kind === "glimpse_mention" ? `/glimpse/${a.host.user_id}` : a.kind === "versus" && a.post_id ? `/post/${a.post_id}` : a.kind === "support_overdue" ? "/admin?tab=Support" : a.kind.startsWith("livekit") ? "/admin?tab=Setup" : a.stream_id ? `/stream/${a.stream_id}` : a.kind === "nudge" ? "/stream/new" : a.kind === "gamer_match" ? `/chat/${a.host.user_id}` : a.kind === "game_night" ? `/tribe/${a.tag}` : a.post_id ? `/post/${a.post_id}` : `/user/${a.host.user_id}`) as any); }}>
+      <Pressable testID="join-alert-join" style={s.join} onPress={() => { close(); router.push((a.kind === "follow_request" ? "/follow-requests" : a.kind === "glimpse_thanks" ? `/chat/${a.host.user_id}` : a.kind === "glimpse_gift" && me ? `/glimpse/${me}` : a.kind === "glimpse_mention" ? `/glimpse/${a.host.user_id}` : a.kind === "versus" && a.post_id ? `/post/${a.post_id}` : a.kind === "support_overdue" ? "/admin?tab=Support" : a.kind.startsWith("livekit") ? "/admin?tab=Setup" : a.stream_id ? `/stream/${a.stream_id}` : a.kind === "nudge" ? "/stream/new" : a.kind === "gamer_match" ? `/chat/${a.host.user_id}` : a.kind === "game_night" ? `/tribe/${a.tag}` : a.post_id ? `/post/${a.post_id}` : `/user/${a.host.user_id}`) as any); }}>
         <Text style={s.joinText}>{a.kind === "versus" ? "View" : a.kind === "support_overdue" ? "Reply" : a.kind.startsWith("livekit") ? "Check" : a.stream_id ? "Join" : a.kind === "nudge" ? "Go live" : a.kind === "gamer_match" ? "Chat" : a.kind === "game_night" ? "Open" : "View"}</Text>
       </Pressable>
     </View>

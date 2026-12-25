@@ -27,9 +27,9 @@ const act = async (path: string, body?: any, ok?: string) => {
 
 // SmartSync box: when the live is on LiveKit, the box is transparent and the room draws this guest's real-time
 // video track exactly here (see LiveRoom). The JPEG snapshot path below only runs if live video isn't available.
-function LiveTileSpot({ uid, audioOnly }: { uid: string; audioOnly?: boolean }) {
+export function LiveTileSpot({ uid, audioOnly, radius }: { uid: string; audioOnly?: boolean; radius?: number }) {
   const ref = useRef<any>(null);
-  const measure = () => ref.current?.measureInWindow?.((x: number, y: number, w: number, h: number) => { if (w > 0 && !audioOnly) setTileRect(uid, { x, y, w, h }); });
+  const measure = () => ref.current?.measureInWindow?.((x: number, y: number, w: number, h: number) => { if (w > 0 && !audioOnly) setTileRect(uid, { x, y, w, h, r: radius }); });
   useEffect(() => () => setTileRect(uid, null), [uid]);
   useEffect(() => { if (audioOnly) setTileRect(uid, null); }, [audioOnly, uid]);
   return <View ref={ref} collapsable={false} onLayout={measure} style={{ flex: 1 }} />;
@@ -61,12 +61,10 @@ function MyGuestCam({ sid, granted, onAsk }: { sid: string; granted: boolean; on
 // Up to 8 guest boxes on the stream.
 export function GuestBoxes({ sid, lv, myId, camGranted, askCam, width, big }: { sid: string; lv?: LiveState; myId?: string; camGranted: boolean; askCam: () => void; width: number; big?: boolean }) {
   const s = useStyles();
-  const qc = useQueryClient();
   const [pick, setPick] = useState<Guest | null>(null);
   const guests = lv?.guests ?? [];
   const tiles = useTiles();
   const canMod = lv?.my_role === "host" || lv?.my_role === "security";
-  const refresh = () => qc.invalidateQueries({ queryKey: ["live", sid] });
   if (!guests.length) return null;
   // Responsive grid: 1-4 guests in one row, 5-8 in two rows of four; Guest Mode makes the boxes bigger.
   const cols = Math.min(guests.length, 4);
@@ -93,7 +91,19 @@ export function GuestBoxes({ sid, lv, myId, camGranted, askCam, width, big }: { 
           );
         })}
       </View>
-      <Sheet visible={!!pick} onClose={() => setPick(null)} title={pick ? `@${pick.username}` : ""}>
+      <GuestActions sid={sid} pick={pick} myId={myId} onClose={() => setPick(null)} />
+    </>
+  );
+}
+
+// Mute / kick a guest (streamer & security), or mute yourself / leave (the guest). Used by guest boxes and the split screen.
+export function GuestActions({ sid, pick, myId, onClose }: { sid: string; pick: Guest | null; myId?: string; onClose: () => void }) {
+  const qc = useQueryClient();
+  const refresh = () => qc.invalidateQueries({ queryKey: ["live", sid] });
+  const setPick = (_: null) => onClose();
+  return (
+    <>
+      <Sheet visible={!!pick} onClose={onClose} title={pick ? `@${pick.username}` : ""}>
         {pick && pick.user_id === myId ? (
           <>
           <Button testID="guest-self-mute" title={pick.muted ? "Unmute myself" : "Mute myself"} icon={pick.muted ? "mic" : "mic-off"} variant="secondary"

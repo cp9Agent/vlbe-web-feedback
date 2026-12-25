@@ -23,7 +23,8 @@ import { TopSupporters } from "@/src/components/TopSupporters";
 import { Button, Empty, Icon, Loading, toast } from "@/src/components/ui";
 import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 
-type Profile = User & StreamerInfo & { page_style?: PageStyle; profile_theme?: string; mood?: string; followers: number; following: number; posts_count: number; is_following: boolean; is_me: boolean; diamonds?: number | null };
+type Profile = User & StreamerInfo & { page_style?: PageStyle; profile_theme?: string; mood?: string; followers: number; following: number; posts_count: number; is_following: boolean; is_me: boolean; diamonds?: number | null;
+  is_private?: boolean; locked?: boolean; follow_requested?: boolean; follow_requests?: number };
 const TILE = (Dimensions.get("window").width - 4) / 3;
 
 export function ProfileView({ uid, bottomPad = 0 }: { uid: string; bottomPad?: number }) {
@@ -138,12 +139,18 @@ export function ProfileView({ uid, bottomPad = 0 }: { uid: string; bottomPad?: n
           </>
         ) : (
           <>
-            <Button testID="follow-button" title={p.is_following ? "Following" : "Follow"} variant={p.is_following ? "secondary" : "primary"} loading={busy} style={[{ flex: 1 }, btn]} onPress={follow} />
+            <Button testID="follow-button" title={p.is_following ? "Following" : p.follow_requested ? "Requested" : p.is_private ? "Request" : "Follow"} variant={p.is_following || p.follow_requested ? "secondary" : "primary"} loading={busy} style={[{ flex: 1 }, btn]} onPress={follow} />
             <Button testID="message-button" title="Message" variant="secondary" icon="chatbubble-ellipses-outline" style={[{ flex: 1 }, btn]} onPress={() => router.push(`/chat/${uid}` as any)} />
             <Button testID="block-button" title="" variant="secondary" icon="ban-outline" onPress={() => (me?.role === "admin" ? setBanOpen(true) : setBlockOpen(true))} />
           </>
         )}
       </View>
+      {p.is_me && !!p.follow_requests && (
+        <Pressable testID="profile-follow-requests" onPress={() => router.push("/follow-requests" as any)} style={s.reportAge}>
+          <Icon name="lock-closed-outline" size={14} color={colors.onSurface} />
+          <Text style={[s.reportAgeText, { color: colors.onSurface }]}>{p.follow_requests} follow request{p.follow_requests === 1 ? "" : "s"} waiting</Text>
+        </Pressable>
+      )}
       <MySpaceSections p={p as any} badges={me?.is_minor ? undefined : badgesNode} />
       <UpcomingLives uid={uid} hostName={p.username} />
       {p.is_me && <VibeLevelCard />}
@@ -199,7 +206,8 @@ export function ProfileView({ uid, bottomPad = 0 }: { uid: string; bottomPad?: n
       columnWrapperStyle={{ gap: 2 }}
       contentContainerStyle={{ gap: 2, paddingBottom: bottomPad + spacing.xl }}
       refreshControl={<RefreshControl refreshing={prof.isRefetching} onRefresh={() => { prof.refetch(); posts.refetch(); }} />}
-      ListEmptyComponent={tab === "gifters" ? <View style={{ padding: spacing.lg }}><GifterBoard uid={uid} liveLabel="Last live" /></View>
+      ListEmptyComponent={p.locked && tab !== "gifters" ? <Empty testID="profile-private-locked" icon="lock-closed-outline" title="This account is private" subtitle={p.follow_requested ? "Your follow request is waiting for approval." : "Follow this account to see their posts, Glimpses and photos."} />
+        : tab === "gifters" ? <View style={{ padding: spacing.lg }}><GifterBoard uid={uid} liveLabel="Last live" /></View>
         : posts.isLoading ? <Loading /> : <Empty icon={tab === "live" ? "radio-outline" : tab === "video" ? "film-outline" : "camera-outline"} title={tab === "live" ? "No saved lives yet" : tab === "video" ? "No reels yet" : "No posts yet"} />}
       renderItem={({ item }) => (
         <Pressable testID={`grid-post-${item.post_id}`} onPress={() => router.push(`/post/${item.post_id}` as any)}>

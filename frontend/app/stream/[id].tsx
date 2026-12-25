@@ -37,7 +37,12 @@ import { LiveChat } from "@/src/components/live/LiveChat";
 import { LiveHeader } from "@/src/components/live/LiveHeader";
 import { cycleMode, FLAGS, LiveMode, LUX, MODES, resetLiveUI, resolveMode, setLiveUI, useLiveUI } from "@/src/liveUI";
 import { shareLink } from "@/src/share";
-import { ChatUserSheet, GuestBoxes, GuestPanel } from "@/src/components/LiveCrew";
+import { ChatUserSheet, GuestActions, GuestBoxes, GuestPanel } from "@/src/components/LiveCrew";
+import { LiveGrid, type GridPerson } from "@/src/components/live/LiveGrid";
+import { useTiles } from "@/src/liveTiles";
+import { VisionStudio } from "@/src/components/vision/VisionStudio";
+import { replaceVision, useVision, visionBurst } from "@/src/vision/store";
+import { DEFAULT_VISION, isActive, type Vision } from "@/src/vision/types";
 import { enqueueSpeak, stopSpeaking } from "@/src/speech";
 import { SoundBoard, useSoundSetup } from "@/src/components/SoundBoard";
 import { PAD_MAX_MS, playSound, setGiftSoundOverrides, SoundRef, stopSound } from "@/src/giftSound";
@@ -125,6 +130,32 @@ export default function StreamScreen() {
   const [health, setHealth] = useState<StreamStats | null>(null);
   const [viewerHealth, setViewerHealth] = useState<StreamStats | null>(null);
   const ui = useLiveUI();
+  const tiles = useTiles();
+  const vision = useVision();
+  const visionOn = isActive(vision);
+  const [visionOpen, setVisionOpen] = useState(false);
+  // VlBΞ Signature: when you start broadcasting (streamer or guest), your saved camera look comes back automatically
+  const onAir = !!stream.data && (stream.data.host.user_id === user?.user_id || (live.data?.guests ?? []).some((x) => x.user_id === user?.user_id));
+  const sigDone = useRef(false);
+  useEffect(() => () => replaceVision({ ...DEFAULT_VISION }), []);
+  useEffect(() => {
+    if (!onAir || sigDone.current) return;
+    sigDone.current = true;
+    api<{ settings: Vision | null; signature: boolean }>("/me/vision").then((r) => { if (r.signature && r.settings) replaceVision(r.settings); }).catch(() => {});
+  }, [onAir]);
+  // gift-triggered effect: a gift to you makes your camera effect flare up on the real outgoing video
+  const lastGift = useRef<string | null>(null);
+  useEffect(() => {
+    const gl = live.data?.gifts ?? [];
+    const top = gl[gl.length - 1] as any;
+    if (!top || top.id === lastGift.current) return;
+    const first = lastGift.current === null;
+    lastGift.current = top.id;
+    const mine = top.to_user ? top.to_user === user?.user_id : stream.data?.host.user_id === user?.user_id;
+    if (!first && mine && onAir) visionBurst();
+  }, [live.data?.gifts, onAir]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [giftTo, setGiftTo] = useState<GridPerson | null>(null); // split screen: gift one person on screen
+  const [manage, setManage] = useState<NonNullable<LiveState["guests"]>[number] | null>(null);
   const mode = resolveMode(ui.pref, !!lv?.battle, (lv?.guests ?? []).length);
   const [railOpen, setRailOpen] = useState(false); // collapsible streamer toolbar
   const [fullView, setFullViewState] = useState(false); // full screen: everything hidden except chat (each person's own choice, remembered on this device)
@@ -305,7 +336,7 @@ export default function StreamScreen() {
     // one id per tap: if the network drops and the request is retried, the server charges and animates it only once
     const eventId = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
     try {
-      const ev = await api<GiftEvent & { balance: number }>(`/streams/${id}/gift`, { method: "POST", body: { gift_id: g.id, note: note || null, event_id: eventId } });
+      const ev = await api<GiftEvent & { balance: number }>(`/streams/${id}/gift`, { method: "POST", body: { gift_id: g.id, note: note || null, event_id: eventId, to_user: giftTo && !giftTo.host ? giftTo.user_id : null } });
       qc.setQueryData(["wallet"], (w: any) => ({ ...(w ?? {}), coins: ev.balance }));
       setExtra((x) => [...x, ev].slice(-10));
       setGiftOpen(false);
@@ -435,12 +466,32 @@ export default function StreamScreen() {
   const chatCollapsed = ui.chatCollapsed ?? F.chat === "collapsed";
   const canMod = lv?.my_role === "host" || lv?.my_role === "security";
   const battleShown = isLive && mode !== "clean" && !full && !!lv?.battle;
+  // Live split screen: with real-time video and at least one guest, everyone on screen shares an edge-to-edge grid.
+  const gridLayout = lv?.grid?.layout ?? "auto";
+  const gridOn = !!isLive && tiles.connected && guests.length > 0 && gridLayout !== "classic" && !lv?.battle;
+  const hostPerson: GridPerson | null = st ? { user_id: st.host.user_id, name: st.host.name, username: st.host.username || st.host.name, avatar: st.host.avatar, muted: !!lv?.host_muted, host: true } : null;
+  const setGrid = (layout: string, spotlight?: string | null, done?: string) => {
+    api(`/streams/${id}/grid`, { method: "POST", body: { layout, order: lv?.grid?.order ?? [], spotlight: spotlight ?? null } }).then(() => { if (done) toast(done); live.refetch(); }).catch((e) => toast(e.message));
+  };
+  const tapTile = (p: GridPerson) => {
+    const g = guests.find((x) => x.user_id === p.user_id);
+    if (p.user_id === user?.user_id) { if (g) setManage(g); return; }
+    if (isHost) { if (g) setManage(g); return; }
+    if (user?.is_minor) return;
+    setGiftTo(p); setGiftOpen(true);
+  };
+  const longTile = (p: GridPerson) => {
+    const g = guests.find((x) => x.user_id === p.user_id);
+    if (g && (canMod || g.user_id === user?.user_id)) setManage(g);
+    else setChatUser({ user_id: p.user_id, name: p.username });
+  };
   const close = () => (router.canGoBack() ? router.back() : router.replace("/"));
   const shareLive = () => shareLink(`${st?.host.name} is live on VlBΞ: ${st?.title ?? ""}`, `${BASE}/api/s/${id}`);
-  const openSheet = (k: string) => { tap(); setSheet(k); };
+  const openSheet = (k: string) => { tap(); if (k === "vision") { setVisionOpen(true); return; } setSheet(k); };
   const run = (f: () => void) => () => { setSheet(null); f(); };
 
   const groups: RailGroup[] = [
+    { id: "vision", label: "VlBΞ Vision", icon: "aperture-outline", on: visionOn },
     { id: "camera", label: "Camera", icon: "videocam-outline", on: sharing },
     { id: "audio", label: "Audio", icon: "musical-note-outline", on: readAloud },
     { id: "guests", label: "Guests", icon: "people-outline" },
@@ -465,6 +516,10 @@ export default function StreamScreen() {
     guests: [
       { testID: "host-followers-button", label: "Invite followers", icon: "person-add-outline", onPress: run(() => setFollowersOpen(true)) },
       { testID: "tool-viewers", label: "Viewers & guests", icon: "people-outline", hint: `${guests.length}/8 in boxes`, onPress: run(() => setViewersOpen(true)) },
+      ...([["auto", "Split screen grid", "grid-outline"], ["split_v", "Side by side (2 people)", "pause-outline"], ["split_h", "Top and bottom (2 people)", "reorder-two-outline"],
+        ["spotlight", "Spotlight one person", "expand-outline"], ["classic", "Floating guest boxes", "albums-outline"]] as const).map(([k, label, icon]) => (
+        { testID: `grid-layout-${k}`, label, icon, on: gridLayout === k, hint: k === "spotlight" ? "Or double-tap anyone on screen" : undefined,
+          onPress: run(() => setGrid(k, k === "spotlight" ? lv?.grid?.spotlight ?? guests[0]?.user_id : null, `Layout: ${label}`)) })),
     ],
     battles: [
       { testID: "host-battle-button", label: lv?.battle ? "In a battle" : "Start a battle", icon: "flash-outline", on: !!lv?.battle, onPress: run(() => (lv?.battle ? toast("You're already in a battle") : setBattleOpen(true))) },
@@ -557,7 +612,15 @@ export default function StreamScreen() {
         </>
       )}
       {/* Swipe left/right anywhere on the video to change the interface mode (media keeps running) */}
-      <GestureDetector gesture={swipe}><View testID="mode-swipe-area" style={StyleSheet.absoluteFill} /></GestureDetector>
+      <GestureDetector gesture={swipe}>
+        <View testID="mode-swipe-area" style={StyleSheet.absoluteFill}>
+          {gridOn && hostPerson && (
+            <LiveGrid lv={lv} host={hostPerson} myId={user?.user_id} isHost={isHost} showLabels={mode !== "clean"}
+              top={mode === "clean" || full ? insets.top : headerH} bottom={insets.bottom + 64}
+              onTap={tapTile} onLongPress={longTile} onHostSpotlight={(uid) => setGrid(uid ? "spotlight" : "auto", uid)} />
+          )}
+        </View>
+      </GestureDetector>
 
       {mode === "clean" ? (
         <Pressable testID="exit-clean-view" accessibilityLabel="Show controls" style={StyleSheet.absoluteFill} onPress={() => pickMode(beforeClean.current)} />
@@ -589,7 +652,7 @@ export default function StreamScreen() {
         <View style={[s.middle, battleShown && { paddingTop: battleH + spacing.md }, full && { paddingTop: insets.top + 64 }]} pointerEvents="box-none">
           <View style={s.left} pointerEvents="box-none">
             <View pointerEvents="box-none" style={{ gap: spacing.sm }}>
-              {!battleShown && !full && <GuestBoxes sid={id} lv={lv} myId={user?.user_id} camGranted={!!cam?.granted} askCam={reqCam} width={leftW} big={F.bigGuests} />}
+              {!battleShown && !full && !gridOn && <GuestBoxes sid={id} lv={lv} myId={user?.user_id} camGranted={!!cam?.granted} askCam={reqCam} width={leftW} big={F.bigGuests} />}
               {F.extras && !ui.giftFocus && !full && <GoalBar goal={lv?.goal ?? null} />}
               {F.chat !== "none" && !ui.giftFocus && !full && !!(lv as any)?.poll && <LivePoll sid={id} poll={(lv as any).poll} isHost={isHost} onChange={() => live.refetch()} />}
             </View>
@@ -675,6 +738,9 @@ export default function StreamScreen() {
             )}
           </View>
           {!!myGuest && (
+            <GlassButton testID="guest-vision" icon="aperture-outline" label="VlBΞ Vision camera effects" on={visionOn} size={44} onPress={() => setVisionOpen(true)} />
+          )}
+          {!!myGuest && (
             <GlassButton testID="guest-quick-mute" icon={myGuest.muted ? "mic-off" : "mic"} label={myGuest.muted ? "Unmute myself" : "Mute myself"} on={!!myGuest.muted} size={44}
               onPress={() => api(`/streams/${id}/guests/me/mute`, { method: "POST", body: { muted: !myGuest.muted } }).then(() => live.refetch()).catch((e) => toast(e.message))} />
           )}
@@ -686,7 +752,7 @@ export default function StreamScreen() {
           )}
           {isLive && mode !== "cinematic" && <LiveLikes sid={id} likes={lv?.likes ?? 0} canLike={!isHost} inline />}
           {!isHost && isLive && !user?.is_minor && (
-            <GlassButton testID="open-gift-sheet" icon="gift" label="Send a gift" size={44} tint={LUX.obsidian} onPress={() => setGiftOpen(true)} style={{ backgroundColor: LUX.gold, borderColor: LUX.gold }} />
+            <GlassButton testID="open-gift-sheet" icon="gift" label="Send a gift" size={44} tint={LUX.obsidian} onPress={() => { setGiftTo(null); setGiftOpen(true); }} style={{ backgroundColor: LUX.gold, borderColor: LUX.gold }} />
           )}
           {isLive && !isHost && <GlassButton testID="viewer-full-screen-button" icon="expand-outline" label="Full screen: hide everything except chat" size={44} onPress={() => setFullView(true)} />}
           <GlassButton testID="stream-share-button" icon="share-outline" label="Share live" size={44} onPress={shareLive} />
@@ -695,7 +761,7 @@ export default function StreamScreen() {
         // Cinematic Mode keeps gifting and likes one tap away; chat stays hidden.
         <View testID="cinematic-bar" style={[s.bar, { paddingBottom: insets.bottom + spacing.sm, justifyContent: "flex-end" }]}>
           <LiveLikes sid={id} likes={lv?.likes ?? 0} canLike inline />
-          {!user?.is_minor && <GlassButton testID="open-gift-sheet" icon="gift" label="Send a gift" size={44} tint={LUX.obsidian} onPress={() => setGiftOpen(true)} style={{ backgroundColor: LUX.gold, borderColor: LUX.gold }} />}
+          {!user?.is_minor && <GlassButton testID="open-gift-sheet" icon="gift" label="Send a gift" size={44} tint={LUX.obsidian} onPress={() => { setGiftTo(null); setGiftOpen(true); }} style={{ backgroundColor: LUX.gold, borderColor: LUX.gold }} />}
         </View>
       ) : null}
 
@@ -775,8 +841,11 @@ export default function StreamScreen() {
       </GlassSheet>
 
       {!!st && <SchemeGiftSheet visible={schemeGiftOpen} onClose={() => setSchemeGiftOpen(false)} streamId={st.stream_id} hostName={`@${st.host.username || st.host.name}`} />}
-      <GiftSheet visible={giftOpen} onClose={() => setGiftOpen(false)} gifts={catalog.data?.gifts ?? []} balance={user?.role === "admin" ? Infinity : wallet.data?.coins ?? 0}
+      <GiftSheet visible={giftOpen} onClose={() => { setGiftOpen(false); setGiftTo(null); }} gifts={catalog.data?.gifts ?? []} balance={user?.role === "admin" ? Infinity : wallet.data?.coins ?? 0}
+        title={giftTo ? `Gift @${giftTo.username}` : undefined}
         onSend={sendGift} onGetCoins={() => { setGiftOpen(false); router.push("/wallet"); }} />
+      <GuestActions sid={id} pick={manage} myId={user?.user_id} onClose={() => setManage(null)} />
+      <VisionStudio visible={visionOpen} onClose={() => setVisionOpen(false)} sid={id} isHost={isHost} sync={lv?.vision_sync ?? null} />
     </KeyboardAvoidingView>
   );
 }

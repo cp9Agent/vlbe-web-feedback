@@ -1,0 +1,45 @@
+{
+  "summary": "Backend: re-ran test_iter103_grid_private_thanks.py and test_health_gifts_iter102.py. All 15 passed. Frontend checks at a 390x844 mobile size: all 4 requested flows work. (1) Private account: Maya turns the switch on in Edit Profile and the private toast shows. 'Follow requests' opens /follow-requests. Sam sees 'Request to follow' and the profile-private-locked notice. Tapping the button changes it to 'Requested' with 'waiting for approval'. Maya's link shows 'Follow requests (1)'. Approve shows a toast and removes the row. Sam then sees 'Following' and the posts grid. Maya was switched back to public and the public toast shows. (2) Glimpse thank-you: the viewers sheet has a glimpse-gifters section (Ava, 1 coin). glimpse-thank-gifters shows the toast 'Thank-you sent to 1 gifter' and then 'Everyone has been thanked'. The row shows 'thanked'. A message was saved in the database. (3) Live grid: all 5 host tool layout items are present. Tapping split_v POSTs /grid with the right body and shows the 'Layout: ...' toast. The web host never joins LiveKit (hostMedia starts as 'unavailable' on web), so the grid can't show for a web host. As viewer Sam (LiveKit connected) with Leo forced in as a guest, live-grid renders edge to edge. split_v/auto: two 195x694 tiles. split_h: two 390x347 tiles. spotlight: the spotlighted person gets a 2:1 big tile. classic: the grid is hidden. The grid-gifts-<leo> chip shows '🎁 5'. A viewer's double-tap spotlights a tile locally. A single tap opens 'Gift @leo'. Speaker glow could not be checked (no live audio). (4) Regression: a stream with no guests shows no grid, and the gift button opens 'Send a gift'.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/glimpses/{gid}/thank", "issue": "Writes DMs straight into db.messages. It only skips users in blocked_pairs. It does not check is_blocked(...,'chat') or any message-request or contact-permission rule that normal /messages sends go through."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "stream/[id].tsx setGrid layout items", "issue": "The 'Layout: <label>' toast shows right away, before the POST /grid succeeds. If the call fails, the user sees a success toast and then an error toast.", "testID": "grid-layout-*", "priority": "low"}
+    ],
+    "integration_issues": [
+      {"flow": "Live grid for a host on web", "issue": "On web, hostMedia starts as 'unavailable', so lkHost is false and the host uses CameraView frames instead of LiveKit. tiles.connected never becomes true, so the host never sees the split-screen grid on web. Viewers on web do see it. This may be by design (native only), but it is worth knowing.", "affected_testIDs": ["live-grid"]}
+    ],
+    "design_issues": [
+      {"screen": "user/[id] profile (private, locked)", "issues": ["The 'Request to follow' label wraps onto 2 lines inside follow-button at 390px width.", "The locked profile still shows bio, status card, About, away message, badges, family leaderboard and scheme. The card copy says 'Everyone else sees just your name and photo'. Either hide those parts or change the copy."]},
+      {"screen": "follow-requests", "issues": ["The requester's name is cut to 'Sam Ri…' because the Remove and Approve buttons take about 230px. Consider icon buttons or putting the buttons on a second line.", "The user Pressable (the 'who' area) has no testID."]},
+      {"screen": "stream live-grid", "issues": ["Chat or gift-feed rows sit on top of the bottom-left name labels of the bottom tiles (for example, '@maya' is hidden under the 'TEST_seed sent Rose' row)."]},
+      {"screen": "global", "issues": ["The in-app alert banner (for example, '@ava mentioned you in their Glimpse') stays on screen across navigation and covers screen headers. The Follow requests header was hidden behind it. This was already there before this iteration."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter103_grid_private_thanks.py", "/app/backend/tests/test_health_gifts_iter102.py", "/app/backend/tests/ui_prep_iter103.py"],
+  "action_items": [
+    "Optional: show the 'Layout:' toast only after POST /streams/{sid}/grid succeeds.",
+    "Make the private profile match its copy: hide bio, status, about and badges for locked viewers, or change the PrivateAccountCard text.",
+    "Shorten or fit the 'Request to follow' label, and fix the cut-off requester name on /follow-requests.",
+    "Leave a bottom gap so the chat overlay doesn't cover grid tile labels.",
+    "Optional: have the /glimpses/{gid}/thank DMs respect chat blocks and message-request rules.",
+    "Decide whether a web host should join LiveKit so the grid also shows for hosts on web."
+  ],
+  "critical_code_review_comments": [
+    "server.py is about 9450 lines. It should be split into modules.",
+    "PrivateAccountCard uses useState(!!user?.is_private). If the user loads or refreshes after mount, the switch can show a stale value.",
+    "LiveGrid spotlight logic and gridRows look right. Rows always fill edge to edge."
+  ],
+  "updated_files": ["/app/backend/tests/ui_prep_iter103.py (new helper: state/unfollow/guest/golive/endlive/cleanup)"],
+  "success_rate": {"backend": "100% (15/15)", "frontend": "100% of the requested flows. The grid was checked from the viewer side only; the host side can't be checked on web. Speaker glow was not checked."},
+  "seed_data_creation": "Temporary data, all cleaned up. Removed Sam's follow of Maya, then restored it through the approve flow. Turned Maya private, then back to public. Started TEST_grid live live_5ff36918850c and ended it. Set guests=[leo], then set it back to []. Inserted 1 stream_gifts doc (5 coins, to_user=leo) and deleted it by _id. Deleted the thank-you DM msg_2141ad872be7 and the test follow_request, follow_approved and glimpse_thanks live_alerts. No coins were spent. Glimpse glm_de210ce5de (made by an earlier test) now has thanked=[ava].",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Web login: click the input and use keyboard.type. Maya=user_0c8bc5e6bf38, Sam=user_ee66035a8b0c, Ava=user_07e1ded2b641, Leo=user_372b1f5ac9bb. To check the grid on web, use a VIEWER (Sam). A web host never connects to LiveKit. Helper: python tests/ui_prep_iter103.py golive -> guest <sid> -> (test) -> cleanup -> endlive <sid>. Bump streams.last_heartbeat when the host page is closed, or the viewer sees 'Reconnecting'.",
+  "rca_of_issue": ""
+}

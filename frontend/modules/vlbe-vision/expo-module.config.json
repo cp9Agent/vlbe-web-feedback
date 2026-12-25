@@ -1,0 +1,5 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": { "modules": ["VlbeVisionModule"] },
+  "android": { "modules": ["expo.modules.vlbevision.VlbeVisionModule"] }
+}
