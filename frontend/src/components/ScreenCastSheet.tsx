@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { ActivityIndicator, Modal, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -23,7 +23,12 @@ type Props = {
 
 // VlBΞ ScreenCast: consent-first control center for screen sharing inside a live.
 // LiveKit publishes the actual screen/audio tracks; this sheet only drives backend permissions and layout.
-export function ScreenCastSheet({ sid, visible, onClose, lv, isHost, role, myId, guest, onToggleMute, onRefresh, onOwnShareChange }: Props) {
+export function ScreenCastSheet(props: Props) {
+  // Mount the body only while open so consent, busy and optimistic controls reset on every open.
+  return props.visible ? <ScreenCastSheetModal {...props} /> : null;
+}
+
+function ScreenCastSheetModal({ sid, visible, onClose, lv, isHost, role, myId, guest, onToggleMute, onRefresh, onOwnShareChange }: Props) {
   const insets = useSafeAreaInsets();
   const sc = lv?.screencast ?? null;
   const activeShares = useMemo(() => (sc?.shares ?? []).filter((s) => s.active), [sc]);
@@ -33,24 +38,12 @@ export function ScreenCastSheet({ sid, visible, onClose, lv, isHost, role, myId,
   const canModerate = isHost || role === "security";
   const [consent, setConsent] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
-  const [audio, setAudio] = useState(sc?.settings?.audio ?? true);
-  const [keepCamera, setKeepCamera] = useState(sc?.settings?.keep_camera ?? true);
-  const [microphone, setMicrophone] = useState(sc?.settings?.microphone ?? true);
-  const [layout, setLayout] = useState<string>(sc?.layout ?? sc?.settings?.layout ?? "smart");
-
-  useEffect(() => {
-    if (sc?.settings) {
-      setAudio(myShare?.audio ?? sc.settings.audio ?? true);
-      setKeepCamera(myShare?.keep_camera ?? sc.settings.keep_camera ?? true);
-      setMicrophone(myShare?.microphone ?? sc.settings.microphone ?? true);
-    }
-    if (sc?.layout) setLayout(sc.layout);
-  }, [sc?.layout, sc?.settings?.audio, sc?.settings?.keep_camera, sc?.settings?.microphone, myShare?.audio, myShare?.keep_camera, myShare?.microphone]);
-  useEffect(() => {
-    if (isHost) setMicrophone(!lv?.host_muted);
-    else if (guest) setMicrophone(!guest.muted);
-  }, [isHost, lv?.host_muted, guest?.muted]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { if (!visible) { setConsent(false); setBusy(null); } }, [visible]);
+  const [override, setOverride] = useState<{ audio?: boolean; keep_camera?: boolean; microphone?: boolean; layout?: string }>({});
+  // Derive controls from live server state, with local overrides for instant feedback after a tap.
+  const audio = override.audio ?? myShare?.audio ?? sc?.settings?.audio ?? true;
+  const keepCamera = override.keep_camera ?? myShare?.keep_camera ?? sc?.settings?.keep_camera ?? true;
+  const microphone = override.microphone ?? (isHost ? !lv?.host_muted : guest ? !guest?.muted : sc?.settings?.microphone ?? true);
+  const layout = override.layout ?? sc?.layout ?? sc?.settings?.layout ?? "smart";
 
   const call = async (label: string, path: string, body?: any) => {
     setBusy(label);
@@ -76,14 +69,12 @@ export function ScreenCastSheet({ sid, visible, onClose, lv, isHost, role, myId,
     if (res) { onOwnShareChange?.(false); toast("ScreenCast stopped"); }
   };
   const patchSetting = async (key: "audio" | "keep_camera" | "microphone", value: boolean) => {
-    if (key === "audio") setAudio(value);
-    if (key === "keep_camera") setKeepCamera(value);
-    if (key === "microphone") setMicrophone(value);
+    setOverride((o) => ({ ...o, [key]: value }));
     if (key === "microphone" && onToggleMute && (isHost || myShare)) onToggleMute(); // real mic stays live and toggles independently of the screen
     if (myShare || isHost) await call(key, `/streams/${sid}/screencast/settings`, { [key]: value });
   };
   const changeLayout = async (next: string) => {
-    setLayout(next);
+    setOverride((o) => ({ ...o, layout: next }));
     if (canModerate || myShare) await call("layout", `/streams/${sid}/screencast/settings`, { layout: next });
   };
   const request = async () => {
@@ -127,7 +118,7 @@ export function ScreenCastSheet({ sid, visible, onClose, lv, isHost, role, myId,
                 <Icon name="warning-outline" size={20} color={GOLD} />
                 <Text style={s.h2}>Before you broadcast</Text>
               </View>
-              <Text style={s.note}>Everything on your screen will be visible to this live's viewers, including personal information, messages and notifications. Turn on Do Not Disturb first. Apps marked protected by your device (passwords, DRM video, banking) stay hidden by the operating system.</Text>
+              <Text style={s.note}>Everything on your screen will be visible to this live&apos;s viewers, including personal information, messages and notifications. Turn on Do Not Disturb first. Apps marked protected by your device (passwords, DRM video, banking) stay hidden by the operating system.</Text>
               <Pressable testID="screencast-consent-toggle" accessibilityRole="checkbox" accessibilityState={{ checked: consent }} onPress={() => setConsent(!consent)} style={[s.consentRow, consent && { borderColor: GOLD, backgroundColor: "rgba(245,194,74,0.12)" }]}>
                 <View style={[s.check, consent && { backgroundColor: GOLD, borderColor: GOLD }]}>{consent && <Icon name="checkmark" size={16} color="#000000" />}</View>
                 <Text style={s.consentText}>I understand and consent to share my screen and selected audio with this live.</Text>
@@ -163,7 +154,7 @@ export function ScreenCastSheet({ sid, visible, onClose, lv, isHost, role, myId,
                   </Pressable>
                 ))}
               </View>
-              <Text style={s.note}>Viewers can expand the shared screen to their own full screen without changing anyone else's layout. The streamer's previous camera layout comes back when ScreenCast ends.</Text>
+              <Text style={s.note}>Viewers can expand the shared screen to their own full screen without changing anyone else&apos;s layout. The streamer&apos;s previous camera layout comes back when ScreenCast ends.</Text>
             </View>
           )}
 
@@ -179,7 +170,7 @@ export function ScreenCastSheet({ sid, visible, onClose, lv, isHost, role, myId,
                 </View>
               ) : (
                 <>
-                  <Text style={s.note}>Guests need the host's permission before sharing a screen in this live.</Text>
+                  <Text style={s.note}>Guests need the host&apos;s permission before sharing a screen in this live.</Text>
                   <Pressable testID="screencast-request-button" disabled={!!busy} onPress={request} style={[s.btn, { backgroundColor: GOLD }]}>
                     {busy === "request" ? <ActivityIndicator color="#000000" /> : <ScreenCastIcon size={20} color="#000000" />}
                     <Text style={s.btnText}>Request permission to share</Text>

@@ -79,6 +79,8 @@ const COUNTDOWNS = [0, 3, 10];
 const one = (v: any) => (Array.isArray(v) ? String(v[0] ?? "") : v ? String(v) : "");
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, Number.isFinite(v) ? v : lo));
 const round2 = (n: number) => Math.round(n * 100) / 100;
+const nowMs = () => Date.now();
+const makeId = (prefix: string, len = 7) => `${prefix}_${nowMs().toString(36)}_${Math.random().toString(36).slice(2, len)}`;
 const mimeFor = (asset: { uri: string; type: "video" | "image"; fileName?: string | null; mimeType?: string | null }) => {
   if (asset.mimeType) return asset.mimeType;
   const n = (asset.fileName || asset.uri || "").split("?")[0].toLowerCase();
@@ -182,13 +184,17 @@ export default function LoopzCreateScreen() {
 
   const [data, setData] = useState<LoopzData>(() => ({ ...emptyLoopzData(), mode, quick_loop: mode === "quick" }));
   const [studio, setStudioState] = useState<LoopzStudio>(() => ({ ...(emptyLoopzData().studio || {}), aspect: "9:16", loop: true }));
-  const studioRef = useRef(studio); studioRef.current = studio;
-  const dataRef = useRef(data); dataRef.current = data;
+  const studioRef = useRef(studio);
+  const dataRef = useRef(data);
+  useEffect(() => { studioRef.current = studio; }, [studio]);
+  useEffect(() => { dataRef.current = data; }, [data]);
 
   const [edit, setEditState] = useState<GlimpseEdit>(() => newGlimpseEdit());
-  const editRef = useRef(edit); editRef.current = edit;
+  const editRef = useRef(edit);
+  useEffect(() => { editRef.current = edit; }, [edit]);
   const [clips, setClipsState] = useState<ClipAsset[]>([]);
-  const clipsRef = useRef(clips); clipsRef.current = clips;
+  const clipsRef = useRef(clips);
+  useEffect(() => { clipsRef.current = clips; }, [clips]);
   const [undoStack, setUndoStack] = useState<Snap[]>([]);
   const [redoStack, setRedoStack] = useState<Snap[]>([]);
   const [activeIdx, setActiveIdx] = useState(0);
@@ -264,7 +270,8 @@ export default function LoopzCreateScreen() {
   const [torch, setTorch] = useState(false);
   const [zoom, setZoom] = useState(0);
   const [durationSec, setDurationSec] = useState<number>(mode === "quick" ? 6 : 15);
-  const durationRef = useRef(durationSec); durationRef.current = durationSec;
+  const durationRef = useRef(durationSec);
+  useEffect(() => { durationRef.current = durationSec; }, [durationSec]);
   const [countdown, setCountdown] = useState(3);
   const [handsFree, setHandsFree] = useState(true);
   const [quickAssist, setQuickAssist] = useState(true);
@@ -380,6 +387,8 @@ export default function LoopzCreateScreen() {
   const videoVolume = music ? clamp(originalGain * origVol, 0, 1) : clamp(origVol, 0, 1);
 
   useEffect(() => {
+    // Reset the preview clock when the selected clip changes.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setVideoTime(0); setVideoDur(0); setVideoPlaying(false); setManualPaused(false);
   }, [activeClip?.id]);
 
@@ -429,7 +438,7 @@ export default function LoopzCreateScreen() {
   };
 
   const addRecordedClip = (uri: string, sec: number) => {
-    const clip = toClip(uri, "video", { fileName: `loopz-${Date.now()}.mp4`, mimeType: "video/mp4", durationMs: Math.round(sec * 1000), start: 0, end: sec });
+    const clip = toClip(uri, "video", { fileName: `loopz-${nowMs()}.mp4`, mimeType: "video/mp4", durationMs: Math.round(sec * 1000), start: 0, end: sec });
     pushUndo();
     const next = [...clipsRef.current, clip];
     clipsRef.current = next; setClipsState(next); setActiveIdx(next.length - 1);
@@ -465,11 +474,14 @@ export default function LoopzCreateScreen() {
       setRecording(false); setPausedRec(false); setRecSec(0); setManualPaused(false);
     }
   };
-  beginRef.current = beginRecording;
+  useEffect(() => { beginRef.current = beginRecording; });
 
   useEffect(() => {
     if (countSec === null) return;
-    if (countSec <= 0) { setCountSec(null); beginRef.current(); return; }
+    if (countSec <= 0) {
+      const t = setTimeout(() => { setCountSec(null); beginRef.current(); }, 0);
+      return () => clearTimeout(t);
+    }
     const t = setTimeout(() => setCountSec((c) => (c == null ? null : c - 1)), 1000);
     return () => clearTimeout(t);
   }, [countSec]);
@@ -573,7 +585,7 @@ export default function LoopzCreateScreen() {
   const addOverlay = (o: Partial<GlimpseOverlay> & Pick<GlimpseOverlay, "kind">) => {
     const count = editRef.current.overlays.length;
     const next: GlimpseOverlay = {
-      id: `ov_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+      id: makeId("ov", 6),
       x: o.x ?? clamp(0.14 + (count % 3) * 0.05, 0, 0.78), y: o.y ?? clamp(0.18 + (count % 4) * 0.07, 0, 0.78),
       scale: 1, rotation: 0, start: null, end: null, ...o,
     };
@@ -655,13 +667,23 @@ export default function LoopzCreateScreen() {
       setDrafts(Array.isArray(list) ? list : []);
     } catch { setDrafts([]); }
   };
-  useEffect(() => { loadDraftList(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    let alive = true;
+    storage.getItem(LOOPZ_DRAFT_KEY, "").then((raw) => {
+      if (!alive) return;
+      try {
+        const list = raw ? JSON.parse(String(raw)) : [];
+        setDrafts(Array.isArray(list) ? list : []);
+      } catch { setDrafts([]); }
+    }).catch(() => { if (alive) setDrafts([]); });
+    return () => { alive = false; };
+  }, []);
 
   const buildDraft = (): LoopzDraft => {
-    const id = draftIdRef.current || `draft_${Date.now().toString(36)}`;
+    const id = draftIdRef.current || `draft_${nowMs().toString(36)}`;
     draftIdRef.current = id;
     const clipMeta = clips.map((c) => ({ id: c.id, uri: c.uri, media_path: c.uri, media_type: c.type, duration_ms: c.durationMs, start: c.start, end: c.end, speed: c.speed, reverse: c.reverse, freeze: c.freeze })) as any;
-    return { id, updated_at: Date.now(), caption, category: data.category, data: { ...data, studio: { ...studio, edit: editRef.current, captions, captions_enabled: !!studio.captions_enabled } }, clips: clipMeta, ...( { music } as any ) } as LoopzDraft;
+    return { id, updated_at: nowMs(), caption, category: data.category, data: { ...data, studio: { ...studio, edit: editRef.current, captions, captions_enabled: !!studio.captions_enabled } }, clips: clipMeta, ...( { music } as any ) } as LoopzDraft;
   };
   const persistDrafts = async (list: LoopzDraft[]) => {
     setDrafts(list);
@@ -769,7 +791,7 @@ export default function LoopzCreateScreen() {
       if (!scheduleDate.trim()) return toast("Enter a schedule date like 2026-12-31");
       const dt = new Date(`${scheduleDate.trim()}T${(scheduleTime || "18:00").trim()}`);
       if (Number.isNaN(dt.getTime())) return toast("Schedule date or time isn't valid. Use YYYY-MM-DD and HH:MM");
-      if (dt.getTime() <= Date.now()) return toast("Pick a future time to schedule this LOOPZ");
+      if (dt.getTime() <= nowMs()) return toast("Pick a future time to schedule this LOOPZ");
       scheduledAt = dt.toISOString();
     }
     setBusy("publish"); setPublishError(""); setProgress(2);
@@ -897,11 +919,11 @@ export default function LoopzCreateScreen() {
                 </View>
               </View>
             )}
-            {!!sourceId && !sourceQ.isLoading && !source && <Text style={st.warn}>Couldn't load the original LOOPZ. Check your connection or go back and pick it again.</Text>}
+            {!!sourceId && !sourceQ.isLoading && !source && <Text style={st.warn}>Couldn&apos;t load the original LOOPZ. Check your connection or go back and pick it again.</Text>}
             {mode === "remix" && <>
               <Text style={st.fieldLabel}>Remix layout{source && !canRemix ? " · remixes are turned off by the creator" : ""}</Text>
               <View style={st.wrapRow}>{REMIX_LAYOUTS.map((l) => <Chip key={l.id} label={l.label} active={remixLayout === l.id} onPress={() => setRemixLayout(l.id)} testID={`remix-layout-${l.id}`} />)}</View>
-              {!!source && !canRemix && <Text style={st.warn}>This creator didn't allow remixes. Pick another LOOPZ to remix.</Text>}
+              {!!source && !canRemix && <Text style={st.warn}>This creator didn&apos;t allow remixes. Pick another LOOPZ to remix.</Text>}
             </>}
             {mode === "continue" && <>
               <Text style={st.fieldLabel}>Authorized portion of the original (seconds){source && !canContinue ? " · continuing is turned off" : ""}</Text>
@@ -910,7 +932,7 @@ export default function LoopzCreateScreen() {
                 <Field label="To" value={toSec} onChangeText={setToSec} keyboardType="decimal-pad" placeholder="6" testID="continue-to" />
               </View>
               <Text style={st.hint}>Only this selected portion is used as your starting point. Keep it fair to the original creator.</Text>
-              {!!source && !canContinue && <Text style={st.warn}>This creator didn't allow their LOOPZ to be continued. Pick another one.</Text>}
+              {!!source && !canContinue && <Text style={st.warn}>This creator didn&apos;t allow their LOOPZ to be continued. Pick another one.</Text>}
             </>}
             {mode === "vibe_back" && <>
               <Field label="Replying to comment" value={vibeCommentId} onChangeText={setVibeCommentId} placeholder="Comment being answered" testID="vibe-comment-id" />
@@ -921,14 +943,14 @@ export default function LoopzCreateScreen() {
                 <Text style={st.fieldLabel}>Chain</Text>
                 <Text style={st.bodyText}>{chainQ.data?.title || chainId}</Text>
                 {!!chainQ.data?.contributors?.length && <Text style={st.hint}>Contributors: {chainQ.data.contributors.map((u) => "@" + (u.username || u.name)).join(" ")}</Text>}
-                <Text style={st.hint}>Your clip joins the collaborative chain and you'll get contributor credit.</Text>
+                <Text style={st.hint}>Your clip joins the collaborative chain and you&apos;ll get contributor credit.</Text>
               </View>
             )}
             {!!togetherId && (
               <View style={{ gap: 4 }}>
                 <Text style={st.fieldLabel}>Loop Together</Text>
                 <Text style={st.bodyText}>{togetherQ.data?.title || togetherId}</Text>
-                <Text style={st.hint}>{(togetherQ.data?.clips?.length || 0)} clip{togetherQ.data?.clips?.length === 1 ? "" : "s"} already recorded. Your recording is combined with your friends' clips.</Text>
+                <Text style={st.hint}>{(togetherQ.data?.clips?.length || 0)} clip{togetherQ.data?.clips?.length === 1 ? "" : "s"} already recorded. Your recording is combined with your friends&apos; clips.</Text>
               </View>
             )}
             {mode === "chain" && !chainId && <Field label="Chain title" value={chainTitle} onChangeText={setChainTitle} placeholder="e.g. Golden hour relay" />}
@@ -1352,7 +1374,7 @@ export default function LoopzCreateScreen() {
             </View>
           )}
 
-          {!!publishError && <Text style={st.warn}>{publishError} You can retry — already uploaded clips won't upload again.</Text>}
+          {!!publishError && <Text style={st.warn}>{publishError} You can retry — already uploaded clips won&apos;t upload again.</Text>}
           {busy === "publish" && (
             <View style={{ gap: 4 }}>
               <View style={st.progressTrack}><View style={[st.progressFill, { width: `${progress}%` }]} /></View>

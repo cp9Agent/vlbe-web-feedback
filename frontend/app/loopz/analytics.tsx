@@ -6,7 +6,6 @@ import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, T
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { api, imgSrc } from "@/src/api";
-import { fmtTime } from "@/src/loopz";
 import { Icon } from "@/src/components/ui";
 import { BRAND, font, makeStyles, radius, spacing } from "@/src/theme";
 
@@ -25,6 +24,7 @@ type Analytics = {
 };
 
 const EMPTY: Totals = { views: 0, unique_viewers: 0, avg_watch_ms: 0, completion_rate: 0, replays: 0, likes: 0, reactions: 0, comments: 0, shares: 0, saves: 0, followers_gained: 0, profile_visits: 0, gift_earnings: 0 };
+const NO_VIDEOS: VideoRow[] = [];
 const pct = (x?: number) => `${Math.round((x ?? 0) * (x && x <= 1 ? 100 : 1))}%`;
 
 export default function LoopzAnalytics() {
@@ -37,7 +37,7 @@ export default function LoopzAnalytics() {
   const totals = data?.totals ?? EMPTY;
   const fee = data?.platform_fee_pct ?? 10;
   const net = Math.round(totals.gift_earnings * (1 - fee / 100));
-  const videos = data?.videos ?? [];
+  const videos = data?.videos ?? NO_VIDEOS;
   const picked = useMemo(() => compare.map((id) => videos.find((v) => v.post_id === id)).filter(Boolean) as VideoRow[], [compare, videos]);
 
   const toggleCompare = (id: string) => {
@@ -76,7 +76,7 @@ export default function LoopzAnalytics() {
         showsVerticalScrollIndicator={false}
       >
         {q.isLoading ? <View style={s.center}><ActivityIndicator color={BRAND.gold} /></View> : q.isError ? (
-          <View style={s.card}><Icon name="analytics-outline" size={32} color={BRAND.gold} /><Text style={s.cardTitle}>Analytics couldn't load</Text><Text style={s.muted}>{(q.error as any)?.message}</Text></View>
+          <View style={s.card}><Icon name="analytics-outline" size={32} color={BRAND.gold} /><Text style={s.cardTitle}>Analytics couldn&apos;t load</Text><Text style={s.muted}>{(q.error as any)?.message}</Text></View>
         ) : (
           <>
             <View style={s.earningsCard}>

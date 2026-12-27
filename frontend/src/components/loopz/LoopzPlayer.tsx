@@ -72,9 +72,8 @@ export function LoopzPlayer({ post, active, topInset, onRemove }: LoopzPlayerPro
   const [likeCount, setLikeCount] = useState(post.like_count ?? 0);
   const [saved, setSaved] = useState(!!post.saved);
   const [saveCount, setSaveCount] = useState(post.save_count ?? 0);
-  const [following, setFollowing] = useState(Boolean((author as any)?.is_following));
+  const [followingOverride, setFollowingOverride] = useState<boolean | null>(null);
   const [followBusy, setFollowBusy] = useState(false);
-  const followTouched = useRef(false);
   const [appActive, setAppActive] = useState(() => AppState.currentState === "active" || AppState.currentState === "unknown");
   const [reactions, setReactions] = useState<Record<string, number>>(loopz?.reactions ?? {});
   const [myReaction, setMyReaction] = useState<string | null>(loopz?.my_reaction ?? null);
@@ -90,14 +89,16 @@ export function LoopzPlayer({ post, active, topInset, onRemove }: LoopzPlayerPro
   const [giftOpen, setGiftOpen] = useState(false);
   const [report, setReport] = useState<ReportTarget | null>(null);
   const [burst, setBurst] = useState<string | null>(null);
+  const [burstSeq, setBurstSeq] = useState(0);
   const [shareBusy, setShareBusy] = useState<string | null>(null);
 
   // Reset local interaction state when this cell is recycled for another loop.
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- feed cells are recycled per post
     setLiked(!!post.liked); setLikeCount(post.like_count ?? 0);
     setSaved(!!post.saved); setSaveCount(post.save_count ?? 0);
     setReactions(loopz?.reactions ?? {}); setMyReaction(loopz?.my_reaction ?? null);
-    setFollowing(Boolean((author as any)?.is_following)); followTouched.current = false;
+    setFollowingOverride(null);
     setUserPaused(false); setEnded(false); setTime(0); setClean(false); setReactionsOpen(false);
     setSpeed(1); setAutoLoop(true); setShowCaptions(loopz?.captions_enabled !== false);
     setBurst(null);
@@ -114,16 +115,15 @@ export function LoopzPlayer({ post, active, topInset, onRemove }: LoopzPlayerPro
     enabled: active && !isMine && !!author?.user_id,
     staleTime: 60_000,
   });
-  useEffect(() => {
-    if (active && authorFollow.data && !followTouched.current) setFollowing(!!authorFollow.data.is_following);
-  }, [active, authorFollow.data, author?.user_id]);
+  const following = followingOverride ?? authorFollow.data?.is_following ?? Boolean((author as any)?.is_following);
 
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- close popovers when the cell scrolls off screen
   useEffect(() => { if (!active) { setReactionsOpen(false); setControlsOpen(false); setMoreOpen(false); setShareOpen(false); setClean(false); } }, [active]);
 
   // ---------- View tracking: watch time, completion and replays go to creator analytics ----------
   const viewStart = useRef(0);
-  const timeRef = useRef(0); timeRef.current = time;
-  const durRef = useRef(0); durRef.current = duration;
+  const durRef = useRef(0);
+  useEffect(() => { durRef.current = duration; }, [duration]);
   const replaysRef = useRef(0);
   const completedRef = useRef(false);
   const prevTimeRef = useRef(0);
@@ -175,6 +175,7 @@ export function LoopzPlayer({ post, active, topInset, onRemove }: LoopzPlayerPro
   const [seekNonce, setSeekNonce] = useState(0);
   useEffect(() => {
     if (isVideo) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- start the still-image playback clock
     setDuration(imageDuration);
     if (!active || userPaused || ended || !appActive) { setPlaying(false); return; }
     setPlaying(true);
@@ -232,12 +233,14 @@ export function LoopzPlayer({ post, active, topInset, onRemove }: LoopzPlayerPro
 
   // ---------- Tap / double-tap / hold ----------
   const lastTap = useRef(0);
+  const longPressRef = useRef(false);
   const tapTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const burstTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => { if (tapTimer.current) clearTimeout(tapTimer.current); if (burstTimer.current) clearTimeout(burstTimer.current); }, []);
 
   const showBurst = useCallback((emoji: string) => {
     setBurst(emoji);
+    setBurstSeq((n) => n + 1);
     if (burstTimer.current) clearTimeout(burstTimer.current);
     burstTimer.current = setTimeout(() => setBurst(null), 650);
   }, []);
@@ -284,7 +287,6 @@ export function LoopzPlayer({ post, active, topInset, onRemove }: LoopzPlayerPro
     else setSeekNonce((n) => n + 1);
   }, [duration, isVideo]);
 
-  const longPressRef = useRef(false);
   const openControls = useCallback(() => {
     longPressRef.current = true;
     setTimeout(() => { longPressRef.current = false; }, 700);
@@ -295,18 +297,17 @@ export function LoopzPlayer({ post, active, topInset, onRemove }: LoopzPlayerPro
   const toggleFollow = async () => {
     if (isMine || followBusy) return;
     setFollowBusy(true);
-    followTouched.current = true;
     const next = !following;
-    setFollowing(next);
+    setFollowingOverride(next);
     try {
       const r = await api<{ is_following: boolean; requested?: boolean }>(`/users/${author.user_id}/follow`, { method: "POST" });
-      setFollowing(!!r.is_following);
+      setFollowingOverride(!!r.is_following);
       if (r.requested) toast("Follow request sent");
       qc.setQueryData(["loopz-author-follow", author.user_id], { is_following: !!r.is_following, requested: !!r.requested });
       qc.invalidateQueries({ queryKey: ["user", author.user_id] });
       qc.invalidateQueries({ queryKey: ["user-posts"] });
     } catch (e: any) {
-      setFollowing(!next);
+      setFollowingOverride(!next);
       toast(e?.message || "Couldn't follow right now");
     } finally { setFollowBusy(false); }
   };
@@ -465,18 +466,6 @@ export function LoopzPlayer({ post, active, topInset, onRemove }: LoopzPlayerPro
 
   const captionWords = useMemo(() => caption.split(/(\s+)/).filter(Boolean), [caption]);
 
-  const railItem = (icon: any, label: string, onPress: () => void, opts?: { active?: boolean; color?: string; count?: number | string; testID?: string; badge?: string }) => (
-    <Pressable testID={opts?.testID} accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={({ pressed }) => [s.railItem, pressed && { opacity: 0.65 }]}>
-      <GlassSurface dark radius={22} noBlur style={s.railGlass}>
-        <View style={s.railIconWrap}>
-          <Icon name={icon} size={23} color={opts?.color ?? (opts?.active ? LUX.gold : "#FFFFFF")} />
-          {!!opts?.badge && <View style={s.railBadge}><Text style={s.railBadgeText}>{opts.badge}</Text></View>}
-        </View>
-      </GlassSurface>
-      {opts?.count !== undefined && <Text style={s.railCount}>{typeof opts.count === "number" ? compact(opts.count) : opts.count}</Text>}
-    </Pressable>
-  );
-
   return (
     <View testID={`loopz-player-${pid}`} style={s.root}>
       {/* Media: reuse the non-destructive Glimpse renderer so filters, effects, overlays, trims and speed carry into LOOPZ */}
@@ -517,7 +506,7 @@ export function LoopzPlayer({ post, active, topInset, onRemove }: LoopzPlayerPro
       <LinearGradient pointerEvents="none" colors={["transparent", "rgba(0,0,0,0.3)", "rgba(0,0,0,0.82)"]} style={[s.grad, { bottom: 0, height: "48%" }]} />
 
       {!!burst && (
-        <Animated.Text key={`${burst}-${Date.now()}`} pointerEvents="none" entering={ZoomIn.springify().damping(10)} exiting={FadeOut.duration(240)}
+        <Animated.Text key={`${burst}-${burstSeq}`} pointerEvents="none" entering={ZoomIn.springify().damping(10)} exiting={FadeOut.duration(240)}
           style={[s.burst, { top: insets.top + 180 }]}>
           {burst}
         </Animated.Text>
@@ -562,15 +551,15 @@ export function LoopzPlayer({ post, active, topInset, onRemove }: LoopzPlayerPro
                 </Pressable>
               )}
             </Pressable>
-            {railItem("heart", liked ? "Unlike" : "Like", toggleLike, { active: liked, color: liked ? "#FF4D6D" : "#FFFFFF", count: likeCount, testID: "loopz-like" })}
-            {railItem("happy-outline", "Add reaction", () => setReactionsOpen((o) => !o), { active: !!myReaction, count: myReaction || undefined, testID: "loopz-react" })}
-            {railItem("chatbubble-ellipses-outline", "Comments", () => router.push(`/post/${pid}` as any), { count: post.comment_count ?? 0, testID: "loopz-comments" })}
-            {railItem("bookmark", saved ? "Remove saved" : "Save", toggleSave, { active: saved, count: saveCount || undefined, testID: "loopz-save" })}
-            {railItem("arrow-redo-outline", "Share", () => setShareOpen(true), { count: post.share_count || undefined, testID: "loopz-share" })}
-            {canGift && railItem("gift-outline", "Send a gift", () => setGiftOpen(true), { testID: "loopz-gift", color: LUX.gold })}
-            {perms?.remix !== false && railItem("repeat-outline", "Remix", () => { setReactionsOpen(false); router.push(`/loopz/create?mode=remix&source=${pid}&layout=side_by_side` as any); }, { testID: "loopz-remix" })}
-            {perms?.continue !== false && railItem("play-skip-forward-outline", "Continue this LOOPZ", () => router.push(`/loopz/create?mode=continue&source=${pid}` as any), { testID: "loopz-continue" })}
-            {railItem("ellipsis-horizontal", "More options", () => setMoreOpen(true), { testID: "loopz-more" })}
+            <RailItem icon="heart" label={liked ? "Unlike" : "Like"} onPress={() => { void toggleLike(); }} opts={{ active: liked, color: liked ? "#FF4D6D" : "#FFFFFF", count: likeCount, testID: "loopz-like" }} />
+            <RailItem icon="happy-outline" label="Add reaction" onPress={() => setReactionsOpen((o) => !o)} opts={{ active: !!myReaction, count: myReaction || undefined, testID: "loopz-react" }} />
+            <RailItem icon="chatbubble-ellipses-outline" label="Comments" onPress={() => router.push(`/post/${pid}` as any)} opts={{ count: post.comment_count ?? 0, testID: "loopz-comments" }} />
+            <RailItem icon="bookmark" label={saved ? "Remove saved" : "Save"} onPress={() => { void toggleSave(); }} opts={{ active: saved, count: saveCount || undefined, testID: "loopz-save" }} />
+            <RailItem icon="arrow-redo-outline" label="Share" onPress={() => setShareOpen(true)} opts={{ count: post.share_count || undefined, testID: "loopz-share" }} />
+            {canGift && <RailItem icon="gift-outline" label="Send a gift" onPress={() => setGiftOpen(true)} opts={{ testID: "loopz-gift", color: LUX.gold }} />}
+            {perms?.remix !== false && <RailItem icon="repeat-outline" label="Remix" onPress={() => { setReactionsOpen(false); router.push(`/loopz/create?mode=remix&source=${pid}&layout=side_by_side` as any); }} opts={{ testID: "loopz-remix" }} />}
+            {perms?.continue !== false && <RailItem icon="play-skip-forward-outline" label="Continue this LOOPZ" onPress={() => router.push(`/loopz/create?mode=continue&source=${pid}` as any)} opts={{ testID: "loopz-continue" }} />}
+            <RailItem icon="ellipsis-horizontal" label="More options" onPress={() => setMoreOpen(true)} opts={{ testID: "loopz-more" }} />
           </View>
 
           {reactionsOpen && (
@@ -774,6 +763,22 @@ export function LoopzPlayer({ post, active, topInset, onRemove }: LoopzPlayerPro
       />
       <ReportSheet target={report} onClose={() => setReport(null)} />
     </View>
+  );
+}
+
+type RailOpts = { active?: boolean; color?: string; count?: number | string; testID?: string; badge?: string };
+
+function RailItem({ icon, label, onPress, opts }: { icon: any; label: string; onPress: () => void; opts?: RailOpts }) {
+  return (
+    <Pressable testID={opts?.testID} accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={({ pressed }) => [s.railItem, pressed && { opacity: 0.65 }]}>
+      <GlassSurface dark radius={22} noBlur style={s.railGlass}>
+        <View style={s.railIconWrap}>
+          <Icon name={icon} size={23} color={opts?.color ?? (opts?.active ? LUX.gold : "#FFFFFF")} />
+          {!!opts?.badge && <View style={s.railBadge}><Text style={s.railBadgeText}>{opts.badge}</Text></View>}
+        </View>
+      </GlassSurface>
+      {opts?.count !== undefined && <Text style={s.railCount}>{typeof opts.count === "number" ? compact(opts.count) : opts.count}</Text>}
+    </Pressable>
   );
 }
 

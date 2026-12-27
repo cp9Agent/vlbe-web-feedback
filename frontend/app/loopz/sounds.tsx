@@ -11,7 +11,7 @@ import { fmtTime, LoopzPost, LoopzSound, uploadLoopzAsset } from "@/src/loopz";
 import { RealWaveform } from "@/src/components/loopz/RealWaveform";
 import { Icon, toast } from "@/src/components/ui";
 import { VoiceRecorder } from "@/src/components/VoiceNote";
-import { BRAND, font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
+import { BRAND, font, makeStyles, radius, spacing } from "@/src/theme";
 
 const GENRES = ["Pop", "Hip-Hop", "Electronic", "Lo-Fi", "Cinematic", "Comedy", "Gaming", "Sports", "Ambient"];
 const MOODS = ["Chill", "Happy", "Hype", "Sad", "Romantic", "Epic"];
@@ -101,7 +101,7 @@ export default function LoopzSounds() {
     } catch (e: any) { toast(e.message); }
   };
 
-  const useInLoopz = (x: LoopzSound) => {
+  const openInLoopz = (x: LoopzSound) => {
     const p = new URLSearchParams();
     p.set("sound", x.sound_key);
     p.set("sound_title", x.title || "");
@@ -194,7 +194,7 @@ export default function LoopzSounds() {
       {soundsQ.isLoading ? (
         <View style={s.center}><ActivityIndicator color={BRAND.gold} /></View>
       ) : soundsQ.isError ? (
-        <View style={s.center}><Text style={s.emptyTitle}>Couldn't load sounds</Text><Text style={s.emptySub}>{(soundsQ.error as any)?.message}</Text></View>
+        <View style={s.center}><Text style={s.emptyTitle}>Couldn&apos;t load sounds</Text><Text style={s.emptySub}>{(soundsQ.error as any)?.message}</Text></View>
       ) : (
         <FlatList
           data={shown}
@@ -231,7 +231,7 @@ export default function LoopzSounds() {
                   </View>
                 )}
                 <View style={s.cardActions}>
-                  <Pressable testID={`sound-use-${item.sound_key}`} onPress={() => useInLoopz(item)} style={s.useBtn}><Icon name="videocam" size={15} color={BRAND.obsidian} /><Text style={s.useBtnText}>Use in LOOPZ</Text></Pressable>
+                  <Pressable testID={`sound-use-${item.sound_key}`} onPress={() => openInLoopz(item)} style={s.useBtn}><Icon name="videocam" size={15} color={BRAND.obsidian} /><Text style={s.useBtnText}>Use in LOOPZ</Text></Pressable>
                   <Pressable testID={`sound-videos-${item.sound_key}`} onPress={() => setOpenSound(item)} style={s.ghostBtn}><Icon name="albums-outline" size={15} color={BRAND.pearl} /><Text style={s.ghostBtnText}>Videos</Text></Pressable>
                   <Pressable testID={`sound-report-${item.sound_key}`} onPress={() => { setReportSound(item); setReportReason("copyright"); setReportNote(""); }} style={s.iconBtn} accessibilityLabel="Report copyright or licensing issue"><Icon name="flag-outline" size={16} color="rgba(255,255,255,0.65)" /></Pressable>
                 </View>
@@ -302,7 +302,7 @@ export default function LoopzSounds() {
             <Text style={[s.sheetTitle, { flex: 1 }]}>Record an original sound</Text>
             <Pressable onPress={() => setRecordOpen(false)} hitSlop={10}><Icon name="close" size={22} color={BRAND.pearl} /></Pressable>
           </View>
-          <Text style={s.sheetSub}>Record a voice note, beat, laugh or effect. You keep credit, and you choose whether others may reuse it. Don't record copyrighted music you don't own.</Text>
+          <Text style={s.sheetSub}>Record a voice note, beat, laugh or effect. You keep credit, and you choose whether others may reuse it. Don&apos;t record copyrighted music you don&apos;t own.</Text>
           <View style={{ flexDirection: "row", alignItems: "center", gap: spacing.md, marginTop: spacing.md }}>
             <VoiceRecorder onDone={(r) => { setPendingRec(r); if (!recTitle) setRecTitle(`Original sound by me`); toast("Sound recorded — add a title and save"); }} />
             <Text style={{ color: BRAND.pearl, fontFamily: font, fontSize: 13, flex: 1 }}>{pendingRec ? `Ready: ${pendingRec.fileName}${pendingRec.ms ? ` · ${fmtTime(pendingRec.ms / 1000)}` : ""}` : "Tap the mic to start and stop recording (up to 60s)."}</Text>

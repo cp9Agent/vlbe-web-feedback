@@ -4,7 +4,6 @@ import { Icon } from "@/src/components/ui";
 
 /** VlBΞ ScreenCast icon: a display with broadcasting waves. */
 export function ScreenCastIcon({ size = 24, color = "#F5C24A" }: { size?: number; color?: string }) {
-  const display = Math.round(size * 0.82);
   return (
     <View style={{ width: size, height: size, alignItems: "center", justifyContent: "center" }}>
       <View style={{ position: "absolute", left: 0, bottom: size * 0.12, transform: [{ rotate: "-90deg" }] }}>

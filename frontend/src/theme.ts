@@ -219,7 +219,9 @@ export function useTheme(): { scheme: ColorScheme; colors: ThemeColors } {
   const colors = useMemo(() => {
     const base = themes[scheme] ?? themes.light;
     if (tmp) return themedWith(base, tmp, scheme);
-    return pal === "jewel" ? base : themedWith(base, paletteColors(pal), scheme);
+    if (pal === "jewel") return base;
+    // Use the subscribed custom palette value directly so color edits recompute while "custom" stays selected.
+    return themedWith(base, pal === "custom" ? cust : paletteColors(pal), scheme);
   }, [scheme, pal, cust, tmp]);
   return { scheme, colors };
 }

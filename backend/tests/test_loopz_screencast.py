@@ -22,7 +22,7 @@ FILES = []
 
 def _api_up():
     try:
-        return requests.get(f"{API}/gifts", timeout=5).status_code in (200, 401)
+        return requests.get(f"{API}/gifts/catalog", timeout=5).status_code in (200, 401)
     except Exception:
         return False
 
@@ -247,29 +247,28 @@ def test_screencast_consent_guest_permissions_layouts_and_termination():
     assert live.json()["screencast"]["shares"][0]["fps"] == 60
 
     # Guest asks to join as a guest, requests ScreenCast, host approves; guest can start; host can spotlight/revoke.
-    requests.post(f"{API}/streams/{sid}/join", headers=guest["h"], json={"audio_only": False}, timeout=30)
+    invite = requests.post(f"{API}/streams/{sid}/guests/invite", headers=host["h"], json={"user_id": guest["uid"]}, timeout=30)
+    assert invite.status_code == 200, invite.text
+    join = requests.post(f"{API}/streams/{sid}/guests/join", headers=guest["h"], json={"audio_only": False}, timeout=30)
+    assert join.status_code == 200, join.text
     req = requests.post(f"{API}/streams/{sid}/screencast/request", headers=guest["h"], timeout=30)
-    assert req.status_code == 403  # not a guest yet if join failed (capacity/flow) -- guest request requires guest role
-    # If join succeeded, request must work:
-    if requests.get(f"{API}/streams/{sid}/live", headers=guest["h"], timeout=30).json().get("my_role") == "guest":
-        req = requests.post(f"{API}/streams/{sid}/screencast/request", headers=guest["h"], timeout=30)
-        assert req.status_code == 200
-        approve = requests.post(f"{API}/streams/{sid}/screencast/approve", headers=host["h"], json={"user_id": guest["uid"]}, timeout=30)
-        assert approve.status_code == 200 and guest["uid"] in approve.json()["screencast"]["approved"]
-        gstart = requests.post(f"{API}/streams/{sid}/screencast/start", headers=guest["h"], json={"consent": True}, timeout=30)
-        assert gstart.status_code == 200
-        sc2 = gstart.json()["screencast"]
-        assert len(sc2["shares"]) == 2
-        spot = requests.post(f"{API}/streams/{sid}/screencast/settings", headers=host["h"], json={"spotlight": guest["uid"]}, timeout=30)
-        assert spot.status_code == 200 and spot.json()["screencast"]["spotlight"] == guest["uid"]
-        spy = requests.post(f"{API}/streams/{sid}/screencast/settings", headers=guest["h"], json={"layout": "full"}, timeout=30)
-        assert spy.status_code == 403
-        gevent = requests.post(f"{API}/streams/{sid}/screencast/stop", headers=guest["h"], timeout=30)
-        assert gevent.status_code == 200
-        revoke = requests.post(f"{API}/streams/{sid}/screencast/revoke", headers=host["h"], json={"user_id": guest["uid"]}, timeout=30)
-        assert revoke.status_code == 200 and guest["uid"] not in revoke.json()["screencast"]["approved"]
-        blocked = requests.post(f"{API}/streams/{sid}/screencast/start", headers=guest["h"], json={"consent": True}, timeout=30)
-        assert blocked.status_code == 403
+    assert req.status_code == 200, req.text
+    approve = requests.post(f"{API}/streams/{sid}/screencast/approve", headers=host["h"], json={"user_id": guest["uid"]}, timeout=30)
+    assert approve.status_code == 200 and guest["uid"] in approve.json()["screencast"]["approved"]
+    gstart = requests.post(f"{API}/streams/{sid}/screencast/start", headers=guest["h"], json={"consent": True}, timeout=30)
+    assert gstart.status_code == 200, gstart.text
+    sc2 = gstart.json()["screencast"]
+    assert len(sc2["shares"]) == 2
+    spot = requests.post(f"{API}/streams/{sid}/screencast/settings", headers=host["h"], json={"spotlight": guest["uid"]}, timeout=30)
+    assert spot.status_code == 200 and spot.json()["screencast"]["spotlight"] == guest["uid"]
+    spy = requests.post(f"{API}/streams/{sid}/screencast/settings", headers=guest["h"], json={"layout": "full"}, timeout=30)
+    assert spy.status_code == 403
+    gevent = requests.post(f"{API}/streams/{sid}/screencast/stop", headers=guest["h"], timeout=30)
+    assert gevent.status_code == 200
+    revoke = requests.post(f"{API}/streams/{sid}/screencast/revoke", headers=host["h"], json={"user_id": guest["uid"]}, timeout=30)
+    assert revoke.status_code == 200 and guest["uid"] not in revoke.json()["screencast"]["approved"]
+    blocked = requests.post(f"{API}/streams/{sid}/screencast/start", headers=guest["h"], json={"consent": True}, timeout=30)
+    assert blocked.status_code == 403
 
     # Unauthorized viewer can't terminate; host stops own; security/admin termination path enforced.
     term = requests.post(f"{API}/streams/{sid}/screencast/terminate", headers=other["h"], json={"user_id": host["uid"]}, timeout=30)

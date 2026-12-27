@@ -1,14 +1,13 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "expo-router";
 import { useState } from "react";
-import { FlatList, Modal, Pressable, RefreshControl, ScrollView, Text, TextInput, View } from "react-native";
+import { FlatList, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import Animated, { interpolate, runOnJS, useAnimatedStyle, useSharedValue, withSpring, withTiming } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Image } from "expo-image";
-import { StyleSheet } from "react-native";
 
 import { api, imgSrc, User } from "@/src/api";
 import { StyledName } from "@/src/components/NameText";
@@ -281,7 +280,7 @@ function Deck({ filter, myGames }: { filter: string; myGames: string[] }) {
       <Modal visible={!!matched} transparent animationType="fade" onRequestClose={() => setMatched(null)}>
         <View style={s.matchWrap}>
           <View testID="gamer-match-modal" style={s.matchBox}>
-            <Text style={s.matchTitle}>It's a match! 🎮</Text>
+            <Text style={s.matchTitle}>It&apos;s a match! 🎮</Text>
             {matched && <Avatar uri={matched.avatar} name={matched.name} size={90} />}
             <Text style={s.body}>You and {matched?.name} both want to squad up.</Text>
             <Button testID="gamer-match-chat" title="Say hi" icon="chatbubble" onPress={() => { const u = matched!; setMatched(null); router.push(`/chat/${u.user_id}` as any); }} />
@@ -345,7 +344,7 @@ function Matches() {
         <Modal visible={!!reacting} transparent animationType="fade" onRequestClose={() => setReacting(null)}>
           <View style={s.matchWrap}>
             <View testID="clip-react-sheet" style={s.matchBox}>
-              <Text style={s.sheetTitle}>{reacting?.user.name}'s clip</Text>
+              <Text style={s.sheetTitle}>{reacting?.user.name}&apos;s clip</Text>
               {reacting?.clip && <ClipTile testID="clip-react-preview" clip={reacting.clip} size={200} onPress={() => { const c = reacting!; setReacting(null); router.push(`/post/${c.clip!.post_id}` as any); }} />}
               <Text style={s.muted}>Tap the clip to watch it, or react to start a chat</Text>
               <View style={[s.wrap, { justifyContent: "center" }]}>

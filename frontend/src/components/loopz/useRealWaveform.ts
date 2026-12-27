@@ -51,18 +51,15 @@ async function decodePeaks(uri: string, barCount: number): Promise<number[] | nu
 
 export function useRealWaveform(uri: string | null | undefined, barCount = 64): { peaks: number[] | null; status: WaveStatus } {
   const key = uri ? `${barCount}|${uri}` : "";
-  const [state, setState] = useState<{ peaks: number[] | null; status: WaveStatus }>(() => {
-    if (!uri) return { peaks: null, status: "idle" };
+  const [done, setDone] = useState<{ key: string; peaks: number[] | null; status: WaveStatus } | null>(() => {
+    if (!uri) return { key: "", peaks: null, status: "idle" };
     const hit = cache.get(`${barCount}|${uri}`);
-    return hit ? { peaks: hit, status: "real" } : { peaks: null, status: "loading" };
+    return hit ? { key: `${barCount}|${uri}`, peaks: hit, status: "real" } : null;
   });
 
   useEffect(() => {
+    if (!uri || cache.has(key)) return;
     let alive = true;
-    if (!uri) { setState({ peaks: null, status: "idle" }); return; }
-    const hit = cache.get(key);
-    if (hit) { setState({ peaks: hit, status: "real" }); return; }
-    setState({ peaks: null, status: "loading" });
     let p = pending.get(key);
     if (!p) {
       p = decodePeaks(uri, barCount).then((peaks) => {
@@ -74,12 +71,16 @@ export function useRealWaveform(uri: string | null | undefined, barCount = 64): 
     }
     p.then((peaks) => {
       if (!alive) return;
-      setState(peaks ? { peaks, status: "real" } : { peaks: null, status: "unavailable" });
+      setDone({ key, peaks, status: peaks ? "real" : "unavailable" });
     }).catch(() => {
-      if (alive) setState({ peaks: null, status: "unavailable" });
+      if (alive) setDone({ key, peaks: null, status: "unavailable" });
     });
     return () => { alive = false; };
   }, [uri, key, barCount]);
 
-  return state;
+  if (!uri) return { peaks: null, status: "idle" };
+  const hit = cache.get(key);
+  if (hit) return { peaks: hit, status: "real" };
+  if (done && done.key === key) return { peaks: done.peaks, status: done.status };
+  return { peaks: null, status: "loading" };
 }

@@ -47,6 +47,8 @@ export default function LoopzEditScreen() {
 
   useEffect(() => {
     if (!post || !lz || hydrated) return;
+    // Hydrate the edit form once when the published LOOPZ arrives.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setCaption(post.caption || "");
     setHashtags((lz.hashtags || []).join(" "));
     setCategory(lz.category || "lifestyle");
