@@ -1,15 +1,21 @@
 import type { User } from "@/src/api";
 
-export type Sticker =
+export type Sticker = (
   | { id?: string; type: "poll"; question: string; options: string[]; my_vote?: number | null; counts?: number[] | null; total?: number | null }
   | { id?: string; type: "question"; prompt: string; answer_count?: number }
   | { id?: string; type: "mention"; username: string; user_id?: string }
   | { id?: string; type: "countdown"; title: string; ends_at: string }
   | { id?: string; type: "gif"; url: string; aspect: number }
-  | { id?: string; type: "music"; deezer_id?: string; ext_id?: string; title: string; artist: string; cover?: string | null; url?: string | null };
+  | { id?: string; type: "music"; deezer_id?: string; ext_id?: string | null; source?: string; sound_id?: string | null; path?: string | null; builtin?: string | null;
+      title: string; artist: string; album?: string; cover?: string | null; url?: string | null;
+      start_sec?: number; end_sec?: number; duration?: number; max_clip_sec?: number; volume?: number; original_volume?: number;
+      fade_in?: number; fade_out?: number; loop?: boolean; beat_sync?: boolean; bpm?: number | null; label?: string | null;
+      lyrics?: { t: number; text: string }[]; lyrics_available?: boolean; license?: string; contexts?: string[]; frame_rate?: number }
+) & { show_start?: number | null; show_end?: number | null };
 
 export type Glimpse = {
   stickers?: Sticker[];
+  edit?: import("@/src/components/GlimpseRender").GlimpseEdit | null;
   glimpse_id: string; user_id: string; media_path?: string | null; media_type: "image" | "video" | "text"; text: string; bg: string;
   audience: "all" | "close"; created_at: string; expires_at: string; seen: boolean; liked: boolean; my_reaction?: string | null;
   revibe?: { post_id: string; user_id: string; username: string; kind: "drop" | "rush" } | null;

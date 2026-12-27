@@ -76,7 +76,7 @@ public class VlbeVisionModule: Module {
       guard let d = self.device(id, front) else { return "{}" }
       let uw = front ? nil : AVCaptureDevice.default(.builtInUltraWideCamera, for: .video, position: .back)
       let r: [String: Any] = ["hw": true, "minZoom": 1, "maxZoom": max(1, min(Double(d.activeFormat.videoMaxZoomFactor), 10)),
-                              "torch": d.hasTorch && d.isTorchModeSupported(.on), "evMin": max(-2, Double(d.minExposureTargetBias)), "evMax": min(2, Double(d.maxExposureTargetBias)),
+                              "torch": d.hasTorch && d.isTorchModeSupported(.on), "torchLevels": d.hasTorch, "evMin": max(-2, Double(d.minExposureTargetBias)), "evMax": min(2, Double(d.maxExposureTargetBias)),
                               "ultraWide": uw?.uniqueID ?? NSNull(), "isUltraWide": d.deviceType == .builtInUltraWideCamera]
       let j = try? JSONSerialization.data(withJSONObject: r)
       return j.flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
@@ -115,11 +115,22 @@ public class VlbeVisionModule: Module {
     }
 
     // The phone's light (back lens only), kept on while the camera runs.
-    Function("cameraTorch") { (on: Bool, id: String, front: Bool) -> Bool in
+    // level 0.05..1 dims the light (stays below what heat allows).
+    Function("cameraTorch") { (on: Bool, level: Double, id: String, front: Bool) -> Bool in
       guard let d = self.device(id, front), d.hasTorch, d.isTorchModeSupported(on ? .on : .off) else { return false }
-      return self.configure(d) { d in
-        if on { try? d.setTorchModeOn(level: min(1, AVCaptureDevice.maxAvailableTorchLevel)) } else { d.torchMode = .off }
+      var ok = true
+      let done = self.configure(d) { d in
+        if on { do { try d.setTorchModeOn(level: max(0.05, min(Float(level), AVCaptureDevice.maxAvailableTorchLevel))) } catch { ok = false } } else { d.torchMode = .off }
       }
+      return done && ok
+    }
+
+    // Smart Low Light: how hard the sensor is working (ISO near its max + long exposure = a dark room). No pixels read.
+    Function("cameraLight") { (id: String, front: Bool) -> String in
+      guard let d = self.device(id, front) else { return "{}" }
+      let r: [String: Any] = ["iso": Double(d.iso), "maxIso": Double(d.activeFormat.maxISO), "exp": CMTimeGetSeconds(d.exposureDuration), "torchLevels": d.hasTorch]
+      let j = try? JSONSerialization.data(withJSONObject: r)
+      return j.flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
     }
 
     Function("capabilities") { () -> String in

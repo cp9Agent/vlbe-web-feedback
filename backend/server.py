@@ -964,7 +964,16 @@ async def update_me(body: ProfileIn, user=Depends(current_user)):
             raise HTTPException(400, "Upload a banner image first")
     if "song" in upd:
         sg = upd["song"] or {}
-        if sg.get("deezer_id"):  # picked from the song library: a 30-second licensed preview, refreshed on every read
+        advanced_keys = ("start_sec", "end_sec", "volume", "original_volume", "fade_in", "fade_out", "loop", "beat_sync", "bpm", "label", "lyrics", "context")
+        if isinstance(sg, dict) and (any(k in sg for k in advanced_keys) or sg.get("sound_id") or sg.get("builtin") or sg.get("source") in ("freesound", "builtin", "upload", "sound", "saved_sound", "library")):
+            # Universal selection: clip range, fades, volumes, loop, beat sync, lyrics, licensing enforced here.
+            try:
+                upd["song"] = await normalize_music_selection(sg, "profile", user)
+            except HTTPException as e:
+                if e.status_code == 400 and "song" in str(e.detail).lower() and "library" in str(e.detail).lower():
+                    raise HTTPException(400, "That song isn't available right now. Pick another one.")
+                raise
+        elif sg.get("deezer_id"):  # picked from the song library: a 30-second licensed preview, refreshed on every read
             t = await deezer_track(str(sg["deezer_id"]))
             if not t:
                 raise HTTPException(400, "That song isn't available right now. Pick another one.")
@@ -1307,7 +1316,7 @@ async def upload(file: UploadFile = File(...), user=Depends(current_user)):
     if not (re.fullmatch(r"image/(jpeg|jpg|png|webp|heic|heif|gif)", ctype) or ctype.startswith(("video/", "audio/")) or ctype == "application/pdf"):
         raise HTTPException(415, "That file type isn't supported. Use a photo, video or audio file.")
     ai_limit(f"upload:{user['user_id']}", 200, "You've uploaded a lot this hour. Try again in a bit.")
-    limit = 60 if ctype.startswith("video/") else 20 if ctype.startswith("audio/") else 10
+    limit = 200 if ctype.startswith("video/") else 40 if ctype.startswith("audio/") else 15
     if len(data) > limit * 1024 * 1024:
         raise HTTPException(413, f"File too large (max {limit}MB)")
     ext = (file.filename or "img.jpg").rsplit(".", 1)[-1].lower()[:5] or "jpg"
@@ -1609,12 +1618,57 @@ class InteractiveIn(BaseModel):
     secret: Optional[str] = None  # guess the song: the right answer (never shown until you guess it)
 
 
+class MusicSelectionIn(BaseModel):
+    """One universal music selection (library preview, uploaded audio, saved sound or built-in track)."""
+    source: Optional[str] = None
+    ext_id: Optional[str] = None
+    deezer_id: Optional[str] = None
+    sound_id: Optional[str] = None
+    path: Optional[str] = None
+    url: Optional[str] = None
+    builtin: Optional[str] = None
+    title: str = ""
+    artist: str = ""
+    album: str = ""
+    genre: str = ""
+    mood: str = ""
+    cover: Optional[str] = None
+    start_sec: Optional[float] = None
+    end_sec: Optional[float] = None
+    duration: Optional[float] = None
+    volume: Optional[float] = 0.7
+    original_volume: Optional[float] = 1.0
+    fade_in: Optional[float] = 0.0
+    fade_out: Optional[float] = 0.0
+    loop: bool = False
+    beat_sync: bool = False
+    bpm: Optional[float] = None
+    label: Optional[str] = None
+    lyrics: list = Field(default_factory=list)
+    license: Optional[str] = None
+    region: Optional[str] = None
+    blocked_regions: list = Field(default_factory=list)
+    context: Optional[str] = None
+
+
+class MusicSelectionBody(BaseModel):
+    selection: MusicSelectionIn
+    context: str = "post"
+    draft_id: Optional[str] = None
+    save_draft: bool = True
+
+
+class PostMusicIn(BaseModel):
+    music: Optional[MusicSelectionIn] = None
+
+
 class PostIn(BaseModel):
     image: str = ""
     caption: str = ""
     interactive: Optional[InteractiveIn] = None
     media_type: str = "image"   # image | video
     source: Optional[str] = None  # instagram | facebook when brought over from those apps
+    music: Optional[MusicSelectionIn] = None
 
 
 SOURCES = ("instagram", "facebook")
@@ -1624,14 +1678,32 @@ async def hydrate_posts(posts: list, me_id: str) -> list:
     uids = list({p["user_id"] for p in posts} | {p["repost_author_id"] for p in posts if p.get("repost_author_id")})
     users = {u["user_id"]: public_user(u) async for u in db.users.find({"user_id": {"$in": uids}}, {"_id": 0})}
     eta = await review_eta_hours() if any(p.get("auto_hidden") and p["user_id"] == me_id for p in posts) else None
-    return [{"post_id": p["post_id"], "image": p["image"], "caption": p.get("caption", ""), "created_at": iso(p["created_at"]),
-             "media_type": p.get("media_type", "image"), "source": p.get("source"), "repost_count": p.get("repost_count", 0),
-             "repost_of": ({"post_id": p["repost_of"], "author": users.get(p.get("repost_author_id"))} if p.get("repost_of") else None),
-             "reposted": me_id in p.get("reposters", []), "kind": p.get("kind", "video" if p.get("media_type") == "video" else "post"),
-             "live": p.get("live"), "topic": p.get("topic"), "interactive": interactive_out(p, me_id), "vibe": vibe_out(p, me_id),
-             "like_count": len(p.get("likes", [])), "liked": me_id in p.get("likes", []),
-             "comment_count": p.get("comment_count", 0), "author": users.get(p["user_id"]),
-             **({"auto_hidden": True, "review_requested": bool(p.get("review_requested")), "review_eta_hours": eta} if p.get("auto_hidden") and p["user_id"] == me_id else {})} for p in posts]
+    out = []
+    for p in posts:
+        row = {"post_id": p["post_id"], "image": p["image"], "thumbnail": p.get("thumbnail"), "caption": p.get("caption", ""), "created_at": iso(p["created_at"]),
+               "media_type": p.get("media_type", "image"), "source": p.get("source"), "repost_count": p.get("repost_count", 0),
+               "repost_of": ({"post_id": p["repost_of"], "author": users.get(p.get("repost_author_id"))} if p.get("repost_of") else None),
+               "reposted": me_id in p.get("reposters", []), "kind": p.get("kind", "video" if p.get("media_type") == "video" else "post"),
+               "live": p.get("live"), "topic": p.get("topic"), "interactive": interactive_out(p, me_id), "vibe": vibe_out(p, me_id),
+               "like_count": len(p.get("likes", [])), "liked": me_id in p.get("likes", []),
+               "comment_count": p.get("comment_count", 0), "author": users.get(p["user_id"]),
+               "saved": me_id in p.get("saves", []), "view_count": p.get("view_count", 0),
+               "save_count": len(p.get("saves", [])), "share_count": p.get("share_count", 0),
+               **({"auto_hidden": True, "review_requested": bool(p.get("review_requested")), "review_eta_hours": eta} if p.get("auto_hidden") and p["user_id"] == me_id else {})}
+        if p.get("music"):
+            row["music"] = await music_selection_out(p["music"])
+        if p.get("loopz") is not None:
+            lz = dict(p["loopz"])
+            lz.setdefault("permissions", {})
+            lz["sound_key"] = lz.get("sound_key") or (lz.get("sound") or {}).get("sound_key")
+            rusers = p.get("loopz_reaction_users") or {}
+            lz["reactions"] = {k: len(v) for k, v in rusers.items() if v}
+            lz["my_reaction"] = next((k for k, v in rusers.items() if me_id in v), None)
+            row["loopz"] = lz
+            row["pinned"] = bool(lz.get("pinned"))
+            row["loopz_gift_coins"] = p.get("loopz_gift_coins", 0)
+        out.append(row)
+    return out
 
 
 async def insert_post(user: dict, image: str, caption: str, media_type: str = "image", source: Optional[str] = None, extra: Optional[dict] = None) -> dict:
@@ -1812,7 +1884,15 @@ async def create_post(body: PostIn, user=Depends(current_user)):
     if not body.image and not inter:
         raise HTTPException(400, "Image is required")
     await check_text(user, f"{body.caption}\n{inter['question'] if inter else ''}\n{' '.join(inter['options']) if inter else ''}", where="post")
-    p = await insert_post(user, body.image, body.caption, body.media_type, body.source, {"interactive": inter} if inter else None)
+    music = None
+    if body.music is not None:
+        music = await normalize_music_selection(body.music.model_dump(), "post", user)
+    extra = {}
+    if inter:
+        extra["interactive"] = inter
+    if music:
+        extra["music"] = music
+    p = await insert_post(user, body.image, body.caption, body.media_type, body.source, extra or None)
     bg(award_xp(user["user_id"], "post", p["post_id"]))
     if inter and inter["kind"] == "versus":
         bg(notify(opp["user_id"], "versus", user, post_id=p["post_id"], text=f"@{user.get('username')} challenged you to a Vibe Versus: {inter['question']}"))
@@ -2229,6 +2309,8 @@ async def repost(pid: str, body: RepostIn, user=Depends(current_user)):
     p = await db.posts.find_one({"post_id": pid}, {"_id": 0})
     if not p or not await can_see(user, p["user_id"]) or not await can_see(user, p.get("repost_author_id") or p["user_id"]):
         raise HTTPException(404, "Post not found")
+    if p.get("loopz") is not None and not await loopz_can_view(user, p):
+        raise HTTPException(404, "Post not found")
     root_id = p.get("repost_of") or pid
     root_author = p.get("repost_author_id") or p["user_id"]
     if root_author == user["user_id"]:
@@ -2239,23 +2321,31 @@ async def repost(pid: str, body: RepostIn, user=Depends(current_user)):
     r = await db.posts.update_one({"post_id": root_id, "reposters": {"$ne": user["user_id"]}}, {"$addToSet": {"reposters": user["user_id"]}})
     if not r.modified_count:
         raise HTTPException(409, "You already reposted this")
-    np = await insert_post(user, p["image"], body.caption or p.get("caption", ""), p.get("media_type", "image"), p.get("source"),
-                           {"repost_of": root_id, "repost_author_id": root_author, "kind": p.get("kind", "post"), "live": p.get("live")})
+    extra = {"repost_of": root_id, "repost_author_id": root_author, "kind": p.get("kind", "post"), "live": p.get("live")}
+    if p.get("loopz") is not None:  # reposted LOOPZ keeps its Studio/sound metadata but gets fresh counters and attribution
+        import copy
+        lz_copy = copy.deepcopy(p.get("loopz") or {})
+        lz_copy.update({"pinned": False, "archived": False, "scheduled_at": None, "repost_of": root_id, "original_author_id": root_author})
+        extra.update({"loopz": lz_copy, "music": p.get("music"), "saves": [], "view_count": 0, "unique_viewers": 0, "loopz_view_events": 0,
+                      "watch_total_ms": 0, "completions": 0, "replay_count": 0, "share_count": 0, "loopz_gift_coins": 0, "loopz_reaction_users": {}})
+    np = await insert_post(user, p["image"], body.caption or p.get("caption", ""), p.get("media_type", "image"), p.get("source"), extra)
     await db.posts.update_one({"post_id": root_id}, {"$inc": {"repost_count": 1}})
     return (await hydrate_posts([np], user["user_id"]))[0]
 
 
 @api.get("/feed")
-async def feed(topic: Optional[str] = None, user=Depends(current_user)):
+async def feed(topic: Optional[str] = None, following: bool = False, user=Depends(current_user)):
     hidden = list(set(await hidden_for(user)) | set(await blocked_pairs(user["user_id"])) | set(await locked_ids(user)))
+    ids = await following_ids(user["user_id"]) + [user["user_id"]]
     if topic:
         if topic not in POST_TOPICS:
             raise HTTPException(400, "Unknown topic")
-        posts = await db.posts.find({"topic": topic, "user_id": {"$nin": hidden}, "auto_hidden": {"$ne": True}}, {"_id": 0}).sort("created_at", -1).limit(50).to_list(50)
+        q = {"topic": topic, "auto_hidden": {"$ne": True}}
+        q["user_id"] = {"$in": ids, "$nin": hidden} if following else {"$nin": hidden}
+        posts = await db.posts.find(q, {"_id": 0}).sort("created_at", -1).limit(50).to_list(50)
         return await hydrate_posts(posts, user["user_id"])
-    ids = await following_ids(user["user_id"]) + [user["user_id"]]
     posts = await db.posts.find({"user_id": {"$in": ids, "$nin": hidden}, "auto_hidden": {"$ne": True}}, {"_id": 0}).sort("created_at", -1).limit(50).to_list(50)
-    if len(posts) < 5:  # discover: fill with recent posts from everyone
+    if not following and len(posts) < 5:  # For You: fill with recent posts from everyone; Following stays strictly followed + you
         seen = {p["post_id"] for p in posts}
         more = await db.posts.find({"post_id": {"$nin": list(seen)}, "user_id": {"$nin": hidden}, "auto_hidden": {"$ne": True}}, {"_id": 0}).sort("created_at", -1).limit(30).to_list(30)
         posts += more
@@ -2292,8 +2382,9 @@ async def user_posts(uid: str, user=Depends(current_user)):
     if not await can_see(user, uid) or await private_locked(user, uid):
         return []
     q = {"user_id": uid} if uid == user["user_id"] else {"user_id": uid, "auto_hidden": {"$ne": True}}  # reported posts stay visible to their owner
-    posts = await db.posts.find(q, {"_id": 0}).sort("created_at", -1).limit(60).to_list(60)
-    return await hydrate_posts(posts, user["user_id"])
+    posts = await db.posts.find(q, {"_id": 0}).sort("created_at", -1).limit(120).to_list(120)
+    out = await hydrate_posts(posts, user["user_id"])
+    return sorted(out, key=lambda x: (not (x.get("loopz") or {}).get("pinned"),))  # pinned LOOPZ first, newest otherwise (stable)
 
 
 @api.get("/posts/{pid}")
@@ -2305,14 +2396,55 @@ async def get_post(pid: str, request: Request, user=Depends(current_user)):
     if not await can_see(user, p["user_id"]) or await private_locked(user, p["user_id"]):
         raise HTTPException(404, "Post not found")
     opts = {k: owner.get(f"{k}_comments", True) is not False for k in ("photo", "gif", "voice")}
-    return {**(await hydrate_posts([p], user["user_id"]))[0], "comment_opts": {"comments": owner.get("comments_enabled", True) is not False, **opts},
+    if p.get("loopz") is not None and not await loopz_can_view(user, p):
+        raise HTTPException(404, "Post not found")
+    lz_comments = (p.get("loopz") or {}).get("permissions", {}).get("comments", True) is not False
+    return {**(await hydrate_posts([p], user["user_id"]))[0], "comment_opts": {"comments": lz_comments and owner.get("comments_enabled", True) is not False and p.get("comments_disabled") is not True, **opts},
             "share_url": f"{public_base(request)}/api/p/{pid}"}
+
+
+@api.patch("/posts/{pid}/music")
+async def update_post_music(pid: str, body: PostMusicIn, user=Depends(current_user)):
+    """Replace or reposition the music on your post without touching caption, media or other edits."""
+    p = await db.posts.find_one({"post_id": pid}, {"_id": 0, "user_id": 1})
+    if not p:
+        raise HTTPException(404, "Post not found")
+    if p["user_id"] != user["user_id"] and user.get("role") != "admin":
+        raise HTTPException(403, "You can only edit music on your own posts")
+    sel = await normalize_music_selection(body.music, "post", user) if body.music is not None else None
+    await db.posts.update_one({"post_id": pid}, {"$set": {"music": sel}})
+    full = await db.posts.find_one({"post_id": pid}, {"_id": 0})
+    return (await hydrate_posts([full], user["user_id"]))[0]
 
 
 def public_base(req: Request) -> str:
     host = req.headers.get("x-forwarded-host") or req.headers.get("host", "")
     proto = req.headers.get("x-forwarded-proto", "https").split(",")[0]
     return f"{proto}://{host.split(',')[0].strip()}"
+
+
+async def loopz_can_view(user: dict, p: dict) -> bool:
+    """Audience/visibility gate for a LOOPZ post (owner and admins always see it)."""
+    if not p or p.get("deleted"):
+        return False
+    uid = user["user_id"]
+    owner_id = p["user_id"]
+    if uid == owner_id or user.get("role") == "admin":
+        return True
+    if p.get("auto_hidden"):
+        return False
+    lz = p.get("loopz") or {}
+    aud = lz.get("audience", "all")
+    owner = await db.users.find_one({"user_id": owner_id}, {"_id": 0, "close_friends": 1}) or {}
+    if aud == "private":
+        return False
+    if not await can_see(user, owner_id) or await private_locked(user, owner_id):
+        return False
+    if aud == "close":
+        return uid in (owner.get("close_friends") or [])
+    if aud == "followers":
+        return bool(await db.follows.find_one({"follower_id": uid, "following_id": owner_id}, {"_id": 1}))
+    return True
 
 
 @api.post("/posts/{pid}/like")
@@ -2333,7 +2465,15 @@ class TextIn(BaseModel):
 
 @api.get("/posts/{pid}/comments")
 async def comments(pid: str, sort: str = Query("best", pattern="^(best|new)$"), user=Depends(current_user)):
-    cs = await db.comments.find({"post_id": pid, "$or": [{"auto_hidden": {"$ne": True}}, {"user_id": user["user_id"]}]}, {"_id": 0}).sort("created_at", 1).limit(200).to_list(200)
+    post_doc = await db.posts.find_one({"post_id": pid}, {"_id": 0, "user_id": 1, "interactive": 1})
+    if not post_doc:
+        return []
+    can_mod = post_doc["user_id"] == user["user_id"] or user.get("role") == "admin"
+    conds: list = [{"$or": [{"auto_hidden": {"$ne": True}}, {"user_id": user["user_id"]}]}]
+    if not can_mod:  # hidden comments stay visible to the post owner and admins only
+        conds.append({"hidden": {"$ne": True}})
+    q = {"post_id": pid, "$and": conds} if len(conds) > 1 else {"post_id": pid, **conds[0]}
+    cs = await db.comments.find(q, {"_id": 0}).sort("created_at", 1).limit(200).to_list(200)
     if sort == "best":  # Jev quality score first (unscored count as "okay"), newest-first within a tie
         cs.sort(key=lambda c: (-(c.get("quality") if c.get("quality") is not None else 2), -_aware(c["created_at"]).timestamp()))
     hid = await hidden_for(user)
@@ -2348,9 +2488,9 @@ async def comments(pid: str, sort: str = Query("best", pattern="^(best|new)$"), 
         for kind, field in (("photo", "image"), ("gif", "gif"), ("voice", "audio")):
             if user.get(f"hide_{kind}_comments") and o.get(field):
                 o[field] = None
-        if o["text"] or o["image"] or o["gif"] or o["audio"]:
+        if o.get("deleted") or o.get("hidden") or o["text"] or o["image"] or o["gif"] or o["audio"]:
             out.append(o)
-    post = await db.posts.find_one({"post_id": pid, "interactive.kind": {"$in": list(GAME_KINDS)}}, {"_id": 0, "user_id": 1, "interactive": 1})
+    post = post_doc if (post_doc.get("interactive") or {}).get("kind") in GAME_KINDS else None
     if post:  # comment games: 👑 votes per entry, the viewer's pick, correct song guesses (✅) hide the guess text from others
         it = post["interactive"]
         gv = it.get("game_votes") or {}
@@ -2373,11 +2513,16 @@ COMMENT_REACTIONS = ("❤️", "😂", "🔥", "😮", "👏", "💯")
 
 def comment_out(c: dict, author, me_id: Optional[str] = None) -> dict:
     rx = c.get("reactions") or {}
-    return {"comment_id": c["comment_id"], "text": c.get("text", ""), "image": c.get("image"), "gif": c.get("gif"),
-            "audio": c.get("audio"), "audio_ms": c.get("audio_ms"), "transcript": c.get("transcript"), "best": (c.get("quality") or 0) >= 2.75,
+    deleted = bool(c.get("deleted"))
+    return {"comment_id": c["comment_id"], "text": "" if deleted else c.get("text", ""),
+            "image": None if deleted else c.get("image"), "gif": None if deleted else c.get("gif"),
+            "audio": None if deleted else c.get("audio"), "audio_ms": None if deleted else c.get("audio_ms"),
+            "transcript": None if deleted else c.get("transcript"), "best": (c.get("quality") or 0) >= 2.75,
             "parent_id": c.get("parent_id"), "reactions": {e: len(u) for e, u in rx.items() if u},
             "my_reactions": [e for e, u in rx.items() if me_id and me_id in u],
-            "created_at": iso(c["created_at"]), "author": author}
+            "created_at": iso(c["created_at"]), "author": author,
+            "edited": bool(c.get("edited_at")), "edited_at": iso(c["edited_at"]) if c.get("edited_at") else None,
+            "pinned": bool(c.get("pinned")), "hidden": bool(c.get("hidden")), "deleted": deleted}
 
 
 @api.post("/comments/{cid}/react")
@@ -2452,7 +2597,9 @@ async def add_comment(pid: str, body: CommentIn, user=Depends(current_user)):
     if not post or not await can_see(user, post["user_id"]):
         raise HTTPException(404, "Post not found")
     owner = await db.users.find_one({"user_id": post["user_id"]}, {"_id": 0}) or {}
-    if owner.get("comments_enabled") is False:
+    if (post.get("loopz") or {}).get("permissions", {}).get("comments", True) is False:
+        raise HTTPException(403, "Comments are turned off for this LOOPZ")
+    if owner.get("comments_enabled") is False or post.get("comments_disabled") is True:
         raise HTTPException(403, "Comments are turned off for this post")
     for field, key, label in (("image", "photo_comments", "Photo"), ("gif", "gif_comments", "GIF"), ("audio", "voice_comments", "Voice note")):
         if getattr(body, field) and owner.get(key) is False:
@@ -2476,6 +2623,114 @@ async def add_comment(pid: str, body: CommentIn, user=Depends(current_user)):
         bg(award_xp(user["user_id"], "comment", pid))  # once per post you comment on
         bg(award_xp(post["user_id"], "got_comment", f"{pid}:{user['user_id']}"))
     return comment_out(c, public_user(user), user["user_id"])
+
+
+class CommentEditIn(BaseModel):
+    text: str
+
+
+class CommentsEnabledIn(BaseModel):
+    enabled: bool
+
+
+async def _comment_manage(cid: str, user: dict, author_only: bool = False):
+    """Load a comment + its post and check the caller is its author, the post owner or an admin."""
+    c = await db.comments.find_one({"comment_id": cid}, {"_id": 0})
+    if not c:
+        raise HTTPException(404, "Comment not found")
+    post = await db.posts.find_one({"post_id": c["post_id"]}, {"_id": 0, "user_id": 1, "comment_count": 1})
+    if not post or not await can_see(user, post["user_id"]):
+        raise HTTPException(404, "Comment not found")
+    is_author = c["user_id"] == user["user_id"]
+    is_post_owner = post["user_id"] == user["user_id"] or user.get("role") == "admin"
+    if author_only and not is_author:
+        raise HTTPException(403, "You can only edit your own comments")
+    if not (is_author or is_post_owner):
+        raise HTTPException(403, "You can't manage this comment")
+    return c, post, is_author, is_post_owner
+
+
+@api.patch("/comments/{cid}")
+async def edit_comment(cid: str, body: CommentEditIn, user=Depends(current_user)):
+    c, _post, _a, _o = await _comment_manage(cid, user, author_only=True)
+    if c.get("deleted") or c.get("auto_hidden"):
+        raise HTTPException(404, "Comment not found")
+    text = body.text.strip()[:500]
+    if not text:
+        raise HTTPException(400, "Comment is empty")
+    await check_text(user, text, where="comment")
+    await db.comments.update_one({"comment_id": cid}, {"$set": {"text": text, "edited_at": now()}})
+    bg(review_comment(cid))
+    c = await db.comments.find_one({"comment_id": cid}, {"_id": 0})
+    return comment_out(c, public_user(user), user["user_id"])
+
+
+@api.delete("/comments/{cid}")
+async def delete_comment(cid: str, user=Depends(current_user)):
+    c, post, _a, _o = await _comment_manage(cid, user)
+    if c.get("deleted"):
+        return {"ok": True, "deleted": True, "comment_count": post.get("comment_count", 0)}
+    replies = await db.comments.count_documents({"parent_id": cid, "deleted": {"$ne": True}})
+    counted = not c.get("auto_hidden") and not c.get("hidden")
+    if replies:  # keep a placeholder so replies stay in their thread
+        await db.comments.update_one({"comment_id": cid}, {"$set": {
+            "deleted": True, "deleted_at": now(), "text": "", "image": None, "gif": None, "audio": None,
+            "audio_ms": None, "transcript": None, "pinned": False}, "$unset": {"reactions": ""}})
+    else:
+        await db.comments.delete_one({"comment_id": cid})
+    if counted:
+        await db.posts.update_one({"post_id": c["post_id"], "comment_count": {"$gt": 0}}, {"$inc": {"comment_count": -1}})
+    post = await db.posts.find_one({"post_id": c["post_id"]}, {"_id": 0, "comment_count": 1}) or post
+    return {"ok": True, "deleted": True, "comment_count": post.get("comment_count", 0)}
+
+
+@api.post("/comments/{cid}/pin")
+async def pin_comment(cid: str, user=Depends(current_user)):
+    c, _post, _a, is_post_owner = await _comment_manage(cid, user)
+    if not is_post_owner:
+        raise HTTPException(403, "Only the post owner can pin comments")
+    if c.get("deleted") or c.get("hidden") or c.get("auto_hidden"):
+        raise HTTPException(404, "Comment not found")
+    if c.get("parent_id"):
+        raise HTTPException(400, "Only top-level comments can be pinned")
+    pin = not c.get("pinned")
+    if pin:  # one pinned comment per post
+        await db.comments.update_many({"post_id": c["post_id"], "pinned": True}, {"$set": {"pinned": False}})
+    await db.comments.update_one({"comment_id": cid}, {"$set": {"pinned": pin}})
+    return {"ok": True, "pinned": pin}
+
+
+@api.post("/comments/{cid}/hide")
+async def hide_comment(cid: str, body: dict, user=Depends(current_user)):
+    c, post, _a, is_post_owner = await _comment_manage(cid, user)
+    if not is_post_owner:
+        raise HTTPException(403, "Only the post owner can hide comments")
+    if c.get("deleted") or c.get("auto_hidden"):
+        raise HTTPException(404, "Comment not found")
+    was_hidden = bool(c.get("hidden"))
+    want = (not was_hidden) if body.get("hidden") is None else bool(body.get("hidden"))
+    if want != was_hidden:
+        upd: dict = {"$set": {"hidden": want}}
+        if want:
+            upd["$set"]["pinned"] = False
+        await db.comments.update_one({"comment_id": cid}, upd)
+        if want:
+            await db.posts.update_one({"post_id": c["post_id"], "comment_count": {"$gt": 0}}, {"$inc": {"comment_count": -1}})
+        else:
+            await db.posts.update_one({"post_id": c["post_id"]}, {"$inc": {"comment_count": 1}})
+    post = await db.posts.find_one({"post_id": c["post_id"]}, {"_id": 0, "comment_count": 1}) or post
+    return {"ok": True, "hidden": want, "comment_count": post.get("comment_count", 0)}
+
+
+@api.post("/posts/{pid}/comments-enabled")
+async def set_post_comments_enabled(pid: str, body: CommentsEnabledIn, user=Depends(current_user)):
+    p = await db.posts.find_one({"post_id": pid}, {"_id": 0, "user_id": 1})
+    if not p:
+        raise HTTPException(404, "Post not found")
+    if p["user_id"] != user["user_id"] and user.get("role") != "admin":
+        raise HTTPException(403, "Only the post owner can change commenting")
+    await db.posts.update_one({"post_id": pid}, {"$set": {"comments_disabled": not body.enabled}})
+    return {"ok": True, "comments_enabled": body.enabled}
 
 
 # ---------------- GIFs (GIPHY) ----------------
@@ -3917,11 +4172,34 @@ async def pause_stream(sid: str, user=Depends(current_user)):
     return {"ok": True}
 
 
+class StreamTitleIn(BaseModel):
+    title: str
+
+
+@api.patch("/streams/{sid}/title")
+async def update_stream_title(sid: str, body: StreamTitleIn, user=Depends(current_user)):
+    title = " ".join(body.title.split())
+    if not title:
+        raise HTTPException(400, "Give your stream a title")
+    if len(title) > 100:
+        raise HTTPException(400, "Keep your title to 100 characters or less")
+    st = await db.streams.find_one({"stream_id": sid, "user_id": user["user_id"]}, {"_id": 0, "is_live": 1})
+    if not st:
+        raise HTTPException(404, "Stream not found")
+    if not st.get("is_live"):
+        raise HTTPException(409, "This live has already ended")
+    await check_text(user, title, where="stream_title")
+    await db.streams.update_one({"stream_id": sid}, {"$set": {"title": title}})
+    await db.glimpses.update_many({"live_stream_id": sid}, {"$set": {"text": f"🔴 LIVE now: {title}"}})
+    return {"ok": True, "title": title}
+
+
 async def stream_out(s, users=None):
     host = (users or {}).get(s["user_id"]) or public_user(await db.users.find_one({"user_id": s["user_id"]}, {"_id": 0}))
     return {"stream_id": s["stream_id"], "title": s["title"], "category": s.get("category", ""), "cover": s.get("cover"),
             "is_live": s["is_live"], "viewers": await db.stream_viewers.count_documents({"stream_id": s["stream_id"], "last_seen": {"$gte": now() - timedelta(seconds=25)}}) if s["is_live"] else s.get("viewers", 0), "started_at": iso(s["created_at"]), "host": host,
             "has_video": bool(s.get("frame_seq")), "media_ready": bool(livekit_cfg()), "media_trouble": await live_video_trouble(), "gift_total": s.get("gift_total", 0), "paused": bool(s.get("paused")),
+            "screencast_active": bool((s.get("screencast") or {}).get("shares") and any(v.get("active") for v in (s.get("screencast") or {}).get("shares", {}).values() if isinstance(v, dict))),
             "host_reconnecting": host_reconnecting(s)}
 
 
@@ -3941,7 +4219,7 @@ async def go_live(body: StreamIn, user=Depends(adult_user)):
         raise HTTPException(400, "Title is required")
     await check_text(user, body.title, body.goal_title, where="stream_title", gaming=body.category == "Gaming")
     await db.streams.update_many({"user_id": user["user_id"], "is_live": True}, {"$set": {"is_live": False, "ended_at": now()}})
-    s = {"stream_id": new_id("live"), "user_id": user["user_id"], "title": body.title.strip()[:80], "category": body.category,
+    s = {"stream_id": new_id("live"), "user_id": user["user_id"], "title": body.title.strip()[:100], "category": body.category,
          "cover": body.cover, "is_live": True, "viewers": 0, "created_at": now(), "last_heartbeat": now(), "paused": False}
     if body.goal_target and body.goal_target >= 10 and (body.goal_title or "").strip():
         s.update({"goal_title": body.goal_title.strip()[:40], "goal_target": min(body.goal_target, 10_000_000), "goal_progress": 0})
@@ -4039,10 +4317,37 @@ async def is_stream_security(host_id: str, user: dict) -> bool:
 async def post_stream_chat(sid: str, body: TextIn, user=Depends(current_user)):
     if not body.text.strip():
         raise HTTPException(400, "Message is empty")
-    st = await db.streams.find_one({"stream_id": sid}, {"_id": 0, "category": 1, "user_id": 1, "subs_only_chat": 1, "kicked": 1, "stream_id": 1, "title": 1, "viewer_count": 1})
+    st = await db.streams.find_one({"stream_id": sid}, {"_id": 0, "category": 1, "user_id": 1, "subs_only_chat": 1, "kicked": 1, "stream_id": 1, "title": 1, "viewer_count": 1, "guests": 1})
     if not st or not await can_see(user, st["user_id"]):
         raise HTTPException(404, "Stream not found")
     check_not_kicked(st, user["user_id"])
+    # Split battle chat: a host who splits their chat keeps it for their own live community only.
+    # Viewers from the opposing live (and the opposing host/team) cannot post in it.
+    sb = await active_battle(sid)
+    if sb and sb.get("status") == "live" and (sb.get("chat_mode") or {}).get(st["user_id"]) == "split":
+        other_sid = sb["stream_ids"][1] if sb["stream_ids"][0] == sid else sb["stream_ids"][0]
+        ost = await db.streams.find_one({"stream_id": other_sid}, {"_id": 0, "user_id": 1, "guests": 1})
+        uid = user["user_id"]
+        own_team = uid == st["user_id"] or any(g["user_id"] == uid for g in (st.get("guests") or [])) or await is_stream_security(st["user_id"], user)
+        other_team = bool(ost) and uid in team_ids(ost)
+        watching_here = await db.stream_viewers.find_one({"stream_id": sid, "user_id": uid}, {"_id": 1})
+        watching_other = await db.stream_viewers.find_one({"stream_id": other_sid, "user_id": uid}, {"_id": 1})
+        if not own_team and (other_team or not watching_here or (watching_other and not watching_here)):
+            raise HTTPException(403, "This chat is split and private to its own live community")
+    # Per-host battle chat moderation: slow mode and followers-only apply only to this host's chat.
+    # Hosts, their guests, their RΞF crew and platform admins are exempt; split privacy was checked first.
+    if sb and sb.get("status") == "live":
+        cs = (sb.get("chat_settings") or {}).get(st["user_id"]) or {}
+        uid = user["user_id"]
+        privileged = uid == st["user_id"] or any(g["user_id"] == uid for g in (st.get("guests") or [])) or await is_stream_security(st["user_id"], user) or user.get("role") == "admin"
+        if not privileged:
+            if cs.get("followers_only") and not await db.follows.find_one({"follower_id": uid, "following_id": st["user_id"]}, {"_id": 1}):
+                raise HTTPException(403, "This battle chat is for followers only right now. Follow the host to join in.")
+            slow = int(cs.get("slow_sec") or 0)
+            if slow > 0:
+                recent = await db.stream_chat.find({"stream_id": sid, "user_id": uid, "created_at": {"$gt": now() - timedelta(seconds=slow)}}, {"_id": 1}).sort("created_at", -1).limit(1).to_list(1)
+                if recent:
+                    raise HTTPException(429, f"Slow mode is on: wait {slow}s between messages.")
     if (st or {}).get("subs_only_chat") and st["user_id"] != user["user_id"] and user.get("role") != "admin" and not await db.subscriptions.find_one(
             {"subscriber_id": user["user_id"], "streamer_id": st["user_id"], "expires_at": {"$gt": now()}}, {"_id": 1}):
         raise HTTPException(403, "Chat is for subscribers only right now. Subscribe to join in!")
@@ -4080,6 +4385,10 @@ async def lk_guest_sources(st: dict, uid: str) -> list:
     src = [] if g.get("audio_only") else [T.CAMERA]
     if g.get("muted_by") != "host":
         src.append(T.MICROPHONE)
+    raw_sc = st.get("screencast") or {}
+    sh = (raw_sc.get("shares") or {}).get(uid) or {}
+    if uid in (raw_sc.get("approved") or []) or (isinstance(sh, dict) and sh.get("active")):
+        src.extend([T.SCREEN_SHARE, T.SCREEN_SHARE_AUDIO])
     return src
 
 
@@ -4286,8 +4595,22 @@ async def kick_viewer(sid: str, body: GuestPickIn, user=Depends(current_user)):
         raise HTTPException(400, "You can't kick the streamer")
     if (await db.users.find_one({"user_id": body.user_id}, {"_id": 0, "role": 1}) or {}).get("role") == "admin":
         raise HTTPException(403, "VlBΞ security can't be removed from a live")
+    # RΞF crew limit: a host's RΞF can moderate only their own host's live, never the opposing
+    # team, the opposing host's RΞF crew, or viewers who belong only to the opposing live.
+    kb = await active_battle(sid)
+    if not kb:
+        kb = await db.battles.find_one({"stream_ids": sid, "status": "ended", "ended_at": {"$gte": now() - timedelta(seconds=BATTLE_RESULT_SECS)}}, {"_id": 0, "stream_ids": 1, "challenger_id": 1, "target_id": 1})
+    if kb and user["user_id"] != st["user_id"] and user.get("role") != "admin":
+        other_sid = kb["stream_ids"][1] if kb["stream_ids"][0] == sid else kb["stream_ids"][0]
+        ost = await db.streams.find_one({"stream_id": other_sid}, {"_id": 0, "user_id": 1, "guests": 1}) or {}
+        other_host = await db.users.find_one({"user_id": ost.get("user_id")}, {"_id": 0, "security_ids": 1}) or {}
+        other_ids = set(team_ids(ost) if ost else []) | set(other_host.get("security_ids") or []) | {kb["challenger_id"], kb["target_id"]}
+        watching_here = await db.stream_viewers.find_one({"stream_id": sid, "user_id": body.user_id}, {"_id": 1})
+        watching_other = await db.stream_viewers.find_one({"stream_id": other_sid, "user_id": body.user_id}, {"_id": 1})
+        if body.user_id in other_ids or (watching_other and not watching_here):
+            raise HTTPException(403, "RΞF crew can only moderate their own host's live")
     host = await db.users.find_one({"user_id": st["user_id"]}, {"_id": 0, "security_ids": 1}) or {}
-    if st["user_id"] != user["user_id"] and body.user_id in (host.get("security_ids") or []):
+    if st["user_id"] != user["user_id"] and body.user_id in (host.get("security_ids") or []) and user.get("role") != "admin":
         raise HTTPException(403, "Only the streamer can kick security")
     await db.streams.update_one({"stream_id": sid}, {"$addToSet": {"kicked": body.user_id},
                                                     "$pull": {"guests": {"user_id": body.user_id}, "guest_requests": body.user_id, "guest_invites": body.user_id}})
@@ -5745,9 +6068,11 @@ async def stream_live(sid: str, request: Request, since: Optional[str] = None, u
                                            {"$sort": {"coins": -1}}, {"$limit": 3}]).to_list(3)
     tg = await db.stream_gifts.aggregate([{"$match": {"stream_id": sid, "test": {"$ne": True}}},
                                           {"$group": {"_id": {"$ifNull": ["$to_user", s["user_id"]]}, "coins": {"$sum": "$coins"}, "count": {"$sum": 1}}}]).to_list(20)
+    bt = await battle_for_stream(sid, user)
     return {
         "tile_gifts": {t["_id"]: {"coins": t["coins"], "count": t["count"]} for t in tg},
         "vision_sync": s.get("vision_sync"),
+        "screencast": await screencast_out(s),
         "grid": {"layout": (s.get("grid") or {}).get("layout", "auto"), "order": (s.get("grid") or {}).get("order") or [], "spotlight": (s.get("grid") or {}).get("spotlight")},
         "is_live": s["is_live"], "viewers": await db.stream_viewers.count_documents({"stream_id": sid, "last_seen": {"$gte": now() - timedelta(seconds=25)}}) if s["is_live"] else s.get("viewers", 0),
         "frame_seq": s.get("frame_seq", 0), "gift_total": s.get("gift_total", 0), "host_muted": bool(s.get("host_muted")), "ingress": bool(s.get("ingress_id")),
@@ -5763,7 +6088,8 @@ async def stream_live(sid: str, request: Request, since: Optional[str] = None, u
         "offstream_call": bool(s.get("call_offstream")),
         **({"host_call_id": (s.get("call_offstream") or {}).get("call_id")} if role == "host" else {}),
         "top_gifters": [{"user_id": t["_id"], "name": t["name"], "avatar": t["avatar"], "coins": t["coins"]} for t in top],
-        "battle": await battle_for_stream(sid, user),
+        "battle": bt,
+        "battle_chat": await battle_chat_for(bt, sid, user) if bt else None,
         "poll": poll_out(s, user["user_id"]),
         "server_time": iso(now().replace(tzinfo=None)),
     }
@@ -6200,7 +6526,83 @@ async def battle_for_stream(sid: str, user: dict) -> Optional[dict]:
                       for n, (i, t) in enumerate(zip(b["stream_ids"], teams))],
             "i_challenged": b["challenger_id"] == me, "i_am_invited": b["target_id"] == me and b["status"] == "pending",
             "can_tap": b["status"] == "live" and not in_battle and not user.get("ghost"), "my_taps": (b.get("tappers") or {}).get(me, 0),
-            "in_battle": in_battle}
+            "in_battle": in_battle,
+            "chat_modes": [(b.get("chat_mode") or {}).get(b["challenger_id"], "merged"), (b.get("chat_mode") or {}).get(b["target_id"], "merged")],
+            "my_chat_mode": (b.get("chat_mode") or {}).get(me, "merged") if me in (b["challenger_id"], b["target_id"]) else None}
+
+
+CHAT_MODES = ("merged", "split")
+BATTLE_THEMES = {"liquid_gold", "inferno", "frozen_kingdom", "lightning_storm", "cosmic_void", "black_hole", "royal_palace", "cyberpunk",
+                 "ocean_depths", "dragon_realm", "celestial_heaven", "shadow_realm", "money_rain", "diamond_world", "cherry_blossom",
+                 "liquid_glass", "holographic_aura"}
+CHAT_THEME_KEYS = {"bg", "bubble", "username", "border", "intensity", "speed", "transparency", "density", "glow", "depth", "holo"}
+
+
+def battle_chat_msg(c: dict) -> dict:
+    return {"id": c["id"], "user_id": None if c.get("name") == "VlBΞ Team" else c.get("user_id"), "name": c["name"], "text": c["text"],
+            "sub": c.get("sub", False), "ns": c.get("ns"), "fam": c.get("fam"), "fb": c.get("fb"), "fav": c.get("fav"), "av": c.get("av"),
+            "is_host": c.get("is_host", False), "tier": c.get("tier"), "gift": c.get("gift"), "sec": c.get("sec", False),
+            "kind": c.get("kind"), "created_at": iso(c["created_at"])}
+
+
+async def battle_chat_for(b: Optional[dict], sid: str, user: dict) -> Optional[dict]:
+    """Battle chat state for the live this user is watching, with split-chat privacy enforced here.
+    Both chats are side by side only when both hosts keep their chat merged. As soon as either host
+    splits, each live community receives only its own chat; the opposing host cannot override it.
+    Each side also carries its own moderation settings, RΞF crew and RΞF message labels."""
+    if not b:
+        return None
+    if "stream_ids" not in b and b.get("battle_id"):
+        # Callers may pass the public battle state (from battle_for_stream); load the stored battle fields here.
+        b = await db.battles.find_one({"battle_id": b["battle_id"]}, {"_id": 0})
+        if not b:
+            return None
+    if sid not in (b.get("stream_ids") or []):
+        return None
+    sids = b["stream_ids"]
+    hosts = [b["challenger_id"], b["target_id"]]
+    saved = b.get("chat_mode") or {}
+    modes = [saved.get(h, "merged") if saved.get(h) in CHAT_MODES else "merged" for h in hosts]
+    my_side = sids.index(sid)
+    visible = [0, 1] if modes == ["merged", "merged"] else [my_side]
+    streams = {s["stream_id"]: s async for s in db.streams.find({"stream_id": {"$in": sids}}, {"_id": 0, "stream_id": 1, "user_id": 1, "guests": 1})}
+    host_docs = {u["user_id"]: u async for u in db.users.find({"user_id": {"$in": hosts}}, {"_id": 0, "user_id": 1, "username": 1, "name": 1, "security_ids": 1})}
+    rif_sets = {i: set((host_docs.get(hosts[i]) or {}).get("security_ids") or []) for i in (0, 1)}
+    host_handles = {i: f"@{((host_docs.get(hosts[i]) or {}).get('username') or (host_docs.get(hosts[i]) or {}).get('name') or 'streamer')}" for i in (0, 1)}
+    all_rifs = rif_sets[0] | rif_sets[1]
+    rif_us = {u["user_id"]: public_user(u) async for u in db.users.find({"user_id": {"$in": list(all_rifs)}}, {"_id": 0})} if all_rifs else {}
+    themes = b.get("chat_theme") or {}
+    sett = b.get("chat_settings") or {}
+    sides = []
+    for i in visible:
+        st = streams.get(sids[i]) or {}
+        ids_i = team_ids(st) if st else [hosts[i]]
+        us = {u["user_id"]: u async for u in db.users.find({"user_id": {"$in": ids_i}}, {"_id": 0})}
+        cs = await db.stream_chat.find({"stream_id": sids[i], "$or": [{"hidden": {"$ne": True}}, {"user_id": user["user_id"]}]}, {"_id": 0}).sort("created_at", -1).limit(40).to_list(40)
+        msgs = []
+        for c in reversed(cs):
+            m = battle_chat_msg(c)
+            author = c.get("user_id")
+            rside = None
+            if author:
+                if author in rif_sets[i]:
+                    rside = i
+                elif author in rif_sets[1 - i]:
+                    rside = 1 - i
+            m["rif_side"] = rside
+            m["rif_host"] = host_handles[rside] if rside is not None else None
+            msgs.append(m)
+        cfg = sett.get(hosts[i]) or {}
+        sides.append({"index": i, "stream_id": sids[i], "mode": modes[i],
+                      "host": public_user(us[ids_i[0]]) if ids_i and ids_i[0] in us else None,
+                      "team": [public_user(us[x]) for x in ids_i[1:] if x in us],
+                      "rifs": [rif_us[x] for x in sorted(rif_sets[i]) if x in rif_us],
+                      "settings": {"slow_sec": int(cfg.get("slow_sec") or 0), "followers_only": bool(cfg.get("followers_only", False)), "sounds": cfg.get("sounds", True) is not False},
+                      "chat": msgs, "theme": themes.get(hosts[i])})
+    me = user["user_id"]
+    role = "host" if me == hosts[my_side] else ("rif" if me in rif_sets[my_side] else ("admin" if user.get("role") == "admin" else "viewer"))
+    return {"you_side": my_side, "can_manage": me == hosts[my_side], "can_moderate": role in ("host", "rif", "admin"),
+            "my_role": role, "modes": modes, "visible_sides": visible, "sides": sides}
 
 
 async def battle_supporters(b: dict) -> list:
@@ -6310,6 +6712,106 @@ async def battle_tap(bid: str, body: BattleTapIn, user=Depends(current_user)):
         raise HTTPException(429, "You've used all your taps for this battle. Gifts still count!")
     sc = (await db.battles.find_one({"battle_id": bid}, {"_id": 0, "score": 1}))["score"]
     return {"score": sc, "my_taps": have + n, "left": BATTLE_TAP_CAP - have - n}
+
+
+class BattleChatModeIn(BaseModel):
+    mode: str
+
+
+@api.post("/battles/{bid}/chat-mode")
+async def battle_chat_mode(bid: str, body: BattleChatModeIn, user=Depends(current_user)):
+    """Each host controls their own side of the battle chat: merged side-by-side or split (own community only)."""
+    if body.mode not in CHAT_MODES:
+        raise HTTPException(400, "Pick merged or split chat")
+    b = await db.battles.find_one({"battle_id": bid}, {"_id": 0})
+    if not b or user["user_id"] not in (b["challenger_id"], b["target_id"]):
+        raise HTTPException(404, "Battle not found")
+    if b["status"] != "live":
+        raise HTTPException(409, "Chat modes can change while the battle is live")
+    mine = b["stream_ids"][0 if user["user_id"] == b["challenger_id"] else 1]
+    await db.battles.update_one({"battle_id": bid, "status": "live"}, {"$set": {f"chat_mode.{user['user_id']}": body.mode}})
+    return await battle_for_stream(mine, user)
+
+
+class BattleThemeIn(BaseModel):
+    theme: str
+    settings: dict = {}
+
+
+@api.post("/battles/{bid}/chat-theme")
+async def battle_chat_theme(bid: str, body: BattleThemeIn, user=Depends(current_user)):
+    """A host styles only their own battle chat side. Viewers receive theme ids + settings, not video."""
+    if body.theme not in BATTLE_THEMES:
+        raise HTTPException(400, "Pick a battle chat theme")
+    b = await db.battles.find_one({"battle_id": bid}, {"_id": 0})
+    if not b or user["user_id"] not in (b["challenger_id"], b["target_id"]):
+        raise HTTPException(404, "Battle not found")
+    if b["status"] not in ("pending", "live"):
+        raise HTTPException(409, "The battle is over")
+    mine = b["stream_ids"][0 if user["user_id"] == b["challenger_id"] else 1]
+    clean = {}
+    for k, v in (body.settings or {}).items():
+        if k not in CHAT_THEME_KEYS:
+            continue
+        if isinstance(v, bool):
+            clean[k] = v
+        elif isinstance(v, (int, float)):
+            clean[k] = round(max(0.0, min(3.0, float(v))), 3)
+        elif isinstance(v, str) and len(v) <= 24:
+            clean[k] = v
+    await db.battles.update_one({"battle_id": bid}, {"$set": {f"chat_theme.{user['user_id']}": {"theme": body.theme, "settings": clean}}})
+    return await battle_for_stream(mine, user)
+
+
+class BattleChatSettingsIn(BaseModel):
+    slow_sec: Optional[int] = None
+    followers_only: Optional[bool] = None
+    sounds: Optional[bool] = None
+    side: Optional[int] = None  # platform admins pick which host side to moderate
+
+
+@api.post("/battles/{bid}/chat-settings")
+async def battle_chat_settings(bid: str, body: BattleChatSettingsIn, user=Depends(current_user)):
+    """Per-host battle chat moderation: slow mode and followers-only chat, plus optional sound cues.
+    A host or their own RΞF crew can change only that host's side; the opposing host cannot override it.
+    Platform admins can moderate either side: they pass `side` (0 or 1), or target their own side when they host."""
+    b = await db.battles.find_one({"battle_id": bid}, {"_id": 0})
+    if not b:
+        raise HTTPException(404, "Battle not found")
+    h0, h1 = b["challenger_id"], b["target_id"]
+    uid = user["user_id"]
+    is_host = uid in (h0, h1)
+    if user.get("role") == "admin" and (not is_host or body.side in (0, 1)):
+        if body.side not in (0, 1):
+            raise HTTPException(400, "Pick which side to moderate")
+        host_uid = (h0, h1)[body.side]
+    elif is_host:
+        host_uid = uid
+    else:
+        owners = []
+        for h in (h0, h1):
+            hu = await db.users.find_one({"user_id": h}, {"_id": 0, "security_ids": 1}) or {}
+            if uid in (hu.get("security_ids") or []):
+                owners.append(h)
+        if len(owners) != 1:
+            raise HTTPException(403, "Only this host or their RΞF crew can change this chat")
+        host_uid = owners[0]
+    if b["status"] != "live":
+        raise HTTPException(409, "Chat settings can change while the battle is live")
+    updates = {}
+    if body.slow_sec is not None:
+        if body.slow_sec not in (0, 2, 5, 10, 30):
+            raise HTTPException(400, "Pick a slow mode of 0, 2, 5, 10 or 30 seconds")
+        updates[f"chat_settings.{host_uid}.slow_sec"] = body.slow_sec
+    if body.followers_only is not None:
+        updates[f"chat_settings.{host_uid}.followers_only"] = body.followers_only
+    if body.sounds is not None:
+        updates[f"chat_settings.{host_uid}.sounds"] = body.sounds
+    if not updates:
+        raise HTTPException(400, "Nothing to change")
+    await db.battles.update_one({"battle_id": bid, "status": "live"}, {"$set": updates})
+    mine = b["stream_ids"][0 if host_uid == h0 else 1]
+    return await battle_for_stream(mine, user)
 
 
 @api.post("/battles/{bid}/{action}")
@@ -6580,7 +7082,7 @@ async def admin_end_stream(sid: str, user=Depends(admin_only)):
 
 # ---------------- Content reports (posts, comments, live chat, messages, profiles, lives) ----------------
 REPORT_REASONS = {"spam": "Spam", "harassment": "Harassment or bullying", "hate": "Hate speech", "nudity": "Nudity or sexual content",
-                  "violence": "Violence or threats", "child_safety": "Child safety", "scam": "Scam or fraud", "other": "Something else"}
+                  "violence": "Violence or threats", "child_safety": "Child safety", "scam": "Scam or fraud", "copyright": "Copyright infringement", "other": "Something else"}
 
 
 class ReportIn(BaseModel):
@@ -6592,7 +7094,7 @@ class ReportIn(BaseModel):
 
 async def report_target(kind: str, tid: str, user: dict) -> Optional[dict]:
     """Owner + a snapshot of what was reported (kept even if the content is later deleted)."""
-    if kind == "post":
+    if kind in ("post", "loopz"):
         p = await db.posts.find_one({"post_id": tid}, {"_id": 0})
         return p and {"owner_id": p["user_id"], "text": p.get("caption", ""), "image": p.get("image") or p.get("thumbnail"), "post_id": tid}
     if kind == "comment":
@@ -6630,7 +7132,7 @@ async def report_content(body: ReportIn, user=Depends(current_user)):
         return {"ok": True, "already": True}
     await db.reports.insert_one({**q, "id": new_id("rep"), "reason": body.reason, "note": body.note.strip()[:300], **t, "created_at": now()})
     n = len(await db.reports.distinct("reporter_id", {"kind": body.kind, "target_id": body.target_id, "status": "open"}))
-    if body.kind == "post" and n >= AUTO_HIDE_REPORTERS:  # hide from feeds until an admin reviews
+    if body.kind in ("post", "loopz") and n >= AUTO_HIDE_REPORTERS:  # hide from feeds until an admin reviews
         r = await db.posts.update_one({"post_id": body.target_id, "auto_hidden": {"$ne": True}}, {"$set": {"auto_hidden": True, "hidden_at": now()}})
         if r.modified_count:
             await notify_post_hidden(t["owner_id"])
@@ -6667,7 +7169,7 @@ async def post_review_request(pid: str, user=Depends(current_user)):
 
 REPORT_OUTCOMES = {"open": "Under review", "dismissed": "Reviewed — we didn't find a rule break",
                    "remove": "Reviewed — the content was removed", "ban": "Reviewed — the content was removed and the account was restricted"}
-KIND_LABELS = {"post": "Post", "comment": "Comment", "stream_chat": "Live chat message", "message": "Message", "user": "Profile", "stream": "Live"}
+KIND_LABELS = {"post": "Post", "loopz": "LOOPZ", "loopz_sound": "Sound", "comment": "Comment", "stream_chat": "Live chat message", "message": "Message", "user": "Profile", "stream": "Live"}
 REPEAT_REPORTERS = 3  # different people reporting one account → flagged in the admin Reports tab
 AUTO_HIDE_REPORTERS = 5  # different people reporting one post → hidden from feeds until reviewed
 AUTO_HIDE_COMMENT_REPORTERS = 3  # different people reporting a comment or live chat message → hidden until reviewed
@@ -7331,9 +7833,115 @@ class GlimpseIn(BaseModel):
     audience: str = "all"  # all | close (Close Friends only)
     revibe_post_id: Optional[str] = None  # ReVibe a Drop (post) or Rush (reel) into a Glimpse
     stickers: List[dict] = Field(default_factory=list, max_length=6)
+    edit: Optional[dict] = None  # photo/video edit metadata rendered by the Glimpse viewer
 
 
 GIPHY_MEDIA = re.compile(r"^https://media[0-9]?\.giphy\.com/[\w/\-.?=&%]+$")
+GLIMPSE_FILTERS = {"none", "glow", "porcelain", "golden", "softfocus", "bubblegum", "vhs", "neon", "vapor", "dream", "aurora", "sparkle", "prism"}
+GLIMPSE_EFFECTS = {"grain", "vignette", "glow", "lightleak", "bokeh", "flicker"}
+GLIMPSE_TRANSITIONS = {"none", "fade", "zoom", "slide", "flash", "glitch"}
+GLIMPSE_CROPS = {"original", "9:16", "1:1", "4:5", "16:9"}
+
+
+def _clamp_num(v, lo: float, hi: float, default: float = 0.0) -> float:
+    try:
+        n = float(v)
+    except (TypeError, ValueError):
+        return default
+    if n != n:  # NaN
+        return default
+    return max(lo, min(hi, n))
+
+
+async def clean_glimpse_edit(user: dict, raw: Optional[dict]) -> Optional[dict]:
+    """Validate and bound photo/video edit metadata so published Glimpses render safely."""
+    if not isinstance(raw, dict):
+        return None
+    t = raw.get("transform") if isinstance(raw.get("transform"), dict) else {}
+    a = raw.get("adjustments") if isinstance(raw.get("adjustments"), dict) else {}
+    v = raw.get("video") if isinstance(raw.get("video"), dict) else {}
+    overlays = []
+    for o in (raw.get("overlays") if isinstance(raw.get("overlays"), list) else [])[:40]:
+        if not isinstance(o, dict):
+            continue
+        kind = o.get("kind")
+        if kind not in ("text", "emoji", "sticker", "gif", "drawing"):
+            continue
+        item = {
+            "id": str(o.get("id") or new_id("ov"))[:40], "kind": kind,
+            "x": _clamp_num(o.get("x"), -0.5, 1.5, 0.15), "y": _clamp_num(o.get("y"), -0.5, 1.5, 0.2),
+            "scale": _clamp_num(o.get("scale"), 0.2, 5, 1), "rotation": _clamp_num(o.get("rotation"), -360, 360, 0),
+        }
+        if kind == "drawing":
+            pts = []
+            for p in (o.get("points") if isinstance(o.get("points"), list) else [])[:800]:
+                if not isinstance(p, dict):
+                    continue
+                pts.append({"x": _clamp_num(p.get("x"), 0, 1, 0), "y": _clamp_num(p.get("y"), 0, 1, 0)})
+            if len(pts) < 2:
+                continue
+            item["points"] = pts
+            item["stroke"] = str(o.get("stroke") or "#D4AF37")[:24]
+            item["strokeWidth"] = _clamp_num(o.get("strokeWidth"), 1, 80, 8)
+        elif kind == "gif":
+            url = str(o.get("url") or "")[:600].strip()
+            ok_url = bool(GIPHY_MEDIA.match(url)) or bool(re.match(r"^https://[\w.\-/?=&%+:#@]+$", url)) or bool(re.match(r"^[A-Za-z0-9][\w.\-/]*\.(gif|png|jpg|jpeg|webp)$", url, re.I))
+            if not ok_url:
+                continue
+            item["url"] = url
+            item["aspect"] = _clamp_num(o.get("aspect"), 0.2, 5, 1)
+        else:
+            text = str(o.get("text") or "")[:200]
+            if not text.strip():
+                continue
+            if kind == "text":
+                await check_text(user, text, where="post")
+            item["text"] = text
+            for k, w in (("color", 24), ("bg", 32), ("fontWeight", 8), ("fontStyle", 10)):
+                if o.get(k) is not None:
+                    item[k] = str(o.get(k))[:w]
+            if o.get("size") is not None:
+                item["size"] = _clamp_num(o.get("size"), 8, 160, 24)
+        for k in ("start", "end"):
+            if o.get(k) is not None:
+                try:
+                    val = float(o.get(k))
+                    if val >= 0 and val <= 3600:
+                        item[k] = val
+                except (TypeError, ValueError):
+                    pass
+        overlays.append(item)
+    clips = []
+    for c in (v.get("clips") if isinstance(v.get("clips"), list) else [])[:30]:
+        if not isinstance(c, dict):
+            continue
+        start = _clamp_num(c.get("start"), 0, 3600, 0)
+        end = _clamp_num(c.get("end"), 0, 3600, 0)
+        if end > start + 0.02:
+            clips.append({"id": str(c.get("id") or f"clip_{len(clips)}")[:40], "start": start, "end": end})
+    effects = [str(x) for x in (raw.get("effects") if isinstance(raw.get("effects"), list) else []) if str(x) in GLIMPSE_EFFECTS][:8]
+    flt = str(raw.get("filter") or "none")
+    if flt not in GLIMPSE_FILTERS:
+        flt = "none"
+    crop = str(t.get("cropAspect") or "original")
+    trans = str(v.get("transition") or "none")
+    return {
+        "version": 1,
+        "transform": {
+            "scale": _clamp_num(t.get("scale"), 0.2, 6, 1), "x": _clamp_num(t.get("x"), -1, 1, 0), "y": _clamp_num(t.get("y"), -1, 1, 0),
+            "rotation": _clamp_num(t.get("rotation"), -360, 360, 0), "flipH": bool(t.get("flipH")), "flipV": bool(t.get("flipV")),
+            "cropAspect": crop if crop in GLIMPSE_CROPS else "original",
+        },
+        "adjustments": {
+            k: _clamp_num(a.get(k), -1, 1, 0) for k in ("brightness", "contrast", "saturation", "exposure", "warmth", "sharpness")
+        },
+        "filter": flt, "effects": effects, "overlays": overlays,
+        "video": {
+            "clips": clips, "speed": _clamp_num(v.get("speed"), 0.25, 4, 1),
+            "transition": trans if trans in GLIMPSE_TRANSITIONS else "none",
+            "originalVolume": _clamp_num(v.get("originalVolume"), 0, 1, 1),
+        },
+    }
 
 
 async def clean_stickers(user: dict, raw: List[dict]) -> List[dict]:
@@ -7341,6 +7949,15 @@ async def clean_stickers(user: dict, raw: List[dict]) -> List[dict]:
     out, kinds = [], set()
     for s in raw:
         k, sid = s.get("type"), new_id("st")
+        timing = {}
+        for tk in ("show_start", "show_end"):
+            if s.get(tk) is not None:
+                try:
+                    val = float(s.get(tk))
+                    if 0 <= val <= 3600:
+                        timing[tk] = val
+                except (TypeError, ValueError):
+                    pass
         if k in kinds and k in ("poll", "question", "music", "countdown"):
             raise HTTPException(400, f"Only one {k} sticker per Glimpse")
         kinds.add(k)
@@ -7353,16 +7970,16 @@ async def clean_stickers(user: dict, raw: List[dict]) -> List[dict]:
             if not q or len(opts) < 2:
                 raise HTTPException(400, "A poll needs a question and at least 2 options")
             await check_text(user, " ".join([q, *opts]), where="post")
-            out.append({"id": sid, "type": k, "question": q, "options": opts})
+            out.append({"id": sid, "type": k, "question": q, "options": opts, **timing})
         elif k == "question":
             q = str(s.get("prompt", "")).strip()[:80] or "Ask me anything"
             await check_text(user, q, where="post")
-            out.append({"id": sid, "type": k, "prompt": q})
+            out.append({"id": sid, "type": k, "prompt": q, **timing})
         elif k == "mention":
             u = await db.users.find_one({"username": str(s.get("username", "")).lstrip("@").lower()}, {"_id": 0})
             if not u or not await can_see(user, u["user_id"]) or await _glimpse_blocked(user["user_id"], u["user_id"]):
                 raise HTTPException(400, "Couldn't find that person to mention")
-            out.append({"id": sid, "type": k, "user_id": u["user_id"], "username": u.get("username") or u["name"]})
+            out.append({"id": sid, "type": k, "user_id": u["user_id"], "username": u.get("username") or u["name"], **timing})
         elif k == "countdown":
             title = str(s.get("title", "")).strip()[:40] or "Countdown"
             try:
@@ -7373,7 +7990,7 @@ async def clean_stickers(user: dict, raw: List[dict]) -> List[dict]:
             if not (now() < ends < now() + timedelta(days=365)):
                 raise HTTPException(400, "The countdown must end in the future (within a year)")
             await check_text(user, title, where="post")
-            out.append({"id": sid, "type": k, "title": title, "ends_at": iso(ends)})
+            out.append({"id": sid, "type": k, "title": title, "ends_at": iso(ends), **timing})
         elif k == "gif":
             url = str(s.get("url", ""))
             if not GIPHY_MEDIA.match(url):
@@ -7382,12 +7999,19 @@ async def clean_stickers(user: dict, raw: List[dict]) -> List[dict]:
                 aspect = float(s.get("aspect") or 1)
             except (TypeError, ValueError):
                 aspect = 1.0
-            out.append({"id": sid, "type": k, "url": url, "aspect": max(0.3, min(3.0, aspect))})
+            out.append({"id": sid, "type": k, "url": url, "aspect": max(0.3, min(3.0, aspect)), **timing})
         elif k == "music":
-            t = await deezer_track(str(s.get("deezer_id", "")))
-            if not t:
-                raise HTTPException(400, "That song isn't available right now")
-            out.append({"id": sid, "type": k, "ext_id": str(s["deezer_id"]), "title": t["title"][:80], "artist": t["artist"][:60], "cover": str(s.get("cover") or "")[:300] or None})
+            raw_m = {**s, "title": s.get("title") or "", "cover": s.get("cover")}
+            if s.get("deezer_id") and not s.get("ext_id"):
+                raw_m["ext_id"] = s.get("deezer_id")
+            raw_m.setdefault("source", "deezer" if raw_m.get("ext_id") else None)
+            try:
+                sel = await normalize_music_selection(raw_m, "glimpse", user)
+            except HTTPException as e:
+                if "available" in str(e.detail).lower():
+                    raise HTTPException(400, "That song isn't available right now")
+                raise
+            out.append({"id": sid, "type": k, **sel, **timing})
         else:
             raise HTTPException(400, "Unknown sticker")
     return out
@@ -7437,7 +8061,7 @@ def glimpse_out(g: dict, me: str) -> dict:
     return {"glimpse_id": g["glimpse_id"], "user_id": g["user_id"], "media_path": g.get("media_path"), "media_type": g.get("media_type", "text"),
             "text": g.get("text", ""), "bg": g.get("bg", "obsidian"), "audience": g.get("audience", "all"), "created_at": iso(g["created_at"]),
             "expires_at": iso(g["expires_at"]), "seen": me in (g.get("viewers") or []), "liked": me in (g.get("likes") or []),
-            "my_reaction": (g.get("reacted") or {}).get(me), "revibe": g.get("revibe"), "stickers": sticker_out(g, me), "live_stream_id": g.get("live_stream_id"),
+            "my_reaction": (g.get("reacted") or {}).get(me), "revibe": g.get("revibe"), "stickers": sticker_out(g, me), "live_stream_id": g.get("live_stream_id"), "edit": g.get("edit"),
             **({"view_count": len(g.get("viewers") or []), "like_count": len(g.get("likes") or []), "reactions": g.get("reaction_counts") or {},
                 "reply_count": g.get("reply_count", 0), "gift_count": g.get("gift_count", 0), "gift_coins": g.get("gift_coins", 0)} if mine else {})}
 
@@ -7455,6 +8079,13 @@ async def create_glimpse(body: GlimpseIn, user=Depends(current_user)):
     g = {"glimpse_id": new_id("gl"), "user_id": user["user_id"], "text": text, "bg": body.bg, "audience": body.audience,
          "created_at": now(), "expires_at": now() + timedelta(hours=GLIMPSE_HOURS), "viewers": [], "likes": [], "reacted": {}, "reaction_counts": {},
          "stickers": await clean_stickers(user, body.stickers), "poll_votes": {}}
+    cleaned_edit = await clean_glimpse_edit(user, body.edit)
+    if cleaned_edit is not None:
+        g["edit"] = cleaned_edit
+        has_visual_overlay = any(o.get("kind") in ("text", "emoji", "sticker", "gif", "drawing") for o in cleaned_edit.get("overlays") or [])
+        if not body.media_path and not body.revibe_post_id and not text and not g["stickers"]:
+            if not has_visual_overlay and not cleaned_edit.get("video", {}).get("clips"):
+                raise HTTPException(400, "Add a photo, video or some text")
     if body.revibe_post_id:
         p = await db.posts.find_one({"post_id": body.revibe_post_id, "auto_hidden": {"$ne": True}}, {"_id": 0})
         if not p or not await can_see(user, p["user_id"]) or await _glimpse_blocked(user["user_id"], p["user_id"]):
@@ -7471,7 +8102,7 @@ async def create_glimpse(body: GlimpseIn, user=Depends(current_user)):
         if not rec or not ct.startswith(("image/", "video/")):
             raise HTTPException(400, "Upload a photo or video first")
         g["media_path"], g["media_type"] = body.media_path, "video" if ct.startswith("video/") else "image"
-    elif not text and not g["stickers"]:
+    elif not text and not g["stickers"] and not g.get("edit"):
         raise HTTPException(400, "Add a photo, video or some text")
     else:
         g["media_type"] = "text"
@@ -7574,11 +8205,12 @@ async def glimpse_feed(user=Depends(current_user)):
 async def user_glimpses(uid: str, user=Depends(current_user)):
     rows = [g for g in await _active_glimpses({"user_id": uid}) if await glimpse_can_view(user, g)]
     out = [glimpse_out(g, user["user_id"]) for g in rows]
-    for o in out:  # music stickers: fresh 30-second preview link (the library's links expire)
-        for s in o["stickers"]:
-            if s["type"] == "music":
-                t = await deezer_track(s["ext_id"])
-                s["url"] = t and t["preview"]
+    for o in out:  # music stickers: fresh licensed preview link + selection metadata
+        for i, st in enumerate(o["stickers"]):
+            if st["type"] == "music":
+                fresh = await music_selection_out(st)
+                if fresh:
+                    o["stickers"][i] = {**st, **fresh}
     return out
 
 
@@ -8290,7 +8922,19 @@ async def deezer_track(tid: str) -> Optional[dict]:
         return None
     if not isinstance(d, dict) or "error" in d or not d.get("preview"):
         return None
-    t = {"title": d.get("title", ""), "artist": (d.get("artist") or {}).get("name", ""), "preview": d["preview"], "duration": min(int(d.get("duration") or 30), 30)}
+    alb = d.get("album") or {}
+    genres = [g.get("name") for g in (alb.get("genres") or {}).get("data", []) if isinstance(g, dict) and g.get("name")] if isinstance(alb.get("genres"), dict) else []
+    bpm = d.get("bpm")
+    try:
+        bpm = round(float(bpm), 2) if bpm and 30 <= float(bpm) <= 300 else None
+    except (TypeError, ValueError):
+        bpm = None
+    full_url = d.get("url") or d.get("full_url") or d.get("audio_url")
+    t = {"title": d.get("title", ""), "artist": (d.get("artist") or {}).get("name", ""), "preview": d["preview"],
+         "full_url": full_url if isinstance(full_url, str) and full_url.startswith("https://") else None,
+         # Keep the full catalogue song length so the waveform shows the whole song, not a 30s clip.
+         "duration": max(1, min(int(d.get("duration") or 30), 3600)), "album": alb.get("title", ""), "cover": alb.get("cover_medium") or alb.get("cover_small") or None,
+         "genre": (genres[0] if genres else ""), "bpm": bpm, "release_date": d.get("release_date") or ""}
     if len(_deezer_cache) > 5000:
         _deezer_cache.clear()
     _deezer_cache[tid] = (time.time() + 600, t)
@@ -8300,11 +8944,13 @@ async def deezer_track(tid: str) -> Optional[dict]:
 async def sound_out(sd: dict) -> Optional[dict]:
     """Playable form of a saved sound. Deezer previews are signed and expire, so they're refreshed on read."""
     out = {"sound_id": sd["sound_id"], "title": sd["title"], "artist": sd.get("artist", ""), "source": sd["source"], "duration": sd.get("duration")}
+    if sd.get("selection"):
+        out["selection"] = await music_selection_out(sd["selection"])
     if sd["source"] == "deezer":
         t = await deezer_track(sd["ext_id"])
         if not t:
             return None
-        return {**out, "url": t["preview"]}
+        return {**out, "url": t.get("full_url") or t["preview"]}
     return {**out, "path": sd["path"]}
 
 
@@ -8342,57 +8988,466 @@ async def song_out(sg: Optional[dict]) -> Optional[dict]:
     """Profile theme song in playable form. Library songs get a fresh preview URL (Deezer's are signed and expire)."""
     if not sg:
         return None
+    if "start_sec" in sg or "end_sec" in sg or "max_clip_sec" in sg:
+        return await music_selection_out(sg)
     if sg.get("source") == "deezer":
         t = await deezer_track(sg["ext_id"])
-        return {**sg, "url": t["preview"]} if t else None
+        return {**sg, "url": t.get("full_url") or t["preview"]} if t else None
     return sg
+
+
+# ---------------- Universal music selection + audio editing policy ----------------
+# Every song library (Deezer previews, Freesound, uploads, saved sounds, built-in tracks) uses this one
+# policy + selection shape. The backend owns licensing, regional blocks, context permissions and clip lengths.
+MUSIC_CONTEXTS = ("profile", "glimpse", "loopz", "post", "live")
+MUSIC_CONTEXT_LABELS = {"profile": "profile music", "glimpse": "Glimpses", "loopz": "Loopz", "post": "posts", "live": "livestreams"}
+MUSIC_CONTEXT_MAX = {"profile": 30.0, "glimpse": 30.0, "loopz": 60.0, "post": 60.0, "live": 30.0}
+MUSIC_SOURCE_MAX = {"deezer": 30.0, "freesound": 30.0, "upload": 600.0, "builtin": 10.0}
+MUSIC_SOURCE_CONTEXTS = {
+    "deezer": ["profile", "glimpse", "loopz", "post"],  # licensed 30s previews: not for live broadcasts
+    "freesound": ["profile", "glimpse", "loopz", "post", "live"],
+    "upload": ["profile", "glimpse", "loopz", "post", "live"],
+    "builtin": ["profile", "glimpse", "loopz", "post", "live"],
+}
+MUSIC_SOURCE_LICENSE = {
+    "deezer": "Deezer licensed 30-second preview (non-live use)",
+    "freesound": "Freesound Creative Commons (attribution follows the sound's license)",
+    "upload": "Your uploaded audio (you confirm you own the rights)",
+    "builtin": "VlBΞ original built-in sound",
+}
+MUSIC_FRAME_RATE = 30
+MUSIC_MIN_CLIP = 0.5
+# Regional availability is enforced server-side. Operators can set e.g. MUSIC_DEEZER_BLOCKED_REGIONS=RU,KP.
+def _music_env_regions(name: str) -> set:
+    return {x.strip().upper() for x in os.environ.get(name, "").split(",") if x.strip()}
+MUSIC_REGION_BLOCKS = {"deezer": _music_env_regions("MUSIC_DEEZER_BLOCKED_REGIONS"), "freesound": _music_env_regions("MUSIC_FREESOUND_BLOCKED_REGIONS"),
+                       "upload": set(), "builtin": set()}
+FREESOUND_URL = re.compile(r"^https://(cdn\.)?freesound\.org/(previews/|data/previews/)", re.I)
+
+
+def music_context_or_400(context: Optional[str]) -> str:
+    ctx = (context or "post").strip().lower()
+    if ctx not in MUSIC_CONTEXTS:
+        raise HTTPException(400, "Unknown music context")
+    return ctx
+
+
+def music_policy(source: str, duration: float, context: Optional[str] = None, region: Optional[str] = None,
+                 blocked_regions: Optional[list] = None, license_text: Optional[str] = None) -> dict:
+    src = source if source in MUSIC_SOURCE_CONTEXTS else "deezer"
+    dur = max(0.0, float(duration or 0))
+    ctx = (context or "").strip().lower()
+    allowed = list(MUSIC_SOURCE_CONTEXTS[src])
+    blocked = {str(r).strip().upper() for r in (blocked_regions or []) if str(r).strip()}
+    reg = (region or "").strip().upper()
+    region_allowed = not (reg and reg in blocked)
+    if ctx:
+        if ctx not in MUSIC_CONTEXTS:
+            ctx = ""
+        limit = min(dur, MUSIC_SOURCE_MAX[src], MUSIC_CONTEXT_MAX[ctx]) if dur else min(MUSIC_SOURCE_MAX[src], MUSIC_CONTEXT_MAX[ctx])
+    else:
+        limit = min(dur, MUSIC_SOURCE_MAX[src]) if dur else MUSIC_SOURCE_MAX[src]
+    return {"source": src, "source_max_sec": MUSIC_SOURCE_MAX[src], "context": ctx or None, "context_max_sec": MUSIC_CONTEXT_MAX.get(ctx) if ctx else None,
+            "max_clip_sec": round(max(0.0, limit), 3), "max_preview_sec": round(dur, 3) if dur else None,
+            "contexts": allowed, "license": license_text or MUSIC_SOURCE_LICENSE[src], "region": reg or None,
+            "region_allowed": region_allowed, "frame_rate": MUSIC_FRAME_RATE, "min_clip_sec": MUSIC_MIN_CLIP,
+            "lyrics_allowed": src != "deezer"}
+
+
+@api.get("/music/policy")
+async def get_music_policy(source: str = "deezer", duration: float = 30, context: str = "", region: str = "", user=Depends(current_user)):
+    """The single source of truth the editor asks for clip limits, allowed places and licensing."""
+    src = source if source in MUSIC_SOURCE_CONTEXTS else "deezer"
+    return music_policy(src, duration, context or None, region or user.get("region") or user.get("country") or None,
+                        list(MUSIC_REGION_BLOCKS.get(src, set())))
+
+
+def _music_num(v, name: str, lo: float, hi: float) -> float:
+    try:
+        n = float(v)
+    except (TypeError, ValueError):
+        raise HTTPException(400, f"{name} must be a number")
+    if n != n or n < lo or n > hi:
+        raise HTTPException(400, f"{name} must be between {lo:g} and {hi:g}")
+    return round(n, 3)
+
+
+async def normalize_music_selection(raw, context: str, user: dict) -> dict:
+    """Validate any library selection against licensing, region, context and clip limits. Returns stored form."""
+    data = raw.model_dump() if hasattr(raw, "model_dump") else dict(raw or {})
+    ctx = music_context_or_400(context)
+    src = str(data.get("source") or "").strip().lower()
+    if src in ("library", "song", "song_library"):
+        src = "deezer"
+    if src in ("file", "recording", "user_upload"):
+        src = "upload"
+    if src in ("sound", "saved_sound", "user_sound"):
+        src = "saved_sound"
+    if not src:
+        if data.get("builtin"):
+            src = "builtin"
+        elif data.get("sound_id"):
+            src = "saved_sound"
+        elif data.get("deezer_id") or data.get("ext_id"):
+            src = "deezer"
+        elif data.get("path"):
+            src = "upload"
+        elif data.get("url"):
+            src = "freesound"
+        else:
+            raise HTTPException(400, "Pick a song or sound first")
+
+    sound_id = str(data.get("sound_id") or "").strip()[:80] or None
+    ext_id = str(data.get("deezer_id") or data.get("ext_id") or "").strip()
+    path = str(data.get("path") or "").strip()[:400] or None
+    url = str(data.get("url") or "").strip()[:500] or None
+    builtin_key = str(data.get("builtin") or "").strip()[:40] or None
+    title = str(data.get("title") or "").strip()[:80]
+    artist = str(data.get("artist") or "").strip()[:60]
+    album = str(data.get("album") or "").strip()[:80]
+    genre = str(data.get("genre") or "").strip()[:40]
+    mood = str(data.get("mood") or "").strip()[:40]
+    cover = str(data.get("cover") or "").strip()[:300] or None
+    if cover and not cover.startswith(("https://", "http://")):
+        cover = None
+    duration: float
+    t_bpm = None
+    license_text = None
+    stored_sound_id = None
+
+    if src == "saved_sound":
+        if sound_id and sound_id.startswith("builtin:"):
+            builtin_key = sound_id.split(":", 1)[1]
+            src = "builtin"
+        else:
+            if not sound_id:
+                raise HTTPException(400, "Pick a saved sound first")
+            sd = await db.user_sounds.find_one({"sound_id": sound_id, "user_id": user["user_id"], "is_deleted": {"$ne": True}}, {"_id": 0})
+            if not sd:
+                raise HTTPException(400, "That saved sound isn't available")
+            stored_sound_id = sound_id
+            if sd.get("source") == "deezer":
+                src = "deezer"
+                ext_id = str(sd.get("ext_id") or "")
+            else:
+                src = "upload"
+                path = sd.get("path") or path
+                url = None
+            duration = float(sd.get("duration") or 30)
+            title = title or str(sd.get("title") or "")[:80]
+            artist = artist or str(sd.get("artist") or "")[:60]
+
+    if src == "builtin":
+        if not builtin_key and sound_id and ":" in sound_id:
+            builtin_key = sound_id.split(":", 1)[1]
+        if not builtin_key or builtin_key not in BUILTIN_SOUNDS:
+            raise HTTPException(400, "Unknown built-in sound")
+        title = BUILTIN_SOUNDS[builtin_key]
+        artist = "VlBΞ"
+        duration = 10.0
+        sound_id = f"builtin:{builtin_key}"
+        path = None
+        url = None
+    elif src == "deezer":
+        if not re.fullmatch(r"\d{1,15}", ext_id):
+            raise HTTPException(400, "Pick a song from the library")
+        ext_id = str(int(ext_id))
+        t = await deezer_track(ext_id)
+        if not t:
+            raise HTTPException(400, "That song isn't available right now. Pick another one.")
+        title = str(t["title"])[:80]
+        artist = str(t["artist"])[:60]
+        album = str(t.get("album") or "")[:80]
+        genre = str(t.get("genre") or "")[:40]
+        cover = cover or t.get("cover")
+        # Full song length from the catalogue; the clip length limit is still enforced by policy.
+        duration = max(MUSIC_MIN_CLIP, min(float(t.get("duration") or 30), 3600.0))
+        t_bpm = t.get("bpm")
+        license_text = MUSIC_SOURCE_LICENSE["deezer"]
+        path = None
+        url = t.get("full_url") or None
+    elif src == "freesound":
+        if not url or not FREESOUND_URL.match(url):
+            raise HTTPException(400, "Pick a sound effect from the licensed library")
+        if not title:
+            raise HTTPException(400, "That sound has no title")
+        duration = _music_num(data.get("duration") or 30, "Duration", MUSIC_MIN_CLIP, 60)
+        license_text = str(data.get("license") or MUSIC_SOURCE_LICENSE["freesound"])[:160]
+        license_text = re.sub(r"[\x00-\x1f]", "", license_text)
+    else:  # upload (owned audio file)
+        src = "upload"
+        if not path:
+            raise HTTPException(400, "Upload an audio file first")
+        rec = await db.files.find_one({"storage_path": path, "owner_id": user["user_id"], "is_deleted": {"$ne": True}}, {"_id": 0, "content_type": 1})
+        if not rec or not (rec.get("content_type") or "").startswith("audio/"):
+            raise HTTPException(400, "Upload an audio file to use")
+        await check_text(user, title, artist, where="music")
+        duration = _music_num(data.get("duration") or 600, "Duration", MUSIC_MIN_CLIP, 3600)
+        title = title or "My audio"
+        license_text = MUSIC_SOURCE_LICENSE["upload"]
+        url = None
+
+    duration = max(MUSIC_MIN_CLIP, round(float(duration), 3))
+    region = str(data.get("region") or user.get("region") or user.get("country") or "").strip()[:40] or None
+    blocked = set(data.get("blocked_regions") if isinstance(data.get("blocked_regions"), list) else [])
+    blocked |= MUSIC_REGION_BLOCKS.get(src, set())
+    pol = music_policy(src, duration, ctx, region, list(blocked), license_text)
+    if not pol["region_allowed"]:
+        raise HTTPException(403, "This song isn't available in your region")
+    if ctx not in pol["contexts"]:
+        raise HTTPException(403, f"This song's license does not allow use in {MUSIC_CONTEXT_LABELS.get(ctx, ctx)}")
+    max_clip = float(pol["max_clip_sec"])
+    start = _music_num(data.get("start_sec") if data.get("start_sec") is not None else 0, "Start time", 0, max(0, duration - MUSIC_MIN_CLIP))
+    end_raw = data.get("end_sec")
+    if end_raw is None:
+        end = min(duration, start + max_clip)
+    else:
+        end = _music_num(end_raw, "End time", 0, duration)
+    if end - start < MUSIC_MIN_CLIP - 1e-6:
+        raise HTTPException(400, f"Pick at least {MUSIC_MIN_CLIP:g} second of music")
+    if end - start > max_clip + 1e-6:
+        raise HTTPException(400, f"Clips here can be at most {max_clip:g} seconds long")
+    start, end = round(start, 3), round(end, 3)
+    length = end - start
+
+    volume = _music_num(data.get("volume") if data.get("volume") is not None else 0.7, "Music volume", 0, 1)
+    original_volume = _music_num(data.get("original_volume") if data.get("original_volume") is not None else 1.0, "Original audio volume", 0, 1)
+    fade_in = _music_num(data.get("fade_in") or 0, "Fade in", 0, 30)
+    fade_out = _music_num(data.get("fade_out") or 0, "Fade out", 0, 30)
+    if fade_in + fade_out > length + 1e-6:
+        raise HTTPException(400, "Fade in plus fade out can't be longer than the clip")
+    beat_sync = bool(data.get("beat_sync"))
+    bpm = data.get("bpm")
+    beat_source = None
+    if bpm not in (None, ""):
+        bpm = _music_num(bpm, "BPM", 30, 300)
+        beat_source = "track" if (t_bpm and abs(bpm - float(t_bpm)) < 0.05) else "manual"
+    elif t_bpm:
+        bpm = t_bpm
+        beat_source = "track"
+    elif beat_sync:
+        bpm = 120.0
+        beat_source = "estimated"
+    else:
+        bpm = None
+    if beat_sync and bpm:
+        # Snap to the beat grid only when the user asks for beat sync; keep the clip in bounds.
+        step = 60.0 / float(bpm)
+        snapped = round(start / step) * step
+        if snapped >= 0 and candidate_ok(start=snapped, end=min(end, snapped + max_clip), duration=duration, max_clip=max_clip, min_clip=MUSIC_MIN_CLIP):
+            delta = snapped - start
+            if end + delta <= duration + 1e-6 and end + delta - snapped <= max_clip + 1e-6:
+                start, end = round(snapped, 3), round(end + delta, 3)
+
+    raw_label = str(data.get("label") or "").strip()[:24] or None
+    if raw_label and raw_label.lower() not in ("verse", "chorus", "hook", "instrumental", "outro", "intro", "custom"):
+        raw_label = re.sub(r"[\x00-\x1f]", "", raw_label)[:24] or None
+    lyrics_out = []
+    if pol["lyrics_allowed"] and isinstance(data.get("lyrics"), list):
+        for line in data["lyrics"][:120]:
+            if not isinstance(line, dict):
+                continue
+            txt = str(line.get("text") or "").strip()[:200]
+            if not txt:
+                continue
+            try:
+                at = round(float(line.get("t") or 0), 3)
+            except (TypeError, ValueError):
+                continue
+            if 0 <= at <= duration:
+                lyrics_out.append({"t": at, "text": txt})
+        lyrics_out.sort(key=lambda x: x["t"])
+
+    return {"source": src, "ext_id": ext_id or None, "sound_id": (stored_sound_id or sound_id) if (stored_sound_id or src == "builtin") else None,
+            "path": path if src == "upload" else None, "url": url if src in ("freesound", "deezer") else None, "builtin": builtin_key if src == "builtin" else None,
+            "title": title, "artist": artist, "album": album, "genre": genre, "mood": mood, "cover": cover,
+            "start_sec": start, "end_sec": end, "duration": duration, "max_clip_sec": max_clip,
+            "volume": volume, "original_volume": original_volume, "fade_in": fade_in, "fade_out": fade_out,
+            "loop": bool(data.get("loop")), "beat_sync": beat_sync, "bpm": bpm, "beat_source": beat_source,
+            "label": raw_label, "lyrics": lyrics_out, "lyrics_available": bool(lyrics_out),
+            "license": pol["license"], "contexts": pol["contexts"], "region": region,
+            "frame_rate": MUSIC_FRAME_RATE, "min_clip_sec": MUSIC_MIN_CLIP, "context": ctx}
+
+
+def candidate_ok(*, start: float, end: float, duration: float, max_clip: float, min_clip: float) -> bool:
+    return start >= -1e-6 and end <= duration + 1e-6 and min_clip - 1e-6 <= (end - start) <= max_clip + 1e-6
+
+
+async def music_selection_out(sg: Optional[dict]) -> Optional[dict]:
+    """Playable form of a stored selection: fresh licensed preview URL / saved file path / built-in key."""
+    if not sg:
+        return None
+    out = {k: v for k, v in sg.items() if k not in ("_id", "user_id")}
+    src = out.get("source")
+    if src == "deezer":
+        t = await deezer_track(str(out.get("ext_id") or ""))
+        stored_url = out.get("url") if isinstance(out.get("url"), str) and out.get("url", "").startswith("https://") else None
+        out["url"] = (t.get("full_url") if t else None) or stored_url or (t["preview"] if t else None)
+        if t:
+            out["title"] = out.get("title") or t["title"]
+            out["artist"] = out.get("artist") or t["artist"]
+            out["bpm"] = out.get("bpm") or t.get("bpm")
+            out["cover"] = out.get("cover") or t.get("cover")
+        out["playable"] = bool(t)
+    elif src == "upload":
+        if not out.get("path") and out.get("sound_id"):
+            sd = await db.user_sounds.find_one({"sound_id": out["sound_id"]}, {"_id": 0})
+            out["path"] = sd.get("path") if sd else None
+        out["playable"] = bool(out.get("path"))
+    elif src == "freesound":
+        if not out.get("path") and out.get("sound_id"):
+            sd = await db.user_sounds.find_one({"sound_id": out["sound_id"]}, {"_id": 0})
+            out["path"] = sd.get("path") if sd else None
+        out["playable"] = bool(out.get("url") or out.get("path"))
+    else:
+        out["playable"] = bool(out.get("builtin") or out.get("sound_id"))
+    return out
+
+
+@api.post("/music/selection")
+async def save_music_selection(body: MusicSelectionBody, user=Depends(current_user)):
+    """Validate + optionally save a universal selection draft. Every consumer uses the same call."""
+    ctx = music_context_or_400(body.context)
+    sel = await normalize_music_selection(body.selection, ctx, user)
+    draft_id = body.draft_id
+    if body.save_draft:
+        if draft_id:
+            existing = await db.music_drafts.find_one({"draft_id": draft_id, "user_id": user["user_id"]}, {"_id": 0, "draft_id": 1})
+            if not existing:
+                raise HTTPException(404, "Draft not found")
+            await db.music_drafts.update_one({"draft_id": draft_id, "user_id": user["user_id"]}, {"$set": {"selection": sel, "context": ctx, "updated_at": now()}})
+        else:
+            draft_id = new_id("mdraft")
+            await db.music_drafts.insert_one({"draft_id": draft_id, "user_id": user["user_id"], "context": ctx, "selection": sel,
+                                              "created_at": now(), "updated_at": now()})
+            # keep only the newest 60 drafts per user
+            old = [d["draft_id"] async for d in db.music_drafts.find({"user_id": user["user_id"]}, {"draft_id": 1}).sort("updated_at", -1).skip(60)]
+            if old:
+                await db.music_drafts.delete_many({"user_id": user["user_id"], "draft_id": {"$in": old}})
+    return {"selection": await music_selection_out(sel), "draft_id": draft_id,
+            "policy": music_policy(sel["source"], sel.get("duration", 0), ctx, sel.get("region"), [], sel.get("license"))}
+
+
+@api.get("/music/drafts")
+async def list_music_drafts(user=Depends(current_user)):
+    rows = [d async for d in db.music_drafts.find({"user_id": user["user_id"]}, {"_id": 0}).sort("updated_at", -1).limit(60)]
+    for d in rows:
+        if d.get("selection"):
+            d["selection"] = await music_selection_out(d["selection"])
+        d["updated_at"] = iso(d["updated_at"]) if d.get("updated_at") else None
+        d["created_at"] = iso(d["created_at"]) if d.get("created_at") else None
+    return {"drafts": rows}
+
+
+@api.get("/music/drafts/{draft_id}")
+async def get_music_draft(draft_id: str, user=Depends(current_user)):
+    d = await db.music_drafts.find_one({"draft_id": draft_id, "user_id": user["user_id"]}, {"_id": 0})
+    if not d:
+        raise HTTPException(404, "Draft not found")
+    return {"draft_id": d["draft_id"], "context": d.get("context"), "selection": await music_selection_out(d.get("selection"))}
+
+
+@api.delete("/music/drafts/{draft_id}")
+async def delete_music_draft(draft_id: str, user=Depends(current_user)):
+    r = await db.music_drafts.delete_one({"draft_id": draft_id, "user_id": user["user_id"]})
+    return {"ok": r.deleted_count > 0}
+
+
+def _music_query(q: str, artist: str, album: str, genre: str, mood: str) -> str:
+    parts = [p.strip() for p in (q, artist, album, genre, mood) if p and p.strip()]
+    return " ".join(dict.fromkeys(parts))[:200]
+
+
+def _music_item(x: dict) -> dict:
+    alb = x.get("album") or {}
+    # The catalogue returns full songs; keep the real track length so the waveform shows the whole song.
+    dur = max(1, min(int(x.get("duration") or 30), 3600))
+    src = "deezer"
+    pol = music_policy(src, dur, None)
+    full_url = x.get("url") or x.get("full_url") or x.get("audio_url")
+    preview = x.get("preview_url") or x.get("preview")
+    return {"ext_id": str(x["id"]), "source": src, "title": x.get("title", ""), "artist": (x.get("artist") or {}).get("name", ""),
+            "album": alb.get("title", ""), "genre": "", "mood": "", "duration": dur, "url": full_url, "preview_url": preview,
+            "cover": alb.get("cover_medium") or alb.get("cover_small"), "license": pol["license"],
+            "contexts": pol["contexts"], "max_clip_sec": pol["max_clip_sec"], "lyrics_available": False, "bpm": None,
+            "tag": x.get("title")}
 
 
 async def deezer_search(q: str) -> list:
     async with httpx.AsyncClient(timeout=10) as c:
         r = await c.get("https://api.deezer.com/search", params={"q": q, "limit": 25})
     raw = r.json() if r.status_code == 200 else {}
-    return [{"ext_id": str(x["id"]), "source": "deezer", "title": x.get("title", ""), "artist": (x.get("artist") or {}).get("name", ""),
-             "duration": 30, "preview_url": x.get("preview"), "cover": (x.get("album") or {}).get("cover_medium") or (x.get("album") or {}).get("cover_small")}
-            for x in raw.get("data", []) if x.get("preview") and x.get("readable", True)]
+    return [_music_item(x) for x in raw.get("data", []) if (x.get("preview") or x.get("url") or x.get("full_url")) and x.get("readable", True)]
 
 
 @api.get("/music/search")
-async def music_search(q: str = Query("", max_length=100), user=Depends(current_user)):
-    """Song library for theme songs (Instagram-style): search songs or artists; empty query shows what's trending."""
+async def music_search(q: str = Query("", max_length=100), artist: str = Query("", max_length=80), album: str = Query("", max_length=80),
+                       genre: str = Query("", max_length=40), mood: str = Query("", max_length=40),
+                       context: str = Query("", max_length=20), user=Depends(current_user)):
+    """Universal song library: search title, artist, album, genre or mood; empty query shows trending."""
     ai_limit(f"musicsearch:{user['user_id']}", 60, "Too many song searches this hour. Try again in a bit.")
-    if q.strip():
+    query = _music_query(q, artist, album, genre, mood)
+    if query:
         try:
-            return {"items": await deezer_search(q.strip())}
+            items = await deezer_search(query)
         except (httpx.HTTPError, ValueError):
             raise HTTPException(503, "The song library isn't responding. Try again in a moment.")
-    hit = _deezer_cache.get("__chart")
-    if hit and hit[0] > time.time():
-        return {"items": hit[1]}
-    try:
-        async with httpx.AsyncClient(timeout=10) as c:
-            r = await c.get("https://api.deezer.com/chart/0/tracks", params={"limit": 25})
-        raw = r.json() if r.status_code == 200 else {}
-    except (httpx.HTTPError, ValueError):
-        raise HTTPException(503, "The song library isn't responding. Try again in a moment.")
-    items = [{"ext_id": str(x["id"]), "source": "deezer", "title": x.get("title", ""), "artist": (x.get("artist") or {}).get("name", ""),
-              "duration": 30, "preview_url": x.get("preview"), "cover": (x.get("album") or {}).get("cover_medium")}
-             for x in raw.get("data", []) if x.get("preview")]
-    _deezer_cache["__chart"] = (time.time() + 600, items)
+    else:
+        hit = _deezer_cache.get("__chart")
+        if hit and hit[0] > time.time():
+            items = hit[1]
+        else:
+            try:
+                async with httpx.AsyncClient(timeout=10) as c:
+                    r = await c.get("https://api.deezer.com/chart/0/tracks", params={"limit": 25})
+                raw = r.json() if r.status_code == 200 else {}
+            except (httpx.HTTPError, ValueError):
+                raise HTTPException(503, "The song library isn't responding. Try again in a moment.")
+            items = [_music_item(x) for x in raw.get("data", []) if (x.get("preview") or x.get("url") or x.get("full_url"))]
+            _deezer_cache["__chart"] = (time.time() + 600, items)
+    # Optional filter refinement across the returned page (album / genre / mood / artist / title words).
+    terms = [t.strip().lower() for t in (artist, album, genre, mood) if t and t.strip()]
+    if terms:
+        def matches(it):
+            hay = f"{it.get('title','')} {it.get('artist','')} {it.get('album','')} {it.get('genre','')} {it.get('mood','')}".lower()
+            return all(t in hay for t in terms)
+        items = [it for it in items if matches(it)]
+    if context:
+        ctx = context.strip().lower()
+        if ctx in MUSIC_CONTEXTS:
+            items = [it for it in items if ctx in (it.get("contexts") or [])]
+    region = str(user.get("region") or user.get("country") or "").strip().upper()
+    if region and region in MUSIC_REGION_BLOCKS.get("deezer", set()):
+        items = []  # this region has no Deezer library availability
     return {"items": items}
 
 
 @api.get("/sounds/search")
-async def sound_search(q: str = Query(min_length=1, max_length=100), kind: str = "sounds", user=Depends(adult_user)):
+async def sound_search(q: str = Query(min_length=1, max_length=100), kind: str = "sounds", context: str = Query("", max_length=20), user=Depends(adult_user)):
     """Instagram-style audio search: free sound effects (Freesound) or 30-second song previews (Deezer)."""
     ai_limit(f"sndsearch:{user['user_id']}", 60)
+    ctx = (context or "").strip().lower()
+    if ctx and ctx not in MUSIC_CONTEXTS:
+        ctx = ""
     async with httpx.AsyncClient(timeout=10) as c:
         if kind == "songs":
-            r = await c.get("https://api.deezer.com/search", params={"q": q, "limit": 25})
-            raw = r.json() if r.status_code == 200 else {}
-            items = [{"ext_id": str(x["id"]), "source": "deezer", "title": x.get("title", ""), "artist": (x.get("artist") or {}).get("name", ""),
-                      "duration": 30, "preview_url": x.get("preview"), "cover": (x.get("album") or {}).get("cover_small")}
-                     for x in raw.get("data", []) if x.get("preview") and x.get("readable", True)]
+            if ctx == "live":
+                # Deezer's licensed previews are not cleared for live broadcasts.
+                items = []
+            else:
+                r = await c.get("https://api.deezer.com/search", params={"q": q, "limit": 25})
+                raw = r.json() if r.status_code == 200 else {}
+                items = []
+                for x in raw.get("data", []):
+                    full_url = x.get("url") or x.get("full_url") or x.get("audio_url")
+                    preview = x.get("preview_url") or x.get("preview")
+                    if not ((preview or full_url) and x.get("readable", True)):
+                        continue
+                    dur = max(1, min(int(x.get("duration") or 30), 3600))
+                    pol = music_policy("deezer", dur, ctx or None)
+                    items.append({"ext_id": str(x["id"]), "source": "deezer", "title": x.get("title", ""), "artist": (x.get("artist") or {}).get("name", ""),
+                                  "album": (x.get("album") or {}).get("title", ""), "duration": dur, "url": full_url, "preview_url": preview, "cover": (x.get("album") or {}).get("cover_small"),
+                                  "license": pol["license"], "contexts": pol["contexts"], "max_clip_sec": pol["max_clip_sec"], "lyrics_available": False})
         else:
             key = os.environ.get("FREESOUND_API_KEY")
             if not key:
@@ -8402,16 +9457,28 @@ async def sound_search(q: str = Query(min_length=1, max_length=100), kind: str =
             if r.status_code in (401, 403):
                 raise HTTPException(503, "Sound effects search isn't working right now — try Songs")
             raw = r.json() if r.status_code == 200 else {}
-            items = [{"ext_id": str(x["id"]), "source": "freesound", "title": x.get("name", ""), "artist": x.get("username", ""),
-                      "duration": round(x.get("duration") or 0, 1), "preview_url": (x.get("previews") or {}).get("preview-hq-mp3"), "license": x.get("license")}
-                     for x in raw.get("results", []) if (x.get("previews") or {}).get("preview-hq-mp3")]
+            items = []
+            for x in raw.get("results", []):
+                pv = (x.get("previews") or {}).get("preview-hq-mp3")
+                if not pv:
+                    continue
+                dur = round(min(float(x.get("duration") or 0), 30), 1)
+                pol = music_policy("freesound", dur, ctx or None, None, None, x.get("license"))
+                items.append({"ext_id": str(x["id"]), "source": "freesound", "title": x.get("name", ""), "artist": x.get("username", ""),
+                              "duration": dur, "preview_url": pv, "license": x.get("license") or pol["license"],
+                              "contexts": pol["contexts"], "max_clip_sec": pol["max_clip_sec"], "lyrics_available": False})
     # title check on every result; the full AI listen happens when a streamer picks a sound
-    return {"results": [i for i in items if not HATE_RE.search(f"{i['title']} {i['artist']}")]}
+    return {"results": [i for i in items if not HATE_RE.search(f"{i['title']} {i['artist']}")], "live_songs_blocked": ctx == "live" and kind == "songs"}
 
 
 class SoundPickIn(BaseModel):
     source: str  # freesound | deezer
     ext_id: str
+    selection: Optional[MusicSelectionIn] = None
+
+
+class SoundSelectionIn(BaseModel):
+    selection: MusicSelectionIn
 
 
 async def store_sound(user: dict, data: bytes, ext: str, ctype: str) -> str:
@@ -8436,7 +9503,14 @@ async def save_sound(user: dict, doc: dict) -> dict:
 @api.post("/sounds/pick")
 async def sound_pick(body: SoundPickIn, user=Depends(adult_user)):
     ai_limit(f"sndpick:{user['user_id']}", 30)
+    live_sel = None
+    if body.selection is not None:
+        # Live sound board / gift sounds: licensing enforced for broadcasts (Deezer previews are not live-licensed).
+        raw_sel = {**body.selection.model_dump(), "source": body.source, "ext_id": body.ext_id}
+        live_sel = await normalize_music_selection(raw_sel, "live", user)
     if body.source == "deezer":
+        if live_sel is not None:
+            raise HTTPException(403, "This song's license does not allow use in livestreams")
         t = await deezer_track(body.ext_id)
         if not t:
             raise HTTPException(404, "That song isn't available")
@@ -8463,8 +9537,25 @@ async def sound_pick(body: SoundPickIn, user=Depends(adult_user)):
     if not await sound_is_clean(x.get("name", ""), audio, "mp3"):
         raise HTTPException(422, "That sound can't be used on VlBΞ (offensive content)")
     path = await store_sound(user, audio, "mp3", "audio/mpeg")
-    return await save_sound(user, {"source": "freesound", "ext_id": body.ext_id, "title": (x.get("name") or "Sound")[:80],
-                                   "artist": (x.get("username") or "")[:60], "duration": round(min(x.get("duration") or 0, 30), 1), "path": path})
+    doc = {"source": "freesound", "ext_id": body.ext_id, "title": (x.get("name") or "Sound")[:80],
+           "artist": (x.get("username") or "")[:60], "duration": round(min(x.get("duration") or 0, 30), 1), "path": path}
+    if live_sel:
+        doc["selection"] = live_sel
+    return await save_sound(user, doc)
+
+
+@api.patch("/sounds/{sid}/selection")
+async def update_sound_selection(sid: str, body: SoundSelectionIn, user=Depends(adult_user)):
+    """Save a live-legal clip selection on one of your saved sounds (trim once, reuse on pads and gifts)."""
+    sd = await db.user_sounds.find_one({"sound_id": sid, "user_id": user["user_id"], "is_deleted": {"$ne": True}}, {"_id": 0})
+    if not sd:
+        raise HTTPException(404, "Sound not found")
+    src = "deezer" if sd.get("source") == "deezer" else "upload"
+    raw = {**body.selection.model_dump(), "source": src, "sound_id": sid, "ext_id": sd.get("ext_id"), "path": sd.get("path"),
+           "title": body.selection.title or sd.get("title"), "artist": body.selection.artist or sd.get("artist"), "duration": body.selection.duration or sd.get("duration") or 30}
+    sel = await normalize_music_selection(raw, "live", user)
+    await db.user_sounds.update_one({"sound_id": sid, "user_id": user["user_id"]}, {"$set": {"selection": sel}})
+    return await sound_out({**sd, "selection": sel})
 
 
 @api.post("/sounds/upload")
@@ -9693,6 +10784,8 @@ async def xp_leaderboard(user=Depends(current_user)):
     return [{"user": public_user(users[r["_id"]]), "week_xp": r["xp"], "level": level_of(int(users[r["_id"]].get("vibe_xp", 0)))}
             for r in rows if r["_id"] in users]
 
+
+from loopz_screencast import screencast_out  # noqa: E402  (registers LOOPZ + ScreenCast routes; needs helpers above)
 
 app.include_router(api)
 # Only VlBΞ's own web pages may call the API from a browser (the phone apps don't send an Origin, so they're unaffected).

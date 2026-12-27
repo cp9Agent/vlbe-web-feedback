@@ -11,6 +11,9 @@ import { shareLink } from "@/src/share";
 import { useAuth } from "@/src/auth";
 import { InteractiveBlock, VibeCheck } from "@/src/components/Interactive";
 import { PostVideo, SourceBadge } from "@/src/components/Media";
+import { MusicEditor, MusicSelection } from "@/src/components/MusicEditor";
+import { MusicClipChip } from "@/src/components/MusicPlayback";
+import { SongLibrary } from "@/src/components/SongLibrary";
 import { Pop } from "@/src/components/Pop";
 import { Avatar, Icon, timeAgo, toast } from "@/src/components/ui";
 import { StyledHandle, StyledName } from "@/src/components/NameText";
@@ -76,6 +79,22 @@ export function PostCard({ post, onDeleted }: { post: Post; onDeleted?: () => vo
   };
   const [reposted, setReposted] = useState(!!post.reposted);
   const [reposts, setReposts] = useState(post.repost_count ?? 0);
+  const [music, setMusic] = useState<any>(post.music ?? null);
+  const [videoGain, setVideoGain] = useState<number>(() => Math.max(0, Math.min(1, Number(post.music?.original_volume ?? 1))));
+  const [musicEdit, setMusicEdit] = useState(false);
+  const [musicLib, setMusicLib] = useState(false);
+  const minePost = post.author?.user_id === user?.user_id;
+  useEffect(() => { if (!music) setVideoGain(1); }, [music]);
+  const replaceMusic = async (sel: MusicSelection | null) => {
+    try {
+      await api(`/posts/${post.post_id}/music`, { method: "PATCH", body: { music: sel } });
+      setMusic(sel);
+      setMusicEdit(false);
+      toast(sel ? "Post music updated" : "Music removed");
+      qc.invalidateQueries({ queryKey: ["feed"] });
+      qc.invalidateQueries({ queryKey: ["user-posts"] });
+    } catch (e: any) { toast(e.message); }
+  };
   const doRepost = async () => {
     try {
       await api(`/posts/${post.post_id}/repost`, { method: "POST", body: {} });
@@ -135,7 +154,7 @@ export function PostCard({ post, onDeleted }: { post: Post; onDeleted?: () => vo
           <View style={[s.timeChip, s.timeGlass]}><Text style={[s.time, { color: colors.onSurface }]}>{timeAgo(post.created_at)}</Text></View>
         </Pressable>
         {!!post.image && <View style={s.frame}>
-          {video ? <PostVideo testID={`post-video-${post.post_id}`} path={post.image} style={s.image} /> : (
+          {video ? <PostVideo testID={`post-video-${post.post_id}`} path={post.image} style={s.image} volume={music ? videoGain : 1} /> : (
             <Pressable testID={`post-image-${post.post_id}`} onPress={onImagePress}>
               {post.live?.frames?.length ? <ClipFrames frames={post.live.frames} style={s.image} testID={`post-clip-${post.post_id}`} />
                 : <Image source={imgSrc(post.image)} style={s.image} contentFit="cover" transition={200} />}
@@ -172,12 +191,21 @@ export function PostCard({ post, onDeleted }: { post: Post; onDeleted?: () => vo
             )}
           </View>
         )}
+        {!!music && <MusicClipChip selection={music} testID={`post-music-${post.post_id}`} onEdit={minePost ? () => setMusicEdit(true) : undefined} hasOriginalAudio={video} onOriginalGain={setVideoGain} />}
+        {minePost && !music && (
+          <Pressable testID={`post-add-music-${post.post_id}`} onPress={() => setMusicLib(true)} style={{ minHeight: 40, justifyContent: "center", flexDirection: "row", alignItems: "center", gap: 6 }}>
+            <Icon name="musical-notes-outline" size={15} color={colors.accent1} />
+            <Text style={[s.caption, { fontWeight: "800" }]}>Add music to this post</Text>
+          </Pressable>
+        )}
+        <MusicEditor visible={musicEdit} track={music} context="post" initial={music} onClose={() => setMusicEdit(false)} onConfirm={(sel) => { replaceMusic(sel); }} />
+        <SongLibrary visible={musicLib} context="post" onClose={() => setMusicLib(false)} onPick={(sel) => { setMusicLib(false); replaceMusic(sel); }} />
         {!!post.caption && <TranslatableText testID={`post-caption-${post.post_id}`} text={post.caption} style={s.caption} />}
         <VibeCheck post={post} />
         {!!post.topic && <View testID={`post-topic-${post.post_id}`} style={s.topic}><Text style={s.topicText}>#{post.topic}</Text></View>}
         <View style={s.panel}>
           <Block id={`post-like-${post.post_id}`} icon={liked ? "heart" : "heart-outline"} label={`${count}`} on={liked} bg={colors.accent3} onPress={() => toggle()} />
-          <Block id={`post-comment-${post.post_id}`} icon="chatbubble" label={`${post.comment_count}`} bg={colors.accent5} onPress={() => router.push(`/post/${post.post_id}` as any)} />
+          <Block id={`post-comment-${post.post_id}`} icon="chatbubble" label={`${post.comment_count}`} bg={colors.accent5} onPress={() => router.push((post.kind === "loopz" ? `/loopz?start=${post.post_id}` : `/post/${post.post_id}`) as any)} />
           {!!post.caption && <Block id={`post-speak-${post.post_id}`} icon="volume-high" label="" onPress={() => speak(`${a.name} says: ${post.caption}`)} />}
           {a.user_id !== user?.user_id && <Block id={`post-message-${post.post_id}`} icon="paper-plane" label="" bg={colors.accent4} onPress={() => router.push(`/chat/${a.user_id}` as any)} />}
           <Block id={`post-share-${post.post_id}`} icon="share-social" label="" bg={colors.accent1} onPress={share} />

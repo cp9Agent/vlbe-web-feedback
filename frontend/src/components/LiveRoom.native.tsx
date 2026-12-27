@@ -27,7 +27,7 @@ function loadKit() {
   return kit;
 }
 
-export function LiveRoom({ roomType, id, video, muted, cameraOff, screenShare, hostId, style, onStatus, onStats, secondary }: LiveRoomProps) {
+export function LiveRoom({ roomType, id, video, muted, cameraOff, screenShare, hostId, screenShareAudio = true, screenLayout, screenSpotlight, keepCamera = true, style, onStatus, onStats, secondary, noMain }: LiveRoomProps) {
   const [auth, setAuth] = useState<{ server_url: string; token: string; publish: boolean } | null>(null);
   const [quality, setQuality] = useState<VideoQuality | null>(null);
   useEffect(() => { loadVideoQuality().then(setQuality); }, []);
@@ -64,12 +64,13 @@ export function LiveRoom({ roomType, id, video, muted, cameraOff, screenShare, h
   return (
     <LiveKitRoom serverUrl={auth.server_url} token={auth.token} connect audio={auth.publish && !muted} video={auth.publish && video && !cameraOff && quality !== "audio"}
       options={qualityOptions(quality, lkClient.VideoPresets) as any} onConnected={() => onStatus?.("connected")} onError={() => onStatus?.("unavailable")}>
-      <Tracks style={style} publish={auth.publish} video={video} muted={!!muted} cameraOff={!!cameraOff} screenShare={screenShare} hostId={hostId} mode={quality} onStats={onStats} secondary={!!secondary} />
+      <Tracks style={style} publish={auth.publish} video={video} muted={!!muted} cameraOff={!!cameraOff} screenShare={screenShare} hostId={hostId} mode={quality} onStats={onStats} secondary={!!secondary} noMain={!!noMain}
+        screenShareAudio={screenShareAudio} screenLayout={screenLayout} screenSpotlight={screenSpotlight} keepCamera={keepCamera} />
     </LiveKitRoom>
   );
 }
 
-function Tracks({ style, publish, video, muted, cameraOff, screenShare, hostId, mode, onStats, secondary }: { style: any; publish: boolean; video: boolean; muted: boolean; cameraOff: boolean; screenShare?: boolean; hostId?: string; mode: VideoQuality; onStats?: (s: StreamStats) => void; secondary: boolean }) {
+function Tracks({ style, publish, video, muted, cameraOff, screenShare, hostId, mode, onStats, secondary, noMain, screenShareAudio = true, screenLayout, screenSpotlight, keepCamera = true }: { style: any; publish: boolean; video: boolean; muted: boolean; cameraOff: boolean; screenShare?: boolean; hostId?: string; mode: VideoQuality; onStats?: (s: StreamStats) => void; secondary: boolean; noMain: boolean; screenShareAudio?: boolean; screenLayout?: string; screenSpotlight?: string | null; keepCamera?: boolean }) {
   const { useTracks, VideoTrack, isTrackReference, useLocalParticipant, useRoomContext } = kit;
   const { localParticipant } = useLocalParticipant();
   const room = useRoomContext();
@@ -150,10 +151,13 @@ function Tracks({ style, publish, video, muted, cameraOff, screenShare, hostId, 
   const tracks = useTracks([lkClient.Track.Source.Camera, lkClient.Track.Source.ScreenShare]);
   const tiles = useTiles();
   const origin = { x: 0, y: 0 }; // the live video layer fills the screen from the top-left, same as the guest boxes' window coordinates
-  useEffect(() => { // Android: share the whole screen (games, apps). iOS needs a broadcast extension in the build.
+  useEffect(() => { // Android MediaProjection / iOS ReplayKit broadcast extension: screen + optional device audio. Voice stays live.
     if (!publish || !localParticipant || screenShare === undefined) return;
-    localParticipant.setScreenShareEnabled(!!screenShare).catch(() => {});
-  }, [screenShare, publish, localParticipant]);
+    // Native LiveKit reads setScreenShareEnabled(enabled, options); captured system audio is optional.
+    localParticipant.setScreenShareEnabled(!!screenShare, { audio: screenShareAudio !== false }).catch(() => {
+      localParticipant.setScreenShareEnabled(!!screenShare).catch(() => {});
+    });
+  }, [screenShare, publish, localParticipant]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!publish || !localParticipant) return;
     localParticipant.setMicrophoneEnabled(!muted).catch(() => {});
@@ -181,19 +185,63 @@ function Tracks({ style, publish, video, muted, cameraOff, screenShare, hostId, 
   const all = tracks.filter((t: any) => isTrackReference(t) && !t.participant.isLocal);
   const meId = localParticipant?.identity;
   const meHost = !!hostId && meId === hostId;
-  // main picture: screen share / game feed first, then the streamer's camera. Guests never take over the main picture:
+  // ScreenCast: remote shared screens + my own local capture (local tracks are excluded from `all`).
+  const local = tracks.find((t: any) => isTrackReference(t) && t.participant.isLocal && t.source === lkClient.Track.Source.Camera);
+  const localScreen = tracks.find((t: any) => isTrackReference(t) && t.participant.isLocal && t.source === lkClient.Track.Source.ScreenShare);
+  const remoteScreens = all.filter((t: any) => t.source === lkClient.Track.Source.ScreenShare);
+  const screenRef = (screenSpotlight && (remoteScreens.find((t: any) => t.participant.identity === screenSpotlight) ?? (meId === screenSpotlight ? localScreen : undefined))) || remoteScreens[0] || localScreen;
+  const camRefs: { id: string; ref: any; local: boolean }[] = [
+    ...(local ? [{ id: meId, ref: local, local: true }] : []),
+    ...all.filter((t: any) => t.source === lkClient.Track.Source.Camera).map((t: any) => ({ id: t.participant.identity, ref: t, local: false })),
+  ];
+  // Basic native ScreenCast layouts. Web has the richer CSS positioning; native uses flexbox boxes for the same arrangements.
+  if (screenRef && !noMain) {
+    const raw = screenLayout || "smart";
+    const layout = raw === "smart" ? (camRefs.length <= 1 ? "pip" : camRefs.length === 2 ? "split" : "guest_grid") : raw;
+    const showCams = keepCamera !== false && layout !== "full";
+    const hostCamRef = camRefs.find((c) => hostId && c.id === hostId) ?? camRefs[0];
+    const camView = (c: { id: string; ref: any; local: boolean }, s: any, key: string) => (
+      <View key={key} style={[{ overflow: "hidden", borderRadius: 12, backgroundColor: "#000", borderWidth: 1.5, borderColor: "rgba(245,194,74,0.75)" }, s]}>
+        <VideoTrack trackRef={c.ref} style={{ flex: 1 }} objectFit="cover" mirror={c.local && mirror} />
+      </View>
+    );
+    return (
+      <View style={style} pointerEvents="none">
+        {layout === "pip" && <>
+          <VideoTrack trackRef={screenRef} style={{ flex: 1 }} objectFit="contain" />
+          {showCams && hostCamRef && camView(hostCamRef, { position: "absolute", right: 16, top: 80, width: 110, height: 160 }, "sc-pip")}
+        </>}
+        {layout === "split" && <View style={{ flex: 1, flexDirection: "row" }}>
+          <VideoTrack trackRef={screenRef} style={{ flex: 62 }} objectFit="contain" />
+          {showCams && <View style={{ flex: 38 }}>{camRefs.slice(0, 3).map((c, i) => camView(c, { flex: 1, margin: 2 }, `sc-split-${i}`))}</View>}
+        </View>}
+        {layout === "guest_grid" && <View style={{ flex: 1 }}>
+          <VideoTrack trackRef={screenRef} style={{ flex: 62 }} objectFit="contain" />
+          {showCams && <View style={{ flex: 38, flexDirection: "row", flexWrap: "wrap" }}>{camRefs.slice(0, 6).map((c, i) => camView(c, { width: `${camRefs.slice(0, 6).length <= 2 ? 50 : 33.33}%`, height: "100%", margin: 0, borderRadius: 0 }, `sc-grid-${i}`))}</View>}
+        </View>}
+        {layout === "spotlight" && <>
+          <VideoTrack trackRef={screenRef} style={{ flex: 1 }} objectFit="contain" />
+          {showCams && <View style={{ position: "absolute", left: 8, right: 8, bottom: 16, flexDirection: "row", gap: 6, height: 110 }}>
+            {camRefs.slice(0, 4).map((c, i) => camView(c, { flex: 1 }, `sc-spot-${i}`))}
+          </View>}
+        </>}
+        {layout !== "pip" && layout !== "split" && layout !== "guest_grid" && layout !== "spotlight" && <VideoTrack trackRef={screenRef} style={{ flex: 1 }} objectFit="contain" />}
+      </View>
+    );
+  }
+  // main picture: game feed first, then the streamer's camera. Guests never take over the main picture:
   // each guest's own real-time track is drawn in their guest box (below), so nothing is decoded twice.
-  const special = all.filter((t: any) => t.source === lkClient.Track.Source.ScreenShare || t.participant.identity.endsWith("_game"));
+  const special = all.filter((t: any) => t.participant.identity.endsWith("_game"));
   // Split screen: when the streamer has a tile of their own, their camera is drawn in that tile instead of full screen.
   const hostCam = all.find((t: any) => t.source === lkClient.Track.Source.Camera && (!hostId || t.participant.identity === hostId) && !tiles.rects[t.participant.identity]);
-  const main = special[0] ?? (meHost ? undefined : hostCam ?? (secondary ? all[0] : undefined));
-  const local = tracks.find((t: any) => isTrackReference(t) && t.participant.isLocal && t.source === lkClient.Track.Source.Camera);
+  // In a battle or split screen the main layer is never drawn full-screen: every camera lives in its own tile.
+  const main = noMain ? undefined : special[0] ?? (meHost ? undefined : hostCam ?? (secondary ? all[0] : undefined));
   const iAmGuest = !!meId && !!tiles.rects[meId];
   return (
     <View style={style} pointerEvents="none">
       {main ? <VideoTrack trackRef={main} style={{ flex: 1 }} objectFit="cover" />
-        : local && !iAmGuest ? <VideoTrack trackRef={local} style={{ flex: 1 }} objectFit="cover" mirror={mirror} /> : null}
-      {meHost && main && local && (
+        : local && !iAmGuest && !noMain ? <VideoTrack trackRef={local} style={{ flex: 1 }} objectFit="cover" mirror={mirror} /> : null}
+      {!noMain && meHost && main && local && (
         <View style={{ position: "absolute", top: 70, right: 16, width: 110, height: 160, borderRadius: 16, overflow: "hidden" }}>
           <VideoTrack trackRef={local} style={{ flex: 1 }} objectFit="cover" mirror={mirror} />
         </View>

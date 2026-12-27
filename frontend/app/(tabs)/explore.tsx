@@ -1,11 +1,13 @@
 import { useQuery } from "@tanstack/react-query";
 import { Image } from "expo-image";
+import { useRouter } from "expo-router";
 import { useEffect, useState } from "react";
 import { FlatList, Linking, Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { api, Post } from "@/src/api";
+import { api, Post, User } from "@/src/api";
 import { AppWallpaper } from "@/src/components/Appearance";
+import { OnlineStrip, TopLiveBanner } from "@/src/components/HomeBits";
 import { PostCard } from "@/src/components/PostCard";
 import { StreakLeaders } from "@/src/components/StreakLeaders";
 import { SchemeGallery } from "@/src/components/SchemeGallery";
@@ -33,17 +35,35 @@ const TAB_ID = { "VlBΞ": "vybe", Schedule: "schedule", YouTube: "youtube" } as 
 export default function Explore() {
   const s = useStyles();
   const { colors } = useTheme();
+  const router = useRouter();
   const insets = useSafeAreaInsets();
   const bottom = (tabBarSpace(insets.bottom)) + spacing.xl;
   const [tab, setTab] = useState<(typeof TABS)[number]>("VlBΞ");
   const vybe = useQuery({ queryKey: ["explore-vybe"], queryFn: () => api<Post[]>("/explore/vybe"), enabled: tab === "VlBΞ" });
   const yt = useQuery({ queryKey: ["explore-youtube"], queryFn: () => api<YtResp>("/explore/youtube"), staleTime: 10 * 60000 });
+  const users = useQuery({ queryKey: ["users"], queryFn: () => api<User[]>("/users") });
+  const topics = useQuery({ queryKey: ["topics"], queryFn: () => api<{ id: string; label: string }[]>("/topics"), staleTime: Infinity });
+  const buddies = [...(users.data ?? [])].sort((a, b) => Number(b.online) - Number(a.online) || Number(b.is_following) - Number(a.is_following));
   // YouTube trending only shows once it's set up and working
   const tabs = TABS.filter((t) => t !== "YouTube" || (yt.data?.configured === true && !yt.data?.error));
   useEffect(() => { if (tab === "YouTube" && yt.data && (!yt.data.configured || yt.data.error)) setTab("VlBΞ"); }, [tab, yt.data]);
 
   const head = (
     <View style={{ gap: spacing.md }}>
+      <TopLiveBanner />
+      <OnlineStrip users={buddies} />
+      {!!(topics.data ?? []).length && (
+        <View style={{ gap: spacing.sm }}>
+          <Text style={[s.topicTitle, { color: colors.muted }]}>Trending topics</Text>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: spacing.sm }} testID="discover-topics">
+            {(topics.data ?? []).map((t) => (
+              <Pressable key={t.id} testID={`discover-topic-${t.id}`} style={[s.topicChip, { borderColor: colors.border, backgroundColor: colors.surfaceSecondary }]} onPress={() => router.push(`/tribe/${t.id}` as any)}>
+                <Text style={[s.topicText, { color: colors.onSurface }]}>#{t.label}</Text>
+              </Pressable>
+            ))}
+          </ScrollView>
+        </View>
+      )}
       <StreakLeaders />
       <SchemeGallery />
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.outRow}>
@@ -68,7 +88,7 @@ export default function Explore() {
   return (
     <View testID="explore-screen" style={s.root}>
       <AppWallpaper />
-      <Header large title="Explore" />
+      <Header large title="Discover" />
       {tab === "Schedule" ? <ScheduleCalendar head={head} bottom={bottom} /> : tab === "VlBΞ" ? (
         <FlatList
           testID="explore-vybe-list"
@@ -121,4 +141,7 @@ const useStyles = makeStyles((c) => ({
   thumb: { width: "100%", aspectRatio: 16 / 9, backgroundColor: c.surfaceTertiary },
   ytTitle: { fontFamily: font, fontWeight: "800", fontSize: 15, color: c.onSurface },
   ytMeta: { fontFamily: font, fontSize: 12, color: c.muted },
+  topicTitle: { fontFamily: font, fontWeight: "800", fontSize: 12, textTransform: "uppercase", letterSpacing: 0.8 },
+  topicChip: { minHeight: 38, paddingHorizontal: spacing.lg, borderRadius: radius.pill, borderWidth: 1, alignItems: "center", justifyContent: "center" },
+  topicText: { fontFamily: font, fontWeight: "800", fontSize: 13 },
 }));

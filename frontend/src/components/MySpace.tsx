@@ -1,10 +1,11 @@
-import { useAudioPlayer, useAudioPlayerStatus } from "expo-audio";
 import { LinearGradient } from "expo-linear-gradient";
 import { useFocusEffect, useRouter } from "expo-router";
 import { useCallback, useEffect } from "react";
 import { ImageBackground, Pressable, Text, View } from "react-native";
 
 import { imgSrc, PageStyle, User } from "@/src/api";
+import { MusicSelection } from "@/src/components/MusicEditor";
+import { useSelectionPlayer } from "@/src/components/MusicPlayback";
 import { Avatar, Icon } from "@/src/components/ui";
 import { font, makeStyles, mono, spacing, useTheme } from "@/src/theme";
 
@@ -20,7 +21,7 @@ export const PROFILE_THEMES: Record<string, { name: string; colors: [string, str
 
 export type MySpaceProfile = User & {
   headline?: string; mood?: string; about_me?: string; want_to_meet?: string; profile_theme?: string; profile_views?: number;
-  song?: { path?: string; url?: string; source?: string; ext_id?: string; cover?: string | null; title: string; artist?: string } | null; top_friends?: User[]; is_me?: boolean; page_style?: PageStyle;
+  song?: (Partial<MusicSelection> & { path?: string; url?: string; source?: string; ext_id?: string; cover?: string | null; title: string; artist?: string }) | null; top_friends?: User[]; is_me?: boolean; page_style?: PageStyle;
 };
 
 // Black or white, whichever reads better on a user-picked color.
@@ -51,24 +52,23 @@ export function ThemeBackdrop({ theme, ps, children }: { theme?: string; ps?: Pa
 export function ThemeSong({ song, autoPlay = true }: { song: NonNullable<MySpaceProfile["song"]>; autoPlay?: boolean }) {
   const s = useStyles();
   const { colors } = useTheme();
-  const player = useAudioPlayer(song.url ? { uri: song.url } : imgSrc(song.path));
-  const st = useAudioPlayerStatus(player);
-  useEffect(() => {
-    if (!autoPlay) return;
-    const t = setTimeout(() => { try { player.play(); } catch {} }, 600);
-    return () => clearTimeout(t);
-  }, [player, autoPlay]);
+  // Same selection player as posts and Glimpses: plays only the chosen range, with fades, loop and volume.
+  const { player, status: st, toggle, start, end } = useSelectionPlayer(song, { autoPlay });
   // stop the song when leaving this profile (screen blurs but stays mounted in the stack)
   useFocusEffect(useCallback(() => () => { try { player.pause(); } catch {} }, [player]));
-  const pct = st.duration ? Math.min(1, st.currentTime / st.duration) : 0;
+  useEffect(() => () => { try { player.pause(); } catch {} }, [player]);
+  const clipped = song.start_sec != null || song.end_sec != null;
+  const rangeLen = Number.isFinite(end) ? Math.max(0.05, end - start) : 0;
+  const len = clipped ? rangeLen : Number(st.duration || 0);
+  const pct = len > 0 ? Math.max(0, Math.min(1, (st.currentTime - (clipped ? start : 0)) / len)) : 0;
   return (
     <View testID="profile-song-player" style={s.player}>
-      <Pressable testID="profile-song-toggle" style={s.playBtn} onPress={() => (st.playing ? player.pause() : (st.didJustFinish && player.seekTo(0), player.play()))}>
+      <Pressable testID="profile-song-toggle" style={s.playBtn} onPress={toggle}>
         <Icon name={st.playing ? "pause" : "play"} size={22} color={colors.onAccent} />
       </Pressable>
       <View style={{ flex: 1 }}>
         <Text numberOfLines={1} style={s.songTitle}>♫ {song.title}</Text>
-        {!!song.artist && <Text numberOfLines={1} style={s.songArtist}>{song.artist}</Text>}
+        {!!song.artist && <Text numberOfLines={1} style={s.songArtist}>{song.artist}{clipped ? ` · clip ${Math.round(len)}s${song.loop ? " · loop" : ""}` : ""}</Text>}
         <View style={s.track}><View style={[s.fill, { width: `${pct * 100}%` }]} /></View>
       </View>
     </View>

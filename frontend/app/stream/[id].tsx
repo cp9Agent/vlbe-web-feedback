@@ -13,7 +13,7 @@ import Animated, { FadeIn, FadeOut } from "react-native-reanimated";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { api, authHeader, BASE, frameUrl, Gift, GiftEvent, imgSrc, LiveState, Stream, StreamerInfo, uploadImage } from "@/src/api";
+import { api, authHeader, BASE, frameUrl, Gift, GiftEvent, imgSrc, LiveState, Stream, StreamerInfo, uploadImage, type ScreenCastState } from "@/src/api";
 import { useAuth } from "@/src/auth";
 import { FilterOverlay, FilterPicker } from "@/src/components/filters";
 import { SchemeGiftSheet } from "@/src/components/SchemeGiftSheet";
@@ -25,6 +25,7 @@ import { GifterBoard } from "@/src/components/GifterBoard";
 import { LiveLikes } from "@/src/components/LiveLikes";
 import { LiveRoom } from "@/src/components/LiveRoom";
 import { BattleOverlay, BattleSheet } from "@/src/components/LiveBattle";
+import { BattleChat } from "@/src/components/BattleChat";
 import { MixerSheet } from "@/src/components/MixerSheet";
 import { LivePoll, PollSheet } from "@/src/components/LivePoll";
 import { StreamHealth, tap } from "@/src/components/StreamHealth";
@@ -32,6 +33,7 @@ import type { StreamStats } from "@/src/videoQuality";
 import { SubscribeButton } from "@/src/components/Subscriptions";
 import { Icon, Loading, pickImage, toast } from "@/src/components/ui";
 import { g, GlassButton, GlassSheet, type ToolItem } from "@/src/components/live/Glass";
+import { VibeTitleModal } from "@/src/components/live/VibeTitleModal";
 import { HostRail, type RailGroup } from "@/src/components/live/HostRail";
 import { LiveChat } from "@/src/components/live/LiveChat";
 import { LiveHeader } from "@/src/components/live/LiveHeader";
@@ -56,8 +58,10 @@ import { MissedRecap } from "@/src/components/MissedRecap";
 import { LiveRecapCard } from "@/src/components/LiveRecapCard";
 import { LiveTutorial } from "@/src/components/LiveTutorial";
 import { GameStreamSheet } from "@/src/components/GameStreamSheet";
+import { ScreenCastIcon } from "@/src/components/ScreenCastIcon";
+import { ScreenCastSheet } from "@/src/components/ScreenCastSheet";
 import { ClipEditor } from "@/src/components/ClipEditor";
-import { getLive, setLive } from "@/src/liveSession";
+import { endStreamOfflineSafe, getLive, setLive } from "@/src/liveSession";
 import { accentsFrom, font, makeStyles, radius, setTempPalette, spacing, useTheme } from "@/src/theme";
 import { uploadForm } from "@/src/utils/upload";
 
@@ -80,6 +84,10 @@ export default function StreamScreen() {
   const [camReady, setCamReady] = useState(false);
   const [giftOpen, setGiftOpen] = useState(false);
   const [schemeGiftOpen, setSchemeGiftOpen] = useState(false);
+  const [titleOpen, setTitleOpen] = useState(false);
+  const [titleSaving, setTitleSaving] = useState(false);
+  const [keepPaused, setKeepPaused] = useState(false);
+  const [ending, setEnding] = useState(false);
   const [filter, setFilter] = useState<string | null>(null);
   const [extra, setExtra] = useState<GiftEvent[]>([]);
   const [prevFrame, setPrevFrame] = useState<string | null>(null);
@@ -93,7 +101,7 @@ export default function StreamScreen() {
     refetchInterval: 10000,
   });
   const live = useQuery({ queryKey: ["live", id], queryFn: () => api<LiveState>(`/streams/${id}/live`), refetchInterval: 1200, retry: false });
-  const [chatUser, setChatUser] = useState<{ user_id: string; name: string; msg_id?: string } | null>(null);
+  const [chatUser, setChatUser] = useState<{ user_id: string; name: string; msg_id?: string; sid?: string; sec?: boolean } | null>(null);
   const [report, setReport] = useState<ReportTarget | null>(null);
   // Kicked by the streamer or their security team: leave the live.
   useEffect(() => {
@@ -201,8 +209,31 @@ export default function StreamScreen() {
   const ready = started || !!user?.live_tutorial_done;
   const broadcasting = isHost && isLive && cam?.granted && ready;
   const [gameOpen, setGameOpen] = useState(false);
+  const [scOpen, setScOpen] = useState(false);
+  const [expandedScreen, setExpandedScreen] = useState(false);
   const [battleOpen, setBattleOpen] = useState(false);
+  const [battleTarget, setBattleTarget] = useState<string | null>(null);
   const [sharing, setSharing] = useState(false);
+  // VlBΞ ScreenCast state (synced every live poll; permissions and layouts are enforced by the backend).
+  const sc = (lv as (LiveState & { screencast?: ScreenCastState | null }) | undefined)?.screencast ?? null;
+  const mySc = (sc?.shares ?? []).find((s) => s.user_id === user?.user_id && s.active);
+  const scActiveShares = (sc?.shares ?? []).filter((s) => s.active);
+  const scActive = scActiveShares.length > 0;
+  const myScActive = !!mySc;
+  const scRole: "host" | "guest" | "viewer" | "security" = isHost ? "host" : myGuest ? "guest" : lv?.my_role === "security" ? "security" : "viewer";
+  const scLayout = expandedScreen && !myScActive ? "full" : (sc?.layout ?? sc?.settings?.layout ?? "smart");
+  const scAudio = mySc?.audio ?? sc?.settings?.audio ?? true;
+  const scKeepCamera = mySc?.keep_camera ?? sc?.settings?.keep_camera ?? true;
+  useEffect(() => { if (myScActive) setSharing(true); else if (!scOpen && lv?.screencast) setSharing(false); }, [myScActive, scOpen, lv?.screencast]);
+  useEffect(() => { if (!scActive) setExpandedScreen(false); }, [scActive]);
+  const quickStopScreenCast = async () => {
+    try { await api(`/streams/${id}/screencast/stop`, { method: "POST", body: {} }); setSharing(false); setExpandedScreen(false); toast("ScreenCast stopped"); live.refetch(); }
+    catch (e: any) { toast(e.message); }
+  };
+  // Battle chat target: our own live unless a merged battle chat lets us send to the other side.
+  useEffect(() => {
+    if (!lv?.battle_chat || lv.battle_chat.sides.length < 2) setBattleTarget(null);
+  }, [lv?.battle_chat]);
   const toggleMute = async () => {
     try { await api(`/streams/${id}/mute-self`, { method: "POST", body: { muted: !lv?.host_muted } }); live.refetch(); toast(lv?.host_muted ? "You're unmuted" : "You're muted"); } catch (e: any) { toast(e.message); }
   };
@@ -322,8 +353,10 @@ export default function StreamScreen() {
     const t = text.trim();
     if (!t) return;
     setText("");
+    // Merged battle chat: eligible viewers can send to either host's community.
+    const target = battleTarget && (lv?.battle_chat?.sides ?? []).some((sd) => sd.stream_id === battleTarget) ? battleTarget : id;
     try {
-      await api(`/streams/${id}/chat`, { method: "POST", body: { text: t } });
+      await api(`/streams/${target}/chat`, { method: "POST", body: { text: t } });
       live.refetch();
     } catch (e: any) {
       setText(t);
@@ -333,7 +366,9 @@ export default function StreamScreen() {
 
   const [chatTr, setChatTr] = useState<Record<string, string>>({});
   const giftMap = useMemo(() => Object.fromEntries((catalog.data?.gifts ?? []).map((x) => [x.id, x])), [catalog.data]);
-  const onChatUser = useCallback((m: { user_id?: string; name: string; id: string }) => setChatUser({ user_id: m.user_id!, name: m.name, msg_id: m.id }), []);
+  const onChatUser = useCallback((m: { user_id?: string; name: string; id: string; sec?: boolean }) => setChatUser({ user_id: m.user_id!, name: m.name, msg_id: m.id, sec: m.sec }), []);
+  // Battle chat: keep the message's own stream id so each host's moderation limits and RΞF role apply to that side.
+  const onBattleChatUser = useCallback((m: { user_id?: string; name: string; id: string; sec?: boolean }, msgSid: string) => setChatUser({ user_id: m.user_id!, name: m.name, msg_id: m.id, sid: msgSid, sec: m.sec }), []);
   const onChatLong = useCallback((m: { id: string; text: string }) => translateChat(m.id, m.text), [chatTr]); // eslint-disable-line react-hooks/exhaustive-deps
   const translateChat = async (cid: string, text: string) => {
     if (!text) return;
@@ -440,29 +475,41 @@ export default function StreamScreen() {
     }
   };
 
-  const end = async () => {
-    await api(`/streams/${id}/end`, { method: "POST" }).catch(() => {});
-    setLive({ hosting: null });
+  // Safe session termination: release local resources and go home first; the server end call is
+  // fired in the background and queued for retry if the network is down, so exiting never blocks.
+  const end = () => {
+    if (ending) return;
+    setEnding(true);
+    setSheet(null);
+    tap();
+    if (getLive().hosting === id) setLive({ hosting: null });
+    if (getLive().watching?.id === id) setLive({ watching: null });
+    if (getLive().onScreen === id) setLive({ onScreen: null });
+    resetLiveCamera();
     qc.invalidateQueries({ queryKey: ["streams"] });
-    const leave = () => (router.canGoBack() ? router.back() : router.replace("/"));
-    const save = async () => {
-      try {
-        await api(`/streams/${id}/save`, { method: "POST", body: {} });
-        toast("Your live is on your page");
-        qc.invalidateQueries({ queryKey: ["user-posts"] });
-        qc.invalidateQueries({ queryKey: ["feed"] });
-      } catch (e: any) {
-        toast(e.message);
-      }
-      leave();
-    };
-    if (Platform.OS === "web") {
-      if (window.confirm("Stream ended. Post this live to your page?")) return save();
-      return leave();
-    }
-    Alert.alert("Stream ended", "Post this live to your page so followers can see it?", [
-      { text: "Not now", style: "cancel", onPress: leave }, { text: "Post it", onPress: save }]);
+    qc.invalidateQueries({ queryKey: ["stream", id] });
+    qc.invalidateQueries({ queryKey: ["live", id] });
+    router.replace("/" as any); // unmounts camera, microphone and LiveKit room right away
+    void endStreamOfflineSafe(id);
   };
+
+  const saveTitle = async (t: string) => {
+    if (titleSaving) return;
+    setTitleSaving(true);
+    try {
+      await api(`/streams/${id}/title`, { method: "PATCH", body: { title: t } });
+      setTitleOpen(false);
+      toast("Title updated");
+      live.refetch();
+      qc.invalidateQueries({ queryKey: ["stream", id] });
+      qc.invalidateQueries({ queryKey: ["streams"] });
+    } catch (e: any) {
+      toast(e.message);
+    }
+    setTitleSaving(false);
+  };
+
+  useEffect(() => { if (!lv?.paused) setKeepPaused(false); }, [lv?.paused]);
 
   // Viewer video reconnect: after a failed/dropped connection, retry every 20s (and right away once the server says video is healthy again).
   const mediaTrouble = !!(stream.data as any)?.media_trouble;
@@ -485,9 +532,14 @@ export default function StreamScreen() {
   const chatCollapsed = ui.chatCollapsed ?? F.chat === "collapsed";
   const canMod = lv?.my_role === "host" || lv?.my_role === "security";
   const battleShown = isLive && mode !== "clean" && !full && !!lv?.battle;
+  const battleLive = !!lv?.battle && lv.battle.status === "live";
+  // Keep the battle chat mounted through the ended result window so the victory/completion cards show.
+  const battleChatOn = battleShown && !!lv?.battle_chat && lv.battle?.status !== "pending";
   // Live split screen: with real-time video and at least one guest, everyone on screen shares an edge-to-edge grid.
   const gridLayout = lv?.grid?.layout ?? "auto";
   const gridOn = !!isLive && tiles.connected && guests.length > 0 && gridLayout !== "classic" && !lv?.battle;
+  // Tile mode (battle live or split screen): no full-screen background camera; every camera lives in its own box.
+  const tileMode = gridOn || (battleShown && battleLive);
   const hostPerson: GridPerson | null = st ? { user_id: st.host.user_id, name: st.host.name, username: st.host.username || st.host.name, avatar: st.host.avatar, muted: !!lv?.host_muted, host: true } : null;
   const setGrid = (layout: string, spotlight?: string | null, done?: string) => {
     api(`/streams/${id}/grid`, { method: "POST", body: { layout, order: lv?.grid?.order ?? [], spotlight: spotlight ?? null } }).then(() => { if (done) toast(done); live.refetch(); }).catch((e) => toast(e.message));
@@ -505,6 +557,25 @@ export default function StreamScreen() {
     else setChatUser({ user_id: p.user_id, name: p.username });
   };
   const close = () => (router.canGoBack() ? router.back() : router.replace("/"));
+  // In a merged battle chat, a host or RΞF only gets moderation controls on their own side's stream.
+  const chatUserSid = chatUser?.sid ?? id;
+  const chatUserSide = chatUser?.sid && lv?.battle_chat ? lv.battle_chat.sides.find((sd) => sd.stream_id === chatUser.sid) : null;
+  // Platform admins moderate every live, matching the backend's admin role; they get moderator controls, not host-only powers.
+  // An admin who hosts the selected side keeps host powers on that side.
+  const chatUserIsMyHostSide = chatUser?.sid && chatUser.sid !== id
+    ? chatUserSide?.host?.user_id === user?.user_id
+    : st?.host.user_id === user?.user_id;
+  const chatUserRole: "host" | "security" | "viewer" | "admin" | undefined = user?.role === "admin"
+    ? (chatUserIsMyHostSide ? "host" : "admin")
+    : chatUser?.sid && chatUser.sid !== id
+      ? chatUserSide
+        ? chatUserSide.host?.user_id === user?.user_id ? "host" : (chatUserSide.rifs ?? []).some((r) => r.user_id === user?.user_id) ? "security" : "viewer"
+        : "viewer"
+      : undefined;
+  const sideHasUser = (sd: NonNullable<LiveState["battle_chat"]>["sides"][number] | undefined, uid?: string) =>
+    !!sd && !!uid && (sd.host?.user_id === uid || (sd.team ?? []).some((x) => x.user_id === uid) || (sd.rifs ?? []).some((x) => x.user_id === uid));
+  const chatUserIsSecurity = !!chatUser && (!!chatUser.sec || (chatUserSide?.rifs ?? []).some((r) => r.user_id === chatUser.user_id));
+  const chatUserIsOpposing = !!chatUser && !!lv?.battle_chat && lv.battle_chat.sides.some((sd) => sd.stream_id !== chatUserSid && sideHasUser(sd, chatUser.user_id));
   const shareLive = () => shareLink(`${st?.host.name} is live on VlBΞ: ${st?.title ?? ""}`, `${BASE}/api/s/${id}`);
   const openSheet = (k: string) => { tap(); if (k === "vision") { setVisionOpen(true); return; } setSheet(k); };
   const run = (f: () => void) => () => { setSheet(null); f(); };
@@ -527,7 +598,7 @@ export default function StreamScreen() {
       { testID: "tool-torch", label: camLens.torch ? "Light on" : "Phone light", icon: camLens.torch ? "flashlight" : "flashlight-outline", on: camLens.torch, hint: camLens.torchOk ? "Back camera" : "Back camera only", onPress: () => setTorch(!camLens.torch), hidden: !cam?.granted },
       { testID: "tool-zoom-reset", label: camLens.zoom > 1.01 ? `Zoom ${camLens.zoom.toFixed(1)}× (reset)` : "Pinch the video to zoom", icon: "search-outline", hint: "Tap to focus", onPress: () => setZoom(1), hidden: !cam?.granted },
       { testID: "tool-mirror-preview", label: camLens.mirrorPreview ? "Mirror my preview: on" : "Mirror my preview: off", icon: "swap-horizontal-outline", on: camLens.mirrorPreview, hint: "Viewers see unmirrored", onPress: () => setMirrorPreview(!camLens.mirrorPreview) },
-      { testID: "tool-screen-share", label: sharing ? "Stop screen share" : "Share my screen", icon: "phone-portrait-outline", on: sharing, onPress: run(() => setGameOpen(true)) },
+      { testID: "tool-screen-share", label: myScActive ? "ScreenCast controls" : "ScreenCast", icon: "tv-outline", on: myScActive, onPress: run(() => setScOpen(true)) },
       { testID: "clean-view-button", label: "Clean view", icon: "eye-off-outline", onPress: run(() => pickMode("clean")) },
     ],
     audio: [
@@ -560,11 +631,14 @@ export default function StreamScreen() {
     more: [
       { testID: "host-gifter-board", label: "Gifter board", icon: "trophy-outline", onPress: run(() => setSheet("leaders")) },
       { testID: "host-subs-only-toggle", label: "Subscribers-only chat", icon: lv?.subs_only_chat ? "star" : "star-outline", on: !!lv?.subs_only_chat, onPress: () => toggleSetting("subs_only_chat") },
+      { testID: "host-edit-title", label: "Edit title", icon: "create-outline", onPress: run(() => setTitleOpen(true)) },
+      { testID: "host-screencast-button", label: myScActive || scActive ? "ScreenCast controls" : "ScreenCast", icon: "tv-outline", on: myScActive, onPress: run(() => setScOpen(true)) },
       { testID: "stream-share-live", label: "Share live", icon: "share-outline", onPress: run(shareLive) },
     ],
   };
   const viewerItems: ToolItem[] = [
     { testID: "viewer-gifter-board", label: "Gifter board", icon: "trophy-outline", onPress: run(() => setSheet("leaders")) },
+    { testID: "viewer-screencast-button", label: myGuest ? (myScActive ? "ScreenCast controls" : "ScreenCast") : "ScreenCast", icon: "tv-outline", on: myScActive, onPress: run(() => setScOpen(true)), hidden: !isLive },
     { testID: "viewer-full-screen", label: "Full screen", icon: "expand-outline", onPress: run(() => setFullView(true)), hidden: !isLive },
     { testID: clipping ? "clip-stop-button" : "clip-live-button", label: clipping ? "Stop clip" : "Clip this live", icon: clipping ? "radio-button-on" : "film-outline", on: clipping, onPress: run(clip), hidden: !isLive },
     { testID: "open-scheme-gift", label: "Gift a color scheme", icon: "brush-outline", onPress: run(() => setSchemeGiftOpen(true)), hidden: !isLive },
@@ -600,6 +674,7 @@ export default function StreamScreen() {
   // Streamer camera: pinch to zoom, tap to focus + set brightness on that spot (full-screen camera only; tiles keep their own taps)
   // Hosts on their full-screen camera, and guests (and a host in a split-screen tile) inside their own box
   const myRect = user?.user_id ? tiles.rects[user.user_id] : undefined;
+  const hostRect = st?.host.user_id ? tiles.rects[st.host.user_id] : undefined; // the stream host's box (viewer or host fallback camera)
   const guestCam = !!myGuest && !myGuest.audio_only && camLens.live;
   const camTouch = (!!broadcasting && !sharing) || guestCam;
   const pinch = Gesture.Pinch().enabled(camTouch).runOnJS(true)
@@ -615,16 +690,28 @@ export default function StreamScreen() {
       } else focusAt(e.x / width, e.y / winH, e.x, e.y);
     });
   const camGestures = Gesture.Simultaneous(swipe, pinch, focusTap);
+  const pauseReason = lv?.paused_reason ?? "";
+  const pausedIsNudity = pauseReason === "nudity_warning";
+  const pausedIsMinor = pauseReason === "minor_detected";
+  const pausedIsAway = pauseReason === "background" || pauseReason === "away";
 
   return (
     <KeyboardAvoidingView behavior="padding" style={s.root}>
       {!!lv?.wallpaper && <Image testID="stream-wallpaper" source={imgSrc(lv.wallpaper)} style={StyleSheet.absoluteFill} contentFit="cover" />}
+      {/* Battle / split screen: premium black and holographic gold backdrop instead of a full-screen camera feed */}
+      {tileMode && (
+        <LinearGradient testID="tile-background" pointerEvents="none" colors={["#050505", "#1B1508", "#0A0A0A", "#1F1709", "#050505"]}
+          locations={[0, 0.25, 0.5, 0.75, 1]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={StyleSheet.absoluteFill} />
+      )}
+      {tileMode && <View testID="tile-glass-sheen" pointerEvents="none" style={[StyleSheet.absoluteFill, s.glassSheen]} />}
       {/* Green screen: with a wallpaper on, the server cuts the streamer out of each frame and places them over it */}
       <View style={StyleSheet.absoluteFill}>
       {broadcasting && lkHost ? (
-        <LiveRoom roomType="stream" id={id} video cameraOff={!!lv?.paused} muted={!!lv?.host_muted} screenShare={sharing} hostId={user?.user_id} style={s.video} onStatus={setHostMedia} onStats={setHealth} />
+        <LiveRoom roomType="stream" id={id} video noMain={tileMode} cameraOff={!!lv?.paused} muted={!!lv?.host_muted} screenShare={sharing} hostId={user?.user_id}
+          screenShareAudio={scAudio} screenLayout={scLayout} screenSpotlight={sc?.spotlight ?? null} keepCamera={scKeepCamera} style={s.video} onStatus={setHostMedia} onStats={setHealth} />
       ) : broadcasting ? (
-        <View testID="host-camera-view" style={s.video}>
+        // In a battle or split screen the fallback camera moves into the host's box instead of covering the screen.
+        <View testID="host-camera-view" style={!tileMode ? s.video : hostRect ? [s.tileCamera, { left: hostRect.x, top: hostRect.y, width: hostRect.w, height: hostRect.h, borderRadius: hostRect.r ?? 12 }] : [s.video, { opacity: 0 }]}>
           {/* the camera preview mirrors the front lens by itself; undo that when Mirror my preview is off */}
           <View style={{ flex: 1, transform: [{ scaleX: facing === "front" && !camLens.mirrorPreview ? -1 : 1 }] }}>
             <CameraView ref={camRef} style={{ flex: 1 }} facing={facing} zoom={previewZoomProp(camLens.zoom)} onCameraReady={() => setCamReady(true)} animateShutter={false} />
@@ -632,11 +719,14 @@ export default function StreamScreen() {
         </View>
       ) : currentFrame && isLive ? (
         <Image testID="stream-video-frame" source={{ uri: currentFrame }} placeholder={prevFrame ? { uri: prevFrame } : undefined}
-          placeholderContentFit="cover" style={s.video} contentFit="cover" transition={0} cachePolicy="none" />
-      ) : st?.cover ? <Image source={imgSrc(st.cover)} style={s.video} contentFit="cover" /> : <View style={s.video} />}
+          placeholderContentFit="cover" style={!tileMode ? s.video : hostRect ? [s.tileCamera, { left: hostRect.x, top: hostRect.y, width: hostRect.w, height: hostRect.h, borderRadius: hostRect.r ?? 12 }] : [s.video, { opacity: 0 }]}
+          contentFit="cover" transition={0} cachePolicy="none" />
+      ) : st?.cover && !tileMode ? <Image source={imgSrc(st.cover)} style={s.video} contentFit="cover" /> : <View style={s.video} />}
       {isLive && !isHost && (st as any)?.media_ready && !lv?.paused && (
         // Becoming a guest/speaker reconnects only this person with a publish-enabled token (others aren't interrupted).
-        <LiveRoom key={`viewer-${viewerTry}-${myGuest ? (myGuest.audio_only ? "speak" : "guest") : "watch"}`} roomType="stream" id={id} video style={s.video} hostId={st?.host.user_id}
+        <LiveRoom key={`viewer-${viewerTry}-${myGuest ? (myGuest.audio_only ? "speak" : "guest") : "watch"}`} roomType="stream" id={id} video noMain={tileMode} style={s.video} hostId={st?.host.user_id}
+          screenShare={myGuest && (sc?.approved ?? []).includes(user?.user_id ?? "") ? sharing : undefined}
+          screenShareAudio={scAudio} screenLayout={scLayout} screenSpotlight={sc?.spotlight ?? null} keepCamera={scKeepCamera}
           onStatus={setViewerMedia} onStats={setViewerHealth} muted={!!myGuest?.muted} cameraOff={!!myGuest?.audio_only} />
       )}
       {broadcasting && !lkHost && !!lv?.wallpaper && currentFrame && (
@@ -654,6 +744,33 @@ export default function StreamScreen() {
           <LinearGradient pointerEvents="none" colors={["rgba(10,10,10,0.6)", "transparent"]} style={[s.grad, { top: 0, height: headerH + 40 }]} />
           <LinearGradient pointerEvents="none" colors={["transparent", mode === "cinematic" ? "rgba(10,10,10,0.25)" : "rgba(10,10,10,0.7)"]} style={[s.grad, { bottom: 0, height: "38%" }]} />
         </>
+      )}
+      {/* Visible ScreenCast indicator: stays on screen throughout the broadcast; viewers can expand locally. */}
+      {scActive && mode !== "clean" && (
+        <View testID="screencast-indicator" style={[s.scPill, { top: full ? insets.top + 64 : headerH + spacing.xs }]}>
+          <ScreenCastIcon size={20} color={LUX.gold} />
+          <Text testID="screencast-indicator-text" numberOfLines={1} style={s.scPillText}>
+            ScreenCast{scActiveShares.length > 1 ? ` · ${scActiveShares.length}` : (scActiveShares[0]?.user_id !== st?.host.user_id ? ` · @${scActiveShares[0]?.username || scActiveShares[0]?.name || "guest"}` : "")}{expandedScreen ? " · Expanded" : ""}
+          </Text>
+          {!myScActive && (
+            <Pressable testID="screencast-expand-button" accessibilityRole="button" accessibilityLabel={expandedScreen ? "Exit full-screen ScreenCast" : "Expand ScreenCast to full screen"} onPress={() => setExpandedScreen((v) => !v)} style={s.scPillBtn}>
+              <Icon name={expandedScreen ? "contract-outline" : "expand-outline"} size={14} color={LUX.obsidian} />
+              <Text style={s.scPillBtnText}>{expandedScreen ? "Exit" : "Expand"}</Text>
+            </Pressable>
+          )}
+          {myScActive && (
+            <Pressable testID="screencast-quick-stop" accessibilityRole="button" accessibilityLabel="Stop ScreenCast" onPress={quickStopScreenCast} style={[s.scPillBtn, { backgroundColor: "#B4475B" }]}>
+              <Icon name="stop-circle-outline" size={14} color="#FFFFFF" />
+              <Text style={[s.scPillBtnText, { color: "#FFFFFF" }]}>Stop</Text>
+            </Pressable>
+          )}
+        </View>
+      )}
+      {expandedScreen && scActive && mode !== "clean" && (
+        <Pressable testID="screencast-exit-local-full" accessibilityRole="button" accessibilityLabel="Exit expanded ScreenCast" onPress={() => setExpandedScreen(false)} hitSlop={12} style={[s.scExitFull, { bottom: insets.bottom + 86 }]}>
+          <Icon name="contract-outline" size={16} color={LUX.pearl} />
+          <Text style={s.scExitFullText}>Exit expanded view</Text>
+        </Pressable>
       )}
       {/* Swipe left/right anywhere on the video to change the interface mode (media keeps running) */}
       <GestureDetector gesture={camGestures}>
@@ -702,12 +819,16 @@ export default function StreamScreen() {
             </View>
             <View pointerEvents="box-none" style={{ gap: spacing.sm }}>
               {(F.extras || isHost) && !ui.giftFocus && !full && <GuestPanel sid={id} lv={lv} isMinor={user?.is_minor} />}
-              {(F.chat !== "none" || full) && (
+              {(F.chat !== "none" || full) && (battleChatOn && !full && lv?.battle && lv.battle_chat ? (
+                <BattleChat battle={lv.battle} chat={lv.battle_chat} me={user?.user_id} tr={chatTr} topRank={topRank}
+                  onUser={onBattleChatUser} onLong={onChatLong} onChange={() => live.refetch()} targetSid={battleTarget} onTarget={setBattleTarget}
+                  width={leftW} />
+              ) : (
                 <LiveChat chat={lv?.chat ?? []} gifts={events} catalog={giftMap} me={user?.user_id} topRank={topRank} tr={chatTr}
                   palette={matching ? [colors.accent1, colors.accent2, colors.accent3, colors.accent4, colors.accent5] : undefined}
                   onUser={onChatUser} onLong={onChatLong} collapsed={full ? false : chatCollapsed} size={ui.chatSize} hidden={full ? false : ui.chatHidden} locked={full} dim={ui.giftFocus}
                   maxWidth={showRail ? leftW : Math.min(leftW, width * 0.8)} />
-              )}
+              ))}
             </View>
           </View>
           {showRail && (
@@ -720,11 +841,15 @@ export default function StreamScreen() {
 
       <GiftLayer events={events} gifts={catalog.data?.gifts ?? []} ready={!!lv && !!catalog.data} sound={lv?.gift_sound !== false} animate={lv?.gift_anim !== false} topRank={topRank} onThank={isHost && isLive ? thankGifter : undefined} />
       {party && <TierConfetti key={party.id} name={party.name} avatar={party.avatar} tier={party.tier} />}
-      <ChatUserSheet sid={id} target={chatUser} lv={lv} hostId={st?.host.user_id} onClose={() => setChatUser(null)} onReport={(t) => { setChatUser(null); setReport(t); }} />
+      <ChatUserSheet sid={chatUserSid} target={chatUser} lv={lv} hostId={chatUserSide?.host?.user_id ?? st?.host.user_id} myRole={chatUserRole} targetIsSecurity={chatUserIsSecurity} targetIsOpposing={chatUserIsOpposing} onClose={() => setChatUser(null)} onReport={(t) => { setChatUser(null); setReport(t); }} />
       <ReportSheet target={report} onClose={() => setReport(null)} />
       <ClipEditor sid={id} job={editJob} onClose={() => setEditJob(null)} />
       <GameStreamSheet sid={id} visible={gameOpen} onClose={() => setGameOpen(false)} sharing={sharing} mediaReady={lkHost}
-        onToggleShare={() => { setSharing(!sharing); toast(sharing ? "Stopped sharing your screen" : "Sharing your screen"); }} />
+        onToggleShare={() => { if (sharing) quickStopScreenCast(); else { setGameOpen(false); setScOpen(true); } }} />
+      <ScreenCastSheet sid={id} visible={scOpen} onClose={() => setScOpen(false)} lv={lv ?? null} isHost={isHost} role={scRole} myId={user?.user_id}
+        guest={myGuest ?? null}
+        onToggleMute={isHost ? toggleMute : myGuest ? () => { api(`/streams/${id}/guests/me/mute`, { method: "POST", body: { muted: !myGuest.muted } }).then(() => live.refetch()).catch((e) => toast(e.message)); } : undefined}
+        onRefresh={() => live.refetch()} onOwnShareChange={(on) => setSharing(on)} />
       {isHost && isLive && cam?.granted && !ready && (
         <LiveTutorial showTutorial={!user?.live_tutorial_done} onDone={() => { setStarted(true); api("/me/live-tutorial-done", { method: "POST" }).then(() => refreshUser()).catch(() => {}); }} />
       )}
@@ -734,7 +859,7 @@ export default function StreamScreen() {
         </View>
       )}
       {battleShown && (
-        <BattleOverlay battle={lv!.battle!} top={headerH + spacing.xs} isHost={isHost} mediaReady={!!(st as any)?.media_ready} onChange={() => live.refetch()} onHeight={setBattleH} />
+        <BattleOverlay battle={lv!.battle!} top={headerH + spacing.xs} isHost={isHost} mediaReady={!!(st as any)?.media_ready} streamHostId={st?.host.user_id} onChange={() => live.refetch()} onHeight={setBattleH} />
       )}
       {isHost && <BattleSheet sid={id} visible={battleOpen} onClose={() => setBattleOpen(false)} onSent={() => live.refetch()} />}
       {isHost && <FollowersSheet sid={id} visible={followersOpen} onClose={() => setFollowersOpen(false)} />}
@@ -837,25 +962,57 @@ export default function StreamScreen() {
       )}
       {isLive && lv?.paused && !isHost && (
         <View testID="stream-paused-overlay" style={[s.video, s.paused]}>
+          <View style={{ position: "absolute", top: insets.top + spacing.sm, left: spacing.md }}>
+            <GlassButton testID="stream-paused-close" icon="close" label="Close" size={44} onPress={close} />
+          </View>
           <Icon name={lv.paused_reason === "background" || lv.paused_reason === "away" ? "pause-circle" : "shield-checkmark"} size={56} color={LUX.pearl} />
           <Text style={s.pausedTitle}>{lv.paused_reason === "background" || lv.paused_reason === "away" ? "Stream paused" : "Paused for safety"}</Text>
           <Text style={s.pausedSub}>{lv.paused_reason === "background" || lv.paused_reason === "away" ? `${st?.host.name} stepped away. Hang tight, they will be right back.` : "This live is paused for a moment."}</Text>
         </View>
       )}
-      {isLive && isHost && lv?.paused_reason === "minor_detected" && (
-        <View testID="minor-pause-overlay" style={[s.video, s.paused]}>
-          <Icon name="shield-checkmark" size={56} color={LUX.pearl} />
-          <Text style={s.pausedTitle}>Live paused for child safety</Text>
-          <Text style={s.pausedSub}>A child appeared on camera for more than 30 seconds, so viewers cannot see your video right now. Resume when you are ready.</Text>
-          <Pressable testID="resume-live-button" style={s.resumeBtn} onPress={resume}><Text style={s.resumeText}>Resume live</Text></Pressable>
+      {isLive && isHost && lv?.paused && !keepPaused && (
+        <View testID={pausedIsMinor ? "minor-pause-overlay" : pausedIsNudity ? "nudity-warning-overlay" : "host-paused-overlay"}
+          accessibilityLabel="Livestream paused controls" style={[s.video, s.paused, { paddingTop: insets.top + 72, paddingBottom: insets.bottom + spacing.lg }]}>
+          <View style={[s.pausedTop, { top: insets.top + spacing.sm }]}>
+            <GlassButton testID="host-paused-close" icon="close" label="Minimize livestream" size={44} onPress={close} />
+            <Pressable testID="host-paused-end-top" accessibilityRole="button" accessibilityLabel="End Live" onPress={() => openSheet("end")}
+              style={({ pressed }) => [s.endLivePill, pressed && { opacity: 0.75 }]}>
+              <Icon name="power" size={16} color={LUX.pearl} />
+              <Text style={s.endLivePillText}>End Live</Text>
+            </Pressable>
+          </View>
+          <Icon name={pausedIsNudity ? "warning" : pausedIsMinor ? "shield-checkmark" : "pause-circle"} size={56} color={pausedIsNudity ? LUX.gold : LUX.pearl} />
+          <Text style={s.pausedTitle}>{pausedIsNudity ? "Warning: nudity detected" : pausedIsMinor ? "Live paused for child safety" : "Stream paused"}</Text>
+          <Text style={s.pausedSub}>
+            {pausedIsNudity ? "Nudity is not allowed on VlBΞ. Your live is paused and your account will be banned for 24 hours. A second strike means a permanent ban."
+              : pausedIsMinor ? "A child appeared on camera for more than 30 seconds, so viewers cannot see your video right now. Resume when you are ready."
+                : pausedIsAway ? "You stepped away. Resume when you are ready, or keep the stream paused."
+                  : "Your livestream is paused. Resume when you are ready."}
+          </Text>
+          {pausedIsNudity && <Text testID="paused-resume-note" style={s.pausedNote}>Resume Live is unavailable during a nudity pause.</Text>}
+          <View style={s.pausedActions}>
+            <Pressable testID={pausedIsMinor ? "resume-live-button" : "paused-resume-live"} accessibilityRole="button" accessibilityLabel="Resume Live"
+              onPress={() => (pausedIsNudity ? toast("This live is paused for a nudity violation and can't be resumed") : resume())}
+              style={({ pressed }) => [s.pausedPrimary, pausedIsNudity && { opacity: 0.45 }, pressed && { opacity: 0.8 }]}>
+              <Text style={s.pausedPrimaryText}>Resume Live</Text>
+            </Pressable>
+            <Pressable testID="paused-exit-live" accessibilityRole="button" accessibilityLabel="Exit Live" onPress={() => openSheet("end")}
+              style={({ pressed }) => [s.pausedEnd, pressed && { opacity: 0.8 }]}>
+              <Text style={s.pausedEndText}>Exit Live</Text>
+            </Pressable>
+            <Pressable testID="paused-keep-live" accessibilityRole="button" accessibilityLabel="Keep Paused" onPress={() => setKeepPaused(true)}
+              style={({ pressed }) => [s.keepBtn, pressed && { opacity: 0.8 }]}>
+              <Text style={s.keepText}>Keep Paused</Text>
+            </Pressable>
+          </View>
         </View>
       )}
-      {isLive && isHost && lv?.paused_reason === "nudity_warning" && (
-        <View testID="nudity-warning-overlay" style={[s.video, s.paused]}>
-          <Icon name="warning" size={56} color={LUX.gold} />
-          <Text style={s.pausedTitle}>Warning: nudity detected</Text>
-          <Text style={s.pausedSub}>Nudity is not allowed on VlBΞ. Your live is paused and your account will be banned for 24 hours. A second strike means a permanent ban.</Text>
-        </View>
+      {isLive && isHost && lv?.paused && keepPaused && !full && mode !== "clean" && (
+        <Pressable testID="host-paused-reopen" accessibilityRole="button" accessibilityLabel="Paused. Open pause options" onPress={() => setKeepPaused(false)}
+          style={[s.pausedPill, { top: headerH + spacing.sm }]}>
+          <Icon name="pause-circle" size={16} color={LUX.gold} />
+          <Text style={s.pausedPillText}>Paused · Resume options</Text>
+        </Pressable>
       )}
       {isHost && isLive === false && (
         <View style={{ position: "absolute", left: spacing.lg, right: spacing.lg, bottom: insets.bottom + spacing.xl, zIndex: 50, elevation: 50 }}>
@@ -881,11 +1038,13 @@ export default function StreamScreen() {
         {!!st && <GifterBoard uid={st.host.user_id} streamId={id} dark onOpenUser={() => setSheet(null)} />}
         <GoalBar goal={lv?.goal ?? null} />
       </GlassSheet>
-      <GlassSheet testID="live-sheet-end" visible={sheet === "end"} title="End your live?" onClose={() => setSheet(null)}>
-        <Text style={g.muted}>Viewers and guests will leave. You can post the live to your page next.</Text>
-        <Pressable testID="end-stream-confirm" style={s.endConfirm} onPress={() => { setSheet(null); end(); }}><Text style={s.endConfirmText}>End live</Text></Pressable>
-        <Pressable testID="end-stream-cancel" style={s.keepBtn} onPress={() => setSheet(null)}><Text style={s.keepText}>Keep streaming</Text></Pressable>
+      <GlassSheet testID="live-sheet-end" visible={sheet === "end"} title="Are you sure you want to end your livestream?" onClose={() => setSheet(null)}>
+        <Text style={g.muted}>Viewers and guests will be disconnected. Your gifts, coins and livestream stats are saved.</Text>
+        <Pressable testID="end-stream-confirm" accessibilityRole="button" accessibilityLabel="End Live" style={s.endConfirm} onPress={end}><Text style={s.endConfirmText}>End Live</Text></Pressable>
+        <Pressable testID="end-stream-cancel" accessibilityRole="button" accessibilityLabel="Continue Live" style={s.keepBtn} onPress={() => setSheet(null)}><Text style={s.keepText}>Continue Live</Text></Pressable>
       </GlassSheet>
+      {isHost && <VibeTitleModal visible={titleOpen} initialTitle={st?.title ?? ""} mode="edit" busy={titleSaving}
+        onCancel={() => setTitleOpen(false)} onSubmit={(t) => saveTitle(t)} />}
 
       {!!st && <SchemeGiftSheet visible={schemeGiftOpen} onClose={() => setSchemeGiftOpen(false)} streamId={st.stream_id} hostName={`@${st.host.username || st.host.name}`} />}
       <GiftSheet visible={giftOpen} onClose={() => { setGiftOpen(false); setGiftTo(null); }} gifts={catalog.data?.gifts ?? []} balance={user?.role === "admin" ? Infinity : wallet.data?.coins ?? 0}
@@ -902,6 +1061,8 @@ export default function StreamScreen() {
 const useStyles = makeStyles(() => ({
   root: { flex: 1, backgroundColor: LUX.obsidian },
   video: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0 },
+  tileCamera: { position: "absolute", overflow: "hidden", backgroundColor: "#0A0A0A" },
+  glassSheen: { backgroundColor: "rgba(212,175,55,0.05)" },
   grad: { position: "absolute", left: 0, right: 0 },
   middle: { flex: 1, flexDirection: "row", paddingHorizontal: spacing.md, paddingTop: spacing.sm, gap: spacing.sm },
   left: { flex: 1, minWidth: 0, justifyContent: "space-between", paddingBottom: spacing.xs },
@@ -910,6 +1071,23 @@ const useStyles = makeStyles(() => ({
   pausedSub: { color: LUX.muted, fontFamily: font, fontSize: 14, textAlign: "center" },
   resumeBtn: { marginTop: spacing.md, backgroundColor: LUX.pearl, borderRadius: radius.pill, paddingHorizontal: spacing.xl, height: 48, justifyContent: "center" },
   resumeText: { color: LUX.obsidian, fontFamily: font, fontWeight: "800", fontSize: 15 },
+  pausedTop: { position: "absolute", left: spacing.md, right: spacing.md, flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+  endLivePill: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 44, paddingHorizontal: 16, borderRadius: 22, backgroundColor: LUX.live, borderWidth: 1, borderColor: "rgba(255,200,200,0.45)" },
+  endLivePillText: { color: LUX.pearl, fontFamily: font, fontWeight: "800", fontSize: 14 },
+  pausedNote: { color: LUX.gold, fontFamily: font, fontSize: 12, fontWeight: "700", textAlign: "center" },
+  pausedActions: { width: "100%", maxWidth: 340, gap: spacing.sm, marginTop: spacing.md },
+  pausedPrimary: { minHeight: 50, borderRadius: 25, backgroundColor: LUX.gold, alignItems: "center", justifyContent: "center" },
+  pausedPrimaryText: { color: LUX.obsidian, fontFamily: font, fontWeight: "900", fontSize: 15 },
+  pausedEnd: { minHeight: 50, borderRadius: 25, backgroundColor: LUX.live, alignItems: "center", justifyContent: "center" },
+  pausedEndText: { color: LUX.pearl, fontFamily: font, fontWeight: "800", fontSize: 15 },
+  pausedPill: { position: "absolute", alignSelf: "center", flexDirection: "row", alignItems: "center", gap: 6, minHeight: 36, paddingHorizontal: 14, borderRadius: 18, backgroundColor: LUX.glassStrong, borderWidth: 1, borderColor: LUX.line, zIndex: 25 },
+  pausedPillText: { color: LUX.gold, fontFamily: font, fontWeight: "800", fontSize: 12 },
+  scPill: { position: "absolute", alignSelf: "center", flexDirection: "row", alignItems: "center", gap: 6, minHeight: 36, maxWidth: "88%", paddingLeft: 10, paddingRight: 6, borderRadius: 18, backgroundColor: LUX.glassStrong, borderWidth: 1, borderColor: "rgba(245,194,74,0.6)", zIndex: 35 },
+  scPillText: { color: LUX.gold, fontFamily: font, fontWeight: "800", fontSize: 12, flexShrink: 1 },
+  scPillBtn: { flexDirection: "row", alignItems: "center", gap: 4, minHeight: 28, paddingHorizontal: 10, borderRadius: 14, backgroundColor: LUX.gold },
+  scPillBtnText: { color: LUX.obsidian, fontFamily: font, fontWeight: "900", fontSize: 11 },
+  scExitFull: { position: "absolute", alignSelf: "center", flexDirection: "row", alignItems: "center", gap: 6, minHeight: 40, paddingHorizontal: 16, borderRadius: 20, backgroundColor: LUX.glassStrong, borderWidth: 1, borderColor: LUX.line, zIndex: 36 },
+  scExitFullText: { color: LUX.pearl, fontFamily: font, fontWeight: "800", fontSize: 12 },
   quick: { flexDirection: "row", alignItems: "center", gap: 3, height: 44, paddingHorizontal: spacing.sm, borderRadius: 22, backgroundColor: LUX.gold },
   quickText: { color: LUX.obsidian, fontFamily: font, fontWeight: "900", fontSize: 13 },
   ended: { color: LUX.pearl, fontFamily: font, fontWeight: "700", backgroundColor: LUX.glass, paddingHorizontal: spacing.sm, paddingVertical: 3, borderRadius: radius.sm, overflow: "hidden" },

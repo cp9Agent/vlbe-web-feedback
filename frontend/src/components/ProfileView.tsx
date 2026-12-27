@@ -42,7 +42,9 @@ export function ProfileView({ uid, bottomPad = 0 }: { uid: string; bottomPad?: n
   const [tab, setTab] = useState<"post" | "video" | "live" | "gifters">("post");
   const [awayOpen, setAwayOpen] = useState(false);
   const [statusOpen, setStatusOpen] = useState(false);
-  const shown = (posts.data ?? []).filter((x) => (x.kind ?? (x.media_type === "video" ? "video" : "post")) === tab);
+  const kindOf = (x: Post) => (x.kind ?? (x.media_type === "video" ? "video" : "post"));
+  const shown = (posts.data ?? []).filter((x) => (tab === "video" ? x.kind === "loopz" || kindOf(x) === "video" : kindOf(x) === tab))
+    .sort((a, b) => Number(!!((b as any).loopz?.pinned ?? (b as any).pinned)) - Number(!!((a as any).loopz?.pinned ?? (a as any).pinned)));
 
   if (prof.isLoading) return <Loading />;
   if (!prof.data) return <Empty icon="alert-circle-outline" title="Could not load profile" action={<Button title="Retry" onPress={() => prof.refetch()} />} />;
@@ -186,7 +188,7 @@ export function ProfileView({ uid, bottomPad = 0 }: { uid: string; bottomPad?: n
         </Pressable>
       )}
       <View style={s.tabs}>
-        {([["post", "Posts", "grid"], ["video", "Reels", "film"], ["live", "Lives", "radio"], ["gifters", "Gifters", "trophy"]] as const).map(([k, label, icon]) => (
+        {([["post", "Posts", "grid"], ["video", "LOOPZ", "play-circle"], ["live", "Lives", "radio"], ["gifters", "Gifters", "trophy"]] as const).map(([k, label, icon]) => (
           <Pressable key={k} testID={`profile-tab-${k}`} onPress={() => setTab(k)} style={[s.tabBtn, tab === k && { backgroundColor: ps.button_color || colors.accent4 }]}>
             <Icon name={icon} size={16} color={tab === k ? colors.onAccent : colors.onSurface} />
             <Text style={[s.tabText, tab === k && { color: colors.onAccent }]}>{label}</Text>
@@ -208,14 +210,15 @@ export function ProfileView({ uid, bottomPad = 0 }: { uid: string; bottomPad?: n
       refreshControl={<RefreshControl refreshing={prof.isRefetching} onRefresh={() => { prof.refetch(); posts.refetch(); }} />}
       ListEmptyComponent={p.locked && tab !== "gifters" ? <Empty testID="profile-private-locked" icon="lock-closed-outline" title="This account is private" subtitle={p.follow_requested ? "Your follow request is waiting for approval." : "Follow this account to see their posts, Glimpses and photos."} />
         : tab === "gifters" ? <View style={{ padding: spacing.lg }}><GifterBoard uid={uid} liveLabel="Last live" /></View>
-        : posts.isLoading ? <Loading /> : <Empty icon={tab === "live" ? "radio-outline" : tab === "video" ? "film-outline" : "camera-outline"} title={tab === "live" ? "No saved lives yet" : tab === "video" ? "No reels yet" : "No posts yet"} />}
+        : posts.isLoading ? <Loading /> : <Empty icon={tab === "live" ? "radio-outline" : tab === "video" ? "film-outline" : "camera-outline"} title={tab === "live" ? "No saved lives yet" : tab === "video" ? "No LOOPZ yet" : "No posts yet"} />}
       renderItem={({ item }) => (
-        <Pressable testID={`grid-post-${item.post_id}`} onPress={() => router.push(`/post/${item.post_id}` as any)}>
+        <Pressable testID={`grid-post-${item.post_id}`} onPress={() => router.push((item.kind === "loopz" ? `/loopz?start=${item.post_id}` : `/post/${item.post_id}`) as any)}>
           {item.media_type === "video" ? (
             <View testID={`grid-video-${item.post_id}`} style={[s.tile, { alignItems: "center", justifyContent: "center" }]}>
               <Icon name="play-circle" size={36} color={colors.onSurface} />
             </View>
-          ) : <Image source={imgSrc(item.image)} style={s.tile} contentFit="cover" transition={150} />}
+          ) : <Image source={imgSrc(item.thumbnail || item.image)} style={s.tile} contentFit="cover" transition={150} />}
+          {!!((item as any).loopz?.pinned ?? (item as any).pinned) && <View testID={`grid-pinned-${item.post_id}`} style={[s.srcDot, { backgroundColor: colors.accent4 }]}><Icon name="pin" size={14} color={colors.onAccent} /></View>}
           {item.kind === "live" && <View testID={`grid-live-${item.post_id}`} style={[s.srcDot, { backgroundColor: colors.live }]}><Icon name="radio" size={14} color={colors.onLive} /></View>}
           {!!item.repost_of && <View style={[s.srcDot, { left: 6, right: undefined }]}><Icon name="repeat" size={14} color={colors.onSurface} /></View>}
           {!!item.source && <View style={s.srcDot}><Icon name={item.source === "instagram" ? "logo-instagram" : "logo-facebook"} size={14} color={colors.onSurface} /></View>}

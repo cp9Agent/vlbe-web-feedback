@@ -22,6 +22,15 @@ function useNow(on: boolean) {
   return t;
 }
 
+// Stickers with a show window appear only on that part of the video timeline.
+export function stickerVisibleAt(s: Sticker, time: number, isVideo: boolean): boolean {
+  if (!isVideo) return true;
+  const start = s.show_start ?? null;
+  const end = s.show_end ?? null;
+  if (start == null && end == null) return true;
+  return time >= (start ?? 0) - 0.02 && (end == null || time <= end + 0.02);
+}
+
 function left(ms: number) {
   if (ms <= 0) return "Done!";
   const d = Math.floor(ms / 86400000), h = Math.floor(ms / 3600000) % 24, m = Math.floor(ms / 60000) % 60, s = Math.floor(ms / 1000) % 60;
@@ -96,7 +105,7 @@ export function StickerView({ s, gid, mine, onChanged, onFocusInput }: { s: Stic
   return (
     <View testID="sticker-music" style={st.chip}>
       {s.cover ? <Image source={{ uri: s.cover }} style={st.cover} /> : <Icon name="musical-notes" size={16} color={LUX.gold} />}
-      <Text numberOfLines={1} style={[st.chipText, { maxWidth: 200 }]}>♫ {s.title} · {s.artist}</Text>
+      <Text numberOfLines={1} style={[st.chipText, { maxWidth: 200 }]}>♫ {s.title} · {s.artist}{s.label ? ` · ${s.label}` : ""}{s.start_sec != null && s.end_sec != null ? ` · ${Math.round(s.end_sec - s.start_sec)}s clip` : ""}</Text>
     </View>
   );
 }
@@ -219,7 +228,7 @@ export function StickerTray({ stickers, onChange }: { stickers: Sticker[]; onCha
         </>}
       </LiquidGlassBottomSheet>
       <GifPicker visible={open === "gif"} onClose={() => setOpen("")} onPick={add} />
-      <SongLibrary visible={open === "music"} onClose={() => setOpen("")} onPick={(x) => add({ type: "music", deezer_id: x.ext_id, title: x.title, artist: x.artist, cover: x.cover, url: x.preview_url })} />
+      <SongLibrary visible={open === "music"} context="glimpse" onClose={() => setOpen("")} onPick={(x) => add({ ...x, type: "music", deezer_id: x.ext_id, title: x.title, artist: x.artist ?? "", cover: x.cover, url: x.preview_url ?? x.url })} />
     </View>
   );
 }

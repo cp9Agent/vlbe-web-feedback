@@ -11,8 +11,8 @@ import { storage } from "@/src/utils/storage";
 // Gift quality levels, best first. "fxLite" (device struggling) caps playback at "performance".
 export const GIFT_QUALITY = ["ultra", "high", "balanced", "performance", "lite"] as const;
 export type GiftQuality = (typeof GIFT_QUALITY)[number];
-export type Mixer = { streamer: number; guests: number; effects: number; fxLite: boolean; music: boolean; giftQuality: GiftQuality; giftsVisible: boolean; haptics: boolean };
-let state: Mixer = { streamer: 1, guests: 1, effects: 0.6, fxLite: false, music: false, giftQuality: "high", giftsVisible: true, haptics: true };
+export type Mixer = { streamer: number; guests: number; effects: number; screen: number; fxLite: boolean; music: boolean; giftQuality: GiftQuality; giftsVisible: boolean; haptics: boolean };
+let state: Mixer = { streamer: 1, guests: 1, effects: 0.6, screen: 1, fxLite: false, music: false, giftQuality: "high", giftsVisible: true, haptics: true };
 /** The quality gifts actually play at right now. */
 export const effectiveGiftQuality = (): GiftQuality => {
   const q: GiftQuality = state.fxLite && GIFT_QUALITY.indexOf(state.giftQuality) < 3 ? "performance" : state.giftQuality;

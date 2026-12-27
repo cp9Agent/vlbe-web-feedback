@@ -141,13 +141,23 @@ export type User = {
   hide_gif_comments?: boolean; hide_photo_comments?: boolean; hide_voice_comments?: boolean;
 };
 export type Post = {
-  post_id: string; image: string; caption: string; created_at: string; like_count: number;
+  post_id: string; image: string; thumbnail?: string | null; saved?: boolean; save_count?: number; share_count?: number; view_count?: number; pinned?: boolean;
+  caption: string; created_at: string; like_count: number;
   liked: boolean; comment_count: number; author: User; media_type?: "image" | "video"; source?: "instagram" | "facebook" | null;
-  topic?: string | null; repost_count?: number; repost_of?: { post_id: string; author?: User | null } | null; reposted?: boolean; kind?: "post" | "video" | "live";
+  topic?: string | null; repost_count?: number; repost_of?: { post_id: string; author?: User | null } | null; reposted?: boolean; kind?: "post" | "video" | "live" | "loopz";
   live?: { stream_id: string; title: string; category?: string; peak_viewers: number; gift_total: number; likes: number; minutes: number; clip?: boolean; frames?: string[]; clipped_by?: { user_id: string; username: string; auto?: boolean; reason?: string | null } } | null;
   comment_opts?: { comments: boolean; photo: boolean; gif: boolean; voice: boolean };
   interactive?: Interactive | null;
   vibe?: { counts: Record<string, number>; total: number; mine?: string | null };
+  music?: PostMusic | null;
+};
+export type PostMusic = {
+  source: string; ext_id?: string | null; sound_id?: string | null; path?: string | null; url?: string | null; builtin?: string | null;
+  title: string; artist?: string; album?: string; cover?: string | null;
+  start_sec: number; end_sec: number; duration: number; max_clip_sec?: number;
+  volume: number; original_volume: number; fade_in: number; fade_out: number; loop: boolean; beat_sync: boolean;
+  bpm?: number | null; label?: string | null; lyrics?: { t: number; text: string }[]; lyrics_available?: boolean;
+  license?: string; contexts?: string[]; frame_rate?: number; playable?: boolean;
 };
 export type Interactive = {
   kind: "poll" | "this_or_that" | "hot_take" | "quiz" | "countdown" | "versus" | "caption_this" | "wrong_answers" | "guess_song"; question: string; options: string[];
@@ -159,11 +169,21 @@ export type Comment = {
   comment_id: string; text: string; image?: string | null; gif?: string | null; audio?: string | null; audio_ms?: number | null; transcript?: string | null; best?: boolean;
   created_at: string; author: User; parent_id?: string | null; reactions?: Record<string, number>; my_reactions?: string[];
   game_votes?: number; my_pick?: boolean; correct?: boolean;
+  edited?: boolean; edited_at?: string | null; pinned?: boolean; hidden?: boolean; deleted?: boolean;
 };
 export const shareUrl = (pid: string) => `${BASE}/api/p/${pid}`;
+export type ScreenCastShare = {
+  user_id: string; username?: string; name?: string; avatar?: string | null; active: boolean;
+  audio?: boolean; keep_camera?: boolean; microphone?: boolean; resolution?: string; fps?: number; at?: string;
+};
+export type ScreenCastState = {
+  active: boolean; layout: "full" | "pip" | "split" | "guest_grid" | "spotlight" | "smart"; spotlight?: string | null;
+  shares: ScreenCastShare[]; requests: { user_id: string; username?: string; name?: string; avatar?: string | null }[];
+  approved: string[]; settings: { layout: string; audio: boolean; keep_camera: boolean; microphone: boolean }; consent_required?: boolean;
+};
 export type Stream = {
   stream_id: string; title: string; category: string; cover?: string | null; is_live: boolean;
-  viewers: number; started_at: string; host: User;
+  viewers: number; started_at: string; host: User; screencast_active?: boolean;
 };
 export type Message = { message_id: string; sender_id: string; text: string; created_at: string; kind?: "clip_react" | "clip_reply";
   rateable?: boolean; rating?: "up" | "down" | null;
@@ -179,9 +199,13 @@ export type GiftEvent = {
 };
 export type Goal = { title: string; target: number; progress: number };
 export type TopGifter = { user_id: string; name: string; avatar?: string | null; coins: number };
+export type BattleChatThemeConfig = { theme: string; settings?: Record<string, string | number | boolean> };
+export type BattleChatSideSettings = { slow_sec: number; followers_only: boolean; sounds: boolean };
+export type BattleChatSide = { index: number; stream_id: string; mode: "merged" | "split"; host: User | null; team: User[]; rifs?: User[]; settings?: BattleChatSideSettings; chat: LiveState["chat"]; theme: BattleChatThemeConfig | null };
+export type BattleChatState = { you_side: number; can_manage: boolean; can_moderate?: boolean; my_role?: "host" | "rif" | "viewer" | "admin"; modes: ("merged" | "split")[]; visible_sides: number[]; sides: BattleChatSide[] };
 export type LiveState = {
   is_live: boolean; gift_sound?: boolean; gift_anim?: boolean; subs_only_chat?: boolean; likes?: number; paused: boolean; paused_reason?: string | null; viewers: number; frame_seq: number; gift_total: number; filter: string; goal: Goal | null;
-  chat: { id: string; user_id?: string; name: string; text: string; sub?: boolean; ns?: NameStyle | null; fam?: string | null; sec?: boolean; kind?: string | null; created_at: string; tier?: string | null; fav?: string | null; av?: string | null; is_host?: boolean }[];
+  chat: { id: string; user_id?: string; name: string; text: string; sub?: boolean; ns?: NameStyle | null; fam?: string | null; sec?: boolean; kind?: string | null; created_at: string; tier?: string | null; fav?: string | null; av?: string | null; is_host?: boolean; rif_side?: number | null; rif_host?: string | null }[];
   host_muted?: boolean; ingress?: boolean;
   sounds?: { id: string; pad: number; stop?: boolean; sound: import("@/src/giftSound").SoundRef | null; created_at: string }[];
   gift_sounds?: Record<string, import("@/src/giftSound").SoundRef>;
@@ -189,9 +213,11 @@ export type LiveState = {
   guest_requests?: { user_id: string; name: string; username: string; avatar?: string | null }[];
   my_role?: "host" | "security" | "guest" | "viewer"; invited?: boolean; requested?: boolean; wallpaper?: string | null; gifts: GiftEvent[]; top_gifters: TopGifter[]; offstream_call?: boolean; host_call_id?: string | null;
   battle?: import("@/src/components/LiveBattle").Battle | null;
+  battle_chat?: BattleChatState | null;
   tile_gifts?: Record<string, { coins: number; count: number }>; // split screen: gifts each person on screen received this live
   vision_sync?: { settings: import("@/src/vision/types").Vision; at: string } | null; // VlBΞ Sync: the streamer's shared camera look
   grid?: { layout: GridLayout; order: string[]; spotlight?: string | null };
+  screencast?: ScreenCastState | null;
 };
 export type GridLayout = "auto" | "split_v" | "split_h" | "spotlight" | "classic";
 export type Badge = { id: string; name: string; icon: string; level: number; color: string; earned: boolean };

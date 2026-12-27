@@ -132,9 +132,10 @@ function Tile({ p, me, lv, speaking, quality, spot, showLabels, onPress, onLongP
 }
 
 const st = StyleSheet.create({
-  root: { position: "absolute", left: 0, right: 0 },
-  row: { flexDirection: "row" },
-  tile: { flex: 1, overflow: "hidden", borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(0,0,0,0.6)" },
+  root: { position: "absolute", left: 0, right: 0, overflow: "hidden" },
+  row: { flexDirection: "row", minHeight: 0 },
+  // Every tile takes the same share of its row (flexBasis 0 + minWidth 0): equal boxes, no overflow.
+  tile: { flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 0, overflow: "hidden", borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(0,0,0,0.6)" },
   voice: { flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(20,18,14,0.92)" },
   glow: { ...StyleSheet.absoluteFill, borderWidth: 3, borderColor: LUX.gold, shadowColor: LUX.gold, shadowOpacity: 0.9, shadowRadius: 10, shadowOffset: { width: 0, height: 0 } },
   label: { position: "absolute", left: 6, top: 6, maxWidth: "62%", flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 7, paddingVertical: 3, borderRadius: 10, backgroundColor: "rgba(10,10,10,0.55)" },

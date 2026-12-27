@@ -17,6 +17,7 @@ import { useAuth } from "@/src/auth";
 import { AIImageButton, AIWriteButton } from "@/src/components/AI";
 import { FilterOverlay, FilterPicker } from "@/src/components/filters";
 import { PermissionCard } from "@/src/components/PermissionCard";
+import { VibeTitleModal } from "@/src/components/live/VibeTitleModal";
 import { Button, Header, Icon, IconButton, pickImage, toast } from "@/src/components/ui";
 import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 
@@ -29,6 +30,7 @@ export default function GoLive() {
   const insets = useSafeAreaInsets();
   const qc = useQueryClient();
   const [title, setTitle] = useState("");
+  const [titleOpen, setTitleOpen] = useState(false);
   const [cat, setCat] = useState(CATS[0]);
   const [asset, setAsset] = useState<any>(null);
   const [blocked, setBlocked] = useState(false);
@@ -66,13 +68,14 @@ export default function GoLive() {
     if (r.asset) setAsset(r.asset);
   };
 
-  const start = async () => {
-    if (!title.trim()) return toast("Give your stream a title");
+  const start = async (rawTitle: string = title, category: string = cat) => {
+    const clean = rawTitle.trim().replace(/\s+/g, " ").slice(0, 100);
+    if (!clean) return toast("Give your stream a title");
     setBusy(true);
     try {
       const cover = asset ? await uploadImage(asset) : aiCover;
       const goal = goalTarget && goalTitle.trim() ? { goal_title: goalTitle.trim(), goal_target: parseInt(goalTarget, 10) } : {};
-      const st = await api<Stream>("/streams", { method: "POST", body: { title, category: cat, cover, filter: startFilter, ...goal } });
+      const st = await api<Stream>("/streams", { method: "POST", body: { title: clean, category, cover, filter: startFilter, ...goal } });
       if (Platform.OS !== "web") Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
       qc.invalidateQueries({ queryKey: ["streams"] });
       router.replace(`/stream/${st.stream_id}` as any);
@@ -87,11 +90,12 @@ export default function GoLive() {
       <Header title="Go Live" left={<IconButton testID="close-button" name="close" onPress={() => router.back()} />} />
       <KeyboardAwareScrollView bottomOffset={24} contentContainerStyle={{ padding: spacing.lg, gap: spacing.lg, paddingBottom: insets.bottom + spacing.xl }}>
         <View style={s.aiRow}>
-          <Text style={s.label}>Stream title</Text>
-          <AIWriteButton kind="title" current={title} onText={(t) => { setTitle(t.slice(0, 80)); autoPick(t); }} />
+          <Text style={s.label}>Name Your Vibe</Text>
+          <AIWriteButton kind="title" current={title} onText={(t) => { setTitle(t.slice(0, 100)); autoPick(t); }} />
         </View>
-        <TextInput testID="stream-title-input" style={s.input} placeholder="What are you streaming?" placeholderTextColor={colors.muted} value={title} onChangeText={setTitle}
-          onBlur={() => autoPick(title)} maxLength={80} />
+        <TextInput testID="stream-title-input" style={s.input} placeholder="Give viewers a reason to join your live" placeholderTextColor={colors.muted} value={title} onChangeText={(t) => setTitle(t.slice(0, 100))}
+          onBlur={() => autoPick(title)} maxLength={100} />
+        <Text testID="stream-title-hint" style={s.subLabel}>Optional here: you'll confirm your title in the Name Your Vibe pop-up before going live. {title.length}/100</Text>
         <View style={s.aiRow}>
           <Text style={s.label}>Category</Text>
           {autoCat && <Text testID="category-auto-label" style={s.autoText}>✨ AUTO-PICKED</Text>}
@@ -144,9 +148,12 @@ export default function GoLive() {
           )}
         </Pressable>
         {blocked && <Button testID="open-settings-button" title="Enable photo access in Settings" variant="secondary" onPress={() => Linking.openSettings()} />}
-        <Button testID="start-stream-button" title="Start streaming" icon="radio" loading={busy} onPress={start} />
+        <Button testID="start-stream-button" title="Start streaming" icon="radio" loading={busy} onPress={() => { if (!busy) setTitleOpen(true); }} />
         <ScheduleLive title={title} category={cat} />
       </KeyboardAwareScrollView>
+      <VibeTitleModal visible={titleOpen} initialTitle={title} initialCategory={cat} categories={CATS} mode="start" busy={busy}
+        onCancel={() => setTitleOpen(false)}
+        onSubmit={(t, c) => { setTitle(t); if (c) setCat(c); setTitleOpen(false); start(t, c ?? cat); }} />
     </View>
   );
 }
@@ -169,4 +176,5 @@ const useStyles = makeStyles((c) => ({
   coverText: { fontFamily: font, fontSize: 14, color: c.muted },
   aiRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: spacing.sm },
   autoText: { fontFamily: font, fontWeight: "900", fontSize: 11, color: c.onSurfaceSecondary, marginBottom: -spacing.sm },
+  subLabel: { fontFamily: font, fontSize: 12, color: c.muted, marginTop: -spacing.sm, marginBottom: -spacing.xs },
 }));

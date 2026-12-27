@@ -5,7 +5,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { api, authHeader, BASE } from "@/src/api";
 import { Icon } from "@/src/components/ui";
-import { getLive, setLive, useLive } from "@/src/liveSession";
+import { flushPendingStreamEnds, getLive, setLive, useLive } from "@/src/liveSession";
 import { font, spacing } from "@/src/theme";
 
 const RED = "#E11D48"; // live pill stays the same in light and dark mode
@@ -18,6 +18,13 @@ export function LiveDock() {
   const router = useRouter();
   const path = usePathname();
   const insets = useSafeAreaInsets();
+
+  // Deliver any stream-end requests that failed while offline (app start + returning to the app).
+  useEffect(() => {
+    flushPendingStreamEnds();
+    const sub = AppState.addEventListener("change", (st) => { if (st === "active") flushPendingStreamEnds(); });
+    return () => sub.remove();
+  }, []);
 
   // Host heartbeat lives here (not on the stream screen) so leaving the screen doesn't end the live.
   useEffect(() => {

@@ -1,12 +1,21 @@
 import { useVideoPlayer, VideoView } from "expo-video";
+import { useEffect } from "react";
 import { StyleProp, Text, View, ViewStyle } from "react-native";
 
 import { imgSrc } from "@/src/api";
 import { Icon } from "@/src/components/ui";
 import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 
-export function PostVideo({ path, style, testID }: { path: string; style: StyleProp<ViewStyle>; testID?: string }) {
+export function PostVideo({ path, style, testID, volume = 1, muted = false }: { path: string; style: StyleProp<ViewStyle>; testID?: string; volume?: number; muted?: boolean }) {
   const player = useVideoPlayer(imgSrc(path)?.uri ?? null, (p) => { p.loop = true; });
+  // Original video volume follows the selection's original_volume and the safe mix level from the music player.
+  useEffect(() => {
+    try {
+      const v = Math.max(0, Math.min(1, Number.isFinite(volume) ? volume : 1));
+      player.volume = v;
+      player.muted = Boolean(muted) || v <= 0;
+    } catch {}
+  }, [player, volume, muted]);
   return <VideoView testID={testID} player={player} style={style} contentFit="cover" nativeControls />;
 }
 

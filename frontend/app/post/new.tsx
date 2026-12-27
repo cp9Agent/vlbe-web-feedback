@@ -11,7 +11,10 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { api, imgSrc, uploadImage } from "@/src/api";
 import { AIImageButton, AIWriteButton } from "@/src/components/AI";
 import { MicButton } from "@/src/components/MicButton";
+import { MusicEditor, MusicSelection } from "@/src/components/MusicEditor";
+import { MusicClipChip } from "@/src/components/MusicPlayback";
 import { PermissionCard } from "@/src/components/PermissionCard";
+import { SongLibrary } from "@/src/components/SongLibrary";
 import { Button, Header, Icon, IconButton, pickImage, toast } from "@/src/components/ui";
 import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 
@@ -61,6 +64,9 @@ export default function NewPost() {
   const inter = ptype !== "media";
   const [opponent, setOpponent] = useState("");
   const [secret, setSecret] = useState("");
+  const [music, setMusic] = useState<MusicSelection | null>(null);
+  const [libOpen, setLibOpen] = useState(false);
+  const [musicEdit, setMusicEdit] = useState(false);
   const optCount = ptype === "this_or_that" ? 2 : NO_OPTS.includes(ptype) ? 0 : options.length;
   const interReady = !inter || (!!question.trim() && (optCount === 0 || options.slice(0, optCount).every((o) => o.trim())) && (ptype !== "quiz" || answer != null)
     && (ptype !== "countdown" || (Number(days) || 0) * 24 + (Number(hours) || 0) > 0)
@@ -87,7 +93,7 @@ export default function NewPost() {
         kind: ptype, question, options: options.slice(0, optCount), answer, opponent: ptype === "versus" ? opponent : null, secret: ptype === "guess_song" ? secret : null,
         ends_at: ptype === "countdown" ? new Date(Date.now() + ((Number(days) || 0) * 24 + (Number(hours) || 0)) * 3600000).toISOString() : null,
       } : null;
-      await api("/posts", { method: "POST", body: { image: path, caption, media_type: isVideo ? "video" : "image", source: source || null, interactive } });
+      await api("/posts", { method: "POST", body: { image: path, caption, media_type: isVideo ? "video" : "image", source: source || null, interactive, music } });
       qc.invalidateQueries({ queryKey: ["feed"] });
       qc.invalidateQueries({ queryKey: ["user-posts"] });
       qc.invalidateQueries({ queryKey: ["user"] });
@@ -198,6 +204,23 @@ export default function NewPost() {
           <AIWriteButton kind="caption" current={caption} onText={setCaption} />
           <MicButton testID="caption-mic" size={36} onText={(t) => setCaption((c) => (c ? `${c} ${t}` : t))} />
         </View>
+        <View style={{ gap: spacing.sm }}>
+          <Text style={s.label}>MUSIC (OPTIONAL)</Text>
+          {music ? (
+            <>
+              <MusicClipChip selection={music} testID="post-new-music-chip" onEdit={() => setMusicEdit(true)} />
+              <View style={{ flexDirection: "row", gap: spacing.sm }}>
+                <Button testID="post-music-change" title="Change track" variant="secondary" icon="search" style={{ flex: 1 }} onPress={() => setLibOpen(true)} />
+                <Button testID="post-music-remove" title="Remove" variant="secondary" icon="trash-outline" onPress={() => setMusic(null)} />
+              </View>
+            </>
+          ) : (
+            <Button testID="post-music-add" title="Add music to this post" variant="secondary" icon="musical-notes-outline" onPress={() => setLibOpen(true)} />
+          )}
+          <Text style={s.label}>Pick any licensed part of a song, set volumes, fades, loop and beat sync. Your clip is saved as a draft while you edit.</Text>
+        </View>
+        <SongLibrary visible={libOpen} context="post" initial={music} onClose={() => setLibOpen(false)} onPick={(sel) => { setLibOpen(false); setMusic(sel); toast(`“${sel.title}” added to your post`); }} />
+        <MusicEditor visible={musicEdit} track={music} context="post" initial={music} onClose={() => setMusicEdit(false)} onConfirm={(sel) => { setMusicEdit(false); setMusic(sel); }} />
         <TextInput testID="post-caption-input" style={s.caption} placeholder="Write a caption…" placeholderTextColor={colors.muted} value={caption} onChangeText={setCaption} multiline maxLength={2200} />
         <Button testID="share-post-button" title="Share" icon="paper-plane" loading={busy} disabled={inter ? !interReady : !asset && !aiPath} onPress={share} />
       </KeyboardAwareScrollView>

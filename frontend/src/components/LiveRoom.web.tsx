@@ -5,15 +5,19 @@ import { api } from "@/src/api";
 import type { LiveRoomProps } from "@/src/components/LiveRoom";
 import { autoGuard, qualityName } from "@/src/smartStream";
 import { getMixer, useMixer } from "@/src/liveMixer";
-import { getTiles, setMediaConnected, setQuality, setSpeaking, subscribeTiles } from "@/src/liveTiles";
+import { getTiles, setMediaConnected, setQuality, setSpeaking, someoneSpeaking, subscribeTiles } from "@/src/liveTiles";
 import { attachVision, detachVision } from "@/src/vision/engine";
 import { setCamTrack, setLiveStats } from "@/src/perf/monitor";
 import { cameraPublished, captureOptions, getLiveCamera, previewMirror, syncLens, useLiveCamera } from "@/src/liveCamera";
 import { loadVideoQuality, qualityOptions, readSenderStats, readViewerStats, StreamStats } from "@/src/videoQuality";
 
 // Web / desktop browser (Mac or PC): real-time video + voice with LiveKit, including screen sharing.
-export function LiveRoom({ roomType, id, video, muted, cameraOff, screenShare, hostId, style, onStatus, onStats, secondary }: LiveRoomProps) {
+export function LiveRoom({ roomType, id, video, muted, cameraOff, screenShare, hostId, screenShareAudio = true, screenLayout, screenSpotlight, keepCamera = true, style, onStatus, onStats, secondary, noMain }: LiveRoomProps) {
   const [audioBlocked, setAudioBlocked] = useState(false);
+  const optsRef = useRef({ layout: screenLayout, spotlight: screenSpotlight ?? null, keepCamera, screenAudio: screenShareAudio });
+  optsRef.current = { layout: screenLayout, spotlight: screenSpotlight ?? null, keepCamera, screenAudio: screenShareAudio };
+  const noMainRef = useRef(!!noMain);
+  noMainRef.current = !!noMain;
   const holder = useRef<any>(null);
   const roomRef = useRef<any>(null);
   const publishRef = useRef(false);
@@ -37,14 +41,14 @@ export function LiveRoom({ roomType, id, video, muted, cameraOff, screenShare, h
         audioOnlyRef.current = mode === "audio";
         roomRef.current = room;
         publishRef.current = auth.publish;
-        const draw = () => render(lk, room, holder.current, video, hostId);
+        const draw = () => render(lk, room, holder.current, video, hostId, noMainRef.current, optsRef.current);
         drawRef.current = draw;
         // redraw on guest-box moves only (speaking changes don't touch the media elements)
         let tileKey = "";
         if (!secondary) cleanups.push(subscribeTiles(() => { const k = JSON.stringify(getTiles().rects); if (k !== tileKey) { tileKey = k; draw(); } }));
         room.on(lk.RoomEvent.TrackSubscribed, draw).on(lk.RoomEvent.TrackUnsubscribed, draw).on(lk.RoomEvent.LocalTrackPublished, draw)
           .on(lk.RoomEvent.LocalTrackUnpublished, draw).on(lk.RoomEvent.Disconnected, () => { if (!secondary) setMediaConnected(false); if (alive) onStatus?.("unavailable"); })
-          .on(lk.RoomEvent.ActiveSpeakersChanged, (sp: any[]) => { if (!secondary) setSpeaking(sp.map((p) => p.identity)); })
+          .on(lk.RoomEvent.ActiveSpeakersChanged, (sp: any[]) => { if (!secondary) { setSpeaking(sp.map((p) => p.identity)); draw(); } }) // re-apply automatic ScreenCast audio ducking
           .on(lk.RoomEvent.ConnectionQualityChanged, (q: any, p: any) => { if (!secondary && p?.identity) setQuality(p.identity, qualityName(q)); })
           // Browsers block sound until the viewer taps: show a "Tap for sound" button instead of silent video
           .on(lk.RoomEvent.AudioPlaybackStatusChanged, () => setAudioBlocked(!room.canPlaybackAudio));
@@ -117,6 +121,7 @@ export function LiveRoom({ roomType, id, video, muted, cameraOff, screenShare, h
     if (cam) syncLens(cam);
   }, [camState.want, video]);
   useEffect(() => { drawRef.current(); }, [camState.actual, camState.mirrorPreview]); // preview mirror follows the real lens
+  useEffect(() => { drawRef.current(); }, [noMain]); // battle / split screen entered or left: redraw the same tracks in their tiles
   const mix = useMixer();
   useEffect(() => { // viewer mixer: streamer and guest voices at their own volumes
     const room = roomRef.current;
@@ -125,8 +130,10 @@ export function LiveRoom({ roomType, id, video, muted, cameraOff, screenShare, h
   }, [mix.streamer, mix.guests, hostId]);
   useEffect(() => {
     if (!publishRef.current || screenShare === undefined) return;
-    roomRef.current?.localParticipant.setScreenShareEnabled(!!screenShare, { audio: true, resolution: { width: 1920, height: 1080, frameRate: 30 } }).catch(() => {});
-  }, [screenShare]);
+    // ScreenCast: up to 1080p capture; LiveKit adapts bitrate/frame rate. Device audio is optional.
+    roomRef.current?.localParticipant.setScreenShareEnabled(!!screenShare, { audio: screenShareAudio !== false, resolution: { width: 1920, height: 1080, frameRate: 30 } }).catch(() => {});
+  }, [screenShare]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { drawRef.current(); }, [screenLayout, screenSpotlight, keepCamera, screenShareAudio, mix.screen]); // local layout/expand, spotlight and audio mix redraw the same tracks
 
   return (
     <>
@@ -142,7 +149,8 @@ export function LiveRoom({ roomType, id, video, muted, cameraOff, screenShare, h
 }
 
 // Show the main picture (screen share / game feed > host camera > my camera), each guest's live video in their box, and play everyone's audio once.
-function render(lk: any, room: any, el: HTMLElement | null, video: boolean, hostId?: string) {
+type RenderOpts = { layout?: string; spotlight?: string | null; keepCamera?: boolean; screenAudio?: boolean };
+function render(lk: any, room: any, el: HTMLElement | null, video: boolean, hostId?: string, noMain?: boolean, opts: RenderOpts = {}) {
   // Only MY camera preview may be mirrored (front lens + Mirror setting on). Remote video and screen shares never are.
   const mirror = previewMirror(getLiveCamera()) ? "scaleX(-1)" : "none";
   if (!el || !room) return;
@@ -161,33 +169,97 @@ function render(lk: any, room: any, el: HTMLElement | null, video: boolean, host
   const remotes: any[] = Array.from(room.remoteParticipants.values());
   const pubs = remotes.flatMap((p: any) => Array.from(p.trackPublications.values()).map((pub: any) => ({ p, pub })));
   for (const { pub } of pubs) {
-    if (pub.track && pub.kind === "audio") { const a = get(pub.track, `a:${pub.trackSid}`); a.style.display = "none"; }
+    if (pub.track && pub.kind === "audio") {
+      const a = get(pub.track, `a:${pub.trackSid}`) as HTMLAudioElement;
+      a.style.display = "none";
+      // Independent ScreenCast device-audio volume + automatic ducking while anyone is speaking.
+      if (pub.source === lk.Track.Source.ScreenShareAudio) {
+        const base = getMixer().screen ?? 1;
+        a.volume = Math.max(0, Math.min(1, base * (someoneSpeaking() ? 0.55 : 1)));
+      }
+    }
   }
   if (!video) return prune();
   const meHost = !!hostId && room.localParticipant.identity === hostId;
   const vids = pubs.filter(({ pub }) => pub.track && pub.kind === "video");
-  const pick = vids.find(({ pub }) => pub.source === lk.Track.Source.ScreenShare)
-    ?? vids.find(({ p }) => p.identity.endsWith("_game"))
-    ?? (meHost ? undefined : vids.find(({ p }) => (!hostId || p.identity === hostId) && !getTiles().rects[p.identity]) ?? vids.find(({ p }) => !getTiles().rects[p.identity]));
   const localScreen = Array.from(room.localParticipant.trackPublications.values()).find((pub: any) => pub.source === lk.Track.Source.ScreenShare && pub.track) as any;
   const localCam = Array.from(room.localParticipant.trackPublications.values()).find((pub: any) => pub.source === lk.Track.Source.Camera && pub.track) as any;
-  const iAmGuest = !!getTiles().rects[room.localParticipant.identity]; // in a tile (guest box or split screen): not full screen
-  const track = pick?.pub.track ?? localScreen?.track ?? (iAmGuest ? undefined : localCam?.track);
+  const meId = room.localParticipant.identity;
+  const camTracks: { identity: string; track: any; local: boolean }[] = [
+    ...(localCam ? [{ identity: meId, track: localCam.track, local: true }] : []),
+    ...vids.filter(({ pub }) => pub.source === lk.Track.Source.Camera).map(({ p, pub }) => ({ identity: p.identity, track: pub.track, local: false })),
+  ];
+  // ScreenCast: every shared screen (remote shares + my own local capture).
+  const screenTracks: { identity: string; track: any; local: boolean }[] = [
+    ...(localScreen ? [{ identity: meId, track: localScreen.track, local: true }] : []),
+    ...vids.filter(({ pub }) => pub.source === lk.Track.Source.ScreenShare).map(({ p, pub }) => ({ identity: p.identity, track: pub.track, local: false })),
+  ];
+  const screenTrack = opts.spotlight ? screenTracks.find((s) => s.identity === opts.spotlight) ?? screenTracks[0] : screenTracks[0];
+  const place = (track: any, key: string, style: Record<string, string>, muted = true, mirrorIt = false) => {
+    const v = get(track, key) as HTMLVideoElement;
+    Object.assign(v.style, { position: "absolute", objectFit: "cover", borderRadius: "0", transform: mirrorIt ? mirror : "none", ...style });
+    v.muted = muted;
+    el.appendChild(v);
+  };
+  if (screenTrack && !noMain) {
+    // Resolve Smart Layout from the number of live cameras; a viewer's local expand overrides only their own layout.
+    const rawLayout = opts.layout || "smart";
+    const layout = rawLayout === "smart" ? (camTracks.length <= 1 ? "pip" : camTracks.length === 2 ? "split" : "guest_grid") : rawLayout;
+    const showCams = opts.keepCamera !== false && layout !== "full";
+    const hostCam = camTracks.find((c) => hostId && c.identity === hostId) ?? camTracks[0];
+    const camBox = (c: { identity: string; track: any; local: boolean }, box: { left: string; top: string; width: string; height: string }, key: string) => {
+      place(c.track, `sc-cam:${c.identity}:${c.track.sid}:${key}`, { ...box, borderRadius: "12px", border: "1.5px solid rgba(245,194,74,0.75)", backgroundColor: "#000" }, true, c.local);
+    };
+    if (layout === "pip") {
+      place(screenTrack.track, `sc:${screenTrack.identity}:${screenTrack.track.sid}`, { left: "0", top: "0", width: "100%", height: "100%" });
+      if (showCams && hostCam) camBox(hostCam, { left: "70%", top: "60%", width: "26%", height: "30%" }, "pip");
+    } else if (layout === "split") {
+      place(screenTrack.track, `sc:${screenTrack.identity}:${screenTrack.track.sid}`, { left: "0", top: "0", width: "62%", height: "100%" });
+      if (showCams) {
+        const cams = camTracks.slice(0, 3);
+        const h = `${100 / Math.max(1, cams.length)}%`;
+        cams.forEach((c, i) => camBox(c, { left: "62%", top: `${i * (100 / Math.max(1, cams.length))}%`, width: "38%", height: h }, `split-${i}`));
+      }
+    } else if (layout === "guest_grid") {
+      place(screenTrack.track, `sc:${screenTrack.identity}:${screenTrack.track.sid}`, { left: "0", top: "0", width: "100%", height: "62%" });
+      if (showCams) {
+        const cams = camTracks.slice(0, 6);
+        const cols = cams.length <= 2 ? Math.max(1, cams.length) : Math.min(3, cams.length);
+        const rows = Math.ceil(cams.length / cols);
+        cams.forEach((c, i) => camBox(c, { left: `${(i % cols) * (100 / cols)}%`, top: `${62 + Math.floor(i / cols) * (38 / rows)}%`, width: `${100 / cols}%`, height: `${38 / rows}%` }, `grid-${i}`));
+      }
+    } else if (layout === "spotlight") {
+      place(screenTrack.track, `sc:${screenTrack.identity}:${screenTrack.track.sid}`, { left: "0", top: "0", width: "100%", height: "100%" });
+      if (showCams) {
+        const cams = camTracks.slice(0, 4);
+        cams.forEach((c, i) => camBox(c, { left: `${5 + i * 23}%`, top: "76%", width: "20%", height: "19%" }, `spot-${i}`));
+      }
+    } else { // full, including a viewer's local expanded view
+      place(screenTrack.track, `sc:${screenTrack.identity}:${screenTrack.track.sid}`, { left: "0", top: "0", width: "100%", height: "100%" });
+    }
+    prune();
+    return;
+  }
+  // No shared screen: the original full-screen camera / battle / guest-box rendering stays unchanged.
+  const pick = noMain ? undefined : vids.find(({ p }) => p.identity.endsWith("_game"))
+    ?? (meHost ? undefined : vids.find(({ p }) => (!hostId || p.identity === hostId) && !getTiles().rects[p.identity]) ?? vids.find(({ p }) => !getTiles().rects[p.identity]));
+  const iAmGuest = !!getTiles().rects[meId]; // in a tile (guest box or split screen): not full screen
+  const track = noMain ? undefined : pick?.pub.track ?? (iAmGuest ? undefined : localCam?.track);
   if (track) {
     const v = get(track, `main:${track.sid}`) as HTMLVideoElement;
-    Object.assign(v.style, { position: "static", left: "", top: "", borderRadius: "0", width: "100%", height: "100%", objectFit: "cover", transform: !pick && !localScreen ? mirror : "none" });
+    Object.assign(v.style, { position: "static", left: "", top: "", borderRadius: "0", width: "100%", height: "100%", objectFit: "cover", transform: !pick ? mirror : "none" });
     v.muted = true;
     el.appendChild(v);
   }
   // guest boxes: real-time WebRTC video drawn exactly where each box sits (adaptive stream picks the small layer)
   const box = el.getBoundingClientRect();
   for (const [uid, r] of Object.entries(getTiles().rects)) {
-    const t = uid === room.localParticipant.identity ? localCam?.track
+    const t = uid === meId ? localCam?.track
       : vids.find(({ p, pub }) => p.identity === uid && pub.source === lk.Track.Source.Camera)?.pub.track;
     if (!t) continue;
     const v = get(t, `tile:${uid}:${t.sid}`) as HTMLVideoElement;
     Object.assign(v.style, { position: "absolute", left: `${r.x - box.left}px`, top: `${r.y - box.top}px`, width: `${r.w}px`, height: `${r.h}px`, objectFit: "cover", borderRadius: `${r.r ?? 12}px`,
-      transform: uid === room.localParticipant.identity ? mirror : "none" });
+      transform: uid === meId ? mirror : "none" });
     v.muted = true;
     el.appendChild(v);
   }

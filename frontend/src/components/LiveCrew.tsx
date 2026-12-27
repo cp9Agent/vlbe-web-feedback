@@ -182,14 +182,21 @@ export function GuestPanel({ sid, lv, isMinor }: { sid: string; lv?: LiveState; 
 }
 
 // Tap a name in live chat: profile, security team, guest invite, kick.
-export function ChatUserSheet({ sid, target, lv, hostId, onClose, onReport }: { sid: string; target: { user_id: string; name: string; msg_id?: string } | null; lv?: LiveState; hostId?: string; onClose: () => void; onReport?: (t: ReportTarget) => void }) {
+export function ChatUserSheet({ sid, target, lv, hostId, onClose, onReport, myRole, targetIsSecurity, targetIsOpposing }: { sid: string; target: { user_id: string; name: string; msg_id?: string } | null; lv?: LiveState; hostId?: string; onClose: () => void; onReport?: (t: ReportTarget) => void; myRole?: "host" | "security" | "viewer" | "admin" | null; targetIsSecurity?: boolean; targetIsOpposing?: boolean }) {
   const router = useRouter();
   const qc = useQueryClient();
-  const isHost = lv?.my_role === "host";
+  // In battle chat each host's side has its own role: the opposing host / RΞF ship viewer-only controls.
+  const role = myRole !== undefined ? myRole : lv?.my_role;
+  const isHost = role === "host";
+  const isAdmin = role === "admin";
   const myId = useAuth().user?.user_id;
-  const canMod = isHost || lv?.my_role === "security";
+  const canMod = isHost || role === "security" || isAdmin;
   const prof = useQuery({ queryKey: ["user-live", target?.user_id, hostId], queryFn: () => api<any>(`/users/${target!.user_id}?family_of=${hostId ?? ""}`), enabled: !!target });
   const p = prof.data;
+  // Match the server: nobody kicks the streamer or a platform admin; RΞF crew cannot kick
+  // fellow security crew or the opposing host/team/RΞF. Admins can moderate all of those except the streamer.
+  const targetIsStreamer = !!hostId && target?.user_id === hostId;
+  const canKick = canMod && !p?.vybe_security && !targetIsStreamer && (isHost || isAdmin || (!targetIsSecurity && !targetIsOpposing));
   const inBox = (lv?.guests ?? []).some((g) => g.user_id === target?.user_id);
   const close = () => { onClose(); qc.invalidateQueries({ queryKey: ["live", sid] }); };
   return (
@@ -217,7 +224,7 @@ export function ChatUserSheet({ sid, target, lv, hostId, onClose, onReport }: { 
       {isHost && !inBox && (
         <Button testID="chat-user-invite" title="Invite to a guest box" variant="secondary" icon="videocam-outline" onPress={async () => { await act(`/streams/${sid}/guests/invite`, { user_id: target!.user_id }, "Invite sent"); close(); }} />
       )}
-      {canMod && !p?.vybe_security && (
+      {canKick && (
         <Button testID="chat-user-kick" title="Kick from this live" icon="exit-outline" onPress={async () => { await act(`/streams/${sid}/kick`, { user_id: target!.user_id }, "Removed from your live"); close(); }} />
       )}
       {!!onReport && target?.msg_id && target.user_id !== myId && (

@@ -2,7 +2,7 @@ import { useSyncExternalStore } from "react";
 import { Platform } from "react-native";
 
 import { storage } from "@/src/utils/storage";
-import { camExposure, camFocus, camInfo, camTorch, camZoom } from "@/src/vision/engine";
+import { camDarkness, camExposure, camFocus, camInfo, camTorch, camZoom } from "@/src/vision/engine";
 
 // One source of truth for the live/call camera, shared by hosts, co-hosts, guests and calls.
 // Three independent things:
@@ -19,10 +19,11 @@ type State = {
   want: Facing; actual: Facing; mirrorPreview: boolean; switching: boolean; lastMs: number | null; error: string | null;
   // zoom is what the streamer sees on the buttons (0.5 = ultra-wide). live: a LiveKit camera track is running.
   zoom: number; minZoom: number; maxZoom: number; focus: FocusMark | null; cameraId: string | null; live: boolean;
-  torch: boolean; torchOk: boolean; ev: number; evMin: number; evMax: number;
+  torch: boolean; torchOk: boolean; torchLevels: boolean; torchLevel: number; ev: number; evMin: number; evMax: number;
 };
-const FALLBACK = { zoom: 1, minZoom: 1, maxZoom: Platform.OS === "web" ? 1 : 5, focus: null, torch: false, torchOk: false, ev: 0, evMin: 0, evMax: 0 };
-let state: State = { want: "front", actual: "front", mirrorPreview: true, switching: false, lastMs: null, error: null, cameraId: null, live: false, ...FALLBACK };
+const FALLBACK = { zoom: 1, minZoom: 1, maxZoom: Platform.OS === "web" ? 1 : 5, focus: null, torch: false, torchOk: false, torchLevels: false, ev: 0, evMin: 0, evMax: 0 };
+let state: State = { want: "front", actual: "front", mirrorPreview: true, switching: false, lastMs: null, error: null, cameraId: null, live: false, torchLevel: 1, ...FALLBACK };
+storage.getItem("live_torch_level", "1").then((v) => { const n = parseFloat(String(v)); if (n > 0 && n <= 1) set({ torchLevel: n }); }).catch(() => {});
 const subs = new Set<() => void>();
 const set = (p: Partial<State>) => { state = { ...state, ...p }; subs.forEach((f) => f()); };
 
@@ -92,7 +93,7 @@ function lensReady() {
   const onUltra = !!ultra?.on && !!i?.isUltraWide;
   set({ ...FALLBACK, live: true, zoom: onUltra ? 0.5 : 1,
     minZoom: onUltra || ultra ? 0.5 : Math.min(1, i?.minZoom ?? 1), maxZoom: onUltra ? 1 : Math.max(1, i?.maxZoom ?? 1),
-    torchOk: !!i?.torch, evMin: i?.evMin ?? 0, evMax: i?.evMax ?? 0 });
+    torchOk: !!i?.torch, torchLevels: !!i?.torchLevels, evMin: i?.evMin ?? 0, evMax: i?.evMax ?? 0 });
   camFocus(-1, -1, nid(), front());
 }
 
@@ -159,6 +160,15 @@ export function setExposure(ev: number) {
   if (web) { if (webCaps().exposureCompensation) webApply({ exposureCompensation: v }).catch(() => {}); return; }
   camExposure(v, nid(), front());
 }
+/** Dim the light, 5%..100% (remembered). Applied live while it's on. */
+export function setTorchLevel(level: number) {
+  const v = Math.max(0.05, Math.min(1, Math.round(level * 20) / 20));
+  set({ torchLevel: v });
+  storage.setItem("live_torch_level", String(v)).catch(() => {});
+  if (state.torch && current && !web) camTorch(true, v, nid(), front());
+}
+/** Smart Low Light: 0 bright .. 1 very dark, null when this camera can't tell. */
+export const roomDarkness = (): number | null => (current ? camDarkness(nid(), front()) : null);
 /** The phone's light (back camera). */
 export function setTorch(on: boolean) {
   const back = current ? state.actual === "back" : state.want === "back";
@@ -167,7 +177,7 @@ export function setTorch(on: boolean) {
     webApply({ torch: on }).then(() => set({ torch: on, error: null })).catch(() => { webAdv = { ...webAdv, torch: false }; set({ torch: false, error: "The light couldn't turn on on this camera" }); });
     return;
   }
-  if (camTorch(on, nid(), front())) set({ torch: on, error: null });
+  if (camTorch(on, state.torchLevel, nid(), front())) set({ torch: on, error: null });
   else set({ torch: false, error: "The light couldn't turn on on this phone" });
 }
 

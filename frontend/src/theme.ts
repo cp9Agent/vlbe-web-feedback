@@ -1,7 +1,7 @@
 // Design tokens (keys match the "color" block of /app/design_guidelines.json).
 // Plain key = background, `on` key = text/icon on top of it.
 import { useMemo, useSyncExternalStore } from "react";
-import { Appearance, Platform, StyleSheet, useColorScheme } from "react-native";
+import { Appearance, Platform, StyleSheet, useColorScheme, type ImageStyle, type TextStyle, type ViewStyle } from "react-native";
 
 import { material, type Material, useGlass } from "@/src/glass/materials";
 
@@ -224,8 +224,11 @@ export function useTheme(): { scheme: ColorScheme; colors: ThemeColors } {
   return { scheme, colors };
 }
 
-export function makeStyles<T extends StyleSheet.NamedStyles<T> | StyleSheet.NamedStyles<any>>(
-  factory: (colors: ThemeColors) => T & StyleSheet.NamedStyles<any>,
+// React Native 0.88 removed the public StyleSheet.NamedStyles type, so keep the local shape.
+type NamedStyles<T> = { [P in keyof T]: ViewStyle | TextStyle | ImageStyle };
+
+export function makeStyles<T extends NamedStyles<T> | NamedStyles<any>>(
+  factory: (colors: ThemeColors) => T & NamedStyles<any>,
 ): () => T {
   return function useStyles(): T {
     const { colors, scheme } = useTheme();

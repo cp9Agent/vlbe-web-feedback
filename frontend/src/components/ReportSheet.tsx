@@ -11,7 +11,7 @@ export type ReportTarget = { kind: ReportKind; id: string; label: string };
 
 const REASONS = [
   ["spam", "Spam"], ["harassment", "Harassment or bullying"], ["hate", "Hate speech"], ["nudity", "Nudity or sexual content"],
-  ["violence", "Violence or threats"], ["child_safety", "Child safety"], ["scam", "Scam or fraud"], ["other", "Something else"],
+  ["violence", "Violence or threats"], ["child_safety", "Child safety"], ["scam", "Scam or fraud"], ["copyright", "Copyright infringement"], ["other", "Something else"],
 ] as const;
 
 // Report anything to the VlBΞ team; it lands in the admin panel's Reports tab.

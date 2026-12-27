@@ -24,7 +24,7 @@ import kotlin.math.roundToInt
 // regions, exposure compensation and the torch. Same session, same surface: no restart. If any step isn't
 // possible on a phone, the caller falls back to the GPU versions (crop zoom, brightness) or reports "not available".
 object CamCtl {
-  private var torch = false; private var zoom = 1f; private var ev = 0; private var spot: FloatArray? = null
+  private var torch = false; private var torchLevel = 1f; private var zoom = 1f; private var ev = 0; private var spot: FloatArray? = null
   private var lastSession: Any? = null
 
   private fun field(o: Any?, name: String): Any? {
@@ -35,6 +35,22 @@ object CamCtl {
     return null
   }
 
+  // Smart Low Light: what the sensor reports for each frame of our repeating request
+  @Volatile private var iso = 0; @Volatile private var expNs = 0L; private var requested = false
+  private val results = object : CameraCaptureSession.CaptureCallback() {
+    override fun onCaptureCompleted(session: CameraCaptureSession, request: CaptureRequest, result: android.hardware.camera2.TotalCaptureResult) {
+      result.get(android.hardware.camera2.CaptureResult.SENSOR_SENSITIVITY)?.let { iso = it }
+      result.get(android.hardware.camera2.CaptureResult.SENSOR_EXPOSURE_TIME)?.let { expNs = it }
+    }
+  }
+  // Torch brightness (Android 15+ phones that support it), looked up by name so older SDKs still compile
+  @Suppress("UNCHECKED_CAST")
+  private val strengthKey: CaptureRequest.Key<Int>? = try { CaptureRequest::class.java.getField("FLASH_STRENGTH_LEVEL").get(null) as CaptureRequest.Key<Int> } catch (_: Throwable) { null }
+  @Suppress("UNCHECKED_CAST")
+  private fun strengthMax(ch: CameraCharacteristics): Int = try {
+    (ch.get(CameraCharacteristics::class.java.getField("FLASH_TORCH_STRENGTH_MAX_LEVEL").get(null) as CameraCharacteristics.Key<Int>)) ?: 1
+  } catch (_: Throwable) { 1 }
+
   private class S(val dev: CameraDevice, val cs: CameraCaptureSession, val surface: Surface, val handler: Handler, val fps: Range<Int>, val ch: CameraCharacteristics)
 
   private fun session(ctx: ReactContext?, trackId: String): S? = try {
@@ -43,7 +59,7 @@ object CamCtl {
     val mod = ctx?.getNativeModule(cls)
     val tracks = field(field(mod, "getUserMediaImpl"), "tracks") as? Map<*, *>
     val s = field(field(field(tracks?.get(trackId), "videoCaptureController"), "videoCapturer"), "currentSession")
-    if (s !== lastSession) { lastSession = s; torch = false; zoom = 1f; ev = 0; spot = null } // new lens / restarted camera
+    if (s !== lastSession) { lastSession = s; torch = false; zoom = 1f; ev = 0; spot = null; requested = false } // new lens / restarted camera
     val dev = field(s, "cameraDevice") as CameraDevice
     val fmt = field(s, "captureFormat")
     val fr = field(fmt, "framerate")
@@ -63,7 +79,7 @@ object CamCtl {
     val step = s.ch.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP)?.toFloat() ?: 0f
     return JSONObject().put("hw", true)
       .put("minZoom", (zr?.lower ?: 1f).toDouble()).put("maxZoom", min(zr?.upper ?: 1f, 10f).toDouble()) // no ZOOM_RATIO (Android < 11): GPU zoom
-      .put("torch", s.ch.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true)
+      .put("torch", s.ch.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true).put("torchLevels", strengthMax(s.ch) > 1)
       .put("evMin", if (evr != null && step > 0) max(-2f, evr.lower * step).toDouble() else 0.0)
       .put("evMax", if (evr != null && step > 0) min(2f, evr.upper * step).toDouble() else 0.0)
       .toString()
@@ -77,7 +93,11 @@ object CamCtl {
     b.set(CaptureRequest.CONTROL_AE_LOCK, false)
     b.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO)
     b.addTarget(s.surface)
-    if (torch) b.set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_TORCH)
+    if (torch) {
+      b.set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_TORCH)
+      val mx = strengthMax(s.ch)
+      if (mx > 1) strengthKey?.let { b.set(it, (torchLevel * mx).roundToInt().coerceIn(1, mx)) }
+    }
     if (Build.VERSION.SDK_INT >= 30 && zoomRange(s.ch) != null) b.set(CaptureRequest.CONTROL_ZOOM_RATIO, zoom)
     b.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, ev)
     spot?.let { (bx, by) ->
@@ -89,7 +109,8 @@ object CamCtl {
       if ((s.ch.get(CameraCharacteristics.CONTROL_MAX_REGIONS_AE) ?: 0) > 0) b.set(CaptureRequest.CONTROL_AE_REGIONS, m)
     }
     val req = b.build()
-    s.handler.post { try { s.cs.setRepeatingRequest(req, null, s.handler) } catch (t: Throwable) { Log.w("VlbeVision", "camera request failed", t) } }
+    requested = true
+    s.handler.post { try { s.cs.setRepeatingRequest(req, results, s.handler) } catch (t: Throwable) { Log.w("VlbeVision", "camera request failed", t) } }
     true
   } catch (t: Throwable) { Log.w("VlbeVision", "camera request failed", t); false }
 
@@ -98,10 +119,16 @@ object CamCtl {
     val zr = zoomRange(s.ch) ?: return false
     zoom = z.coerceIn(zr.lower, zr.upper); return apply(s)
   }
-  fun setTorch(ctx: ReactContext?, trackId: String, on: Boolean): Boolean {
+  fun setTorch(ctx: ReactContext?, trackId: String, on: Boolean, level: Float): Boolean {
     val s = session(ctx, trackId) ?: return false
     if (s.ch.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) != true) return false
-    torch = on; return apply(s)
+    torch = on; torchLevel = level.coerceIn(0.05f, 1f); return apply(s)
+  }
+  fun light(ctx: ReactContext?, trackId: String): String {
+    val s = session(ctx, trackId) ?: return "{}"
+    if (!requested) apply(s) // start our request so the sensor reports ISO / exposure
+    val maxIso = s.ch.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE)?.upper ?: 0
+    return JSONObject().put("iso", iso).put("maxIso", maxIso).put("exp", expNs / 1e9).toString()
   }
   fun setEv(ctx: ReactContext?, trackId: String, stops: Float): Boolean {
     val s = session(ctx, trackId) ?: return false

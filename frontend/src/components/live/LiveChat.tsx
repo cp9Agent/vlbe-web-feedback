@@ -19,8 +19,8 @@ type Row = { t: "msg"; m: Msg } | { t: "gift"; e: GiftEvent; g?: Gift };
 const NAME_COLORS = ["#E8D48A", "#F2B8C6", "#A8D8E8", "#C9E5B0", "#F5C9A0", "#D2C2EE", "#B5E3D0"];
 const SIZES = [130, 210, 320];
 
-const ChatRow = memo(function ChatRow({ m, me, rank, tr, palette, onUser, onLong }: {
-  m: Msg; me?: string; rank?: number; tr?: string; palette: string[]; onUser: (m: Msg) => void; onLong: (m: Msg) => void;
+export const ChatRow = memo(function ChatRow({ m, me, rank, tr, palette, bubble, frame, secLabel, rifFor, onUser, onLong }: {
+  m: Msg; me?: string; rank?: number; tr?: string; palette: string[]; bubble?: string; frame?: string; secLabel?: string; rifFor?: string; onUser: (m: Msg) => void; onLong: (m: Msg) => void;
 }) {
   const fb = (m as any).fb as (FamilyBadgeData & { chat_color?: string; sub?: boolean }) | null;
   const perk = !!fb?.sub;
@@ -28,12 +28,12 @@ const ChatRow = memo(function ChatRow({ m, me, rank, tr, palette, onUser, onLong
   const special = m.kind === "thank_gift" || m.kind === "scheme_gift" || m.kind === "tier_up";
   return (
     <Pressable testID={`stream-chat-msg-${m.id}`} disabled={!m.user_id || m.user_id === me} onPress={() => onUser(m)} onLongPress={() => onLong(m)}
-      style={[c.bubble, special && c.bubbleGold]}>
+      style={[c.bubble, special && c.bubbleGold, bubble ? { backgroundColor: bubble } : null, frame ? { borderWidth: 1, borderColor: frame } : null]}>
       {perk && m.kind !== "join" ? <FamilyFramedAvatar testID={`chat-family-avatar-${m.id}`} uri={(m as any).fav} name={m.name} fb={fb!} />
         : m.kind !== "join" && <Avatar uri={m.av} name={m.name} size={22} />}
       <Text style={c.text}>
         {m.is_host && <Text testID={`chat-host-badge-${m.id}`} style={c.tagHost}> HOST </Text>}
-        {m.sec && <Text testID={`chat-mod-badge-${m.id}`} style={c.tagMod}> MOD </Text>}
+        {m.sec && <Text testID={`chat-mod-badge-${m.id}`} style={c.tagMod}> {secLabel ?? "MOD"} </Text>}
         {m.sub && <Text testID="chat-sub-badge" style={{ color: LUX.gold }}>★ </Text>}
         <Text style={[c.name, { color }, nameTextStyle(m.ns)]}>{m.name}</Text>
         {!!m.fam && <Text testID={`chat-family-${m.id}`} style={c.fam}> 👪{m.fam}</Text>}
@@ -43,9 +43,10 @@ const ChatRow = memo(function ChatRow({ m, me, rank, tr, palette, onUser, onLong
           : m.kind === "join" ? <Text testID={`chat-join-${m.id}`} style={c.join}> {m.sec ? "(security) " : ""}{m.text}</Text>
           : <>  <UT>{tr ?? m.text}</UT>{!!tr && <Text testID={`chat-translated-${m.id}`}> 🌐</Text>}</>}
       </Text>
-      {(m.sec || !!rank || (!!fb && !(perk && m.kind !== "join"))) && (
+      {(m.sec || !!rifFor || !!rank || (!!fb && !(perk && m.kind !== "join"))) && (
         <View style={c.badges}>
           {m.sec && <GoldRibbon testID={`chat-security-ribbon-${m.id}`} size={14} />}
+          {!!rifFor && <Text testID={`chat-rif-for-${m.id}`} style={c.rifFor}>RΞF for {rifFor}</Text>}
           {!!rank && <RankTrophy rank={rank} testID={`chat-trophy-${m.id}`} />}
           {!!fb && !(perk && m.kind !== "join") && <FamilyBadge testID={`chat-family-badge-${m.id}`} fb={fb} size={14} />}
         </View>
@@ -54,7 +55,7 @@ const ChatRow = memo(function ChatRow({ m, me, rank, tr, palette, onUser, onLong
   );
 });
 
-const GiftRow = memo(function GiftRow({ e, g }: { e: GiftEvent; g?: Gift }) {
+export const GiftRow = memo(function GiftRow({ e, g }: { e: GiftEvent; g?: Gift }) {
   return (
     <View testID={`chat-gift-${e.id}`} style={[c.bubble, c.bubbleGold]}>
       <Avatar uri={e.sender_avatar} name={e.sender_name} size={22} />
@@ -122,6 +123,7 @@ const c = StyleSheet.create({
   tagHost: { fontSize: 9, fontWeight: "900", color: LUX.obsidian, backgroundColor: LUX.gold, letterSpacing: 0.5 },
   tagMod: { fontSize: 9, fontWeight: "900", color: LUX.pearl, backgroundColor: "rgba(80,120,220,0.85)", letterSpacing: 0.5 },
   badges: { flexDirection: "row", alignItems: "center", gap: 3, marginTop: 2 },
+  rifFor: { color: LUX.gold, fontFamily: font, fontWeight: "800", fontSize: 9, marginLeft: 2 },
   tools: { flexDirection: "row", gap: 14, marginBottom: 6 },
   empty: { color: LUX.muted, fontFamily: font, fontSize: 13 },
   showPill: { flexDirection: "row", alignItems: "center", gap: 6, alignSelf: "flex-start", minHeight: 36, paddingHorizontal: 12, borderRadius: 18,

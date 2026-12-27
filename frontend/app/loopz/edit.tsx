@@ -1,0 +1,218 @@
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useLocalSearchParams, useRouter } from "expo-router";
+import { useEffect, useState } from "react";
+import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+
+import { api } from "@/src/api";
+import { useAuth } from "@/src/auth";
+import { Icon, toast } from "@/src/components/ui";
+import { LOOPZ_CATEGORIES, type LoopzPost } from "@/src/loopz";
+import { BRAND, font, radius, spacing } from "@/src/theme";
+
+const GOLD = "#E2B04A";
+const INK = "#FFFFFF";
+const DIM = "rgba(255,255,255,0.62)";
+const CARD = "rgba(255,255,255,0.06)";
+const EDGE = "rgba(255,255,255,0.12)";
+
+// Edit a published LOOPZ: caption, hashtags, audience, permissions, tags and schedule; pin, archive or delete.
+export default function LoopzEditScreen() {
+  const { id } = useLocalSearchParams<{ id: string }>();
+  const router = useRouter();
+  const insets = useSafeAreaInsets();
+  const qc = useQueryClient();
+  const { user } = useAuth();
+  const q = useQuery<LoopzPost>({ queryKey: ["loopz-edit", id], queryFn: () => api(`/loopz/${id}`), enabled: !!id });
+  const post = q.data;
+  const lz = post?.loopz;
+  const [caption, setCaption] = useState("");
+  const [hashtags, setHashtags] = useState("");
+  const [category, setCategory] = useState("lifestyle");
+  const [audience, setAudience] = useState<"all" | "followers" | "close" | "private">("all");
+  const [location, setLocation] = useState("");
+  const [tagged, setTagged] = useState("");
+  const [comments, setComments] = useState(true);
+  const [remix, setRemix] = useState(true);
+  const [cont, setCont] = useState(true);
+  const [download, setDownload] = useState(true);
+  const [reuse, setReuse] = useState(true);
+  const [gifts, setGifts] = useState(true);
+  const [sensitive, setSensitive] = useState(false);
+  const [ai, setAi] = useState(false);
+  const [paid, setPaid] = useState(false);
+  const [scheduled, setScheduled] = useState("");
+  const [busy, setBusy] = useState("");
+  const [hydrated, setHydrated] = useState(false);
+
+  useEffect(() => {
+    if (!post || !lz || hydrated) return;
+    setCaption(post.caption || "");
+    setHashtags((lz.hashtags || []).join(" "));
+    setCategory(lz.category || "lifestyle");
+    setAudience(lz.audience || "all");
+    setLocation(lz.location || "");
+    setTagged((lz.tagged_users || []).join(", "));
+    const p = lz.permissions || ({} as any);
+    setComments(p.comments !== false); setRemix(p.remix !== false); setCont(p.continue !== false);
+    setDownload(p.download !== false); setReuse(p.sound_reuse !== false); setGifts(p.gifts !== false);
+    const d = lz.disclosures || [];
+    setSensitive(d.includes("sensitive")); setAi(d.includes("ai_generated")); setPaid(d.includes("paid_partnership"));
+    setScheduled(lz.scheduled_at ? String(lz.scheduled_at).slice(0, 16) : "");
+    setHydrated(true);
+  }, [post, lz, hydrated]);
+
+  const invalidate = () => {
+    qc.invalidateQueries({ queryKey: ["loopz-feed"] });
+    qc.invalidateQueries({ queryKey: ["loopz-edit", id] });
+    qc.invalidateQueries({ queryKey: ["loopz-start", id] });
+    qc.invalidateQueries({ queryKey: ["user-posts"] });
+  };
+
+  const save = async () => {
+    if (!post || busy) return;
+    if (post.author?.user_id && user?.user_id && post.author.user_id !== user.user_id && user.role !== "admin") {
+      toast("You can only edit your own LOOPZ"); return;
+    }
+    setBusy("save");
+    try {
+      const disclosures = [sensitive ? "sensitive" : null, ai ? "ai_generated" : null, paid ? "paid_partnership" : null].filter(Boolean);
+      const tags = hashtags.split(/[\s,]+/).map((x) => x.replace(/^#+/, "").trim()).filter(Boolean);
+      const taggedUsers = tagged.split(/[,\s]+/).map((x) => x.replace(/^@+/, "").trim()).filter(Boolean);
+      const body: any = {
+        caption,
+        loopz: {
+          hashtags: tags, category, audience, location: location.trim() || null, tagged_users: taggedUsers,
+          permissions: { comments, remix, continue: cont, download, sound_reuse: reuse, gifts },
+          disclosures: disclosures.length ? disclosures : ["none"],
+          scheduled_at: scheduled.trim() ? new Date(scheduled.trim()).toISOString() : null,
+        },
+      };
+      await api(`/loopz/${id}`, { method: "PATCH", body });
+      invalidate();
+      toast("LOOPZ updated");
+      router.back();
+    } catch (e: any) { toast(e?.message || "Couldn't save changes"); }
+    finally { setBusy(""); }
+  };
+
+  const action = async (kind: "pin" | "archive" | "delete") => {
+    if (busy) return;
+    setBusy(kind);
+    try {
+      if (kind === "delete") {
+        if (Platform.OS === "web" && typeof window !== "undefined" && !window.confirm("Delete this LOOPZ? This can't be undone.")) { setBusy(""); return; }
+        await api(`/loopz/${id}`, { method: "DELETE" });
+        toast("LOOPZ deleted");
+      } else {
+        const r = await api<{ pinned?: boolean; archived?: boolean }>(`/loopz/${id}/${kind}`, { method: "POST", body: {} });
+        toast(kind === "pin" ? (r.pinned ? "Pinned to your profile" : "Unpinned") : (r.archived ? "Archived — only you can see it" : "Restored to your profile"));
+      }
+      invalidate();
+      router.back();
+    } catch (e: any) { toast(e?.message || "Couldn't update this LOOPZ"); }
+    finally { setBusy(""); }
+  };
+
+  const mine = !!post && !!user && post.author?.user_id === user.user_id;
+
+  return (
+    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: BRAND.obsidian }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
+      <View style={[st.header, { paddingTop: insets.top + spacing.sm }]}>
+        <Pressable testID="loopz-edit-back" accessibilityLabel="Back" onPress={() => router.back()} style={st.hIcon}><Icon name="chevron-back" size={24} color={INK} /></Pressable>
+        <Text style={st.title}>Edit LOOPZ</Text>
+        <Pressable testID="loopz-edit-save" accessibilityLabel="Save changes" disabled={!post || !!busy || !mine} onPress={save} style={[st.saveBtn, (!post || !!busy || !mine) && { opacity: 0.4 }]}>
+          {busy === "save" ? <ActivityIndicator color="#1A1305" size="small" /> : <Text style={st.saveText}>Save</Text>}
+        </Pressable>
+      </View>
+      {q.isLoading ? (
+        <View style={st.center}><ActivityIndicator color={GOLD} /><Text style={st.dim}>Loading your LOOPZ…</Text></View>
+      ) : !post || !lz ? (
+        <View style={st.center}><Icon name="alert-circle-outline" size={44} color={GOLD} /><Text style={st.title}>LOOPZ not found</Text><Pressable onPress={() => router.back()} style={st.ghostBtn}><Text style={st.ghostText}>Go back</Text></Pressable></View>
+      ) : !mine ? (
+        <View style={st.center}><Icon name="lock-closed-outline" size={44} color={GOLD} /><Text style={st.title}>Only the creator can edit this LOOPZ</Text></View>
+      ) : (
+        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: spacing.lg, gap: spacing.md, paddingBottom: insets.bottom + 60 }}>
+          <View style={st.card}>
+            <Text style={st.label}>Caption</Text>
+            <TextInput testID="loopz-edit-caption" style={[st.input, { minHeight: 92, textAlignVertical: "top" }]} multiline maxLength={2200} value={caption} onChangeText={setCaption} placeholder="Write a caption…" placeholderTextColor={DIM} />
+            <Text style={st.label}>Hashtags</Text>
+            <TextInput testID="loopz-edit-hashtags" style={st.input} value={hashtags} onChangeText={setHashtags} placeholder="loopz dance gold" placeholderTextColor={DIM} autoCapitalize="none" />
+            <Text style={st.label}>Tagged creators</Text>
+            <TextInput testID="loopz-edit-tagged" style={st.input} value={tagged} onChangeText={setTagged} placeholder="@friend, @creator" placeholderTextColor={DIM} autoCapitalize="none" />
+            <Text style={st.label}>Location (optional)</Text>
+            <TextInput testID="loopz-edit-location" style={st.input} value={location} onChangeText={setLocation} placeholder="City or place" placeholderTextColor={DIM} />
+          </View>
+          <View style={st.card}>
+            <Text style={st.label}>Category</Text>
+            <View style={st.wrap}>{LOOPZ_CATEGORIES.map((c) => (
+              <Pressable key={c} testID={`loopz-edit-cat-${c}`} onPress={() => setCategory(c)} style={[st.chip, category === c && st.chipOn]}>
+                <Text style={[st.chipText, category === c && { color: "#1A1305" }]}>{c[0].toUpperCase() + c.slice(1)}</Text>
+              </Pressable>
+            ))}</View>
+            <Text style={st.label}>Audience</Text>
+            <View style={st.wrap}>{([["all", "Everyone"], ["followers", "Followers"], ["close", "Close friends"], ["private", "Only me"]] as const).map(([k, label]) => (
+              <Pressable key={k} testID={`loopz-edit-aud-${k}`} onPress={() => setAudience(k)} style={[st.chip, audience === k && st.chipOn]}>
+                <Text style={[st.chipText, audience === k && { color: "#1A1305" }]}>{label}</Text>
+              </Pressable>
+            ))}</View>
+            <Text style={st.label}>Schedule (optional)</Text>
+            <TextInput testID="loopz-edit-schedule" style={st.input} value={scheduled} onChangeText={setScheduled} placeholder="YYYY-MM-DDTHH:MM (future time)" placeholderTextColor={DIM} autoCapitalize="none" />
+            <Text style={st.hint}>Leave empty to publish now. Scheduled LOOPZ stay hidden from feeds until that time.</Text>
+          </View>
+          <View style={st.card}>
+            <Text style={st.section}>Permissions</Text>
+            {([
+              ["Comments", comments, setComments], ["Remix", remix, setRemix], ["Continue", cont, setCont],
+              ["Download", download, setDownload], ["Reuse original sound", reuse, setReuse], ["Gifts eligible", gifts, setGifts],
+            ] as [string, boolean, (v: boolean) => void][]).map(([label, val, set]) => (
+              <View key={label} style={st.row}><Text style={st.rowLabel}>{label}</Text><Switch value={val} onValueChange={set} trackColor={{ false: "#3A3542", true: "#8E6D24" }} thumbColor={val ? GOLD : "#E6E0D4"} /></View>
+            ))}
+          </View>
+          <View style={st.card}>
+            <Text style={st.section}>Content disclosures</Text>
+            {([
+              ["Sensitive content warning", sensitive, setSensitive],
+              ["AI-generated content", ai, setAi],
+              ["Paid partnership", paid, setPaid],
+            ] as [string, boolean, (v: boolean) => void][]).map(([label, val, set]) => (
+              <View key={label} style={st.row}><Text style={st.rowLabel}>{label}</Text><Switch value={val} onValueChange={set} trackColor={{ false: "#3A3542", true: "#8E6D24" }} thumbColor={val ? GOLD : "#E6E0D4"} /></View>
+            ))}
+          </View>
+          <View style={st.card}>
+            <Text style={st.section}>Manage</Text>
+            <View style={{ flexDirection: "row", gap: spacing.sm, flexWrap: "wrap" }}>
+              <Pressable testID="loopz-edit-pin" disabled={!!busy} onPress={() => action("pin")} style={st.ghostBtn}><Icon name="pin-outline" size={16} color={INK} /><Text style={st.ghostText}>{lz.pinned ? "Unpin" : "Pin to profile"}</Text></Pressable>
+              <Pressable testID="loopz-edit-archive" disabled={!!busy} onPress={() => action("archive")} style={st.ghostBtn}><Icon name={lz.archived ? "arrow-undo-outline" : "archive-outline"} size={16} color={INK} /><Text style={st.ghostText}>{lz.archived ? "Restore" : "Archive"}</Text></Pressable>
+              <Pressable testID="loopz-edit-delete" disabled={!!busy} onPress={() => action("delete")} style={[st.ghostBtn, { borderColor: "rgba(229,72,77,0.55)" }]}><Icon name="trash-outline" size={16} color="#FF8A8E" /><Text style={[st.ghostText, { color: "#FF8A8E" }]}>Delete</Text></Pressable>
+            </View>
+            <Text style={st.hint}>Archiving hides the LOOPZ from your profile and feeds. Pinned LOOPZ appear first on your profile.</Text>
+          </View>
+        </ScrollView>
+      )}
+    </KeyboardAvoidingView>
+  );
+}
+
+const st = StyleSheet.create({
+  header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: spacing.md, paddingBottom: spacing.sm, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: EDGE },
+  hIcon: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
+  title: { color: INK, fontFamily: font, fontWeight: "900", fontSize: 18, textAlign: "center", flex: 1 },
+  saveBtn: { minWidth: 74, minHeight: 40, borderRadius: 20, backgroundColor: GOLD, alignItems: "center", justifyContent: "center", paddingHorizontal: 16 },
+  saveText: { color: "#1A1305", fontFamily: font, fontWeight: "900", fontSize: 14 },
+  center: { flex: 1, alignItems: "center", justifyContent: "center", gap: spacing.md, padding: spacing.xl },
+  dim: { color: DIM, fontFamily: font, fontSize: 13 },
+  card: { backgroundColor: CARD, borderWidth: 1, borderColor: EDGE, borderRadius: radius.lg, padding: spacing.md, gap: spacing.sm },
+  label: { color: DIM, fontFamily: font, fontWeight: "800", fontSize: 11, textTransform: "uppercase", letterSpacing: 0.7 },
+  section: { color: GOLD, fontFamily: font, fontWeight: "900", fontSize: 13, textTransform: "uppercase", letterSpacing: 0.8 },
+  input: { minHeight: 46, borderRadius: radius.md, borderWidth: 1, borderColor: EDGE, backgroundColor: "rgba(0,0,0,0.25)", paddingHorizontal: spacing.md, paddingVertical: 10, color: INK, fontFamily: font, fontSize: 14 },
+  hint: { color: DIM, fontFamily: font, fontSize: 12, lineHeight: 17 },
+  wrap: { flexDirection: "row", flexWrap: "wrap", gap: spacing.xs },
+  chip: { minHeight: 36, paddingHorizontal: 12, borderRadius: 18, borderWidth: 1, borderColor: EDGE, alignItems: "center", justifyContent: "center" },
+  chipOn: { backgroundColor: GOLD, borderColor: GOLD },
+  chipText: { color: INK, fontFamily: font, fontWeight: "800", fontSize: 12, textTransform: "capitalize" },
+  row: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", minHeight: 44, gap: spacing.md },
+  rowLabel: { color: INK, fontFamily: font, fontWeight: "700", fontSize: 14, flex: 1 },
+  ghostBtn: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 42, paddingHorizontal: 14, borderRadius: 21, borderWidth: 1, borderColor: EDGE, backgroundColor: "rgba(255,255,255,0.04)" },
+  ghostText: { color: INK, fontFamily: font, fontWeight: "800", fontSize: 13 },
+});

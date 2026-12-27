@@ -1,16 +1,15 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useAudioPlayer } from "expo-audio";
-import { Image } from "expo-image";
+import { useSelectionPlayer } from "@/src/components/MusicPlayback";
 import { LinearGradient } from "expo-linear-gradient";
-import { useLocalSearchParams, useRouter } from "expo-router";
-import { useVideoPlayer, VideoView } from "expo-video";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Alert, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ActivityIndicator, Alert, AppState, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import Animated, { cancelAnimation, Easing, useAnimatedStyle, useSharedValue, withSequence, withSpring, withTiming, runOnJS } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { api, imgSrc } from "@/src/api";
-import { StickerView } from "@/src/components/GlimpseStickers";
+import { api } from "@/src/api";
+import { GlimpseRender, normalizeGlimpseEdit } from "@/src/components/GlimpseRender";
+import { StickerView, stickerVisibleAt } from "@/src/components/GlimpseStickers";
 import { GiftSheet } from "@/src/components/gifts";
 import { useAuth } from "@/src/auth";
 import type { Gift } from "@/src/api";
@@ -24,18 +23,6 @@ import { LUX } from "@/src/liveUI";
 import { font, spacing } from "@/src/theme";
 
 const PHOTO_MS = 6000;
-
-function GlimpseVideo({ uri, muted, paused, onDuration, onEnd }: { uri: string; muted: boolean; paused: boolean; onDuration: (ms: number) => void; onEnd: () => void }) {
-  const player = useVideoPlayer(uri, (p) => { p.loop = false; p.play(); });
-  useEffect(() => { player.muted = muted; }, [muted, player]);
-  useEffect(() => { if (paused) player.pause(); else player.play(); }, [paused, player]);
-  useEffect(() => {
-    const a = player.addListener("sourceLoad", (e: any) => { if (e?.duration) onDuration(Math.min(60000, e.duration * 1000)); });
-    const b = player.addListener("playToEnd", onEnd);
-    return () => { a.remove(); b.remove(); };
-  }, [player, onDuration, onEnd]);
-  return <VideoView player={player} nativeControls={false} allowsPictureInPicture={false} contentFit="cover" style={StyleSheet.absoluteFill} />;
-}
 
 // Full-screen Glimpse player: tap right/left to skip, hold to pause, auto-advances to the next person.
 export default function GlimpseViewer() {
@@ -61,6 +48,12 @@ export default function GlimpseViewer() {
   const m = useMaterial();
   const [paused, setPaused] = useState(false);
   const [muted, setMuted] = useState(false);
+  const [playTime, setPlayTime] = useState(0);
+  const [videoPlaying, setVideoPlaying] = useState(false);
+  const [focused, setFocused] = useState(true);
+  const [appActive, setAppActive] = useState(() => AppState.currentState === "active" || AppState.currentState === "unknown");
+  useFocusEffect(useCallback(() => { setFocused(true); return () => setFocused(false); }, []));
+  useEffect(() => { const sub = AppState.addEventListener("change", (s) => setAppActive(s === "active")); return () => sub.remove(); }, []);
   const [text, setText] = useState("");
   const [sheet, setSheet] = useState<"" | "viewers" | "more" | "gift">("");
   const catalog = useQuery({ queryKey: ["gift-catalog"], queryFn: () => api<{ gifts: Gift[] }>("/gifts/catalog"), staleTime: 300000 });
@@ -85,12 +78,15 @@ export default function GlimpseViewer() {
   const seen = useRef(new Set<string>());
   const [answering, setAnswering] = useState(false);
   const hold = paused || !!sheet || !!report || text.length > 0 || answering;
+  // Pause playback when the Glimpse is not visible (route loses focus or app goes to the background).
+  const visibleHold = hold || !focused || !appActive;
   const music = cur?.stickers?.find((s) => s.type === "music") as any;
-  const audio = useAudioPlayer(music?.url ? { uri: music.url } : null);
-  useEffect(() => {
-    if (!music?.url) return;
-    try { audio.muted = muted; if (hold) audio.pause(); else audio.play(); } catch {}
-  }, [music?.url, hold, muted, audio]);
+  const curEdit = useMemo(() => normalizeGlimpseEdit(cur?.edit), [cur?.edit]);
+  // Plays only the selected Glimpse clip, with beat-aligned start, volume, fades, loop and safe mixing with video.
+  const hasVideoAudio = cur?.media_type === "video" && !!cur?.media_path;
+  const musicSync = cur?.media_type === "video" ? { time: playTime, playing: videoPlaying, windowStart: music?.show_start ?? null, windowEnd: music?.show_end ?? null } : null;
+  const { originalGain } = useSelectionPlayer(music ? { ...music, source: music.source ?? "deezer", artist: music.artist ?? "" } : null,
+    { autoPlay: true, paused: visibleHold, muted, hasOriginalAudio: hasVideoAudio, sync: musicSync });
 
   const close = () => { qc.invalidateQueries({ queryKey: ["glimpse-feed"] }); if (router.canGoBack()) router.back(); else router.replace("/"); };
   const nextUser = (dir: 1 | -1) => {
@@ -109,14 +105,15 @@ export default function GlimpseViewer() {
   }, [cur, mine]);
 
   // progress bar; videos report their own length
-  useEffect(() => { setDur(PHOTO_MS); prog.value = 0; setAnswering(false); }, [cur?.glimpse_id, prog]);
+  useEffect(() => { setDur(PHOTO_MS); prog.value = 0; setAnswering(false); setPlayTime(0); setVideoPlaying(false); }, [cur?.glimpse_id, prog]);
   useEffect(() => {
     if (!cur) return;
-    if (hold) { cancelAnimation(prog); return; }
+    if (cur.media_type === "video") return; // video progress follows the real looped video clock
+    if (visibleHold) { cancelAnimation(prog); return; }
     const left = (1 - prog.value) * dur;
-    prog.value = withTiming(1, { duration: left, easing: Easing.linear }, (done) => { if (done && cur.media_type !== "video") runOnJS(next)(); });
+    prog.value = withTiming(1, { duration: left, easing: Easing.linear }, (done) => { if (done) runOnJS(next)(); });
     return () => cancelAnimation(prog);
-  }, [cur?.glimpse_id, hold, dur]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [cur?.glimpse_id, visibleHold, dur]); // eslint-disable-line react-hooks/exhaustive-deps
   const bar = useAnimatedStyle(() => ({ width: `${prog.value * 100}%` }));
   const burstSt = useAnimatedStyle(() => ({ opacity: pop.value, transform: [{ scale: 0.6 + pop.value * 0.9 }, { translateY: -pop.value * 40 }] }));
 
@@ -159,13 +156,31 @@ export default function GlimpseViewer() {
     );
   }
   const owner = ownerUser;
+  const shownStickers = (cur.stickers ?? []).filter((s) => stickerVisibleAt(s, playTime, cur.media_type === "video"));
   return (
     <View testID="glimpse-viewer" style={st.root}>
-      {cur.media_type === "video" && cur.media_path ? (
-        <GlimpseVideo key={cur.glimpse_id} uri={imgSrc(cur.media_path)!.uri} muted={muted} paused={hold} onDuration={setDur} onEnd={next} />
-      ) : cur.media_type === "image" && cur.media_path ? (
-        <Image source={imgSrc(cur.media_path)} style={StyleSheet.absoluteFill} contentFit="cover" transition={reduceMotion ? 0 : 150} />
-      ) : <LinearGradient colors={GLIMPSE_BGS[cur.bg] ?? GLIMPSE_BGS.obsidian} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={StyleSheet.absoluteFill} />}
+      <GlimpseRender
+        key={cur.glimpse_id}
+        testID="glimpse-render"
+        uri={cur.media_path}
+        mediaType={cur.media_type === "video" ? "video" : cur.media_type === "image" ? "image" : "text"}
+        bg={cur.bg}
+        edit={curEdit}
+        paused={visibleHold}
+        muted={muted}
+        volume={music ? originalGain : curEdit.video.originalVolume}
+        loop
+        onDuration={setDur}
+        onEnd={next}
+        onTime={(t) => {
+          if (cur.media_type === "video") {
+            setPlayTime(t);
+            prog.value = dur > 0 ? Math.max(0, Math.min(1, t / (dur / 1000))) : 0;
+          }
+        }}
+        onPlayingChange={setVideoPlaying}
+        style={StyleSheet.absoluteFill}
+      />
       {!!cur.text && <View pointerEvents="none" style={st.textWrap}><Text testID="glimpse-text" style={[st.text, cur.media_type !== "text" && st.textOver]}>{cur.text}</Text></View>}
       <LinearGradient pointerEvents="none" colors={["rgba(0,0,0,0.55)", "transparent"]} style={[st.grad, { top: 0 }]} />
       <LinearGradient pointerEvents="none" colors={["transparent", "rgba(0,0,0,0.6)"]} style={[st.grad, { bottom: 0 }]} />
@@ -208,9 +223,9 @@ export default function GlimpseViewer() {
       </View>
 
       {!!burst && <Animated.Text pointerEvents="none" style={[st.burst, burstSt]}>{burst}</Animated.Text>}
-      {!!cur.stickers?.length && (
+      {!!shownStickers.length && (
         <View testID="glimpse-stickers" style={[st.stickers, { bottom: insets.bottom + (group?.is_me ? 90 : 150) }]} pointerEvents="box-none">
-          {cur.stickers.map((s) => <StickerView key={s.id} s={s} gid={cur.glimpse_id} mine={!!group?.is_me} onChanged={() => list.refetch()} onFocusInput={setAnswering} />)}
+          {shownStickers.map((s) => <StickerView key={s.id} s={s} gid={cur.glimpse_id} mine={!!group?.is_me} onChanged={() => list.refetch()} onFocusInput={setAnswering} />)}
         </View>
       )}
 

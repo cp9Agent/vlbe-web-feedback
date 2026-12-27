@@ -12,8 +12,9 @@ import { Button, Icon } from "@/src/components/ui";
 import { font, graffiti, makeStyles, spacing, useTheme } from "@/src/theme";
 
 const STEPS = [
-  { icon: "home", key: "accent1", title: "Your home", body: "Scroll posts, reels and saved lives from people you follow. The Top 10 Live shows who's most watched right now — hold a card for a 10-second preview." },
-  { icon: "radio", key: "accent3", title: "Going live", body: "Tap Go Live, pick a title and category, then allow your camera and mic. Flip the camera, add filters, set a gift goal, mute gift sounds or make chat subscribers-only." },
+  { icon: "home", key: "accent1", title: "Your home", body: "Scroll posts, LOOPZ and saved lives from people you follow. The LOOPZ for you strip opens the full-screen loop feed; hold a live card for a 10-second preview." },
+  { icon: "film", key: "accent2", title: "VlBΞ LOOPZ", body: "Tap the LOOPZ tab for For You, Following, Friends, Trending and category feeds. Create Quick Loops, use LOOPZ Studio for nondestructive edits, remix or continue other creators, add licensed sounds, publish with permissions and earn gifts. Open LOOPZ Academy from the Home menu for interactive practice." },
+  { icon: "radio", key: "accent3", title: "Going live & ScreenCast", body: "Tap Go Live, pick a title and category, then allow your camera and mic. In a live's More menu choose ScreenCast to share your device screen after explicit consent, pick a layout and approve guest requests. Everyone sees the ScreenCast indicator, and viewers can expand the shared screen locally." },
   { icon: "gift", key: "accent4", title: "Gifts & earnings", body: "Viewers send 3D gifts with coins. Every coin becomes a diamond for you. Cash out from your Wallet — VlBΞ keeps 10% when you cash out." },
   { icon: "chatbubbles", key: "accent5", title: "Chat & calls", body: "Message anyone (they accept your first message). Call people you follow — they allow your first call. Block anyone from Settings." },
   { icon: "color-palette", key: "accent2", title: "Make your page yours", body: "Pick a theme, banner, theme song and your Top 8. After a live ends you can post it to your page's Lives tab." },

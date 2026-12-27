@@ -464,7 +464,7 @@ function Tribes({ onBrowse }: { onBrowse: (tag: string) => void }) {
   );
 }
 
-// Interactions › Gamers: swipe left to pass, right to match; hashtag tribes for every game and community.
+// Worlds › Gamer Match: swipe left to pass, right to match; hashtag tribes for every game and community.
 export function GamerMatch() {
   const s = useStyles();
   const me = useQuery({ queryKey: ["gamer", "me"], queryFn: () => api<{ profile: GamerProfile | null; tribes: string[] }>("/gamer/me") });

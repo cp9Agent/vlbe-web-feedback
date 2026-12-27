@@ -56,7 +56,7 @@ export function visionStats(): VisionStats {
 
 // ---- live camera controls (iOS: AVCaptureDevice; Android: the running Camera2 session, else GPU fallbacks) ----
 // id: iOS the capture deviceId, Android the camera track id.
-export type CamInfo = { hw: boolean; minZoom: number; maxZoom: number; torch: boolean; evMin: number; evMax: number; ultraWide?: string | null; isUltraWide?: boolean };
+export type CamInfo = { hw: boolean; minZoom: number; maxZoom: number; torch: boolean; torchLevels?: boolean; evMin: number; evMax: number; ultraWide?: string | null; isUltraWide?: boolean };
 let gpu = { zoom: false, meter: false, ev: false };
 const syncAssist = () => { assist = gpu.zoom || gpu.meter || gpu.ev; apply(); };
 const call = <T,>(f: () => T, fb: T): T => { try { return f(); } catch { return fb; } };
@@ -93,6 +93,12 @@ export function camExposure(ev: number, id: string, front: boolean): boolean {
   call(() => Native.gpuEv(ev), undefined); gpu = { ...gpu, ev: Math.abs(ev) > 0.01 }; syncAssist();
   return true;
 }
-export function camTorch(on: boolean, id: string, front: boolean): boolean {
-  return !!Native?.cameraTorch && call(() => Native.cameraTorch(on, id, front), false);
+export function camTorch(on: boolean, level: number, id: string, front: boolean): boolean {
+  return !!Native?.cameraTorch && call(() => Native.cameraTorch(on, level, id, front), false);
+}
+/** Smart Low Light: 0 (bright) .. 1 (very dark) from the sensor's ISO / exposure, or the Vision engine's measured brightness. */
+export function camDarkness(id: string, front: boolean): number | null {
+  const r = Native?.cameraLight ? call(() => JSON.parse(Native.cameraLight(id, front)), null) : null;
+  if (r?.maxIso > 0 && r.iso > 0) return Math.min(1, (r.iso / r.maxIso) * 1.4 + (r.exp >= 1 / 26 ? 0.2 : 0));
+  return attached ? Math.max(0, Math.min(1, 1 - visionStats().luma * 2)) : null;
 }

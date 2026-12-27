@@ -15,8 +15,9 @@ const GOLD = "#F5C24A";
 export function MixerSheet({ visible, onClose, role }: { visible: boolean; onClose: () => void; role: "host" | "viewer" }) {
   const insets = useSafeAreaInsets();
   const m = useMixer();
-  const rows: { key: "streamer" | "guests" | "effects"; label: string; hint: string }[] = [
+  const rows: { key: "streamer" | "guests" | "effects" | "screen"; label: string; hint: string }[] = [
     ...(role === "viewer" ? [{ key: "streamer" as const, label: "Streamer voice", hint: "The host's mic" }] : []),
+    { key: "screen", label: "Device audio (ScreenCast)", hint: "Shared screen sound — ducks automatically while someone speaks" },
     { key: "guests", label: "Guests", hint: role === "host" ? "Guest boxes in your live" : "People in guest boxes" },
     { key: "effects", label: "Gifts & sound effects", hint: "Capped so they never drown out voices" },
   ];

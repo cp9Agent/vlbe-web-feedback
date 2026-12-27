@@ -66,6 +66,11 @@ function Gate() {
         <Stack.Protected guard={!!user}>
           <Stack.Screen name="(tabs)" />
           <Stack.Screen name="post/new" options={{ presentation: "modal" }} />
+          <Stack.Screen name="loopz/create" options={{ presentation: "fullScreenModal", animation: "slide_from_bottom" }} />
+          <Stack.Screen name="loopz/edit" options={{ presentation: "modal" }} />
+          <Stack.Screen name="loopz/sounds" />
+          <Stack.Screen name="loopz/analytics" />
+          <Stack.Screen name="loopz/academy" />
           <Stack.Screen name="glimpse/new" options={{ presentation: "modal" }} />
           <Stack.Screen name="glimpse/[uid]" options={{ presentation: "fullScreenModal", animation: "fade" }} />
           <Stack.Screen name="stream/new" options={{ presentation: "modal" }} />
@@ -73,10 +78,13 @@ function Gate() {
           <Stack.Screen name="wallet" />
           <Stack.Screen name="rewards" />
           <Stack.Screen name="games" />
+          <Stack.Screen name="gamer-match" />
           <Stack.Screen name="gift-studio" />
           <Stack.Screen name="gift-media" />
           <Stack.Screen name="settings" />
           <Stack.Screen name="stream/[id]" options={{ animation: "fade" }} />
+          <Stack.Screen name="buddies" />
+          <Stack.Screen name="live" />
           <Stack.Screen name="call/[id]" options={{ animation: "fade", gestureEnabled: false }} />
           <Stack.Screen name="chat/[id]" />
           <Stack.Screen name="user/[id]" />

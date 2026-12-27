@@ -28,7 +28,8 @@ class VlbeVisionModule : Module() {
       if (CamCtl.focus(appContext.reactContext as? ReactContext, id, x.toFloat(), y.toFloat())) "hardware" else "none"
     }
     Function("cameraExposure") { ev: Double, id: String, _front: Boolean -> CamCtl.setEv(appContext.reactContext as? ReactContext, id, ev.toFloat()) }
-    Function("cameraTorch") { on: Boolean, id: String, _front: Boolean -> CamCtl.setTorch(appContext.reactContext as? ReactContext, id, on) }
+    Function("cameraTorch") { on: Boolean, level: Double, id: String, _front: Boolean -> CamCtl.setTorch(appContext.reactContext as? ReactContext, id, on, level.toFloat()) }
+    Function("cameraLight") { id: String, _front: Boolean -> CamCtl.light(appContext.reactContext as? ReactContext, id) }
     // GPU fallbacks
     Function("gpuZoom") { z: Double -> VisionStore.zoom = z.toFloat().coerceIn(1f, VisionStore.MAX_ZOOM) }
     Function("gpuMeter") { x: Double, y: Double -> VisionStore.meter = if (x < 0) null else floatArrayOf(x.toFloat(), y.toFloat()) }

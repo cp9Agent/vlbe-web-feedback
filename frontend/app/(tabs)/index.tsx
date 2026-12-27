@@ -1,21 +1,21 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "expo-router";
 import { useState } from "react";
-import { FlatList, Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
+import { FlatList, Pressable, RefreshControl, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppWallpaper } from "@/src/components/Appearance";
-import { api, Post, User } from "@/src/api";
+import { api, Post } from "@/src/api";
 import { PostCard } from "@/src/components/PostCard";
 import { HomeMenu } from "@/src/components/HomeMenu";
 import { GlimpsesRow } from "@/src/components/GlimpsesRow";
-import { OnlineStrip, QuickActions, TopLiveBanner } from "@/src/components/HomeBits";
-import { AbstractBackground } from "@/src/components/Pop";
 import { Button, Empty, Header, Loading } from "@/src/components/ui";
-import { tabBarSpace, usesNativeTabs } from "@/src/navigation";
+import { tabBarSpace } from "@/src/navigation";
 import { onTabScroll } from "@/src/glass/TabBar";
 import { font, makeStyles, spacing, useTheme } from "@/src/theme";
 
+// Simplified Home: minimal header, Your Glimpse + Away Message, followed Glimpses, and the content feed.
+// Everything else lives in the bottom navigation (Discover, Create, Worlds, Profile).
 export default function Home() {
   const s = useStyles();
   const { colors } = useTheme();
@@ -23,35 +23,29 @@ export default function Home() {
   const insets = useSafeAreaInsets();
   const qc = useQueryClient();
   const bottomChrome = tabBarSpace(insets.bottom);
-  const [topic, setTopic] = useState<string | null>(null);
-  const feed = useQuery({ queryKey: ["feed", topic], queryFn: () => api<Post[]>(topic ? `/feed?topic=${topic}` : "/feed") });
-  const topics = useQuery({ queryKey: ["topics"], queryFn: () => api<{ id: string; label: string }[]>("/topics"), staleTime: Infinity });
-  const users = useQuery({ queryKey: ["users"], queryFn: () => api<User[]>("/users") });
-  const buddies = [...(users.data ?? [])].sort((a, b) => Number(b.online) - Number(a.online) || Number(b.is_following) - Number(a.is_following));
+  const [feedTab, setFeedTab] = useState<"foryou" | "following">("foryou");
+  const feed = useQuery({ queryKey: ["feed", feedTab], queryFn: () => api<Post[]>(feedTab === "following" ? "/feed?following=1" : "/feed") });
 
   const top = (
     <View>
       <GlimpsesRow />
-      <QuickActions />
-      <TopLiveBanner />
-      <OnlineStrip users={buddies} />
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.topics} testID="topic-chips">
-        {[{ id: "", label: "For you" }, ...(topics.data ?? [])].map((t) => {
-          const on = (topic ?? "") === t.id;
+      <View testID="home-feed-tabs" style={s.feedTabs}>
+        {([["foryou", "For You"], ["following", "Following"]] as const).map(([k, label]) => {
+          const on = feedTab === k;
           return (
-            <Pressable key={t.id || "all"} testID={`topic-chip-${t.id || "all"}`} onPress={() => setTopic(t.id || null)} style={[s.topic, on && { backgroundColor: colors.accent1 }]}>
-              <Text style={[s.topicText, on && { color: colors.onAccent }]}>{t.id ? `#${t.id}` : t.label}</Text>
+            <Pressable key={k} testID={`home-feed-${k}`} accessibilityRole="tab" accessibilityState={{ selected: on }} onPress={() => setFeedTab(k)}
+              style={[s.feedTab, { borderColor: on ? colors.onSurface : colors.border, backgroundColor: on ? colors.onSurface : "transparent" }]}>
+              <Text style={[s.feedTabText, { color: on ? colors.surface : colors.onSurfaceSecondary }]}>{label}</Text>
             </Pressable>
           );
         })}
-      </ScrollView>
+      </View>
     </View>
   );
 
   return (
     <View style={s.root}>
       <AppWallpaper />
-      <AbstractBackground />
       <Header large title="VlBΞ" right={<HomeMenu />} />
       {feed.isLoading ? <Loading /> : feed.isError ? (
         <Empty icon="cloud-offline-outline" title="Couldn't load your feed" action={<Button title="Retry" onPress={() => feed.refetch()} />} />
@@ -66,8 +60,10 @@ export default function Home() {
           contentContainerStyle={{ paddingBottom: bottomChrome + spacing.lg }}
           onScroll={onTabScroll}
           scrollEventThrottle={32}
-          refreshControl={<RefreshControl refreshing={feed.isRefetching} onRefresh={() => { feed.refetch(); users.refetch(); qc.invalidateQueries({ queryKey: ["streams"] }); }} />}
-          ListEmptyComponent={topic ? <Empty icon="pricetag-outline" title={`No #${topic} posts yet`} subtitle="Be the first to post one!" /> : <Empty icon="camera-outline" title="Follow friends to see posts" subtitle="Or share your first photo." action={<Button title="Create post" onPress={() => router.push("/post/new")} />} />}
+          refreshControl={<RefreshControl refreshing={feed.isRefetching} onRefresh={() => { feed.refetch(); qc.invalidateQueries({ queryKey: ["glimpse-feed"] }); }} />}
+          ListEmptyComponent={feedTab === "following"
+            ? <Empty icon="people-outline" title="No posts from people you follow yet" subtitle="Find creators in Discover." action={<Button title="Open Discover" onPress={() => router.push("/(tabs)/explore" as any)} />} />
+            : <Empty icon="camera-outline" title="No posts yet" subtitle="Share your first photo or video." action={<Button title="Create post" onPress={() => router.push("/post/new" as any)} />} />}
         />
       )}
     </View>
@@ -77,7 +73,7 @@ export default function Home() {
 const useStyles = makeStyles((c) => ({
   root: { flex: 1, backgroundColor: c.surface },
   list: { backgroundColor: "transparent" },
-  topics: { gap: spacing.sm, paddingHorizontal: spacing.lg, paddingBottom: spacing.lg },
-  topic: { minHeight: 36, flexShrink: 0, paddingHorizontal: spacing.md, justifyContent: "center", borderWidth: 2, borderColor: c.onSurface, borderRadius: 18, backgroundColor: c.surface },
-  topicText: { fontFamily: font, fontWeight: "800", fontSize: 13, color: c.onSurface },
+  feedTabs: { flexDirection: "row", gap: spacing.sm, paddingHorizontal: spacing.lg, paddingBottom: spacing.md },
+  feedTab: { minHeight: 38, paddingHorizontal: spacing.lg, borderRadius: 19, borderWidth: 1.5, alignItems: "center", justifyContent: "center" },
+  feedTabText: { fontFamily: font, fontWeight: "800", fontSize: 13 },
 }));

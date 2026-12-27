@@ -7,12 +7,13 @@ import { ActivityIndicator, FlatList, Linking, Modal, Platform, Pressable, Scrol
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { api, authHeader, BASE } from "@/src/api";
+import { MusicEditor, MusicSelection } from "@/src/components/MusicEditor";
 import { Button, Icon, toast } from "@/src/components/ui";
 import { playSound, SoundRef, stopSounds } from "@/src/giftSound";
 import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 import { uploadForm } from "@/src/utils/upload";
 
-type Hit = { ext_id: string; source: "freesound" | "deezer"; title: string; artist: string; duration: number; preview_url: string; cover?: string };
+type Hit = { ext_id: string; sound_id?: string; source: "freesound" | "deezer" | "saved_sound"; title: string; artist: string; album?: string; duration: number; preview_url?: string; url?: string; path?: string; cover?: string; contexts?: string[]; license?: string; max_clip_sec?: number; bpm?: number | null; lyrics_available?: boolean };
 type Tab = "mine" | "builtin" | "sounds" | "songs";
 const TABS: { id: Tab; label: string }[] = [{ id: "mine", label: "My sounds" }, { id: "builtin", label: "Built-in" }, { id: "sounds", label: "Sound effects" }, { id: "songs", label: "Songs" }];
 const MAX_REC_MS = 30_000;
@@ -37,17 +38,19 @@ export function SoundPicker({ visible, title, onClose, onPick, canReset }: {
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [playing, setPlaying] = useState<string | null>(null);
+  const [clipHit, setClipHit] = useState<Hit | null>(null);
+  const [liveBlocked, setLiveBlocked] = useState(false);
 
-  useEffect(() => { if (!visible) { stopSounds(); setPlaying(null); } }, [visible]);
-  useEffect(() => { setHits([]); setErr(""); }, [tab]);
+  useEffect(() => { if (!visible) { stopSounds(); setPlaying(null); setClipHit(null); } }, [visible]);
+  useEffect(() => { setHits([]); setErr(""); setLiveBlocked(false); }, [tab]);
 
   const search = async () => {
     if (!q.trim() || (tab !== "sounds" && tab !== "songs")) return;
-    setSearching(true); setErr("");
+    setSearching(true); setErr(""); setLiveBlocked(false);
     try {
-      const r = await api<{ results: Hit[] }>(`/sounds/search?kind=${tab}&q=${encodeURIComponent(q.trim())}`);
-      setHits(r.results);
-      if (!r.results.length) setErr("No sounds found. Try another word.");
+      const r = await api<{ results: Hit[]; live_songs_blocked?: boolean }>(`/sounds/search?kind=${tab}&q=${encodeURIComponent(q.trim())}&context=live`);
+      setHits(r.results); setLiveBlocked(!!r.live_songs_blocked);
+      if (!r.results.length) setErr(r.live_songs_blocked ? "Song previews aren't licensed for livestreams. Use your own uploaded sound or a free live-licensed sound effect." : "No sounds found. Try another word.");
     } catch (e: any) { setErr(e.message); setHits([]); }
     setSearching(false);
   };
@@ -58,12 +61,32 @@ export function SoundPicker({ visible, title, onClose, onPick, canReset }: {
     playSound(ref);
   };
   const choose = (id: string | null) => { stopSounds(); onPick(id); };
-  const pickHit = async (h: Hit) => {
+  const pickHit = async (h: Hit, sel?: MusicSelection | null) => {
     setBusy(h.ext_id);
     try {
-      const snd = await api<SoundRef>("/sounds/pick", { method: "POST", body: { source: h.source, ext_id: h.ext_id } });
+      const snd = await api<SoundRef>("/sounds/pick", { method: "POST", body: sel ? { source: h.source, ext_id: h.ext_id, selection: sel } : { source: h.source, ext_id: h.ext_id } });
       qc.invalidateQueries({ queryKey: ["my-sounds"] });
+      setClipHit(null);
       choose(snd.sound_id);
+    } catch (e: any) { toast(e.message); }
+    setBusy(null);
+  };
+  const openSavedClip = (item: SoundRef) => {
+    stopSounds(); setPlaying(null);
+    const isDeezer = item.source === "deezer";
+    setClipHit({ ext_id: item.sound_id, sound_id: item.sound_id, source: "saved_sound", title: item.title, artist: item.artist ?? "", duration: item.duration ?? 30,
+      url: item.url, path: item.path, preview_url: item.url, max_clip_sec: Math.min(30, item.duration ?? 30),
+      contexts: isDeezer ? ["profile", "glimpse", "loopz", "post"] : ["profile", "glimpse", "loopz", "post", "live"],
+      license: isDeezer ? "Deezer licensed 30-second preview (non-live use)" : "Live-licensed sound" });
+  };
+  const saveSavedClip = async (h: Hit, sel: MusicSelection) => {
+    if (!h.sound_id) return;
+    setBusy(h.sound_id);
+    try {
+      await api(`/sounds/${h.sound_id}/selection`, { method: "PATCH", body: { selection: sel } });
+      qc.invalidateQueries({ queryKey: ["my-sounds"] }); qc.invalidateQueries({ queryKey: ["streamer-sounds"] });
+      setClipHit(null);
+      choose(h.sound_id);
     } catch (e: any) { toast(e.message); }
     setBusy(null);
   };
@@ -89,6 +112,7 @@ export function SoundPicker({ visible, title, onClose, onPick, canReset }: {
   );
 
   return (
+    <>
     <Modal visible={visible} animationType="slide" onRequestClose={onClose} presentationStyle="pageSheet">
       <View style={[s.root, { paddingTop: Platform.OS === "android" ? insets.top + spacing.sm : spacing.lg, paddingBottom: insets.bottom }]}>
         <View style={s.head}>
@@ -116,11 +140,12 @@ export function SoundPicker({ visible, title, onClose, onPick, canReset }: {
                 placeholder={tab === "songs" ? "Search songs or artists" : "Search sound effects (e.g. applause)"} placeholderTextColor={colors.muted} />
               <Pressable testID="sound-search-button" style={s.go} onPress={search}><Text style={s.useText}>Search</Text></Pressable>
             </View>
-            {tab === "songs" && <Text style={s.note}>30-second song previews. Every sound is checked by AI for racism and hate speech before you can use it.</Text>}
+            {tab === "songs" && <Text style={s.note}>Live broadcasts only allow live-licensed music. Pick your own uploaded sound or a free-licensed sound effect, then trim the exact clip in the editor.</Text>}
+            {tab === "sounds" && <Text style={s.note}>Trim the exact part you want, set fades, loops and volume in the editor. Every sound is checked by AI for racism and hate speech before you can use it.</Text>}
             {searching ? <ActivityIndicator style={{ marginTop: spacing.xl }} color={colors.onSurface} /> : (
               <FlatList data={hits} keyExtractor={(h) => `${h.source}-${h.ext_id}`} contentContainerStyle={{ paddingBottom: spacing.xl }}
                 ListEmptyComponent={<Text style={s.empty}>{err || "Search for a sound to preview it."}</Text>}
-                renderItem={({ item }) => row(item.ext_id, { sound_id: item.ext_id, title: item.title, artist: item.artist, url: item.preview_url, duration: item.duration }, () => pickHit(item), undefined, item.cover)} />
+                renderItem={({ item }) => row(item.ext_id, { sound_id: item.ext_id, title: item.title, artist: item.artist, url: item.preview_url, duration: item.duration }, () => { stopSounds(); setPlaying(null); setClipHit(item); }, undefined, item.cover)} />
             )}
           </>
         )}
@@ -132,11 +157,19 @@ export function SoundPicker({ visible, title, onClose, onPick, canReset }: {
           <FlatList data={mine.data?.sounds ?? []} keyExtractor={(b) => b.sound_id} contentContainerStyle={{ paddingBottom: spacing.xl }}
             ListHeaderComponent={<AddOwnSound onAdded={(id) => { qc.invalidateQueries({ queryKey: ["my-sounds"] }); choose(id); }} />}
             ListEmptyComponent={mine.isLoading ? <ActivityIndicator color={colors.onSurface} /> : <Text style={s.empty}>No saved sounds yet. Search, upload or record one.</Text>}
-            renderItem={({ item }) => row(item.sound_id, item, () => choose(item.sound_id),
+            renderItem={({ item }) => row(item.sound_id, item, () => openSavedClip(item),
               <Pressable testID={`sound-delete-${item.sound_id}`} hitSlop={6} style={s.del} onPress={() => remove(item.sound_id)}><Icon name="trash-outline" size={18} color={colors.muted} /></Pressable>)} />
         )}
       </View>
     </Modal>
+    <MusicEditor
+      visible={!!clipHit}
+      context="live"
+      track={clipHit ? { source: clipHit.source, ext_id: clipHit.ext_id, sound_id: clipHit.sound_id ?? null, url: clipHit.preview_url ?? clipHit.url, preview_url: clipHit.preview_url ?? clipHit.url, path: clipHit.path, title: clipHit.title, artist: clipHit.artist, album: clipHit.album ?? "", cover: clipHit.cover, duration: clipHit.duration, start_sec: 0, end_sec: Math.min(clipHit.duration, clipHit.max_clip_sec ?? 30), max_clip_sec: clipHit.max_clip_sec ?? Math.min(30, clipHit.duration), volume: 0.7, original_volume: 1, fade_in: 0, fade_out: 0, loop: false, beat_sync: false, bpm: clipHit.bpm ?? null, contexts: clipHit.contexts, license: clipHit.license, lyrics_available: false } : null}
+      onClose={() => setClipHit(null)}
+      onConfirm={(sel) => { if (!clipHit) return; if (clipHit.source === "saved_sound") saveSavedClip(clipHit, sel); else pickHit(clipHit, sel); }}
+    />
+    </>
   );
 }
 

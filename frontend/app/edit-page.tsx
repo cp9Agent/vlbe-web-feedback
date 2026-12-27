@@ -12,6 +12,7 @@ import { Image } from "expo-image";
 import { api, imgSrc, PageStyle, uploadImage, User } from "@/src/api";
 import { useAuth } from "@/src/auth";
 import { AIImageButton } from "@/src/components/AI";
+import { MusicEditor, MusicSelection, probeAudioDuration } from "@/src/components/MusicEditor";
 import { MySpaceProfile, PROFILE_THEMES, ThemeSong } from "@/src/components/MySpace";
 import { SongLibrary } from "@/src/components/SongLibrary";
 import { StyleEditor } from "@/src/components/StyleEditor";
@@ -30,8 +31,10 @@ export default function EditPage() {
   const following = useQuery({ queryKey: ["follows", uid, "following"], queryFn: () => api<User[]>(`/users/${uid}/follows?kind=following`), enabled: !!uid });
   const [f, setF] = useState({ headline: "", mood: "", about_me: "", want_to_meet: "", profile_theme: "midnight" });
   const [top, setTop] = useState<string[]>([]);
-  const [song, setSong] = useState<{ path?: string; uri?: string; title: string; artist: string; asset?: any; deezer_id?: string; url?: string; cover?: string | null } | null>(null);
+  type SongState = Partial<MusicSelection> & { title: string; artist: string; uri?: string; asset?: any; deezer_id?: string };
+  const [song, setSong] = useState<SongState | null>(null);
   const [libOpen, setLibOpen] = useState(false);
+  const [editorOpen, setEditorOpen] = useState(false);
   const [banner, setBanner] = useState<{ path?: string | null; asset?: any }>({});
   const [busy, setBusy] = useState(false);
   const [loaded, setLoaded] = useState(false);
@@ -43,7 +46,7 @@ export default function EditPage() {
     setF({ headline: p.headline ?? "", mood: p.mood ?? "", about_me: p.about_me ?? "", want_to_meet: p.want_to_meet ?? "", profile_theme: p.profile_theme ?? "midnight" });
     setTop((p.top_friends ?? []).map((u) => u.user_id));
     setBanner({ path: (p as any).banner ?? null });
-    setSong(p.song ? { path: p.song.path, title: p.song.title, artist: p.song.artist ?? "", deezer_id: p.song.source === "deezer" ? p.song.ext_id : undefined, url: p.song.url, cover: p.song.cover } : null);
+    setSong(p.song ? { ...(p.song as Partial<MusicSelection>), title: p.song.title, artist: p.song.artist ?? "", deezer_id: p.song.ext_id ?? (p.song as any).deezer_id, source: p.song.source ?? (p.song.path ? "upload" : "deezer") } : null);
     setSt(p.page_style ?? {});
     setLoaded(true);
   }, [prof.data, loaded]);
@@ -53,14 +56,26 @@ export default function EditPage() {
     if (r.canceled) return;
     const a = r.assets[0];
     if ((a.size ?? 0) > 20 * 1024 * 1024) return toast("Pick a song under 20MB");
-    setSong({ asset: a, uri: a.uri, title: (a.name ?? "My theme song").replace(/\.[^.]+$/, ""), artist: "" });
+    const title = (a.name ?? "My theme song").replace(/\.[^.]+$/, "");
+    try {
+      toast("Uploading your audio…");
+      const path = await uploadImage({ uri: a.uri, fileName: a.name ?? "song.mp3", mimeType: a.mimeType ?? "audio/mpeg" });
+      const duration = await probeAudioDuration(a.uri, 120);
+      const maxClip = Math.min(duration, 30);
+      setSong({ source: "upload", path, title, artist: "", duration, start_sec: 0, end_sec: maxClip, max_clip_sec: maxClip, volume: 0.7, original_volume: 1, fade_in: 0, fade_out: 0, loop: false, beat_sync: false, contexts: ["profile", "glimpse", "loopz", "post", "live"] });
+      setEditorOpen(true);
+    } catch (e: any) { toast(e.message || "Couldn't upload that audio"); }
   };
 
   const save = async () => {
     setBusy(true);
     try {
       let songBody: any = {};
-      if (song?.deezer_id) {
+      if (song && song.start_sec != null) {
+        // Universal selection: send the exact clip range, fades, volumes, loop and beat sync.
+        const { asset: _asset, uri: _uri, deezer_id: dz, ...rest } = song as any;
+        songBody = { ...rest, source: song.source ?? (dz ? "deezer" : song.path ? "upload" : "deezer"), ext_id: song.ext_id ?? dz ?? null, context: "profile" };
+      } else if (song?.deezer_id) {
         songBody = { deezer_id: song.deezer_id, cover: song.cover ?? "" };
       } else if (song) {
         const path = song.asset ? await uploadImage({ uri: song.asset.uri, fileName: song.asset.name ?? "song.mp3", mimeType: song.asset.mimeType ?? "audio/mpeg" }) : song.path;
@@ -122,12 +137,11 @@ export default function EditPage() {
         <Text style={s.label}>THEME SONG</Text>
         {song ? (
           <View style={{ gap: spacing.sm }}>
-            {song.deezer_id ? (song.url ? <ThemeSong key={song.deezer_id} song={{ url: song.url, title: song.title, artist: song.artist }} autoPlay={false} /> : (
-              <View style={s.songNew}><Icon name="musical-notes" size={18} color={colors.onSurface} /><Text style={s.mono}>♫ {song.title} · {song.artist}</Text></View>
-            )) : song.path && !song.asset ? <ThemeSong song={{ path: song.path, title: song.title, artist: song.artist }} autoPlay={false} /> : (
+            {song.url || song.path ? <ThemeSong key={`${song.ext_id ?? song.path}-${song.start_sec ?? 0}-${song.end_sec ?? 0}`} song={{ ...(song as any), url: song.url ?? song.preview_url, title: song.title, artist: song.artist }} autoPlay={false} /> : (
               <View style={s.songNew}><Icon name="musical-notes" size={18} color={colors.onSurface} /><Text style={s.mono}>NEW SONG READY — SAVE TO UPLOAD</Text></View>
             )}
-            {!song.deezer_id && <>
+            {song.start_sec != null && <Button testID="page-song-edit-clip" title="Edit clip & audio" variant="secondary" icon="options-outline" onPress={() => setEditorOpen(true)} />}
+            {!song.deezer_id && !song.ext_id && <>
               <TextInput testID="page-song-title" style={s.input} value={song.title} maxLength={80} placeholder="Song title" placeholderTextColor={colors.muted} onChangeText={(v) => setSong((o) => o && { ...o, title: v })} />
               <TextInput testID="page-song-artist" style={s.input} value={song.artist} maxLength={60} placeholder="Artist" placeholderTextColor={colors.muted} onChangeText={(v) => setSong((o) => o && { ...o, artist: v })} />
             </>}
@@ -143,12 +157,14 @@ export default function EditPage() {
             <Button testID="page-song-pick" title="Upload" variant="secondary" icon="cloud-upload-outline" onPress={pickSong} />
           </View>
         )}
-        <Text style={s.hint}>Pick a song from the library (plays a 30-second preview) or upload music you own or have the rights to share. Visitors hear it when they open your page.</Text>
-        <SongLibrary visible={libOpen} onClose={() => setLibOpen(false)} onPick={(x) => {
+        <Text style={s.hint}>Pick a song from the library, trim the exact part you want, set fades, loops and volumes in the editor, or upload music you own or have the rights to share. Visitors hear only your selected clip.</Text>
+        <SongLibrary visible={libOpen} context="profile" initial={song?.start_sec != null ? song as Partial<MusicSelection> : null} onClose={() => setLibOpen(false)} onPick={(x) => {
           setLibOpen(false);
-          setSong({ deezer_id: x.ext_id, title: x.title, artist: x.artist, url: x.preview_url, cover: x.cover });
-          toast(`“${x.title}” picked. Save to use it.`);
+          setSong({ ...x, artist: x.artist ?? "" });
+          toast(`“${x.title}” clip ready. Save to use it.`);
         }} />
+        <MusicEditor visible={editorOpen} track={song} context="profile" initial={song?.start_sec != null ? song as Partial<MusicSelection> : null}
+          onClose={() => setEditorOpen(false)} onConfirm={(sel) => { setEditorOpen(false); setSong({ ...(song ?? { title: sel.title, artist: sel.artist ?? "" }), ...sel, title: sel.title, artist: sel.artist ?? "" }); toast(`“${sel.title}” clip ready. Save to use it.`); }} />
 
         <Text style={s.label}>TOP {top.length}/8 FRIENDS</Text>
         {(following.data ?? []).length === 0 ? <Text style={s.hint}>Follow people to add them to your Top 8.</Text> : (

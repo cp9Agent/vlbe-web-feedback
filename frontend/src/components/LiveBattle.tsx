@@ -1,10 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
+import { LinearGradient } from "expo-linear-gradient";
 import { ActivityIndicator, FlatList, Modal, Pressable, StyleSheet, Text, View } from "react-native";
-import Animated, { useAnimatedStyle, useSharedValue, withSequence, withSpring, withTiming } from "react-native-reanimated";
+import Animated, { cancelAnimation, Easing, useAnimatedStyle, useSharedValue, withRepeat, withSequence, withSpring, withTiming } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { api, User } from "@/src/api";
+import { LiveTileSpot } from "@/src/components/LiveCrew";
 import { LiveRoom } from "@/src/components/LiveRoom";
 import { Avatar, Icon, toast } from "@/src/components/ui";
 import { font, radius, spacing } from "@/src/theme";
@@ -41,7 +43,7 @@ const clock = (n: number) => `${Math.floor(n / 60)}:${String(n % 60).padStart(2,
 const handle = (u?: User | null) => `@${u?.username || u?.name || "streamer"}`;
 
 // Two lives side by side: my live on the left, the other team's live on the right, a shared vote bar viewers fill with taps (+ gifts).
-export function BattleOverlay({ battle, top, isHost, mediaReady, onChange, onHeight }: { battle: Battle; top: number; isHost: boolean; mediaReady: boolean; onChange: () => void; onHeight?: (h: number) => void }) {
+export function BattleOverlay({ battle, top, isHost, mediaReady, streamHostId, onChange, onHeight }: { battle: Battle; top: number; isHost: boolean; mediaReady: boolean; streamHostId?: string; onChange: () => void; onHeight?: (h: number) => void }) {
   const left = battle.sides[battle.my_side];
   const right = battle.sides[1 - battle.my_side];
   const secs = useSecondsLeft(battle.status === "live" ? battle.ends_at : battle.expires_at);
@@ -50,6 +52,14 @@ export function BattleOverlay({ battle, top, isHost, mediaReady, onChange, onHei
   const pending = useRef<[number, number]>([0, 0]);
   const scoreKey = `${battle.sides[0].score}-${battle.sides[1].score}`;
   useEffect(() => { setBump([0, 0]); }, [scoreKey]);
+  // Gold particles burst whenever gift points arrive on either side.
+  const [sparkKey, setSparkKey] = useState(0);
+  const prevGiftPts = useRef(battle.sides[0].gift_points + battle.sides[1].gift_points);
+  useEffect(() => {
+    const nowGifts = battle.sides[0].gift_points + battle.sides[1].gift_points;
+    if (nowGifts > prevGiftPts.current) setSparkKey((k) => k + 1);
+    prevGiftPts.current = nowGifts;
+  }, [battle.sides]);
   // Quick taps are batched and sent twice a second, so tapping fast never floods the server.
   const capped = useRef(battle.my_taps >= 300);
   const [isCapped, setIsCapped] = useState(battle.my_taps >= 300);
@@ -115,10 +125,38 @@ export function BattleOverlay({ battle, top, isHost, mediaReady, onChange, onHei
   const ended = battle.status === "ended";
   const winSide = ended && battle.winner !== null && battle.winner >= 0 ? battle.sides[battle.winner] : null;
 
+  // Battle over: drop both battle panes so the host's full-screen camera comes straight back; keep the result + scores.
+  if (ended) {
+    const winIdx = battle.winner !== null && battle.winner >= 0 ? battle.winner : 0;
+    return (
+      <View testID="battle-overlay" pointerEvents="box-none" style={[s.wrap, { top }]} onLayout={(e) => onHeight?.(e.nativeEvent.layout.height)}>
+        {battle.winner !== null && battle.winner >= 0 && <VictoryFrame />}
+        {sparkKey > 0 && <GiftSparkles key={sparkKey} />}
+        <View style={s.endedRow}>
+          <ResultBanner text={winSide ? `🏆 Team ${handle(winSide.host)} wins!` : "🤝 It's a tie!"} />
+          {battle.i_host && (
+            <Pressable testID="battle-rematch" disabled={busy} style={[s.smallBtn, { backgroundColor: PINK, marginLeft: 0 }]} onPress={() => act("rematch")}>
+              {busy ? <ActivityIndicator color={WHITE} /> : <Text style={s.btnText}>🔁 Rematch</Text>}
+            </Pressable>
+          )}
+        </View>
+        <ScoreBar lScore={lScore} rScore={rScore} lPct={lPct} clockText="END" urgent={false} />
+        <Text testID="battle-final-score-label" style={s.finalLabel}>FINAL SCORE · {lScore.toLocaleString("en-US")} — {rScore.toLocaleString("en-US")}</Text>
+        <View testID="battle-winner-supporters" style={s.endedSup} pointerEvents="none">
+          <Text style={s.endedSupLabel}>TOP SUPPORTERS</Text>
+          <Supporters list={battle.supporters?.[winIdx] ?? []} color={winIdx === 1 ? BLUE : PINK} testID="battle-supporters-winner" />
+        </View>
+      </View>
+    );
+  }
+
   return (
     <View testID="battle-overlay" pointerEvents="box-none" style={[s.wrap, { top }]} onLayout={(e) => onHeight?.(e.nativeEvent.layout.height)}>
+      {sparkKey > 0 && <GiftSparkles key={sparkKey} />}
       <View style={s.panes} pointerEvents="box-none">
-        <View style={s.pane} pointerEvents="none">
+        <View testID="battle-host-pane" style={s.pane} pointerEvents="none">
+          {/* The stream host's existing camera track is drawn right here (red box), never full-screen behind the battle. */}
+          {!!streamHostId && <LiveTileSpot uid={streamHostId} radius={14} />}
           <TeamTag side={left} color={PINK} align="left" />
         </View>
         <View testID="battle-opponent-pane" style={[s.pane, s.oppPane]} pointerEvents="none">
@@ -126,11 +164,7 @@ export function BattleOverlay({ battle, top, isHost, mediaReady, onChange, onHei
           <TeamTag side={right} color={BLUE} align="right" />
         </View>
       </View>
-      <View testID="battle-vote-bar" style={s.bar} pointerEvents="none">
-        <View style={[s.seg, { width: `${lPct}%`, backgroundColor: PINK }]}><Text testID="battle-score-left" style={s.score}>{lScore.toLocaleString("en-US")}</Text></View>
-        <View style={[s.seg, { flex: 1, backgroundColor: BLUE, alignItems: "flex-end" }]}><Text testID="battle-score-right" style={s.score}>{rScore.toLocaleString("en-US")}</Text></View>
-        <View style={s.clock} pointerEvents="none"><Text testID="battle-clock" style={s.clockText}>{ended ? "END" : `⚔️ ${clock(secs)}`}</Text></View>
-      </View>
+      <ScoreBar lScore={lScore} rScore={rScore} lPct={lPct} clockText={`⚔️ ${clock(secs)}`} urgent={secs > 0 && secs <= 10} />
       <View style={s.supRow} pointerEvents="none">
         <Supporters list={battle.supporters?.[battle.my_side] ?? []} color={PINK} testID="battle-supporters-left" />
         <Supporters list={battle.supporters?.[1 - battle.my_side] ?? []} color={BLUE} testID="battle-supporters-right" />
@@ -159,6 +193,99 @@ export function BattleOverlay({ battle, top, isHost, mediaReady, onChange, onHei
       ) : battle.in_battle ? <Text style={s.hint}>You&apos;re on a team · your viewers vote for you</Text> : null}
     </View>
   );
+}
+
+// Liquid-glass score bar: gradient fills, animated liquid width with momentum, a moving glass sheen,
+// score-pop feedback and a floating countdown pill that pulses in the last 10 seconds.
+function ScoreBar({ lScore, rScore, lPct, clockText, urgent }: { lScore: number; rScore: number; lPct: number; clockText: string; urgent: boolean }) {
+  const [w, setW] = useState(0);
+  const pct = useSharedValue(lPct);
+  const sheen = useSharedValue(0);
+  const pulse = useSharedValue(1);
+  const timerPulse = useSharedValue(1);
+  const prevTotal = useRef(lScore + rScore);
+  useEffect(() => { pct.value = withSpring(lPct, { damping: 16, stiffness: 120 }); }, [lPct]);
+  useEffect(() => {
+    const total = lScore + rScore;
+    if (total > prevTotal.current) pulse.value = withSequence(withTiming(1.06, { duration: 120 }), withSpring(1, { damping: 10 }));
+    prevTotal.current = total;
+  }, [lScore, rScore]);
+  useEffect(() => {
+    sheen.value = 0;
+    sheen.value = withRepeat(withTiming(1, { duration: 2300, easing: Easing.linear }), -1, false);
+    return () => cancelAnimation(sheen);
+  }, []);
+  useEffect(() => {
+    if (urgent) {
+      timerPulse.value = withRepeat(withSequence(withTiming(1.14, { duration: 360 }), withTiming(1, { duration: 360 })), -1, true);
+    } else {
+      cancelAnimation(timerPulse);
+      timerPulse.value = withSpring(1);
+    }
+  }, [urgent]);
+  const leftSt = useAnimatedStyle(() => ({ width: (w * pct.value) / 100 }));
+  const sheenSt = useAnimatedStyle(() => ({ transform: [{ translateX: -70 + sheen.value * (Math.max(w, 240) + 140) }, { rotate: "16deg" }] }));
+  const pulseSt = useAnimatedStyle(() => ({ transform: [{ scale: pulse.value }] }));
+  const timerSt = useAnimatedStyle(() => ({ transform: [{ scale: timerPulse.value }] }));
+  return (
+    <Animated.View style={[s.barWrap, pulseSt]}>
+      <View testID="battle-vote-bar" pointerEvents="none" onLayout={(e) => setW(e.nativeEvent.layout.width)} style={s.barOuter}>
+        <View style={s.barClip}>
+          <Animated.View style={[s.segLeft, leftSt]}>
+            <LinearGradient colors={["#FF8FAE", PINK, "#9F1239"]} locations={[0, 0.5, 1]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={StyleSheet.absoluteFill} />
+            <View style={s.liquidBubbleA} /><View style={s.liquidBubbleB} />
+            <Text testID="battle-score-left" numberOfLines={1} style={s.score}>{lScore.toLocaleString("en-US")}</Text>
+          </Animated.View>
+          <View style={s.segRight}>
+            <LinearGradient colors={["#1E3A8A", "#2563EB", "#60A5FA"]} locations={[0, 0.55, 1]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={StyleSheet.absoluteFill} />
+            <View style={s.liquidBubbleA} /><View style={s.liquidBubbleB} />
+            <Text testID="battle-score-right" numberOfLines={1} style={[s.score, s.scoreRight]}>{rScore.toLocaleString("en-US")}</Text>
+          </View>
+          <Animated.View pointerEvents="none" style={[s.barSheen, sheenSt]} />
+          <View pointerEvents="none" style={s.barGloss} />
+          <View pointerEvents="none" style={s.barDivider} />
+        </View>
+        <Animated.View pointerEvents="none" style={[s.timerWrap, timerSt]}>
+          <View style={[s.timerGlass, urgent && s.timerUrgent]}>
+            <Icon name={urgent ? "alarm" : "flash"} size={13} color={urgent ? "#FFC2C2" : GOLD} />
+            <Text testID="battle-clock" style={[s.timerText, urgent && { color: "#FFC2C2" }]}>{clockText}</Text>
+          </View>
+        </Animated.View>
+      </View>
+    </Animated.View>
+  );
+}
+
+function Spark({ i }: { i: number }) {
+  const v = useSharedValue(0);
+  useEffect(() => {
+    v.value = 0;
+    v.value = withTiming(1, { duration: 950 + (i % 5) * 110, easing: Easing.out(Easing.quad) });
+    return () => cancelAnimation(v);
+  }, [i]);
+  const st = useAnimatedStyle(() => ({
+    opacity: 1 - v.value,
+    transform: [{ translateY: -(v.value * (70 + (i % 4) * 18)) }, { translateX: Math.sin((v.value + i) * 5.2) * 22 }, { scale: 0.7 + (i % 3) * 0.25 }],
+  }));
+  return <Animated.Text pointerEvents="none" style={[{ position: "absolute", bottom: 8, left: `${(i * 13) % 90}%`, fontSize: 13, color: i % 3 === 0 ? WHITE : GOLD, textShadowColor: GOLD, textShadowRadius: 6 }, st]}>{i % 4 === 0 ? "💰" : i % 3 === 0 ? "✦" : "✧"}</Animated.Text>;
+}
+
+function GiftSparkles() {
+  return (
+    <View pointerEvents="none" style={[StyleSheet.absoluteFill, { zIndex: 45 }]}>
+      {Array.from({ length: 14 }, (_, i) => <Spark key={i} i={i} />)}
+    </View>
+  );
+}
+
+function VictoryFrame() {
+  const v = useSharedValue(0.4);
+  useEffect(() => {
+    v.value = withRepeat(withTiming(1, { duration: 850, easing: Easing.inOut(Easing.quad) }), -1, true);
+    return () => cancelAnimation(v);
+  }, []);
+  const st = useAnimatedStyle(() => ({ opacity: 0.35 + v.value * 0.65, shadowOpacity: v.value, transform: [{ scale: 1 + v.value * 0.006 }] }));
+  return <Animated.View testID="battle-victory-border" pointerEvents="none" style={[s.victoryFrame, st]} />;
 }
 
 // Top 3 gifters for a side during this battle; the battle's biggest gifter wears the 👑 MVP crown.
@@ -283,20 +410,41 @@ export function BattleSheet({ sid, visible, onClose, onSent }: { sid: string; vi
 
 const s = StyleSheet.create({
   wrap: { position: "absolute", left: 0, right: 0, zIndex: 30, gap: spacing.sm },
-  panes: { flexDirection: "row", height: 230, marginHorizontal: spacing.sm, gap: 4 },
-  pane: { flex: 1, borderRadius: radius.md, overflow: "hidden", borderWidth: 2, borderColor: PINK },
-  oppPane: { borderColor: BLUE, backgroundColor: "#0B1020" },
+  panes: { flexDirection: "row", height: 230, marginHorizontal: spacing.sm, gap: 6, alignItems: "stretch" },
+  // Both panes have the same width and height; the red (host) pane stays transparent so the LiveKit tile below shows through.
+  pane: { flex: 1, flexBasis: 0, minWidth: 0, borderRadius: 14, overflow: "hidden", borderWidth: 2.5, borderColor: PINK,
+    shadowColor: PINK, shadowOpacity: 0.55, shadowRadius: 8, shadowOffset: { width: 0, height: 0 }, elevation: 4 },
+  oppPane: { borderColor: BLUE, backgroundColor: "#0B1020", shadowColor: BLUE },
+  endedRow: { flexDirection: "row", alignItems: "center", justifyContent: "center", flexWrap: "wrap", gap: spacing.sm },
   oppFallback: { alignItems: "center", justifyContent: "center", gap: spacing.sm },
   tag: { position: "absolute", bottom: 6, maxWidth: "92%", gap: 4 },
   hostChip: { flexDirection: "row", alignItems: "center", gap: 4, backgroundColor: GLASS, borderRadius: radius.pill, borderWidth: 1.5, paddingRight: 8, paddingLeft: 2, paddingVertical: 2 },
   chipText: { color: WHITE, fontFamily: font, fontWeight: "800", fontSize: 13, flexShrink: 1 },
   teamRow: { flexDirection: "row", alignItems: "center", gap: 2, backgroundColor: GLASS, borderRadius: radius.pill, paddingHorizontal: 4, paddingVertical: 2 },
   teamText: { color: WHITE, fontFamily: font, fontWeight: "700", fontSize: 11, marginLeft: 2 },
-  bar: { flexDirection: "row", height: 28, marginHorizontal: spacing.sm, borderRadius: 14, overflow: "hidden", borderWidth: 2, borderColor: WHITE },
-  seg: { justifyContent: "center", paddingHorizontal: 10 },
-  score: { color: WHITE, fontFamily: font, fontWeight: "900", fontSize: 13 },
-  clock: { position: "absolute", left: 0, right: 0, top: 0, bottom: 0, alignItems: "center", justifyContent: "center" },
-  clockText: { color: WHITE, fontFamily: font, fontWeight: "900", fontSize: 12, backgroundColor: "rgba(0,0,0,0.6)", borderRadius: 10, paddingHorizontal: 8, overflow: "hidden" },
+  barWrap: { marginHorizontal: spacing.sm, marginTop: 16 },
+  barOuter: { position: "relative" },
+  barClip: { flexDirection: "row", height: 32, borderRadius: 16, overflow: "hidden", borderWidth: 1.5, borderColor: "rgba(255,255,255,0.72)",
+    backgroundColor: "rgba(10,10,12,0.5)", shadowColor: GOLD, shadowOpacity: 0.35, shadowRadius: 8, shadowOffset: { width: 0, height: 0 }, elevation: 5 },
+  segLeft: { height: "100%", justifyContent: "center", paddingHorizontal: 10, overflow: "hidden" },
+  segRight: { flex: 1, height: "100%", justifyContent: "center", alignItems: "flex-end", paddingHorizontal: 10, overflow: "hidden" },
+  score: { color: WHITE, fontFamily: font, fontWeight: "900", fontSize: 13, textShadowColor: "rgba(0,0,0,0.55)", textShadowRadius: 3 },
+  scoreRight: { textAlign: "right" },
+  liquidBubbleA: { position: "absolute", left: 14, bottom: -8, width: 22, height: 14, borderRadius: 11, backgroundColor: "rgba(255,255,255,0.16)" },
+  liquidBubbleB: { position: "absolute", right: 20, top: -5, width: 16, height: 12, borderRadius: 8, backgroundColor: "rgba(255,255,255,0.13)" },
+  barSheen: { position: "absolute", top: -16, bottom: -16, width: 34, backgroundColor: "rgba(255,255,255,0.28)" },
+  barGloss: { position: "absolute", left: 0, right: 0, top: 1, height: 9, backgroundColor: "rgba(255,255,255,0.16)", borderTopLeftRadius: 14, borderTopRightRadius: 14 },
+  barDivider: { position: "absolute", top: 4, bottom: 4, left: "50%", width: 1, backgroundColor: "rgba(255,255,255,0.28)" },
+  timerWrap: { position: "absolute", alignSelf: "center", top: -22 },
+  timerGlass: { flexDirection: "row", alignItems: "center", gap: 4, minHeight: 26, paddingHorizontal: 10, borderRadius: 13, backgroundColor: "rgba(10,10,12,0.62)",
+    borderWidth: 1, borderColor: "rgba(212,175,55,0.65)", shadowColor: "#000", shadowOpacity: 0.4, shadowRadius: 6, shadowOffset: { width: 0, height: 2 } },
+  timerUrgent: { borderColor: "#FF8A8A", backgroundColor: "rgba(120,16,24,0.72)", shadowColor: "#FF5A5A", shadowOpacity: 0.8 },
+  timerText: { color: GOLD, fontFamily: font, fontWeight: "900", fontSize: 12, letterSpacing: 0.3 },
+  finalLabel: { color: "rgba(255,255,255,0.78)", fontFamily: font, fontWeight: "800", fontSize: 10, letterSpacing: 0.8, textAlign: "center" },
+  endedSup: { marginHorizontal: spacing.sm, gap: 3 },
+  endedSupLabel: { color: GOLD, fontFamily: font, fontWeight: "900", fontSize: 9, letterSpacing: 0.7, textAlign: "center" },
+  victoryFrame: { position: "absolute", left: 2, right: 2, top: -8, bottom: -8, borderRadius: 22, borderWidth: 2.5, borderColor: GOLD,
+    shadowColor: GOLD, shadowRadius: 16, shadowOffset: { width: 0, height: 0 }, elevation: 8, zIndex: 50 },
   row: { flexDirection: "row", alignItems: "center", gap: spacing.sm, paddingHorizontal: spacing.sm },
   tapBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 4, minHeight: 44, borderRadius: radius.pill, paddingHorizontal: spacing.md, borderWidth: 2, borderColor: WHITE },
   btn: { flex: 1, minHeight: 44, borderRadius: radius.pill, alignItems: "center", justifyContent: "center", paddingHorizontal: spacing.md },
