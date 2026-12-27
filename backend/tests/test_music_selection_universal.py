@@ -3,6 +3,8 @@
 Covers the shared policy, clip bounds, licensing/context enforcement, region blocks, drafts,
 profile music, Glimpse music stickers, post music and post music replacement.
 """
+import base64
+import hashlib
 import os
 import uuid
 
@@ -16,10 +18,13 @@ load_dotenv("/app/backend/.env")
 API = (os.environ.get("TEST_BASE") or os.environ.get("EXPO_PUBLIC_BACKEND_URL") or "http://localhost:8001").rstrip("/") + "/api"
 DB = MongoClient(os.environ.get("MONGO_URL", "mongodb://localhost:27017"))[os.environ.get("DB_NAME", "test_database")]
 MP3 = b"ID3\x03\x00\x00\x00\x00\x00\x00" + b"\xff\xfb\x90\x64" + b"\x00" * 4096
+PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl2nWQAAAAASUVORK5CYII=")
 CREATED = []
 FILES = []
 DRAFTS = []
 POSTS = []
+SOUND_KEYS = []
+BLOCKED_KEYS = []
 
 
 def register(prefix):
@@ -39,14 +44,29 @@ def upload_audio(u):
     return p
 
 
+def upload_image(u):
+    r = requests.post(f"{API}/upload", headers=u["h"], files={"file": ("clip.png", PNG, "image/png")}, timeout=30)
+    assert r.status_code == 200, r.text
+    p = r.json()["path"]
+    FILES.append(p)
+    return p
+
+
 @pytest.fixture(scope="module", autouse=True)
 def cleanup():
     yield
     for uid in CREATED:
         DB.users.delete_one({"user_id": uid})
         DB.music_drafts.delete_many({"user_id": uid})
+        DB.music_favorites.delete_many({"user_id": uid})
+        DB.music_recent.delete_many({"user_id": uid})
+        DB.music_reports.delete_many({"reporter_id": uid})
         DB.glimpses.delete_many({"user_id": uid})
         DB.posts.delete_many({"user_id": uid})
+    if SOUND_KEYS:
+        DB.loopz_sounds.delete_many({"_id": {"$in": SOUND_KEYS}})
+    for src, ext in BLOCKED_KEYS:
+        DB.music_blocks.delete_many({"source": src, "ext_id": ext})
     for p in FILES:
         DB.files.delete_one({"storage_path": p})
 
@@ -118,6 +138,22 @@ class TestSelectionsAndDrafts:
         assert blocked.status_code == 403 and "region" in blocked.text.lower()
         live = requests.post(f"{API}/music/selection", headers=user["h"], json={"selection": base_sel(path, end_sec=8), "context": "live"}, timeout=30)
         assert live.status_code == 200, live.text
+        # A stored account region cannot be lifted by a client-supplied region field.
+        DB.users.update_one({"user_id": user["uid"]}, {"$set": {"region": "XX"}})
+        try:
+            spoof = requests.post(f"{API}/music/selection", headers=user["h"],
+                                  json={"selection": base_sel(path, region="US", blocked_regions=["XX"]), "context": "post"}, timeout=30)
+            assert spoof.status_code == 403 and "region" in spoof.text.lower()
+        finally:
+            DB.users.update_one({"user_id": user["uid"]}, {"$unset": {"region": ""}})
+        # Legacy profile song shapes are now clamped by the same 30-second validator.
+        legacy_bad = requests.patch(f"{API}/me", headers=user["h"],
+                                    json={"song": {"path": path, "title": "TEST", "artist": "A", "duration": 40, "start_sec": 0, "end_sec": 31, "fade_in": 0, "fade_out": 0, "context": "profile"}}, timeout=30)
+        assert legacy_bad.status_code == 400
+        legacy_ok = requests.patch(f"{API}/me", headers=user["h"], json={"song": {"path": path, "title": "TEST legacy"}}, timeout=30)
+        assert legacy_ok.status_code == 200, legacy_ok.text
+        prof = requests.get(f"{API}/users/{user['uid']}", headers=user["h"], timeout=20).json()
+        assert prof["song"].get("start_sec") == 0 and prof["song"].get("end_sec", 0) <= 30 and prof["song"].get("max_clip_sec") == 30
         # Other people's uploads cannot be selected.
         stolen = requests.post(f"{API}/music/selection", headers=user["h"], json={"selection": base_sel(path), "context": "post", "draft_id": "mdraft_nope"}, timeout=30)
         assert stolen.status_code == 404
@@ -166,7 +202,7 @@ class TestUniversalIntegration:
         assert sticker["start_sec"] == 1 and sticker["end_sec"] == 7 and sticker["volume"] == 0.6
         bad_gl = requests.post(f"{API}/glimpses", headers=user["h"],
                                json={"text": "TEST bad", "bg": "gold", "audience": "all",
-                                     "stickers": [{"type": "music", **base_sel(path, start_sec=0, end_sec=25, fade_in=0, fade_out=0, context="glimpse")}]}, timeout=30)
+                                     "stickers": [{"type": "music", **base_sel(path, duration=40, start_sec=0, end_sec=31, fade_in=0, fade_out=0, context="glimpse")}]}, timeout=30)
         assert bad_gl.status_code == 400
 
         # Post with music: clip is stored and returned hydrated.
@@ -194,3 +230,122 @@ class TestUniversalIntegration:
         # Another user cannot change this post's music.
         denied = requests.patch(f"{API}/posts/{pid}/music", headers=register("intruder")["h"], json={"music": None}, timeout=30)
         assert denied.status_code == 403
+        # The owner can remove post music before it is published again, keeping the caption and poll.
+        cleared = requests.patch(f"{API}/posts/{pid}/music", headers=user["h"], json={"music": None}, timeout=30)
+        assert cleared.status_code == 200, cleared.text
+        assert requests.get(f"{API}/posts/{pid}", headers=user["h"], timeout=20).json().get("music") is None
+
+    def test_loopz_music_30s_cap_replace_remove(self, user):
+        img = upload_image(user)
+        audio = upload_audio(user)
+        r = requests.post(f"{API}/loopz", headers=user["h"], json={
+            "image": img, "caption": "TEST loopz music", "media_type": "image",
+            "clips": [{"media_path": img, "media_type": "image", "duration_ms": 6000}],
+            "music": base_sel(audio, start_sec=0, end_sec=10, fade_in=0, fade_out=0, context="loopz"),
+        }, timeout=30)
+        assert r.status_code == 200, r.text
+        pid = r.json()["post_id"]
+        got = requests.get(f"{API}/loopz/{pid}", headers=user["h"], timeout=20).json()
+        assert got["music"]["end_sec"] == 10 and got["music"]["max_clip_sec"] <= 30
+        # Loopz gets the same 30-second hard cap as every other surface.
+        bad = requests.post(f"{API}/loopz", headers=user["h"], json={
+            "image": img, "caption": "TEST loopz too long", "media_type": "image",
+            "clips": [{"media_path": img, "media_type": "image", "duration_ms": 6000}],
+            "music": base_sel(audio, start_sec=0, end_sec=31, fade_in=0, fade_out=0, duration=60, context="loopz"),
+        }, timeout=30)
+        assert bad.status_code == 400 and "30" in bad.text
+        # Replace the clip, then remove the music entirely.
+        rep = requests.patch(f"{API}/loopz/{pid}", headers=user["h"], json={"music": base_sel(audio, start_sec=2, end_sec=9, fade_in=0, fade_out=0, context="loopz")}, timeout=30)
+        assert rep.status_code == 200, rep.text
+        got = requests.get(f"{API}/loopz/{pid}", headers=user["h"], timeout=20).json()
+        assert got["music"]["start_sec"] == 2 and got["music"]["end_sec"] == 9
+        cleared = requests.patch(f"{API}/loopz/{pid}", headers=user["h"], json={"music": None}, timeout=30)
+        assert cleared.status_code == 200, cleared.text
+        assert requests.get(f"{API}/loopz/{pid}", headers=user["h"], timeout=20).json().get("music") is None
+        SOUND_KEYS.append("lm_" + hashlib.sha1(f"upload:{audio}".encode()).hexdigest()[:16])
+
+    def test_glimpse_music_feed_has_playable_url(self, user):
+        try:
+            sr = requests.get(f"{API}/music/search", params={"q": "adele"}, headers=user["h"], timeout=25)
+            items = sr.json().get("items", []) if sr.status_code == 200 else []
+        except requests.RequestException:
+            items = []
+        if not items:
+            pytest.skip("Deezer search unavailable")
+        it = items[0]
+        sel = {"source": "deezer", "ext_id": it["ext_id"], "title": it["title"], "artist": it["artist"], "duration": 30,
+               "start_sec": 4, "end_sec": 14, "volume": 0.6, "fade_in": 0, "fade_out": 0, "context": "glimpse"}
+        r = requests.post(f"{API}/glimpses", headers=user["h"], json={"text": "TEST music feed", "bg": "gold", "audience": "all", "stickers": [{"type": "music", **sel}]}, timeout=30)
+        assert r.status_code == 200, r.text
+        gid = r.json()["glimpse_id"]
+        sticker = next(s for s in r.json()["stickers"] if s["type"] == "music")
+        assert sticker.get("url", "").startswith("http") and sticker.get("preview_url", "").startswith("http")
+        feed = requests.get(f"{API}/glimpses/feed", headers=user["h"], timeout=30).json()
+        row = next(x for u in feed for x in u["glimpses"] if x["glimpse_id"] == gid)
+        feed_sticker = next(s for s in row["stickers"] if s["type"] == "music")
+        assert feed_sticker.get("url", "").startswith("http") and feed_sticker.get("start_sec") == 4
+
+    def test_muted_track_is_rejected_and_existing_selection_unplayable(self, user):
+        try:
+            sr = requests.get(f"{API}/music/search", params={"q": "adele"}, headers=user["h"], timeout=25)
+            items = sr.json().get("items", []) if sr.status_code == 200 else []
+        except requests.RequestException:
+            items = []
+        if not items:
+            pytest.skip("Deezer search unavailable")
+        it = items[0]
+        ext = it["ext_id"]
+        BLOCKED_KEYS.append(("deezer", ext))
+        sel = {"source": "deezer", "ext_id": ext, "title": it["title"], "artist": it["artist"], "duration": 30,
+               "start_sec": 1, "end_sec": 9, "volume": 0.5, "fade_in": 0, "fade_out": 0}
+        p = requests.post(f"{API}/posts", headers=user["h"], json={"image": "", "caption": "TEST muted music", "interactive": {"kind": "poll", "question": "Muted?", "options": ["Yes", "No"]}, "music": sel}, timeout=30)
+        assert p.status_code == 200, p.text
+        pid = p.json()["post_id"]
+        assert p.json()["music"]["url"].startswith("http")
+        DB.music_blocks.insert_one({"source": "deezer", "ext_id": ext, "reason": "TEST copyright mute"})
+        rejected = requests.post(f"{API}/music/selection", headers=user["h"], json={"selection": sel, "context": "post"}, timeout=30)
+        assert rejected.status_code == 403 and "muted" in rejected.text.lower()
+        got = requests.get(f"{API}/posts/{pid}", headers=user["h"], timeout=20).json()
+        assert got["music"].get("muted") is True and got["music"].get("playable") is False and not got["music"].get("url")
+
+
+class TestLibraryHomeFavoritesReports:
+    def test_home_search_favorites_recent_and_report(self, user):
+        home = requests.get(f"{API}/music/home", params={"context": "post"}, headers=user["h"], timeout=40)
+        assert home.status_code == 200, home.text
+        data = home.json()
+        for key in ("trending", "recent", "favorites", "recommended", "providers"):
+            assert key in data, data
+        assert isinstance(data["providers"], dict) and "jamendo" in data["providers"]
+        # Policy endpoint keeps the 30-second cap for every context and provider.
+        pol = requests.get(f"{API}/music/policy", params={"source": "jamendo", "duration": 240, "context": "loopz"}, headers=user["h"], timeout=20).json()
+        assert pol["max_clip_sec"] == 30
+        # Normal users cannot read copyright reports or mute tracks.
+        assert requests.get(f"{API}/admin/music/reports", headers=user["h"], timeout=20).status_code == 403
+        assert requests.post(f"{API}/admin/music/mute", headers=user["h"], json={"source": "deezer", "ext_id": "1"}, timeout=20).status_code == 403
+        # Report an uploaded selection (always available) and get an idempotent response.
+        audio = upload_audio(user)
+        sel = base_sel(audio, end_sec=8, fade_in=0, fade_out=0, context="post")
+        saved = requests.post(f"{API}/music/selection", headers=user["h"], json={"selection": sel, "context": "post"}, timeout=30)
+        assert saved.status_code == 200, saved.text
+        recent = requests.get(f"{API}/music/home", params={"context": "post"}, headers=user["h"], timeout=40).json()
+        assert any(x.get("title") == "TEST_Music" for x in recent["recent"])
+        rep = requests.post(f"{API}/music/report", headers=user["h"], json={"source": "upload", "ext_id": audio, "title": "TEST_Music", "artist": "TEST_Artist", "reason": "copyright", "note": "TEST report"}, timeout=20)
+        assert rep.status_code == 200 and rep.json().get("ok") is True
+        rep2 = requests.post(f"{API}/music/report", headers=user["h"], json={"source": "upload", "ext_id": audio, "title": "TEST_Music", "reason": "copyright"}, timeout=20)
+        assert rep2.status_code == 200
+        # Deezer favorites (skipped when the public provider is unreachable).
+        try:
+            sr = requests.get(f"{API}/music/search", params={"q": "adele", "sort": "popularity"}, headers=user["h"], timeout=25)
+            items = sr.json().get("items", []) if sr.status_code == 200 else []
+        except requests.RequestException:
+            items = []
+        if not items:
+            pytest.skip("Deezer search unavailable")
+        it = items[0]
+        fav = requests.post(f"{API}/music/favorites", headers=user["h"], json=it, timeout=30)
+        assert fav.status_code == 200 and fav.json()["favorited"] is True
+        home2 = requests.get(f"{API}/music/home", params={"context": "post"}, headers=user["h"], timeout=40).json()
+        assert any(x["ext_id"] == it["ext_id"] and x.get("favorite") for x in home2["favorites"])
+        unfav = requests.post(f"{API}/music/favorites", headers=user["h"], json=it, timeout=30)
+        assert unfav.status_code == 200 and unfav.json()["favorited"] is False

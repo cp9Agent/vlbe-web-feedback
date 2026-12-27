@@ -6,6 +6,8 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { api } from "@/src/api";
 import { useAuth } from "@/src/auth";
+import { fmtTime, MusicEditor, MusicSelection } from "@/src/components/MusicEditor";
+import { LibrarySong, SongLibrary } from "@/src/components/SongLibrary";
 import { Icon, toast } from "@/src/components/ui";
 import { LOOPZ_CATEGORIES, type LoopzPost } from "@/src/loopz";
 import { BRAND, font, radius, spacing } from "@/src/theme";
@@ -44,6 +46,10 @@ export default function LoopzEditScreen() {
   const [scheduled, setScheduled] = useState("");
   const [busy, setBusy] = useState("");
   const [hydrated, setHydrated] = useState(false);
+  const [music, setMusic] = useState<MusicSelection | null>(null);
+  const [musicDirty, setMusicDirty] = useState(false);
+  const [libOpen, setLibOpen] = useState(false);
+  const [musicEdit, setMusicEdit] = useState(false);
 
   useEffect(() => {
     if (!post || !lz || hydrated) return;
@@ -61,6 +67,7 @@ export default function LoopzEditScreen() {
     const d = lz.disclosures || [];
     setSensitive(d.includes("sensitive")); setAi(d.includes("ai_generated")); setPaid(d.includes("paid_partnership"));
     setScheduled(lz.scheduled_at ? String(lz.scheduled_at).slice(0, 16) : "");
+    setMusic(((post as any).music as MusicSelection | null) ?? null);
     setHydrated(true);
   }, [post, lz, hydrated]);
 
@@ -83,6 +90,7 @@ export default function LoopzEditScreen() {
       const taggedUsers = tagged.split(/[,\s]+/).map((x) => x.replace(/^@+/, "").trim()).filter(Boolean);
       const body: any = {
         caption,
+        ...(musicDirty ? { music: music ?? null } : {}),
         loopz: {
           hashtags: tags, category, audience, location: location.trim() || null, tagged_users: taggedUsers,
           permissions: { comments, remix, continue: cont, download, sound_reuse: reuse, gifts },
@@ -182,6 +190,23 @@ export default function LoopzEditScreen() {
             ))}
           </View>
           <View style={st.card}>
+            <Text style={st.section}>Music</Text>
+            {music ? (
+              <>
+                <Text style={st.rowLabel} numberOfLines={1}>{music.title}</Text>
+                <Text style={st.hint} numberOfLines={1}>{music.artist || "VlBΞ library"} · clip {fmtTime(Number(music.start_sec ?? 0), true)} – {fmtTime(Number(music.end_sec ?? 0), true)} · up to {Math.round(Number(music.duration ?? 30))}s</Text>
+                <View style={{ flexDirection: "row", gap: spacing.sm, flexWrap: "wrap" }}>
+                  <Pressable testID="loopz-edit-music-edit" onPress={() => setMusicEdit(true)} style={st.ghostBtn}><Icon name="cut-outline" size={16} color={INK} /><Text style={st.ghostText}>Edit clip</Text></Pressable>
+                  <Pressable testID="loopz-edit-music-change" onPress={() => setLibOpen(true)} style={st.ghostBtn}><Icon name="swap-horizontal-outline" size={16} color={INK} /><Text style={st.ghostText}>Replace</Text></Pressable>
+                  <Pressable testID="loopz-edit-music-remove" onPress={() => { setMusic(null); setMusicDirty(true); }} style={[st.ghostBtn, { borderColor: "rgba(229,72,77,0.55)" }]}><Icon name="trash-outline" size={16} color="#FF8A8E" /><Text style={[st.ghostText, { color: "#FF8A8E" }]}>Remove</Text></Pressable>
+                </View>
+              </>
+            ) : (
+              <Pressable testID="loopz-edit-music-add" onPress={() => setLibOpen(true)} style={st.ghostBtn}><Icon name="musical-notes-outline" size={16} color={INK} /><Text style={st.ghostText}>Add music</Text></Pressable>
+            )}
+            <Text style={st.hint}>Music clips are capped at 30 seconds and can be replaced or removed before you save.</Text>
+          </View>
+          <View style={st.card}>
             <Text style={st.section}>Manage</Text>
             <View style={{ flexDirection: "row", gap: spacing.sm, flexWrap: "wrap" }}>
               <Pressable testID="loopz-edit-pin" disabled={!!busy} onPress={() => action("pin")} style={st.ghostBtn}><Icon name="pin-outline" size={16} color={INK} /><Text style={st.ghostText}>{lz.pinned ? "Unpin" : "Pin to profile"}</Text></Pressable>
@@ -192,6 +217,11 @@ export default function LoopzEditScreen() {
           </View>
         </ScrollView>
       )}
+      <SongLibrary visible={libOpen} onClose={() => setLibOpen(false)} context="loopz" initial={music}
+        onPick={(sel: LibrarySong) => { setMusic(sel); setMusicDirty(true); setLibOpen(false); toast(`Music updated: ${sel.title}`); }} />
+      <MusicEditor visible={musicEdit && !!music} context="loopz" track={music} initial={music}
+        onClose={() => setMusicEdit(false)}
+        onConfirm={(sel) => { setMusic((m) => ({ ...(m ?? {}), ...sel } as MusicSelection)); setMusicDirty(true); setMusicEdit(false); toast("Music clip updated"); }} />
     </KeyboardAvoidingView>
   );
 }

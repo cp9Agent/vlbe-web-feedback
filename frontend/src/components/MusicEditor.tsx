@@ -1,4 +1,5 @@
 import { createAudioPlayer, useAudioPlayer, useAudioPlayerStatus } from "expo-audio";
+import { Image } from "expo-image";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { PanResponder, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 
@@ -7,7 +8,6 @@ import { useRealWaveform } from "@/src/components/loopz/useRealWaveform";
 import { Icon } from "@/src/components/ui";
 import { BUILTIN } from "@/src/giftSound";
 import { LiquidGlassBottomSheet } from "@/src/glass";
-import { useMaterial } from "@/src/glass/Surface";
 import { LUX } from "@/src/liveUI";
 import { font, radius, spacing } from "@/src/theme";
 
@@ -16,6 +16,7 @@ export type MusicLyricLine = { t: number; text: string };
 // Shared shape used by every song library and every surface (profile, Glimpses, Loopz, posts, live).
 export type MusicSelection = {
   source: string;
+  provider?: string;
   ext_id?: string | null;
   sound_id?: string | null;
   path?: string | null;
@@ -31,6 +32,10 @@ export type MusicSelection = {
   start_sec: number;
   end_sec: number;
   duration: number;
+  track_duration?: number;
+  full_length?: boolean;
+  commercial_ok?: boolean;
+  popularity?: number;
   max_clip_sec?: number;
   min_clip_sec?: number;
   volume: number;
@@ -55,8 +60,9 @@ export type MusicSelection = {
 export type MusicContext = "profile" | "glimpse" | "loopz" | "post" | "live";
 
 const CONTEXT_LABEL: Record<MusicContext, string> = { profile: "profile music", glimpse: "Glimpses", loopz: "Loopz", post: "posts", live: "livestreams" };
-const LABEL_PRESETS = ["verse", "chorus", "hook", "instrumental", "custom"] as const;
-const MAX_DEFAULT_CTX: Record<MusicContext, number> = { profile: 30, glimpse: 30, loopz: 60, post: 60, live: 30 };
+const LABEL_PRESETS = ["intro", "verse", "chorus", "bridge", "hook", "instrumental", "outro", "custom"] as const;
+const MAX_DEFAULT_CTX: Record<MusicContext, number> = { profile: 30, glimpse: 30, loopz: 30, post: 30, live: 30 };
+const DURATION_PRESETS = [5, 10, 15, 20, 30];
 const FRAME_RATE = 30;
 
 // Read the real length of an uploaded/recorded audio file so the editor shows the true waveform range.
@@ -132,6 +138,24 @@ function waveHeights(seed: string, n = 64): number[] {
   });
 }
 
+function snapBeat(t: number, beatSync: boolean, bpm: number): number {
+  if (!beatSync) return t;
+  const step = 60 / Math.max(30, Math.min(300, bpm || 120));
+  return Math.round(t / step) * step;
+}
+
+function clampStartCalc(v: number, end: number, duration: number, maxClip: number, beatSync: boolean, bpm: number): number {
+  let n = snapBeat(Math.max(0, Math.min(v, end - 0.5)), beatSync, bpm);
+  if (end - n > maxClip) n = end - maxClip;
+  return Math.max(0, Math.min(duration - 0.5, Math.round(n * 1000) / 1000));
+}
+
+function clampEndCalc(v: number, start: number, duration: number, maxClip: number, beatSync: boolean, bpm: number): number {
+  let n = snapBeat(Math.max(start + 0.5, Math.min(v, Math.min(duration, start + maxClip))), beatSync, bpm);
+  if (n - start > maxClip) n = start + maxClip;
+  return Math.min(duration, Math.max(0.5, Math.round(n * 1000) / 1000));
+}
+
 type EditorProps = {
   visible: boolean;
   track: Partial<MusicSelection> | null;
@@ -144,13 +168,11 @@ type EditorProps = {
 // Universal liquid-glass music editor: waveform trim, gold markers, live preview, lyrics, beat sync,
 // fades/loop/volumes, frame nudges, advanced tools collapsed by default. Same component everywhere.
 export function MusicEditor({ visible, track, context, initial, onClose, onConfirm }: EditorProps) {
-  const m = useMaterial();
   const duration = Math.max(0.5, Number(initial?.duration ?? track?.duration ?? 30));
   const ctxMax = Number(initial?.max_clip_sec ?? track?.max_clip_sec ?? MAX_DEFAULT_CTX[context] ?? 30);
   const maxClip = Math.max(0.5, Math.min(duration, ctxMax));
   const allowed = (track?.contexts ?? initial?.contexts) ? (track?.contexts ?? initial?.contexts ?? []).includes(context) : true;
   const seed = `${track?.ext_id ?? track?.sound_id ?? track?.path ?? track?.title ?? "song"}-${duration}`;
-  const seedRef = useRef(seed);
   const audioSrc = selectionAudioSource({ ...track, ...initial });
   const audioUri = audioSrc && typeof audioSrc === "object" && "uri" in audioSrc ? (audioSrc as any).uri : typeof audioSrc === "string" ? audioSrc : null;
   const realWave = useRealWaveform(audioUri, 72);
@@ -162,6 +184,7 @@ export function MusicEditor({ visible, track, context, initial, onClose, onConfi
   const [start, setStart] = useState(Number(initial?.start_sec ?? track?.start_sec ?? 0));
   const [end, setEnd] = useState(Math.min(duration, Number(initial?.end_sec ?? track?.end_sec ?? Math.min(duration, maxClip))));
   const [volume, setVolume] = useState(Number(initial?.volume ?? track?.volume ?? 0.7));
+  const [muted, setMuted] = useState(false);
   const [originalVolume, setOriginalVolume] = useState(Number(initial?.original_volume ?? track?.original_volume ?? 1));
   const [fadeIn, setFadeIn] = useState(Number(initial?.fade_in ?? track?.fade_in ?? 0));
   const [fadeOut, setFadeOut] = useState(Number(initial?.fade_out ?? track?.fade_out ?? 0));
@@ -185,9 +208,11 @@ export function MusicEditor({ visible, track, context, initial, onClose, onConfi
     if (!visible) return;
     const s0 = Math.max(0, Math.min(duration - 0.5, Number(initial?.start_sec ?? track?.start_sec ?? 0)));
     const e0 = Math.max(s0 + 0.5, Math.min(duration, Number(initial?.end_sec ?? track?.end_sec ?? Math.min(duration, maxClip))));
+    /* eslint-disable react-hooks/set-state-in-effect -- hydrate the form when the sheet opens on a track */
     setStart(s0); setEnd(e0);
     setStartTxt(fmtTime(s0, true)); setEndTxt(fmtTime(e0, true));
     setVolume(Number(initial?.volume ?? track?.volume ?? 0.7));
+    setMuted(false);
     setOriginalVolume(Number(initial?.original_volume ?? track?.original_volume ?? 1));
     setFadeIn(Number(initial?.fade_in ?? track?.fade_in ?? 0));
     setFadeOut(Number(initial?.fade_out ?? track?.fade_out ?? 0));
@@ -197,6 +222,7 @@ export function MusicEditor({ visible, track, context, initial, onClose, onConfi
     setLabel((initial?.label ?? track?.label ?? "") || "");
     setFloatLyrics(Array.isArray(initial?.lyrics) ? initial!.lyrics! : Array.isArray(track?.lyrics) ? track!.lyrics! : []);
     setShowAdvanced(false); setErr(""); setDraftId(null); setSavedNote(""); setActiveHandle(null);
+    /* eslint-enable react-hooks/set-state-in-effect */
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible, track?.ext_id, track?.sound_id, track?.path, initial?.start_sec, initial?.end_sec]);
 
@@ -206,17 +232,8 @@ export function MusicEditor({ visible, track, context, initial, onClose, onConfi
 
   const length = Math.max(0, end - start);
   const beatStep = 60 / Math.max(30, Math.min(300, bpm || 120));
-  const snap = (t: number) => (beatSync ? Math.round(t / beatStep) * beatStep : t);
-  const clampStart = (v: number) => {
-    let n = snap(Math.max(0, Math.min(v, end - 0.5)));
-    if (end - n > maxClip) n = end - maxClip;
-    return Math.max(0, Math.min(duration - 0.5, Math.round(n * 1000) / 1000));
-  };
-  const clampEnd = (v: number) => {
-    let n = snap(Math.max(start + 0.5, Math.min(v, Math.min(duration, start + maxClip))));
-    if (n - start > maxClip) n = start + maxClip;
-    return Math.min(duration, Math.max(0.5, Math.round(n * 1000) / 1000));
-  };
+  const clampStart = (v: number) => clampStartCalc(v, end, duration, maxClip, beatSync, bpm);
+  const clampEnd = (v: number) => clampEndCalc(v, start, duration, maxClip, beatSync, bpm);
 
   const setStartAt = (v: number) => {
     const n = clampStart(v);
@@ -244,12 +261,13 @@ export function MusicEditor({ visible, track, context, initial, onClose, onConfi
 
   useEffect(() => {
     if (!audioSrc) return;
-    let g = Math.max(0, Math.min(1, volume));
+    let g = muted ? 0 : Math.max(0, Math.min(1, volume));
     const t = st.currentTime;
     if (fadeIn > 0 && t >= start && t < start + fadeIn) g *= Math.max(0, (t - start) / fadeIn);
     if (fadeOut > 0 && t > end - fadeOut && t <= end) g *= Math.max(0, (end - t) / fadeOut);
+    // eslint-disable-next-line react-hooks/immutability -- expo-audio players take gain through a mutable property
     try { player.volume = Math.max(0, Math.min(1, g)); } catch {}
-  }, [st.currentTime, volume, fadeIn, fadeOut, start, end, audioSrc, player]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [st.currentTime, volume, muted, fadeIn, fadeOut, start, end, audioSrc, player]);
 
   // While dragging markers, restart the preview from the new start so the cut is heard in real time.
   useEffect(() => {
@@ -276,26 +294,56 @@ export function MusicEditor({ visible, track, context, initial, onClose, onConfi
   };
   const useFullAllowed = () => { setStart(0); setEnd(Math.min(duration, maxClip)); setStartTxt(fmtTime(0, true)); setEndTxt(fmtTime(Math.min(duration, maxClip), true)); };
 
-  // Draggable gold markers (touch + mouse).
-  const startRef = useRef(start); const endRef = useRef(end); const dragOrigin = useRef({ s: 0, e: 0 });
-  startRef.current = start; endRef.current = end;
+  // Draggable gold markers and a draggable selection window (touch + mouse).
   const contentW = Math.max(1, waveW);
-  const makePan = (which: "start" | "end") => PanResponder.create({
-    onStartShouldSetPanResponder: () => true,
-    onMoveShouldSetPanResponder: () => true,
-    onPanResponderGrant: () => { setActiveHandle(which); dragOrigin.current = { s: startRef.current, e: endRef.current }; },
-    onPanResponderMove: (_, g) => {
-      const delta = (g.dx / contentW) * duration;
-      if (which === "start") setStartAt(dragOrigin.current.s + delta);
-      else setEndAt(dragOrigin.current.e + delta);
-    },
-    onPanResponderRelease: () => { setActiveHandle(null); },
-    onPanResponderTerminate: () => { setActiveHandle(null); },
-  });
-  const startPan = useMemo(() => makePan("start"), [contentW, duration, beatSync, bpm, maxClip, end, duration]); // eslint-disable-line react-hooks/exhaustive-deps
-  const endPan = useMemo(() => makePan("end"), [contentW, duration, beatSync, bpm, maxClip, start, duration]); // eslint-disable-line react-hooks/exhaustive-deps
-
   const fullW = Math.max(waveW || 320, Math.min(1200, duration * 18));
+  /* eslint-disable react-hooks/refs -- stable gesture handlers read latest bounds from a ref only on touch/mouse events */
+  const dragOrigin = useRef({ s: 0, e: 0 });
+  const latestDrag = useRef({ start: 0, end: Math.min(duration, maxClip), duration, fullW, maxClip, beatSync, bpm });
+  useEffect(() => { latestDrag.current = { start, end, duration, fullW, maxClip, beatSync, bpm }; }, [start, end, duration, fullW, maxClip, beatSync, bpm]);
+  const pans = useMemo(() => {
+    const windowPan = PanResponder.create({
+      onStartShouldSetPanResponder: () => true,
+      onMoveShouldSetPanResponder: () => true,
+      onPanResponderGrant: () => { setActiveHandle("start"); const L = latestDrag.current; dragOrigin.current = { s: L.start, e: L.end }; },
+      onPanResponderMove: (_, g) => {
+        const L = latestDrag.current;
+        const len = Math.max(0.5, dragOrigin.current.e - dragOrigin.current.s);
+        const delta = (g.dx / Math.max(1, L.fullW)) * L.duration;
+        let ns = Math.max(0, Math.min(L.duration - len, dragOrigin.current.s + delta));
+        if (L.beatSync) { const step = 60 / Math.max(30, Math.min(300, L.bpm || 120)); ns = Math.round(ns / step) * step; }
+        ns = Math.round(Math.max(0, Math.min(L.duration - len, ns)) * 1000) / 1000;
+        const ne = Math.round(Math.min(L.duration, ns + len) * 1000) / 1000;
+        setStart(ns); setEnd(ne); setStartTxt(fmtTime(ns, true)); setEndTxt(fmtTime(ne, true));
+      },
+      onPanResponderRelease: () => { setActiveHandle(null); },
+      onPanResponderTerminate: () => { setActiveHandle(null); },
+    });
+    const makeMarkerPan = (which: "start" | "end") => PanResponder.create({
+      onStartShouldSetPanResponder: () => true,
+      onMoveShouldSetPanResponder: () => true,
+      onPanResponderGrant: () => { setActiveHandle(which); const L = latestDrag.current; dragOrigin.current = { s: L.start, e: L.end }; },
+      onPanResponderMove: (_, g) => {
+        const L = latestDrag.current;
+        const delta = (g.dx / Math.max(1, L.fullW)) * L.duration;
+        if (which === "start") {
+          const n = clampStartCalc(dragOrigin.current.s + delta, L.end, L.duration, L.maxClip, L.beatSync, L.bpm);
+          setStart(n); setStartTxt(fmtTime(n, true));
+          if (L.end - n < 0.5) { const e = Math.min(L.duration, n + 0.5); setEnd(e); setEndTxt(fmtTime(e, true)); }
+        } else {
+          const n = clampEndCalc(dragOrigin.current.e + delta, L.start, L.duration, L.maxClip, L.beatSync, L.bpm);
+          setEnd(n); setEndTxt(fmtTime(n, true));
+          if (n - L.start < 0.5) { const s0 = Math.max(0, n - 0.5); setStart(s0); setStartTxt(fmtTime(s0, true)); }
+        }
+      },
+      onPanResponderRelease: () => { setActiveHandle(null); },
+      onPanResponderTerminate: () => { setActiveHandle(null); },
+    });
+    return { windowPan, startPan: makeMarkerPan("start"), endPan: makeMarkerPan("end") };
+  }, []);
+  const { windowPan, startPan, endPan } = pans;
+  /* eslint-enable react-hooks/refs */
+
   const xOf = (t: number) => Math.max(0, Math.min(fullW, (t / duration) * fullW));
   const onWaveLayout = (e: any) => { const w = e?.nativeEvent?.layout?.width ?? 0; if (w > 0) setWaveW(w); };
   const onWavePress = (e: any) => {
@@ -325,9 +373,12 @@ export function MusicEditor({ visible, track, context, initial, onClose, onConfi
     cover: track?.cover ?? initial?.cover ?? null,
     preview_url: track?.preview_url ?? initial?.preview_url ?? null,
     duration,
+    track_duration: track?.track_duration ?? initial?.track_duration ?? duration,
+    full_length: track?.full_length ?? initial?.full_length ?? (track?.source === "jamendo" || track?.source === "upload" || initial?.source === "jamendo" || initial?.source === "upload"),
+    commercial_ok: track?.commercial_ok ?? initial?.commercial_ok ?? true,
     start_sec: start,
     end_sec: end,
-    volume,
+    volume: muted ? 0 : volume,
     original_volume: originalVolume,
     fade_in: Math.min(fadeIn, Math.max(0, length / 2)),
     fade_out: Math.min(fadeOut, Math.max(0, length / 2)),
@@ -376,6 +427,9 @@ export function MusicEditor({ visible, track, context, initial, onClose, onConfi
   const title = track?.title ?? initial?.title ?? "Select music";
   const artist = track?.artist ?? initial?.artist ?? "";
   const cover = track?.cover ?? initial?.cover ?? null;
+  const source = track?.source ?? initial?.source ?? "deezer";
+  const fullLength = Boolean(track?.full_length ?? initial?.full_length) || source === "jamendo" || source === "upload";
+  const trackLen = Number(track?.track_duration ?? initial?.track_duration ?? duration);
   const pctPlay = length > 0 ? Math.max(0, Math.min(1, (st.currentTime - start) / length)) : 0;
 
   const chip = (on: boolean) => [es.chip, on && { backgroundColor: "rgba(212,175,55,0.28)", borderColor: LUX.gold }];
@@ -384,11 +438,11 @@ export function MusicEditor({ visible, track, context, initial, onClose, onConfi
     <LiquidGlassBottomSheet testID="music-editor" visible={visible} onClose={onClose} title="Music editor" maxHeight={0.96}>
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: spacing.md, paddingBottom: spacing.xl }}>
         <View style={es.trackHead}>
-          {cover ? <View style={es.art}><Icon name="musical-notes-outline" size={22} color={LUX.gold} /></View> : <View style={es.art}><Icon name="musical-notes-outline" size={22} color={LUX.gold} /></View>}
+          {cover ? <Image source={{ uri: cover }} style={es.art} contentFit="cover" /> : <View style={es.art}><Icon name="musical-notes-outline" size={22} color={LUX.gold} /></View>}
           <View style={{ flex: 1 }}>
             <Text numberOfLines={1} style={es.title}>{title}</Text>
             <Text numberOfLines={1} style={es.artist}>{artist || "VlBΞ library"}{track?.album ? ` · ${track.album}` : ""}</Text>
-            <Text style={es.license}>Licensed clip: up to {Math.round(maxClip)}s in {CONTEXT_LABEL[context]}</Text>
+            <Text numberOfLines={1} style={es.license}>{fullLength ? `Full song ${fmtTime(trackLen)}` : `Licensed preview ${fmtTime(duration)}`} · max {Math.round(maxClip)}s in {CONTEXT_LABEL[context]}</Text>
           </View>
         </View>
         {!allowed && <Text testID="music-editor-license" style={es.warn}>This track&apos;s license does not allow use in {CONTEXT_LABEL[context]}. Pick an uploaded or licensed track instead.</Text>}
@@ -421,6 +475,8 @@ export function MusicEditor({ visible, track, context, initial, onClose, onConfi
               <View pointerEvents="none" style={[es.markerGlow, { left: xOf(end) - 2, backgroundColor: LUX.gold, opacity: 0.35 }]} />
             </Pressable>
             <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
+              <View testID="music-selection-window" accessibilityLabel="Drag selection window" {...windowPan.panHandlers}
+                style={[es.windowHandle, { left: xOf(start), width: Math.max(10, xOf(end) - xOf(start)) }]} />
               <View testID="music-marker-start" accessibilityLabel="Drag start marker" style={[es.marker, { left: xOf(start) - 13 }, activeHandle === "start" && es.markerOn]} {...startPan.panHandlers}>
                 <View style={es.markerLine} />
                 <View style={es.markerGrip}><Text style={es.gripText}>S</Text></View>
@@ -440,13 +496,30 @@ export function MusicEditor({ visible, track, context, initial, onClose, onConfi
             <Icon name={st.playing ? "pause" : "play"} size={22} color={LUX.obsidian} />
           </Pressable>
           <Pressable testID="music-trim-reset" onPress={resetSelection} style={es.ctrlBtn}><Icon name="reload-outline" size={17} color={LUX.pearl} /><Text style={es.ctrlText}>Trim</Text></Pressable>
-          <Pressable testID="music-full-allowed" onPress={useFullAllowed} style={es.ctrlBtn}><Icon name="resize-outline" size={17} color={LUX.pearl} /><Text style={es.ctrlText}>Full allowed</Text></Pressable>
+          <Pressable testID="music-full-allowed" onPress={useFullAllowed} style={es.ctrlBtn}><Icon name="resize-outline" size={17} color={LUX.pearl} /><Text style={es.ctrlText}>Max {Math.round(maxClip)}s</Text></Pressable>
           <Pressable testID="music-volume-minus" onPress={() => setVolume((v) => Math.max(0, Math.round((v - 0.25) * 100) / 100))} style={es.ctrlBtn}>
             <Icon name="volume-medium-outline" size={17} color={LUX.pearl} /><Text style={es.ctrlText}>{Math.round(volume * 100)}%</Text>
           </Pressable>
           <Pressable testID="music-volume-plus" onPress={() => setVolume((v) => Math.min(1, Math.round((v + 0.25) * 100) / 100))} style={es.ctrlBtn}>
             <Icon name="volume-high-outline" size={17} color={LUX.pearl} />
           </Pressable>
+          <Pressable testID="music-mute-toggle" accessibilityLabel={muted ? "Unmute music preview" : "Mute music preview"} onPress={() => setMuted((v) => !v)} style={[es.ctrlBtn, muted && { borderColor: LUX.gold, backgroundColor: "rgba(212,175,55,0.2)" }]}>
+            <Icon name={muted ? "volume-mute-outline" : "volume-high-outline"} size={17} color={muted ? LUX.gold : LUX.pearl} /><Text style={es.ctrlText}>{muted ? "Muted" : "Mute"}</Text>
+          </Pressable>
+        </View>
+
+        <View style={es.rowWrap}>
+          <Text style={[es.fieldLabel, { alignSelf: "center" }]}>CLIP LENGTH</Text>
+          {DURATION_PRESETS.filter((d) => d <= maxClip + 0.001).map((d) => {
+            const on = Math.abs(length - d) < 0.05;
+            return (
+              <Pressable key={d} testID={`music-duration-${d}`} accessibilityState={{ selected: on }}
+                onPress={() => { setEndAt(Math.min(duration, start + d)); setErr(""); }} style={chip(on)}>
+                <Text style={[es.chipText, on && { color: LUX.pearl }]}>{d}s</Text>
+              </Pressable>
+            );
+          })}
+          <Text style={[es.timeMuted, { alignSelf: "center" }]}>{length.toFixed(2)}s selected</Text>
         </View>
 
         <View style={es.rowWrap}>
@@ -568,7 +641,7 @@ export function MusicEditor({ visible, track, context, initial, onClose, onConfi
 
 const es = StyleSheet.create({
   trackHead: { flexDirection: "row", alignItems: "center", gap: spacing.md },
-  art: { width: 52, height: 52, borderRadius: 14, backgroundColor: "rgba(212,175,55,0.16)", alignItems: "center", justifyContent: "center", borderWidth: StyleSheet.hairlineWidth, borderColor: LUX.line },
+  art: { width: 52, height: 52, borderRadius: 14, backgroundColor: "rgba(212,175,55,0.16)", alignItems: "center", justifyContent: "center", borderWidth: StyleSheet.hairlineWidth, borderColor: LUX.line, overflow: "hidden" },
   title: { color: LUX.pearl, fontFamily: font, fontWeight: "900", fontSize: 16 },
   artist: { color: LUX.muted, fontFamily: font, fontSize: 12 },
   license: { color: LUX.gold, fontFamily: font, fontSize: 11, marginTop: 2 },
@@ -582,6 +655,7 @@ const es = StyleSheet.create({
   playhead: { position: "absolute", top: 2, bottom: 2, width: 1.5, backgroundColor: LUX.pearl },
   beatTick: { position: "absolute", top: 0, bottom: 0, width: 1, backgroundColor: "rgba(212,175,55,0.16)" },
   markerGlow: { position: "absolute", top: 0, bottom: 0, width: 4, borderRadius: 2 },
+  windowHandle: { position: "absolute", top: 6, bottom: 6, borderRadius: 8, backgroundColor: "rgba(212,175,55,0.10)", borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(212,175,55,0.40)", zIndex: 2 },
   marker: { position: "absolute", top: 0, bottom: 0, width: 26, alignItems: "center", zIndex: 5 },
   markerOn: { opacity: 0.95 },
   markerLine: { position: "absolute", top: 0, bottom: 18, width: 2.5, backgroundColor: LUX.gold, borderRadius: 2 },

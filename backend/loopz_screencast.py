@@ -201,6 +201,7 @@ async def _register_sound(user: dict, data: dict) -> dict:
 async def _ensure_music_sound(music: Optional[dict]) -> Optional[dict]:
     if not music:
         return None
+    music = await srv.music_selection_out(music) or music
     src = music.get("source") or "music"
     ident = music.get("ext_id") or music.get("sound_id") or music.get("path") or music.get("builtin") or f"{music.get('title')}:{music.get('artist')}"
     key = "lm_" + hashlib.sha1(f"{src}:{ident}".encode()).hexdigest()[:16]
@@ -516,12 +517,17 @@ async def patch_loopz(pid: str, body: LoopzPatchIn, user=Depends(srv.current_use
         cap = body.caption.strip()[:2200]
         await srv.check_text(user, cap, where="post")
         upd["caption"] = cap
-    if body.music is not None:
-        music = await srv.normalize_music_selection(body.music.model_dump(), "loopz", user)
-        upd["music"] = music
-        sound = await _ensure_music_sound(music)
-        meta["sound"] = sound
-        meta["sound_key"] = (sound or {}).get("sound_key")
+    if "music" in getattr(body, "model_fields_set", set()):
+        if body.music is None:
+            upd["music"] = None
+            meta["sound"] = None
+            meta["sound_key"] = None
+        else:
+            music = await srv.normalize_music_selection(body.music.model_dump(), "loopz", user)
+            upd["music"] = music
+            sound = await _ensure_music_sound(music)
+            meta["sound"] = sound
+            meta["sound_key"] = (sound or {}).get("sound_key")
     if body.loopz and "sound" in body.loopz and body.loopz.get("sound") is not None:
         sound = await resolve_loopz_sound(user, body.loopz.get("sound"), upd.get("music") or p.get("music"))
         meta["sound"] = sound

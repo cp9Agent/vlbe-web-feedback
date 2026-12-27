@@ -68,8 +68,11 @@ export function useSelectionPlayer(selection?: Partial<MusicSelection> | null, o
   const start = beats.start;
   const hasRange = selection?.end_sec != null || selection?.duration != null;
   const rawEnd = selection?.end_sec ?? selection?.duration;
+  // Published selections are capped at 30 seconds in the app as well as on the server.
+  const MAX_PUBLISHED_CLIP = 30;
+  const alignedEnd = hasRange ? beatAlignedEnd(selection, start, Number(rawEnd ?? 0)) : Number.POSITIVE_INFINITY;
   // Legacy songs without a selected range keep playing to their natural end.
-  const end = hasRange ? Math.max(start + 0.05, beatAlignedEnd(selection, start, Number(rawEnd ?? 0))) : Number.POSITIVE_INFINITY;
+  const end = hasRange ? Math.max(start + 0.05, Math.min(alignedEnd, start + MAX_PUBLISHED_CLIP)) : Number.POSITIVE_INFINITY;
   const volume = clampGain(Number(selection?.volume ?? 0.7));
   const rangeOriginalVolume = clampGain(Number(selection?.original_volume ?? 1));
   const hasOriginalAudio = Boolean(opts.hasOriginalAudio);
@@ -81,7 +84,8 @@ export function useSelectionPlayer(selection?: Partial<MusicSelection> | null, o
   const hasSync = !!sync;
   const trackLen = Number.isFinite(end) ? Math.max(0.05, end - start) : (Number(selection?.duration) > start ? Math.max(0.05, Number(selection?.duration) - start) : Number.POSITIVE_INFINITY);
   const { paused, muted, autoPlay } = opts;
-  const onEndRef = useRef(opts.onEnd); onEndRef.current = opts.onEnd;
+  const onEndRef = useRef(opts.onEnd);
+  useEffect(() => { onEndRef.current = opts.onEnd; }, [opts.onEnd]);
   // While music is not playing, the video keeps its own original_volume (no headroom is needed).
   const originalGain = hasOriginalAudio ? (st.playing ? gains.original : rangeOriginalVolume) : 1;
 
@@ -108,6 +112,7 @@ export function useSelectionPlayer(selection?: Partial<MusicSelection> | null, o
 
   useEffect(() => {
     if (!src) return;
+    // eslint-disable-next-line react-hooks/immutability -- expo-audio players expose muting as a mutable property
     try { player.muted = Boolean(muted); } catch {}
   }, [muted, src, player]);
 
@@ -164,6 +169,7 @@ export function useSelectionPlayer(selection?: Partial<MusicSelection> | null, o
     const len = Number.isFinite(end) ? end - start : 0;
     if (fadeIn > 0 && t >= start && t < start + Math.min(fadeIn, len)) g *= Math.max(0, (t - start) / Math.min(fadeIn, len));
     if (Number.isFinite(end) && fadeOut > 0 && t > end - Math.min(fadeOut, len) && t <= end) g *= Math.max(0, (end - t) / Math.min(fadeOut, len));
+    // eslint-disable-next-line react-hooks/immutability -- expo-audio players take gain through a mutable property
     try { player.volume = clampGain(g); } catch {}
   }, [st.currentTime, volume, rangeOriginalVolume, hasOriginalAudio, fadeIn, fadeOut, start, end, src, player]); // eslint-disable-line react-hooks/exhaustive-deps
 

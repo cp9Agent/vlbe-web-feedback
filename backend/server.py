@@ -973,20 +973,16 @@ async def update_me(body: ProfileIn, user=Depends(current_user)):
                 if e.status_code == 400 and "song" in str(e.detail).lower() and "library" in str(e.detail).lower():
                     raise HTTPException(400, "That song isn't available right now. Pick another one.")
                 raise
-        elif sg.get("deezer_id"):  # picked from the song library: a 30-second licensed preview, refreshed on every read
-            t = await deezer_track(str(sg["deezer_id"]))
-            if not t:
-                raise HTTPException(400, "That song isn't available right now. Pick another one.")
-            upd["song"] = {"source": "deezer", "ext_id": str(int(sg["deezer_id"])), "title": t["title"][:80], "artist": t["artist"][:60],
-                           "cover": str(sg.get("cover") or "")[:300] or None}
-        elif sg.get("path"):
-            rec = await db.files.find_one({"storage_path": sg["path"], "owner_id": user["user_id"]}, {"_id": 0, "content_type": 1})
-            if not rec or not (rec.get("content_type") or "").startswith("audio/"):
-                raise HTTPException(400, "Upload an audio file for your theme song")
-            await check_text(user, sg.get("title"), sg.get("artist"), where="profile")
-            upd["song"] = {"path": sg["path"], "title": str(sg.get("title") or "My theme song")[:80], "artist": str(sg.get("artist") or "")[:60]}
         else:
-            upd["song"] = None
+            # Every theme-song path (including legacy deezer_id/path shapes) goes through the same 30s validator.
+            if sg.get("deezer_id") and not sg.get("ext_id"):
+                sg = {**sg, "source": "deezer", "ext_id": str(sg["deezer_id"])}
+            elif sg.get("path") and not sg.get("source"):
+                sg = {**sg, "source": "upload"}
+            if not sg:
+                upd["song"] = None
+            else:
+                upd["song"] = await normalize_music_selection(sg, "profile", user)
     if "username" in upd:
         un = upd["username"].strip().lstrip("@").lower()
         if not re.fullmatch(r"[a-z0-9_.]{3,20}", un):
@@ -1633,9 +1629,15 @@ class MusicSelectionIn(BaseModel):
     genre: str = ""
     mood: str = ""
     cover: Optional[str] = None
+    preview_url: Optional[str] = None
     start_sec: Optional[float] = None
     end_sec: Optional[float] = None
     duration: Optional[float] = None
+    track_duration: Optional[float] = None
+    full_length: Optional[bool] = None
+    popularity: Optional[float] = None
+    commercial_ok: Optional[bool] = None
+    commercial_use: bool = False
     volume: Optional[float] = 0.7
     original_volume: Optional[float] = 1.0
     fade_in: Optional[float] = 0.0
@@ -8056,6 +8058,22 @@ async def glimpse_can_view(viewer: dict, g: dict) -> bool:
     return True
 
 
+async def _hydrate_music_stickers(stickers: list) -> list:
+    out = list(stickers or [])
+    for i, st in enumerate(out):
+        if isinstance(st, dict) and st.get("type") == "music":
+            fresh = await music_selection_out(st)
+            if fresh:
+                out[i] = {**st, **fresh}
+    return out
+
+
+async def glimpse_out_playable(g: dict, me: str) -> dict:
+    out = glimpse_out(g, me)
+    out["stickers"] = await _hydrate_music_stickers(out.get("stickers") or [])
+    return out
+
+
 def glimpse_out(g: dict, me: str) -> dict:
     mine = g["user_id"] == me
     return {"glimpse_id": g["glimpse_id"], "user_id": g["user_id"], "media_path": g.get("media_path"), "media_type": g.get("media_type", "text"),
@@ -8113,7 +8131,7 @@ async def create_glimpse(body: GlimpseIn, user=Depends(current_user)):
                                              "stream_id": None, "glimpse_id": g["glimpse_id"], "title": f"@{user.get('username') or user['name']} mentioned you in their Glimpse", "created_at": now()})
     if g.get("media_path") and not body.revibe_post_id:  # the file now follows the Glimpse's audience and expiry
         await db.files.update_one({"storage_path": g["media_path"]}, {"$set": {"glimpse_id": g["glimpse_id"]}})
-    return glimpse_out(g, user["user_id"])
+    return await glimpse_out_playable(g, user["user_id"])
 
 
 async def _active_glimpses(q: dict) -> list:
@@ -8189,7 +8207,7 @@ async def glimpse_feed(user=Depends(current_user)):
             continue
         if g["user_id"] != me and g.get("audience") == "close" and me not in (o.get("close_friends") or []):
             continue
-        groups.setdefault(g["user_id"], []).append(glimpse_out(g, me))
+        groups.setdefault(g["user_id"], []).append(await glimpse_out_playable(g, me))
     out = []
     for uid in ids:
         gl = groups.get(uid, [])
@@ -8204,14 +8222,7 @@ async def glimpse_feed(user=Depends(current_user)):
 @api.get("/glimpses/user/{uid}")
 async def user_glimpses(uid: str, user=Depends(current_user)):
     rows = [g for g in await _active_glimpses({"user_id": uid}) if await glimpse_can_view(user, g)]
-    out = [glimpse_out(g, user["user_id"]) for g in rows]
-    for o in out:  # music stickers: fresh licensed preview link + selection metadata
-        for i, st in enumerate(o["stickers"]):
-            if st["type"] == "music":
-                fresh = await music_selection_out(st)
-                if fresh:
-                    o["stickers"][i] = {**st, **fresh}
-    return out
+    return [await glimpse_out_playable(g, user["user_id"]) for g in rows]
 
 
 class VoteIn(BaseModel):
@@ -8929,11 +8940,11 @@ async def deezer_track(tid: str) -> Optional[dict]:
         bpm = round(float(bpm), 2) if bpm and 30 <= float(bpm) <= 300 else None
     except (TypeError, ValueError):
         bpm = None
-    full_url = d.get("url") or d.get("full_url") or d.get("audio_url")
-    t = {"title": d.get("title", ""), "artist": (d.get("artist") or {}).get("name", ""), "preview": d["preview"],
-         "full_url": full_url if isinstance(full_url, str) and full_url.startswith("https://") else None,
-         # Keep the full catalogue song length so the waveform shows the whole song, not a 30s clip.
-         "duration": max(1, min(int(d.get("duration") or 30), 3600)), "album": alb.get("title", ""), "cover": alb.get("cover_medium") or alb.get("cover_small") or None,
+    # Deezer's public API provides licensed 30-second previews. Never expose its webpage URL as audio.
+    cat_dur = max(1, min(int(d.get("duration") or 30), 3600))
+    t = {"title": d.get("title", ""), "artist": (d.get("artist") or {}).get("name", ""), "preview": d["preview"], "full_url": None,
+         "duration": cat_dur, "preview_duration": float(min(30, cat_dur)), "track_duration": cat_dur, "full_length": False,
+         "album": alb.get("title", ""), "cover": alb.get("cover_medium") or alb.get("cover_small") or None,
          "genre": (genres[0] if genres else ""), "bpm": bpm, "release_date": d.get("release_date") or ""}
     if len(_deezer_cache) > 5000:
         _deezer_cache.clear()
@@ -8950,7 +8961,7 @@ async def sound_out(sd: dict) -> Optional[dict]:
         t = await deezer_track(sd["ext_id"])
         if not t:
             return None
-        return {**out, "url": t.get("full_url") or t["preview"]}
+        return {**out, "url": t["preview"]}
     return {**out, "path": sd["path"]}
 
 
@@ -8992,7 +9003,7 @@ async def song_out(sg: Optional[dict]) -> Optional[dict]:
         return await music_selection_out(sg)
     if sg.get("source") == "deezer":
         t = await deezer_track(sg["ext_id"])
-        return {**sg, "url": t.get("full_url") or t["preview"]} if t else None
+        return {**sg, "url": t["preview"]} if t else None
     return sg
 
 
@@ -9001,16 +9012,20 @@ async def song_out(sg: Optional[dict]) -> Optional[dict]:
 # policy + selection shape. The backend owns licensing, regional blocks, context permissions and clip lengths.
 MUSIC_CONTEXTS = ("profile", "glimpse", "loopz", "post", "live")
 MUSIC_CONTEXT_LABELS = {"profile": "profile music", "glimpse": "Glimpses", "loopz": "Loopz", "post": "posts", "live": "livestreams"}
-MUSIC_CONTEXT_MAX = {"profile": 30.0, "glimpse": 30.0, "loopz": 60.0, "post": 60.0, "live": 30.0}
-MUSIC_SOURCE_MAX = {"deezer": 30.0, "freesound": 30.0, "upload": 600.0, "builtin": 10.0}
+# Strict published-selection cap: no context may publish more than 30 seconds of music.
+MUSIC_PUBLISHED_MAX = 30.0
+MUSIC_CONTEXT_MAX = {"profile": 30.0, "glimpse": 30.0, "loopz": 30.0, "post": 30.0, "live": 30.0}
+MUSIC_SOURCE_MAX = {"deezer": 30.0, "jamendo": 30.0, "freesound": 30.0, "upload": 30.0, "builtin": 10.0}
 MUSIC_SOURCE_CONTEXTS = {
     "deezer": ["profile", "glimpse", "loopz", "post"],  # licensed 30s previews: not for live broadcasts
+    "jamendo": ["profile", "glimpse", "loopz", "post"],  # licensed full tracks streamed; non-live use
     "freesound": ["profile", "glimpse", "loopz", "post", "live"],
     "upload": ["profile", "glimpse", "loopz", "post", "live"],
     "builtin": ["profile", "glimpse", "loopz", "post", "live"],
 }
 MUSIC_SOURCE_LICENSE = {
     "deezer": "Deezer licensed 30-second preview (non-live use)",
+    "jamendo": "Jamendo Creative Commons (follow the track license)",
     "freesound": "Freesound Creative Commons (attribution follows the sound's license)",
     "upload": "Your uploaded audio (you confirm you own the rights)",
     "builtin": "VlBΞ original built-in sound",
@@ -9020,8 +9035,8 @@ MUSIC_MIN_CLIP = 0.5
 # Regional availability is enforced server-side. Operators can set e.g. MUSIC_DEEZER_BLOCKED_REGIONS=RU,KP.
 def _music_env_regions(name: str) -> set:
     return {x.strip().upper() for x in os.environ.get(name, "").split(",") if x.strip()}
-MUSIC_REGION_BLOCKS = {"deezer": _music_env_regions("MUSIC_DEEZER_BLOCKED_REGIONS"), "freesound": _music_env_regions("MUSIC_FREESOUND_BLOCKED_REGIONS"),
-                       "upload": set(), "builtin": set()}
+MUSIC_REGION_BLOCKS = {"deezer": _music_env_regions("MUSIC_DEEZER_BLOCKED_REGIONS"), "jamendo": _music_env_regions("MUSIC_JAMENDO_BLOCKED_REGIONS"),
+                       "freesound": _music_env_regions("MUSIC_FREESOUND_BLOCKED_REGIONS"), "upload": set(), "builtin": set()}
 FREESOUND_URL = re.compile(r"^https://(cdn\.)?freesound\.org/(previews/|data/previews/)", re.I)
 
 
@@ -9033,7 +9048,8 @@ def music_context_or_400(context: Optional[str]) -> str:
 
 
 def music_policy(source: str, duration: float, context: Optional[str] = None, region: Optional[str] = None,
-                 blocked_regions: Optional[list] = None, license_text: Optional[str] = None) -> dict:
+                 blocked_regions: Optional[list] = None, license_text: Optional[str] = None,
+                 commercial_ok: bool = True) -> dict:
     src = source if source in MUSIC_SOURCE_CONTEXTS else "deezer"
     dur = max(0.0, float(duration or 0))
     ctx = (context or "").strip().lower()
@@ -9048,10 +9064,11 @@ def music_policy(source: str, duration: float, context: Optional[str] = None, re
     else:
         limit = min(dur, MUSIC_SOURCE_MAX[src]) if dur else MUSIC_SOURCE_MAX[src]
     return {"source": src, "source_max_sec": MUSIC_SOURCE_MAX[src], "context": ctx or None, "context_max_sec": MUSIC_CONTEXT_MAX.get(ctx) if ctx else None,
-            "max_clip_sec": round(max(0.0, limit), 3), "max_preview_sec": round(dur, 3) if dur else None,
-            "contexts": allowed, "license": license_text or MUSIC_SOURCE_LICENSE[src], "region": reg or None,
+            "max_clip_sec": round(max(0.0, min(limit, MUSIC_PUBLISHED_MAX)), 3), "max_preview_sec": round(dur, 3) if dur else None,
+            "contexts": allowed, "license": license_text or MUSIC_SOURCE_LICENSE[src], "commercial_ok": bool(commercial_ok),
+            "full_length": src in ("jamendo", "upload"), "region": reg or None,
             "region_allowed": region_allowed, "frame_rate": MUSIC_FRAME_RATE, "min_clip_sec": MUSIC_MIN_CLIP,
-            "lyrics_allowed": src != "deezer"}
+            "lyrics_allowed": src not in ("deezer", "jamendo")}
 
 
 @api.get("/music/policy")
@@ -9060,6 +9077,114 @@ async def get_music_policy(source: str = "deezer", duration: float = 30, context
     src = source if source in MUSIC_SOURCE_CONTEXTS else "deezer"
     return music_policy(src, duration, context or None, region or user.get("region") or user.get("country") or None,
                         list(MUSIC_REGION_BLOCKS.get(src, set())))
+
+
+JAMENDO_API = "https://api.jamendo.com/v3.0"
+_jamendo_cache: dict = {}
+_music_search_cache: dict = {}
+
+
+def jamendo_configured() -> bool:
+    return bool((os.environ.get("JAMENDO_CLIENT_ID") or "").strip())
+
+
+def _jamendo_license(ccurl: str = "", lic: str = "") -> tuple[str, bool]:
+    raw = f"{ccurl or ''} {lic or ''}".lower()
+    nc = bool(re.search(r"(^|[^a-z])by-nc([^a-z]|$)|non[- ]?commercial|/by-nc|by_nc", raw))
+    label = (lic or "Creative Commons").strip()[:48]
+    for code, name in (("by-nc-nd", "CC BY-NC-ND"), ("by-nc-sa", "CC BY-NC-SA"), ("by-nc", "CC BY-NC"),
+                       ("by-nd", "CC BY-ND"), ("by-sa", "CC BY-SA"), ("by", "CC BY"), ("cc0", "CC0"),
+                       ("zero", "CC0"), ("publicdomain", "Public Domain")):
+        if code in raw:
+            label = name
+            break
+    return f"Jamendo Creative Commons ({label})", not nc
+
+
+def _jamendo_tags(x: dict) -> tuple[str, str]:
+    tags = ((x.get("musicinfo") or {}).get("tags") or {})
+    genres = [str(g).strip()[:40] for g in (tags.get("genres") or []) if str(g).strip()]
+    moods = [str(g).strip()[:40] for g in ((tags.get("vartags") or []) + (tags.get("instruments") or [])) if str(g).strip()]
+    return (genres[0] if genres else ""), (moods[0] if moods else "")
+
+
+def _jamendo_item(x: dict) -> Optional[dict]:
+    try:
+        tid = str(int(x.get("id")))
+    except (TypeError, ValueError):
+        return None
+    audio = str(x.get("audio") or "").strip()
+    if not audio.startswith("https://"):
+        return None
+    dur = max(1.0, min(float(x.get("duration") or 30), 3600.0))
+    genre, mood = _jamendo_tags(x)
+    lic, commercial = _jamendo_license(str(x.get("license_ccurl") or ""), str(x.get("license") or ""))
+    pol = music_policy("jamendo", dur, None, None, None, lic, commercial)
+    try:
+        stats = x.get("stats") or {}
+        pop = float(((stats.get("rate") or {}).get("total") if isinstance(stats.get("rate"), dict) else stats.get("rate")) or stats.get("listens") or 0)
+    except (TypeError, ValueError):
+        pop = 0.0
+    return {"ext_id": tid, "source": "jamendo", "provider": "jamendo", "title": str(x.get("name") or "")[:120],
+            "artist": str(x.get("artist_name") or "")[:80], "album": str(x.get("album_name") or "")[:100],
+            "genre": genre, "mood": mood, "duration": round(dur, 3), "track_duration": round(dur, 3),
+            "url": audio, "preview_url": audio, "cover": x.get("image") or x.get("album_image") or None,
+            "license": lic, "license_ccurl": str(x.get("license_ccurl") or "")[:300], "commercial_ok": commercial,
+            "contexts": pol["contexts"], "max_clip_sec": 30.0, "full_length": True, "popularity": pop,
+            "lyrics_available": False, "bpm": None, "tag": str(x.get("name") or "")}
+
+
+async def jamendo_request(path: str, params: dict) -> list:
+    cid = (os.environ.get("JAMENDO_CLIENT_ID") or "").strip()
+    if not cid:
+        return []
+    try:
+        async with httpx.AsyncClient(timeout=10) as c:
+            r = await c.get(f"{JAMENDO_API}{path}", params={"client_id": cid, "format": "json", **params})
+        d = r.json() if r.status_code == 200 else {}
+    except (httpx.HTTPError, ValueError):
+        return []
+    if not isinstance(d, dict) or (d.get("headers") or {}).get("status") == "failed":
+        return []
+    res = d.get("results")
+    return res if isinstance(res, list) else []
+
+
+async def jamendo_search(q: str = "", genre: str = "", mood: str = "", limit: int = 25, trending: bool = False) -> list:
+    if not jamendo_configured():
+        return []
+    params: dict = {"limit": max(1, min(limit, 50)), "include": "musicinfo", "audioformat": "mp32", "imagesize": 300}
+    if q:
+        params["search"] = q[:200]
+    tags = " ".join(x for x in (genre, mood) if x).strip()
+    if tags:
+        params["fuzzytags"] = tags[:120]
+    if trending:
+        params["order"] = "popularity_total"
+    rows = await jamendo_request("/tracks/", params)
+    out = []
+    for x in rows:
+        it = _jamendo_item(x)
+        if it and not HATE_RE.search(f"{it['title']} {it['artist']}"):
+            out.append(it)
+    return out
+
+
+async def jamendo_track(tid: str) -> Optional[dict]:
+    tid = str(tid or "").strip()
+    if not re.fullmatch(r"\d{1,15}", tid) or not jamendo_configured():
+        return None
+    hit = _jamendo_cache.get(tid)
+    if hit and hit[0] > time.time():
+        return hit[1]
+    rows = await jamendo_request("/tracks/", {"id": tid, "include": "musicinfo", "audioformat": "mp32", "imagesize": 300})
+    item = next((it for it in (_jamendo_item(x) for x in rows) if it), None)
+    if not item:
+        return None
+    if len(_jamendo_cache) > 1000:
+        _jamendo_cache.clear()
+    _jamendo_cache[tid] = (time.time() + 600, item)
+    return item
 
 
 def _music_num(v, name: str, lo: float, hi: float) -> float:
@@ -9096,6 +9221,8 @@ async def normalize_music_selection(raw, context: str, user: dict) -> dict:
             src = "freesound"
         else:
             raise HTTPException(400, "Pick a song or sound first")
+    if src not in MUSIC_SOURCE_CONTEXTS and src != "saved_sound":
+        raise HTTPException(400, "Unknown music source")
 
     sound_id = str(data.get("sound_id") or "").strip()[:80] or None
     ext_id = str(data.get("deezer_id") or data.get("ext_id") or "").strip()
@@ -9113,6 +9240,8 @@ async def normalize_music_selection(raw, context: str, user: dict) -> dict:
     duration: float
     t_bpm = None
     license_text = None
+    commercial_ok = True
+    track_duration = None
     stored_sound_id = None
 
     if src == "saved_sound":
@@ -9160,12 +9289,34 @@ async def normalize_music_selection(raw, context: str, user: dict) -> dict:
         album = str(t.get("album") or "")[:80]
         genre = str(t.get("genre") or "")[:40]
         cover = cover or t.get("cover")
-        # Full song length from the catalogue; the clip length limit is still enforced by policy.
-        duration = max(MUSIC_MIN_CLIP, min(float(t.get("duration") or 30), 3600.0))
+        track_duration = max(MUSIC_MIN_CLIP, min(float(t.get("duration") or 30), 3600.0))
+        # Deezer only serves licensed 30-second previews. The waveform and selection cover that preview.
+        duration = max(MUSIC_MIN_CLIP, min(float(t.get("preview_duration") or 30), 30.0))
         t_bpm = t.get("bpm")
         license_text = MUSIC_SOURCE_LICENSE["deezer"]
+        commercial_ok = True
         path = None
-        url = t.get("full_url") or None
+        url = None
+    elif src == "jamendo":
+        if not re.fullmatch(r"\d{1,15}", ext_id):
+            raise HTTPException(400, "Pick a song from the library")
+        ext_id = str(int(ext_id))
+        t = await jamendo_track(ext_id)
+        if not t:
+            raise HTTPException(400, "That song isn't available right now. Pick another one.")
+        title = str(t["title"])[:80]
+        artist = str(t["artist"])[:60]
+        album = str(t.get("album") or "")[:80]
+        genre = str(t.get("genre") or "")[:40]
+        mood = str(t.get("mood") or "")[:40]
+        cover = cover or t.get("cover")
+        track_duration = max(MUSIC_MIN_CLIP, min(float(t.get("duration") or 30), 3600.0))
+        duration = track_duration
+        license_text = str(t.get("license") or MUSIC_SOURCE_LICENSE["jamendo"])[:160]
+        commercial_ok = bool(t.get("commercial_ok", True))
+        t_bpm = t.get("bpm")
+        path = None
+        url = None
     elif src == "freesound":
         if not url or not FREESOUND_URL.match(url):
             raise HTTPException(400, "Pick a sound effect from the licensed library")
@@ -9188,12 +9339,18 @@ async def normalize_music_selection(raw, context: str, user: dict) -> dict:
         url = None
 
     duration = max(MUSIC_MIN_CLIP, round(float(duration), 3))
-    region = str(data.get("region") or user.get("region") or user.get("country") or "").strip()[:40] or None
+    track_duration = max(duration, round(float(track_duration or duration), 3))
+    # The account's stored region wins; a client-supplied region cannot lift a regional block.
+    region = str(user.get("region") or user.get("country") or data.get("region") or "").strip()[:40] or None
     blocked = set(data.get("blocked_regions") if isinstance(data.get("blocked_regions"), list) else [])
     blocked |= MUSIC_REGION_BLOCKS.get(src, set())
-    pol = music_policy(src, duration, ctx, region, list(blocked), license_text)
+    if src in ("deezer", "jamendo") and await db.music_blocks.find_one({"source": src, "ext_id": ext_id}, {"_id": 1}):
+        raise HTTPException(403, "This track is muted for a copyright or licensing review")
+    pol = music_policy(src, duration, ctx, region, list(blocked), license_text, commercial_ok)
     if not pol["region_allowed"]:
         raise HTTPException(403, "This song isn't available in your region")
+    if not pol["commercial_ok"] and bool(data.get("commercial_use")):
+        raise HTTPException(403, "This track's license does not allow commercial use")
     if ctx not in pol["contexts"]:
         raise HTTPException(403, f"This song's license does not allow use in {MUSIC_CONTEXT_LABELS.get(ctx, ctx)}")
     max_clip = float(pol["max_clip_sec"])
@@ -9240,7 +9397,7 @@ async def normalize_music_selection(raw, context: str, user: dict) -> dict:
                 start, end = round(snapped, 3), round(end + delta, 3)
 
     raw_label = str(data.get("label") or "").strip()[:24] or None
-    if raw_label and raw_label.lower() not in ("verse", "chorus", "hook", "instrumental", "outro", "intro", "custom"):
+    if raw_label and raw_label.lower() not in ("verse", "chorus", "hook", "instrumental", "outro", "intro", "bridge", "custom"):
         raw_label = re.sub(r"[\x00-\x1f]", "", raw_label)[:24] or None
     lyrics_out = []
     if pol["lyrics_allowed"] and isinstance(data.get("lyrics"), list):
@@ -9259,9 +9416,10 @@ async def normalize_music_selection(raw, context: str, user: dict) -> dict:
         lyrics_out.sort(key=lambda x: x["t"])
 
     return {"source": src, "ext_id": ext_id or None, "sound_id": (stored_sound_id or sound_id) if (stored_sound_id or src == "builtin") else None,
-            "path": path if src == "upload" else None, "url": url if src in ("freesound", "deezer") else None, "builtin": builtin_key if src == "builtin" else None,
+            "path": path if src == "upload" else None, "url": url if src == "freesound" else None, "builtin": builtin_key if src == "builtin" else None,
             "title": title, "artist": artist, "album": album, "genre": genre, "mood": mood, "cover": cover,
-            "start_sec": start, "end_sec": end, "duration": duration, "max_clip_sec": max_clip,
+            "start_sec": start, "end_sec": end, "duration": duration, "track_duration": track_duration, "max_clip_sec": max_clip,
+            "full_length": pol.get("full_length", False), "commercial_ok": pol.get("commercial_ok", True),
             "volume": volume, "original_volume": original_volume, "fade_in": fade_in, "fade_out": fade_out,
             "loop": bool(data.get("loop")), "beat_sync": beat_sync, "bpm": bpm, "beat_source": beat_source,
             "label": raw_label, "lyrics": lyrics_out, "lyrics_available": bool(lyrics_out),
@@ -9273,22 +9431,88 @@ def candidate_ok(*, start: float, end: float, duration: float, max_clip: float, 
     return start >= -1e-6 and end <= duration + 1e-6 and min_clip - 1e-6 <= (end - start) <= max_clip + 1e-6
 
 
+def _deezer_library_item(t: dict, tid: str) -> dict:
+    cat_dur = max(1.0, float(t.get("track_duration") or t.get("duration") or 30))
+    dur = max(1.0, min(float(t.get("preview_duration") or 30), 30.0))
+    pol = music_policy("deezer", dur, None)
+    return {"ext_id": str(tid), "source": "deezer", "provider": "deezer", "title": t.get("title", ""), "artist": t.get("artist", ""),
+            "album": t.get("album", ""), "genre": t.get("genre", ""), "mood": "", "duration": dur, "track_duration": cat_dur,
+            "url": t["preview"], "preview_url": t["preview"], "cover": t.get("cover"), "license": pol["license"],
+            "contexts": pol["contexts"], "max_clip_sec": 30.0, "full_length": False, "commercial_ok": True,
+            "popularity": 0.0, "lyrics_available": False, "bpm": t.get("bpm"), "tag": t.get("title", "")}
+
+
+async def _library_item_for_ref(source: str, ext_id: str) -> Optional[dict]:
+    src = (source or "").strip().lower()
+    ext = str(ext_id or "").strip()
+    if src == "deezer":
+        t = await deezer_track(ext)
+        return _deezer_library_item(t, ext) if t else None
+    if src == "jamendo":
+        return await jamendo_track(ext)
+    return None
+
+
+def _selection_as_library_item(sel: dict) -> dict:
+    return {"ext_id": str(sel.get("ext_id") or sel.get("sound_id") or sel.get("path") or ""), "source": sel.get("source"),
+            "provider": sel.get("source"), "title": sel.get("title", ""), "artist": sel.get("artist", ""), "album": sel.get("album", ""),
+            "genre": sel.get("genre", ""), "mood": sel.get("mood", ""), "duration": sel.get("duration") or 30,
+            "track_duration": sel.get("track_duration") or sel.get("duration") or 30, "url": sel.get("url") or sel.get("preview_url"),
+            "preview_url": sel.get("preview_url") or sel.get("url"), "path": sel.get("path"), "sound_id": sel.get("sound_id"),
+            "builtin": sel.get("builtin"), "cover": sel.get("cover"), "license": sel.get("license"),
+            "contexts": sel.get("contexts") or [], "max_clip_sec": 30.0, "full_length": bool(sel.get("full_length")),
+            "commercial_ok": bool(sel.get("commercial_ok", True)), "popularity": 0.0,
+            "lyrics_available": bool(sel.get("lyrics_available")), "bpm": sel.get("bpm"), "tag": sel.get("title", "")}
+
+
 async def music_selection_out(sg: Optional[dict]) -> Optional[dict]:
-    """Playable form of a stored selection: fresh licensed preview URL / saved file path / built-in key."""
+    """Playable form of a stored selection. Enforces the 30-second published cap on old and new records."""
     if not sg:
         return None
     out = {k: v for k, v in sg.items() if k not in ("_id", "user_id")}
     src = out.get("source")
+    # Old records created before the universal cap could be up to 60s. Never return more than 30s.
+    if out.get("start_sec") is not None and out.get("end_sec") is not None:
+        start = max(0.0, float(out["start_sec"]))
+        end = min(float(out["end_sec"]), start + MUSIC_PUBLISHED_MAX)
+        out["start_sec"], out["end_sec"] = round(start, 3), round(end, 3)
+    out["max_clip_sec"] = min(float(out.get("max_clip_sec") or 30), MUSIC_PUBLISHED_MAX)
+    if src in ("deezer", "jamendo") and out.get("ext_id") and await db.music_blocks.find_one({"source": src, "ext_id": str(out["ext_id"])}, {"_id": 1}):
+        out["url"] = None
+        out["preview_url"] = None
+        out["playable"] = False
+        out["muted"] = True
+        return out
     if src == "deezer":
         t = await deezer_track(str(out.get("ext_id") or ""))
-        stored_url = out.get("url") if isinstance(out.get("url"), str) and out.get("url", "").startswith("https://") else None
-        out["url"] = (t.get("full_url") if t else None) or stored_url or (t["preview"] if t else None)
+        stored_url = out.get("preview_url") or out.get("url")
+        stored_url = stored_url if isinstance(stored_url, str) and stored_url.startswith("https://") and "deezer.com/" not in stored_url else None
+        out["url"] = (t["preview"] if t else None) or stored_url
+        out["preview_url"] = out["url"]
         if t:
             out["title"] = out.get("title") or t["title"]
             out["artist"] = out.get("artist") or t["artist"]
+            out["album"] = out.get("album") or t.get("album")
             out["bpm"] = out.get("bpm") or t.get("bpm")
             out["cover"] = out.get("cover") or t.get("cover")
-        out["playable"] = bool(t)
+            out["track_duration"] = out.get("track_duration") or t.get("track_duration") or t.get("duration")
+        out["playable"] = bool(out.get("url"))
+    elif src == "jamendo":
+        t = await jamendo_track(str(out.get("ext_id") or ""))
+        stored_url = out.get("url") if isinstance(out.get("url"), str) and out.get("url", "").startswith("https://") else None
+        out["url"] = (t.get("url") if t else None) or stored_url
+        out["preview_url"] = out["url"]
+        if t:
+            out["title"] = out.get("title") or t["title"]
+            out["artist"] = out.get("artist") or t["artist"]
+            out["album"] = out.get("album") or t["album"]
+            out["genre"] = out.get("genre") or t.get("genre")
+            out["mood"] = out.get("mood") or t.get("mood")
+            out["cover"] = out.get("cover") or t.get("cover")
+            out["license"] = out.get("license") or t.get("license")
+            out["commercial_ok"] = bool(t.get("commercial_ok", out.get("commercial_ok", True)))
+            out["track_duration"] = out.get("track_duration") or t.get("track_duration")
+        out["playable"] = bool(out.get("url"))
     elif src == "upload":
         if not out.get("path") and out.get("sound_id"):
             sd = await db.user_sounds.find_one({"sound_id": out["sound_id"]}, {"_id": 0})
@@ -9302,6 +9526,26 @@ async def music_selection_out(sg: Optional[dict]) -> Optional[dict]:
     else:
         out["playable"] = bool(out.get("builtin") or out.get("sound_id"))
     return out
+
+
+async def _record_music_recent(user: dict, sel: dict) -> None:
+    source = str(sel.get("source") or "")
+    if source not in ("deezer", "jamendo", "upload", "builtin"):
+        return
+    item = await _library_item_for_ref(source, str(sel.get("ext_id") or "")) if source in ("deezer", "jamendo") else None
+    item = item or _selection_as_library_item(sel)
+    if source in ("deezer", "jamendo") and sel.get("ext_id") and not item.get("url"):
+        item["url"] = sel.get("url") or sel.get("preview_url")
+        item["preview_url"] = item["url"]
+    track_key = str(item.get("ext_id") or item.get("sound_id") or item.get("path") or "")[:300]
+    if not track_key:
+        return
+    await db.music_recent.update_one(
+        {"user_id": user["user_id"], "source": source, "track_key": track_key},
+        {"$set": {"item": item, "used_at": now()}, "$setOnInsert": {"created_at": now()}}, upsert=True)
+    old = [d["_id"] async for d in db.music_recent.find({"user_id": user["user_id"]}, {"_id": 1}).sort("used_at", -1).skip(30)]
+    if old:
+        await db.music_recent.delete_many({"_id": {"$in": old}})
 
 
 @api.post("/music/selection")
@@ -9320,12 +9564,13 @@ async def save_music_selection(body: MusicSelectionBody, user=Depends(current_us
             draft_id = new_id("mdraft")
             await db.music_drafts.insert_one({"draft_id": draft_id, "user_id": user["user_id"], "context": ctx, "selection": sel,
                                               "created_at": now(), "updated_at": now()})
-            # keep only the newest 60 drafts per user
             old = [d["draft_id"] async for d in db.music_drafts.find({"user_id": user["user_id"]}, {"draft_id": 1}).sort("updated_at", -1).skip(60)]
             if old:
                 await db.music_drafts.delete_many({"user_id": user["user_id"], "draft_id": {"$in": old}})
-    return {"selection": await music_selection_out(sel), "draft_id": draft_id,
-            "policy": music_policy(sel["source"], sel.get("duration", 0), ctx, sel.get("region"), [], sel.get("license"))}
+    out = await music_selection_out(sel)
+    await _record_music_recent(user, {**sel, **(out or {})})
+    return {"selection": out, "draft_id": draft_id,
+            "policy": music_policy(sel["source"], sel.get("duration", 0), ctx, sel.get("region"), [], sel.get("license"), sel.get("commercial_ok", True))}
 
 
 @api.get("/music/drafts")
@@ -9358,68 +9603,286 @@ def _music_query(q: str, artist: str, album: str, genre: str, mood: str) -> str:
     return " ".join(dict.fromkeys(parts))[:200]
 
 
-def _music_item(x: dict) -> dict:
+def _music_item(x: dict) -> Optional[dict]:
     alb = x.get("album") or {}
-    # The catalogue returns full songs; keep the real track length so the waveform shows the whole song.
-    dur = max(1, min(int(x.get("duration") or 30), 3600))
-    src = "deezer"
-    pol = music_policy(src, dur, None)
-    full_url = x.get("url") or x.get("full_url") or x.get("audio_url")
     preview = x.get("preview_url") or x.get("preview")
-    return {"ext_id": str(x["id"]), "source": src, "title": x.get("title", ""), "artist": (x.get("artist") or {}).get("name", ""),
-            "album": alb.get("title", ""), "genre": "", "mood": "", "duration": dur, "url": full_url, "preview_url": preview,
+    if not preview or not x.get("readable", True):
+        return None
+    cat_dur = max(1.0, min(float(x.get("duration") or 30), 3600.0))
+    dur = min(30.0, cat_dur)
+    pol = music_policy("deezer", dur, None)
+    try:
+        pop = float(x.get("rank") or 0)
+    except (TypeError, ValueError):
+        pop = 0.0
+    return {"ext_id": str(x["id"]), "source": "deezer", "provider": "deezer", "title": x.get("title", ""),
+            "artist": (x.get("artist") or {}).get("name", ""), "album": alb.get("title", ""), "genre": "", "mood": "",
+            "duration": dur, "track_duration": cat_dur, "url": preview, "preview_url": preview,
             "cover": alb.get("cover_medium") or alb.get("cover_small"), "license": pol["license"],
-            "contexts": pol["contexts"], "max_clip_sec": pol["max_clip_sec"], "lyrics_available": False, "bpm": None,
-            "tag": x.get("title")}
+            "contexts": pol["contexts"], "max_clip_sec": 30.0, "full_length": False, "commercial_ok": True,
+            "popularity": pop, "lyrics_available": False, "bpm": None, "tag": x.get("title", "")}
 
 
 async def deezer_search(q: str) -> list:
+    key = f"dz:{q.lower()}"
+    hit = _music_search_cache.get(key)
+    if hit and hit[0] > time.time():
+        return hit[1]
     async with httpx.AsyncClient(timeout=10) as c:
         r = await c.get("https://api.deezer.com/search", params={"q": q, "limit": 25})
     raw = r.json() if r.status_code == 200 else {}
-    return [_music_item(x) for x in raw.get("data", []) if (x.get("preview") or x.get("url") or x.get("full_url")) and x.get("readable", True)]
+    items = [it for it in (_music_item(x) for x in raw.get("data", [])) if it]
+    if len(_music_search_cache) > 300:
+        _music_search_cache.clear()
+    _music_search_cache[key] = (time.time() + 300, items)
+    return items
+
+
+async def deezer_chart() -> list:
+    hit = _deezer_cache.get("__chart")
+    if hit and hit[0] > time.time():
+        return hit[1]
+    async with httpx.AsyncClient(timeout=10) as c:
+        r = await c.get("https://api.deezer.com/chart/0/tracks", params={"limit": 25})
+    raw = r.json() if r.status_code == 200 else {}
+    items = [it for it in (_music_item(x) for x in raw.get("data", [])) if it]
+    _deezer_cache["__chart"] = (time.time() + 600, items)
+    return items
+
+
+async def _music_blocked_set() -> set:
+    return {(str(b.get("source") or ""), str(b.get("ext_id") or "")) async for b in db.music_blocks.find({}, {"_id": 0, "source": 1, "ext_id": 1})}
+
+
+def _item_context_ok(it: dict, ctx: Optional[str], region: str, blocked: set) -> bool:
+    src = str(it.get("source") or "")
+    ext = str(it.get("ext_id") or "")
+    if (src, ext) in blocked:
+        return False
+    if not ctx:
+        return True
+    if ctx not in (it.get("contexts") or MUSIC_SOURCE_CONTEXTS.get(src, [])):
+        return False
+    if region and region in MUSIC_REGION_BLOCKS.get(src, set()):
+        return False
+    return True
+
+
+def _combine_library_items(items: list) -> list:
+    seen, out = set(), []
+    for it in items:
+        if not it:
+            continue
+        key = (it.get("source"), str(it.get("ext_id") or ""))
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(it)
+    return out
+
+
+async def _combined_library_search(query: str, ctx: Optional[str] = None, region: str = "", blocked: Optional[set] = None,
+                                    artist: str = "", album: str = "", genre: str = "", mood: str = "", sort: str = "popularity") -> tuple[list, bool]:
+    deez_ok = True
+    jam_ok = jamendo_configured()
+    if query:
+        try:
+            deez = await deezer_search(query)
+        except (httpx.HTTPError, ValueError):
+            deez, deez_ok = [], False
+        jam = await jamendo_search(query, genre=genre, mood=mood, limit=25)
+    else:
+        try:
+            deez = await deezer_chart()
+        except (httpx.HTTPError, ValueError):
+            deez, deez_ok = [], False
+        jam = await jamendo_search(genre=genre, mood=mood, limit=25, trending=True)
+    items = _combine_library_items(deez + jam)
+    terms = [t.strip().lower() for t in (artist, album) if t and t.strip()]
+    if terms:
+        items = [it for it in items if all(t in f"{it.get('title','')} {it.get('artist','')} {it.get('album','')}".lower() for t in terms)]
+    filter_ctx = ctx if ctx in MUSIC_CONTEXTS else None
+    blk = blocked if blocked is not None else await _music_blocked_set()
+    items = [it for it in items if _item_context_ok(it, filter_ctx, region, blk)]
+    if sort == "title":
+        items.sort(key=lambda x: str(x.get("title") or "").lower())
+    elif sort == "duration":
+        items.sort(key=lambda x: float(x.get("track_duration") or x.get("duration") or 0))
+    else:
+        items.sort(key=lambda x: -float(x.get("popularity") or 0))
+    return items[:40], bool(deez_ok or jam_ok)
+
+
+async def _favorite_key_set(uid: str) -> set:
+    return {(str(r.get("source") or ""), str(r.get("track_key") or "")) async for r in db.music_favorites.find({"user_id": uid}, {"_id": 0, "source": 1, "track_key": 1})}
+
+
+def _annotate_favorites(items: list, favs: set) -> list:
+    for it in items:
+        it["favorite"] = (str(it.get("source") or ""), str(it.get("ext_id") or "")) in favs
+    return items
+
+
+async def _refresh_library_item(item: dict) -> dict:
+    src = str(item.get("source") or "")
+    ext = str(item.get("ext_id") or "")
+    if src in ("deezer", "jamendo") and ext:
+        fresh = await _library_item_for_ref(src, ext)
+        if fresh:
+            merged = {**item, **fresh}
+            merged["popularity"] = item.get("popularity") or fresh.get("popularity") or 0
+            return merged
+    return item
 
 
 @api.get("/music/search")
 async def music_search(q: str = Query("", max_length=100), artist: str = Query("", max_length=80), album: str = Query("", max_length=80),
                        genre: str = Query("", max_length=40), mood: str = Query("", max_length=40),
-                       context: str = Query("", max_length=20), user=Depends(current_user)):
+                       context: str = Query("", max_length=20), sort: str = Query("popularity", max_length=20),
+                       user=Depends(current_user)):
     """Universal song library: search title, artist, album, genre or mood; empty query shows trending."""
     ai_limit(f"musicsearch:{user['user_id']}", 60, "Too many song searches this hour. Try again in a bit.")
     query = _music_query(q, artist, album, genre, mood)
-    if query:
-        try:
-            items = await deezer_search(query)
-        except (httpx.HTTPError, ValueError):
-            raise HTTPException(503, "The song library isn't responding. Try again in a moment.")
-    else:
-        hit = _deezer_cache.get("__chart")
-        if hit and hit[0] > time.time():
-            items = hit[1]
-        else:
-            try:
-                async with httpx.AsyncClient(timeout=10) as c:
-                    r = await c.get("https://api.deezer.com/chart/0/tracks", params={"limit": 25})
-                raw = r.json() if r.status_code == 200 else {}
-            except (httpx.HTTPError, ValueError):
-                raise HTTPException(503, "The song library isn't responding. Try again in a moment.")
-            items = [_music_item(x) for x in raw.get("data", []) if (x.get("preview") or x.get("url") or x.get("full_url"))]
-            _deezer_cache["__chart"] = (time.time() + 600, items)
-    # Optional filter refinement across the returned page (album / genre / mood / artist / title words).
-    terms = [t.strip().lower() for t in (artist, album, genre, mood) if t and t.strip()]
-    if terms:
-        def matches(it):
-            hay = f"{it.get('title','')} {it.get('artist','')} {it.get('album','')} {it.get('genre','')} {it.get('mood','')}".lower()
-            return all(t in hay for t in terms)
-        items = [it for it in items if matches(it)]
-    if context:
-        ctx = context.strip().lower()
-        if ctx in MUSIC_CONTEXTS:
-            items = [it for it in items if ctx in (it.get("contexts") or [])]
+    ctx = context.strip().lower() if context and context.strip().lower() in MUSIC_CONTEXTS else None
     region = str(user.get("region") or user.get("country") or "").strip().upper()
-    if region and region in MUSIC_REGION_BLOCKS.get("deezer", set()):
-        items = []  # this region has no Deezer library availability
-    return {"items": items}
+    blocked = await _music_blocked_set()
+    items, available = await _combined_library_search(query, ctx, region, blocked, artist, album, genre, mood, sort)
+    if not available and not items:
+        raise HTTPException(503, "The song library isn't responding. Try again in a moment.")
+    favs = await _favorite_key_set(user["user_id"])
+    return {"items": _annotate_favorites(items, favs),
+            "providers": {"deezer": True, "jamendo": jamendo_configured(), "freesound": await sfx_ready()}}
+
+
+@api.get("/music/home")
+async def music_home(context: str = Query("", max_length=20), user=Depends(current_user)):
+    """Song library home: trending, recently used, favorites and personalized recommendations."""
+    ai_limit(f"musichome:{user['user_id']}", 120, "Too many music library visits this hour. Try again in a bit.")
+    ctx = context.strip().lower() if context and context.strip().lower() in MUSIC_CONTEXTS else None
+    region = str(user.get("region") or user.get("country") or "").strip().upper()
+    blocked = await _music_blocked_set()
+    fav_docs = [d async for d in db.music_favorites.find({"user_id": user["user_id"]}, {"_id": 0}).sort("created_at", -1).limit(12)]
+    recent_docs = [d async for d in db.music_recent.find({"user_id": user["user_id"]}, {"_id": 0}).sort("used_at", -1).limit(12)]
+    favs_raw = [d.get("item") or {} for d in fav_docs]
+    recent_raw = [d.get("item") or {} for d in recent_docs]
+    refreshed = await asyncio.gather(*(_refresh_library_item(it) for it in (recent_raw + favs_raw)))
+    recent_items = [it for it in refreshed[:len(recent_raw)] if it and _item_context_ok(it, ctx, region, blocked)][:12]
+    fav_items = [it for it in refreshed[len(recent_raw):] if it and _item_context_ok(it, ctx, region, blocked)][:12]
+    favs = await _favorite_key_set(user["user_id"])
+    trending, _ = await _combined_library_search("", ctx, region, blocked, sort="popularity")
+    trending = _annotate_favorites(trending, favs)
+    # Personalized picks come from the genres and artists this listener used or favorited most recently.
+    seeds = recent_items + fav_items
+    terms: list[str] = []
+    for it in seeds:
+        for val in (it.get("genre"), it.get("artist")):
+            v = str(val or "").strip()
+            if v and v.lower() not in (t.lower() for t in terms):
+                terms.append(v)
+    exclude = {(str(it.get("source") or ""), str(it.get("ext_id") or "")) for it in seeds + trending[:10]}
+    recommended: list = []
+    for term in terms[:2]:
+        rec, _ = await _combined_library_search(term, ctx, region, blocked, sort="popularity")
+        for it in rec:
+            if (str(it.get("source") or ""), str(it.get("ext_id") or "")) not in exclude:
+                recommended.append(it)
+            if len(recommended) >= 10:
+                break
+        if len(recommended) >= 10:
+            break
+    if not recommended:
+        recent_keys = {(str(it.get("source") or ""), str(it.get("ext_id") or "")) for it in recent_items}
+        recommended = [it for it in trending if (str(it.get("source") or ""), str(it.get("ext_id") or "")) not in recent_keys][:10]
+    recommended = _annotate_favorites(_combine_library_items(recommended), favs)[:12]
+    return {"trending": trending, "recent": _annotate_favorites(recent_items, favs), "favorites": _annotate_favorites(fav_items, favs),
+            "recommended": recommended,
+            "providers": {"deezer": True, "jamendo": jamendo_configured(), "freesound": await sfx_ready()}}
+
+
+@api.post("/music/favorites")
+async def toggle_music_favorite(body: MusicSelectionIn, user=Depends(current_user)):
+    source = str(body.source or "").strip().lower()
+    ext_id = str(body.ext_id or "").strip()
+    if source not in ("deezer", "jamendo") or not ext_id:
+        raise HTTPException(400, "Pick a library song first")
+    if await db.music_blocks.find_one({"source": source, "ext_id": ext_id}, {"_id": 1}):
+        raise HTTPException(403, "This track is muted for a copyright or licensing review")
+    item = await _library_item_for_ref(source, ext_id)
+    if not item:
+        raise HTTPException(404, "That song isn't available right now")
+    q = {"user_id": user["user_id"], "source": source, "track_key": ext_id}
+    existing = await db.music_favorites.find_one(q, {"_id": 1})
+    if existing:
+        await db.music_favorites.delete_one(q)
+        return {"favorited": False, "item": item}
+    await db.music_favorites.insert_one({**q, "item": item, "created_at": now()})
+    return {"favorited": True, "item": item}
+
+
+@api.delete("/music/favorites/{source}/{ext_id}")
+async def remove_music_favorite(source: str, ext_id: str, user=Depends(current_user)):
+    r = await db.music_favorites.delete_one({"user_id": user["user_id"], "source": source.strip().lower(), "track_key": ext_id.strip()})
+    return {"ok": True, "favorited": False, "removed": r.deleted_count > 0}
+
+
+class MusicReportIn(BaseModel):
+    source: str = ""
+    ext_id: str = ""
+    title: str = ""
+    artist: str = ""
+    reason: str = "copyright"
+    note: str = ""
+
+
+@api.post("/music/report")
+async def report_music(body: MusicReportIn, user=Depends(current_user)):
+    """Report a library track for copyright or licensing review."""
+    source = str(body.source or "").strip().lower()
+    ext_id = str(body.ext_id or "").strip()[:120]
+    if source not in MUSIC_SOURCE_CONTEXTS:
+        raise HTTPException(400, "Unknown music source")
+    if not ext_id and not body.title.strip():
+        raise HTTPException(400, "Pick a track to report")
+    reason = body.reason if body.reason in REPORT_REASONS else "copyright"
+    target_id = f"{source}:{ext_id or body.title.strip()[:80]}"
+    q = {"kind": "music_track", "target_id": target_id, "reporter_id": user["user_id"], "status": "open"}
+    if await db.music_reports.find_one(q, {"_id": 1}):
+        return {"ok": True, "already": True}
+    await db.music_reports.insert_one({**q, "report_id": new_id("mrep"), "source": source, "ext_id": ext_id,
+                                       "title": body.title.strip()[:120], "artist": body.artist.strip()[:80],
+                                       "reason": reason, "note": body.note.strip()[:300], "created_at": now()})
+    return {"ok": True, "already": False}
+
+
+class MusicMuteIn(BaseModel):
+    source: str = ""
+    ext_id: str = ""
+    muted: bool = True
+    reason: str = ""
+
+
+@api.get("/admin/music/reports")
+async def admin_music_reports(status: str = "open", user=Depends(admin_only)):
+    rows = [r async for r in db.music_reports.find({"status": status}, {"_id": 0}).sort("created_at", -1).limit(200)]
+    for r in rows:
+        r["created_at"] = iso(r["created_at"]) if r.get("created_at") else None
+    return {"reports": rows}
+
+
+@api.post("/admin/music/mute")
+async def admin_music_mute(body: MusicMuteIn, user=Depends(admin_only)):
+    """Admin mute/unmute a library track. Muted tracks disappear from search and selections are rejected."""
+    source = str(body.source or "").strip().lower()
+    ext_id = str(body.ext_id or "").strip()
+    if source not in ("deezer", "jamendo") or not ext_id:
+        raise HTTPException(400, "Pick a library track")
+    if body.muted:
+        await db.music_blocks.update_one({"source": source, "ext_id": ext_id},
+                                         {"$set": {"reason": body.reason.strip()[:200], "muted_by": user["user_id"], "muted_at": now()}}, upsert=True)
+        await db.music_reports.update_many({"source": source, "ext_id": ext_id, "status": "open"}, {"$set": {"status": "actioned", "actioned_at": now()}})
+    else:
+        await db.music_blocks.delete_one({"source": source, "ext_id": ext_id})
+    return {"ok": True, "muted": bool(body.muted)}
 
 
 @api.get("/sounds/search")
@@ -9438,16 +9901,18 @@ async def sound_search(q: str = Query(min_length=1, max_length=100), kind: str =
                 r = await c.get("https://api.deezer.com/search", params={"q": q, "limit": 25})
                 raw = r.json() if r.status_code == 200 else {}
                 items = []
+                blocked = await _music_blocked_set()
                 for x in raw.get("data", []):
-                    full_url = x.get("url") or x.get("full_url") or x.get("audio_url")
                     preview = x.get("preview_url") or x.get("preview")
-                    if not ((preview or full_url) and x.get("readable", True)):
+                    if not (preview and x.get("readable", True)) or ("deezer", str(x.get("id"))) in blocked:
                         continue
-                    dur = max(1, min(int(x.get("duration") or 30), 3600))
+                    cat_dur = max(1, min(int(x.get("duration") or 30), 3600))
+                    dur = min(30, cat_dur)
                     pol = music_policy("deezer", dur, ctx or None)
-                    items.append({"ext_id": str(x["id"]), "source": "deezer", "title": x.get("title", ""), "artist": (x.get("artist") or {}).get("name", ""),
-                                  "album": (x.get("album") or {}).get("title", ""), "duration": dur, "url": full_url, "preview_url": preview, "cover": (x.get("album") or {}).get("cover_small"),
-                                  "license": pol["license"], "contexts": pol["contexts"], "max_clip_sec": pol["max_clip_sec"], "lyrics_available": False})
+                    items.append({"ext_id": str(x["id"]), "source": "deezer", "provider": "deezer", "title": x.get("title", ""), "artist": (x.get("artist") or {}).get("name", ""),
+                                  "album": (x.get("album") or {}).get("title", ""), "duration": dur, "track_duration": cat_dur, "url": preview, "preview_url": preview,
+                                  "cover": (x.get("album") or {}).get("cover_small"), "license": pol["license"], "contexts": pol["contexts"],
+                                  "max_clip_sec": pol["max_clip_sec"], "full_length": False, "lyrics_available": False})
         else:
             key = os.environ.get("FREESOUND_API_KEY")
             if not key:
