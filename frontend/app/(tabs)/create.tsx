@@ -30,6 +30,7 @@ export default function Create() {
       { id: "go-live", label: "Go LIVE", sub: "Solo, multistream, guest boxes or a battle", icon: "radio-outline", to: "/stream/new", hidden: minor },
     ] },
     { id: "loopz", title: "LOOPZ", items: [
+      { id: "watch-loopz", label: "Watch LOOPZ", sub: "Full-screen vertical video feed — For You, Following and more", icon: "play-circle-outline", to: "/loopz" },
       { id: "new-loopz", label: "Create a LOOPZ", sub: "Quick Loop, Studio edits, licensed sounds and remixes", icon: "film-outline", to: "/loopz/create" },
       { id: "loopz-sounds", label: "LOOPZ sound library", sub: "Licensed music, original sounds and effects", icon: "musical-notes-outline", to: "/loopz/sounds" },
       { id: "loopz-academy", label: "LOOPZ Academy", sub: "Learn to record, edit, publish and earn", icon: "school-outline", to: "/loopz/academy" },

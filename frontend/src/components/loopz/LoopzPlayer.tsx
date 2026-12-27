@@ -20,6 +20,7 @@ import { ReportSheet, type ReportTarget } from "@/src/components/ReportSheet";
 import { Avatar, Icon, timeAgo, toast } from "@/src/components/ui";
 import { LUX } from "@/src/liveUI";
 import { fmtTime, type LoopzPost } from "@/src/loopz";
+import { floatingTabBarSpace } from "@/src/navigation";
 import { shareLink } from "@/src/share";
 import { font, radius, spacing } from "@/src/theme";
 
@@ -462,7 +463,7 @@ export function LoopzPlayer({ post, active, topInset, onRemove }: LoopzPlayerPro
   const category = loopz?.category;
   const hashtags = loopz?.hashtags ?? [];
   const caption = post.caption || "";
-  const bottomBase = insets.bottom + 76;
+  const bottomBase = floatingTabBarSpace(insets.bottom) + 8;
 
   const captionWords = useMemo(() => caption.split(/(\s+)/).filter(Boolean), [caption]);
 
@@ -642,7 +643,7 @@ export function LoopzPlayer({ post, active, topInset, onRemove }: LoopzPlayerPro
           )}
 
           {/* Progress bar + elapsed / total */}
-          <View pointerEvents="none" style={[s.progressWrap, { bottom: bottomBase - 22 }]}>
+          <View pointerEvents="none" style={[s.progressWrap, { bottom: bottomBase - 10 }]}>
             <View style={s.progressTrack}><View style={[s.progressFill, { width: `${pct * 100}%` }]} /></View>
           </View>
           {isMine && (

@@ -21,6 +21,7 @@ import { MusicSelection } from "@/src/components/MusicEditor";
 import { RealWaveform } from "@/src/components/loopz/RealWaveform";
 import { useSelectionPlayer } from "@/src/components/MusicPlayback";
 import { SongLibrary } from "@/src/components/SongLibrary";
+import { LoopzBottomNav } from "@/src/components/LoopzBottomNav";
 import { Icon, toast } from "@/src/components/ui";
 import { VoiceBubble, VoiceRecorder, type Recording } from "@/src/components/VoiceNote";
 import { LUX } from "@/src/liveUI";
@@ -28,6 +29,7 @@ import {
   emptyLoopzData, fmtTime, LOOPZ_CATEGORIES, LOOPZ_DRAFT_KEY, LOOPZ_DURATIONS, uploadLoopzAsset,
   type LoopzData, type LoopzDraft, type LoopzMode, type LoopzPost, type LoopzSound, type LoopzStudio,
 } from "@/src/loopz";
+import { floatingTabBarSpace } from "@/src/navigation";
 import { font, radius, spacing } from "@/src/theme";
 import { storage } from "@/src/utils/storage";
 
@@ -890,7 +892,7 @@ export default function LoopzCreateScreen() {
     <KeyboardAvoidingView style={{ flex: 1, backgroundColor: OBSIDIAN }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
       <LinearGradient pointerEvents="none" colors={["rgba(212,175,55,0.13)", "transparent", "rgba(80,60,160,0.08)"]} style={StyleSheet.absoluteFill} />
       <View style={[st.header, { paddingTop: insets.top + spacing.xs }]}>
-        <Pressable testID="loopz-create-close" accessibilityLabel="Go back" onPress={() => router.back()} style={st.hIcon}><Icon name="chevron-down" size={22} color={INK} /></Pressable>
+        <Pressable testID="loopz-create-close" accessibilityLabel="Go back" onPress={() => (router.canGoBack() ? router.back() : router.replace("/create" as any))} style={st.hIcon}><Icon name="chevron-down" size={22} color={INK} /></Pressable>
         <View style={{ flex: 1 }}>
           <Text style={st.headerTitle}>{title}</Text>
           <Text style={st.headerSub}>{clips.length ? `${clips.length} clip${clips.length > 1 ? "s" : ""} · ~${fmtTime(totalEstimate)}` : "Capture, create, publish"}</Text>
@@ -900,7 +902,7 @@ export default function LoopzCreateScreen() {
         <Pressable testID="loopz-drafts-open" accessibilityLabel="Drafts" onPress={() => { setDraftOpen(true); loadDraftList(); }} style={st.hIcon}><Icon name="albums-outline" size={20} color={INK} /></Pressable>
       </View>
 
-      <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: insets.bottom + 120 }}>
+      <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: floatingTabBarSpace(insets.bottom) + spacing.xl + 72 }}>
         {/* ---------- Source / mode context ---------- */}
         {(mode === "remix" || mode === "continue" || mode === "vibe_back" || chainId || togetherId) && (
           <View style={[st.card, { borderColor: GOLD_SOFT }]}>
@@ -1397,7 +1399,7 @@ export default function LoopzCreateScreen() {
       </ScrollView>
 
       {/* Sticky bottom bar */}
-      <View style={[st.bottomBar, { paddingBottom: insets.bottom + spacing.sm }]}>
+      <View style={[st.bottomBar, { bottom: floatingTabBarSpace(insets.bottom), paddingBottom: spacing.sm }]}>
         <View style={{ flex: 1 }}>
           <Text numberOfLines={1} style={st.bottomTitle}>{title}</Text>
           <Text style={st.bottomSub}>{clips.length ? `${clips.length} clip${clips.length > 1 ? "s" : ""} · ~${fmtTime(totalEstimate)} · ${data.audience === "all" ? "Everyone" : data.audience}` : "Record or import a clip"}</Text>
@@ -1407,6 +1409,7 @@ export default function LoopzCreateScreen() {
           <Text style={st.bottomPublishText}>{mode === "quick" ? "Post loop" : "Publish"}</Text>
         </Pressable>
       </View>
+      <LoopzBottomNav />
 
       <SongLibrary visible={libOpen} context="loopz" initial={music} onClose={() => setLibOpen(false)} onPick={pickMusic} />
       <GifPicker visible={gifOpen} onClose={() => setGifOpen(false)} onPick={(url) => { addOverlay({ kind: "gif", url, x: 0.25, y: 0.3, aspect: 1 }); setGifOpen(false); }} onPickLocal={(asset) => { if (asset?.uri) { addOverlay({ kind: "gif", url: asset.uri, x: 0.25, y: 0.3, aspect: 1 }); setGifOpen(false); } }} />

@@ -8,6 +8,7 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { api } from "@/src/api";
+import { LoopzBottomNav } from "@/src/components/LoopzBottomNav";
 import { LoopzPlayer } from "@/src/components/loopz/LoopzPlayer";
 import { GlassSurface } from "@/src/glass";
 import { Icon, toast } from "@/src/components/ui";
@@ -45,8 +46,10 @@ export default function LoopzScreen() {
   const [savingPrefs, setSavingPrefs] = useState(false);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- feed tab follows the deep-link parameter
     if (params.tab && tabs.some((t) => t.id === params.tab)) setTab(String(params.tab));
   }, [params.tab]);
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- sound deep link selects the music tab
   useEffect(() => { if (params.sound) { setSoundFilter(params.sound); if (!params.tab) setTab("music"); } }, [params.sound, params.tab]);
   useEffect(() => {
     const t = setTimeout(() => setDebouncedQ(q.trim()), 350);
@@ -80,7 +83,9 @@ export default function LoopzScreen() {
     return [pinned, ...base.filter((x) => x.post_id !== pinned.post_id)];
   }, [feed.data, startPost.data]);
 
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- new feed starts at the first loop
   useEffect(() => { setActiveIndex(0); }, [tab, debouncedQ, soundKey, startId]);
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- keep the active card inside the feed
   useEffect(() => { if (activeIndex >= items.length) setActiveIndex(Math.max(0, items.length - 1)); }, [items.length, activeIndex]);
 
   useFocusEffect(useCallback(() => {
@@ -95,6 +100,7 @@ export default function LoopzScreen() {
   });
   useEffect(() => {
     if (!prefsOpen || !prefs.data) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- hydrate the preference sheet from the server
     setPrefInterests(prefs.data.interests ?? []);
     setPrefAutoplay(prefs.data.autoplay !== false);
     setPrefDataSaver(!!prefs.data.data_saver);
@@ -120,7 +126,9 @@ export default function LoopzScreen() {
     finally { setSavingPrefs(false); }
   };
 
+  // eslint-disable-next-line react-hooks/refs -- stable FlatList viewability config
   const viewabilityConfig = useRef({ itemVisiblePercentThreshold: 60, minimumViewTime: 120 }).current;
+  // eslint-disable-next-line react-hooks/refs -- stable FlatList callback across renders
   const onViewableItemsChanged = useRef(({ viewableItems }: { viewableItems: VisibleToken[] }) => {
     const first = viewableItems.find((v) => typeof v.index === "number");
     if (first && typeof first.index === "number") setActiveIndex(first.index);
@@ -228,7 +236,13 @@ export default function LoopzScreen() {
           {topButton("add", "Create LOOPZ", () => router.push("/loopz/create" as any), "loopz-create-button", true)}
         </View>
 
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.tabsRow} style={s.tabsScroll}>
+        <View style={s.tabsLine}>
+          <Pressable testID="loopz-back" accessibilityRole="button" accessibilityLabel="Back to Create" onPress={() => (router.canGoBack() ? router.back() : router.replace("/create" as any))} style={({ pressed }) => [s.backBtn, pressed && { opacity: 0.65 }]}>
+            <GlassSurface dark radius={17} noBlur style={s.backBtnGlass}>
+              <Icon name="chevron-back" size={20} color="#FFFFFF" />
+            </GlassSurface>
+          </Pressable>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.tabsRow} style={s.tabsScroll}>
           {tabs.map((t) => {
             const on = tab === t.id;
             return (
@@ -239,7 +253,8 @@ export default function LoopzScreen() {
               </Pressable>
             );
           })}
-        </ScrollView>
+          </ScrollView>
+        </View>
 
         {searchOpen && (
           <View style={s.searchWrap}>
@@ -306,6 +321,7 @@ export default function LoopzScreen() {
           </ScrollView>
         </View>
       </Modal>
+      <LoopzBottomNav />
     </View>
   );
 }
@@ -321,8 +337,11 @@ const s = StyleSheet.create({
   brand: { color: "#FFFFFF", fontFamily: font, fontWeight: "900", fontSize: 15, letterSpacing: 1.2 },
   brandSub: { color: "rgba(255,255,255,0.6)", fontFamily: font, fontWeight: "600", fontSize: 9, marginTop: -1 },
   topBtn: { width: 38, height: 38, alignItems: "center", justifyContent: "center" },
-  tabsScroll: { height: 38, flexGrow: 0 },
-  tabsRow: { alignItems: "center", gap: 4, paddingHorizontal: spacing.md, paddingVertical: 3 },
+  tabsLine: { flexDirection: "row", alignItems: "center", gap: 4, paddingLeft: spacing.md, paddingRight: spacing.sm, height: 38 },
+  backBtn: { width: 34, height: 34 },
+  backBtnGlass: { width: 34, height: 34, alignItems: "center", justifyContent: "center" },
+  tabsScroll: { height: 38, flex: 1 },
+  tabsRow: { alignItems: "center", gap: 4, paddingHorizontal: spacing.sm, paddingVertical: 3 },
   tab: { minHeight: 31, paddingHorizontal: 12, borderRadius: radius.pill, alignItems: "center", justifyContent: "center", borderWidth: StyleSheet.hairlineWidth, borderColor: "transparent" },
   tabOn: { backgroundColor: "rgba(226,176,74,0.16)", borderColor: "rgba(226,176,74,0.55)" },
   tabText: { color: "rgba(255,255,255,0.7)", fontFamily: font, fontWeight: "700", fontSize: 12.5 },

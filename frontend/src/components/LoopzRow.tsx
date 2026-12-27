@@ -26,7 +26,7 @@ export function LoopzRow() {
           <View style={s.badge}><Icon name="film" size={14} color="#1A1305" /></View>
           <Text style={[s.title, { color: colors.onSurface }]}>LOOPZ for you</Text>
         </View>
-        <Pressable testID="create-loopz-see-all" accessibilityRole="button" accessibilityLabel="Open the LOOPZ feed" onPress={() => router.push("/(tabs)/loopz" as any)} style={s.seeAll}>
+        <Pressable testID="create-loopz-see-all" accessibilityRole="button" accessibilityLabel="Open the LOOPZ feed" onPress={() => router.push("/loopz" as any)} style={s.seeAll}>
           <Text style={[s.seeAllText, { color: colors.onSurfaceSecondary }]}>See all</Text>
           <Icon name="chevron-forward" size={14} color={colors.onSurfaceSecondary} />
         </Pressable>

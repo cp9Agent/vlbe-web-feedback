@@ -80,3 +80,25 @@ memory/test_credentials.md
 
 # Mobile development
 android-sdk/
+# --- local import and backup scratch (not part of the app) ---
+_transfer/
+_incoming/
+backups/
+_import/
+_pw.png
+
+# Secrets (local only; never commit)
+.env
+.env.*
+!.env.example
+**/.env
+**/.env.*
+!**/.env.example
+*.p8
+*.p12
+*.jks
+*.keystore
+google-services.json
+GoogleService-Info.plist
+
+_sw.png

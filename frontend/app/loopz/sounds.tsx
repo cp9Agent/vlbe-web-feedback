@@ -8,9 +8,11 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { api, imgSrc } from "@/src/api";
 import { fmtTime, LoopzPost, LoopzSound, uploadLoopzAsset } from "@/src/loopz";
+import { LoopzBottomNav } from "@/src/components/LoopzBottomNav";
 import { RealWaveform } from "@/src/components/loopz/RealWaveform";
 import { Icon, toast } from "@/src/components/ui";
 import { VoiceRecorder } from "@/src/components/VoiceNote";
+import { floatingTabBarSpace } from "@/src/navigation";
 import { BRAND, font, makeStyles, radius, spacing } from "@/src/theme";
 
 const GENRES = ["Pop", "Hip-Hop", "Electronic", "Lo-Fi", "Cinematic", "Comedy", "Gaming", "Sports", "Ambient"];
@@ -154,7 +156,7 @@ export default function LoopzSounds() {
   return (
     <View style={[s.root, { paddingTop: insets.top }]}>
       <View style={s.header}>
-        <Pressable testID="sounds-back" accessibilityLabel="Back" onPress={() => router.back()} style={s.iconBtn}><Icon name="chevron-back" size={24} /></Pressable>
+        <Pressable testID="sounds-back" accessibilityLabel="Back" onPress={() => (router.canGoBack() ? router.back() : router.replace("/create" as any))} style={s.iconBtn}><Icon name="chevron-back" size={24} /></Pressable>
         <View style={{ flex: 1 }}>
           <Text style={s.title}>Sound Library</Text>
           <Text style={s.subtitle}>Licensed music, original sounds and effects</Text>
@@ -199,7 +201,7 @@ export default function LoopzSounds() {
         <FlatList
           data={shown}
           keyExtractor={(x) => x.sound_key}
-          contentContainerStyle={{ padding: spacing.lg, gap: spacing.md, paddingBottom: insets.bottom + 100 }}
+          contentContainerStyle={{ padding: spacing.lg, gap: spacing.md, paddingBottom: floatingTabBarSpace(insets.bottom) + spacing.lg }}
           ListEmptyComponent={<View style={s.center}><Icon name="musical-notes-outline" size={44} color={BRAND.gold} /><Text style={s.emptyTitle}>{favOnly ? "No favorite sounds yet" : "No sounds match that search"}</Text><Text style={s.emptySub}>{favOnly ? "Tap the heart on a sound to save it here." : "Try another title, artist, genre or mood — or record an original sound."}</Text></View>}
           renderItem={({ item }) => {
             const active = playing?.sound_key === item.sound_key;
@@ -318,6 +320,7 @@ export default function LoopzSounds() {
           </Pressable>
         </View>
       </Modal>
+      <LoopzBottomNav />
     </View>
   );
 }

@@ -66,6 +66,7 @@ function Gate() {
         <Stack.Protected guard={!!user}>
           <Stack.Screen name="(tabs)" />
           <Stack.Screen name="post/new" options={{ presentation: "modal" }} />
+          <Stack.Screen name="loopz/index" options={{ animation: "fade" }} />
           <Stack.Screen name="loopz/create" options={{ presentation: "fullScreenModal", animation: "slide_from_bottom" }} />
           <Stack.Screen name="loopz/edit" options={{ presentation: "modal" }} />
           <Stack.Screen name="loopz/sounds" />

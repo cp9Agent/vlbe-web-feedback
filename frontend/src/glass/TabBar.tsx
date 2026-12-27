@@ -1,5 +1,5 @@
 import { Ionicons } from "@react-native-vector-icons/ionicons";
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { NativeScrollEvent, NativeSyntheticEvent, Pressable, StyleSheet, Text, View } from "react-native";
 import Animated, { useAnimatedStyle, useSharedValue, withSpring, withTiming } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -24,54 +24,53 @@ export function onTabScroll(e: NativeSyntheticEvent<NativeScrollEvent>) {
 }
 
 export type TabMeta = { icon: string; label: string; badge?: string };
-// Props the router passes to a custom tab bar (kept minimal so no extra navigation package is needed).
-type TabBarProps = { state: { index: number; routes: { key: string; name: string }[] }; emitter: any; navigateToTab: (routeKey: string) => void };
+export type FloatingTabItem = { id: string; label: string; icon: string; badge?: string };
 
-export function LiquidGlassTabBar({ state, emitter, navigateToTab, meta }: TabBarProps & { meta: Record<string, TabMeta> }) {
+// Shared floating Liquid Glass bar. It lays out the visible tabs evenly, keeps one icon size and one touch target height,
+// and sits above the bottom safe area. Used by the main tabs and by the LOOPZ subsections (Create stays highlighted).
+export function FloatingGlassTabBar({ items, activeId, onPress, testIDPrefix = "tab", zIndex = 60, animatedStyle }: {
+  items: FloatingTabItem[]; activeId: string | null; onPress: (id: string) => void; testIDPrefix?: string; zIndex?: number; animatedStyle?: any;
+}) {
   const m = useMaterial();
   const insets = useSafeAreaInsets();
-  const hide = useHidden();
   const [w, setW] = useState(0);
-  const n = state.routes.length;
-  const slot = w / n;
+  const n = Math.max(1, items.length);
+  const slot = w > 0 ? Math.max(0, w - 8) / n : 0;
+  const activeIndex = Math.max(0, items.findIndex((it) => it.id === activeId));
   const x = useSharedValue(0);
   const stretch = useSharedValue(1);
-  const ty = useSharedValue(0);
+  const first = useRef(true);
   useEffect(() => {
     if (!slot) return;
-    if (m.reduceMotion) { x.value = state.index * slot; return; }
+    if (first.current || m.reduceMotion) {
+      first.current = false;
+      x.value = activeIndex * slot;
+      stretch.value = 1;
+      return;
+    }
     stretch.value = 1.25;
-    x.value = withSpring(state.index * slot, SPRING);
+    x.value = withSpring(activeIndex * slot, SPRING);
     stretch.value = withSpring(1, { damping: 12, stiffness: 220 });
-  }, [state.index, slot]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { ty.value = m.reduceMotion ? (hide ? 140 : 0) : withTiming(hide ? FLOAT_TAB_H + insets.bottom + 24 : 0, { duration: 220 }); }, [hide]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { setHidden(false); }, [state.index]);
+  }, [activeIndex, slot]); // eslint-disable-line react-hooks/exhaustive-deps
   const ind = useAnimatedStyle(() => ({ transform: [{ translateX: x.value }, { scaleX: stretch.value }] }));
-  const bar = useAnimatedStyle(() => ({ transform: [{ translateY: ty.value }] }));
   return (
-    <Animated.View pointerEvents="box-none" style={[t.wrap, { bottom: Math.max(insets.bottom, 10) }, bar]}>
+    <Animated.View pointerEvents="box-none" style={[t.wrap, { bottom: Math.max(insets.bottom, 10), zIndex }, animatedStyle]}>
       <GlassSurface radius={FLOAT_TAB_H / 2} interactive style={{ height: FLOAT_TAB_H }}>
         <View testID="glass-tab-bar" accessibilityRole="tablist" style={t.row} onLayout={(e) => setW(e.nativeEvent.layout.width)}>
           {!!slot && (
-            <Animated.View pointerEvents="none" style={[t.ind, { width: slot - 8, backgroundColor: m.accent + "2E", borderColor: m.accent + "AA" }, ind]} />
+            <Animated.View pointerEvents="none" style={[t.ind, { width: Math.max(0, slot - 6), left: 7, backgroundColor: m.accent + "2E", borderColor: m.accent + "AA" }, ind]} />
           )}
-          {state.routes.map((r, i) => {
-            const focused = state.index === i;
-            const mt = meta[r.name];
-            if (!mt) return null;
+          {items.map((it) => {
+            const focused = it.id === activeId;
             const color = focused ? m.accentInk : m.textMuted;
             return (
-              <Pressable key={r.key} testID={`tab-${r.name}`} accessibilityRole="tab" accessibilityState={{ selected: focused }} aria-selected={focused} accessibilityLabel={mt.label}
-                style={t.item} onPress={() => {
-                  const ev = emitter.emit({ type: "tabPress", target: r.key, canPreventDefault: true });
-                  if (!focused && !ev?.defaultPrevented) { glassHaptic(); navigateToTab(r.key); }
-                }}
-                onLongPress={() => emitter.emit({ type: "tabLongPress", target: r.key })}>
-                <View>
-                  <Ionicons name={(focused ? mt.icon : `${mt.icon}-outline`) as any} size={22} color={color} />
-                  {!!mt.badge && <View style={t.badge}><Text style={t.badgeText}>{mt.badge}</Text></View>}
+              <Pressable key={it.id} testID={`${testIDPrefix}-${it.id}`} accessibilityRole="tab" accessibilityState={{ selected: focused }} aria-selected={focused} accessibilityLabel={it.label}
+                style={t.item} onPress={() => { glassHaptic(); onPress(it.id); }}>
+                <View style={t.iconWrap}>
+                  <Ionicons name={(focused ? it.icon : `${it.icon}-outline`) as any} size={22} color={color} />
+                  {!!it.badge && <View style={t.badge}><Text style={t.badgeText}>{it.badge}</Text></View>}
                 </View>
-                <Text numberOfLines={1} allowFontScaling={false} style={[t.label, { color, fontWeight: focused ? "800" : "600" }]}>{mt.label}</Text>
+                <Text numberOfLines={1} allowFontScaling={false} style={[t.label, { color, fontWeight: focused ? "800" : "600" }]}>{it.label}</Text>
               </Pressable>
             );
           })}
@@ -81,12 +80,45 @@ export function LiquidGlassTabBar({ state, emitter, navigateToTab, meta }: TabBa
   );
 }
 
+// Props the router passes to a custom tab bar (kept minimal so no extra navigation package is needed).
+type TabBarProps = { state: { index: number; routes: { key: string; name: string }[] }; emitter: any; navigateToTab: (routeKey: string) => void };
+
+export function LiquidGlassTabBar({ state, emitter, navigateToTab, meta, order }: TabBarProps & { meta: Record<string, TabMeta>; order?: string[] }) {
+  const insets = useSafeAreaInsets();
+  const m = useMaterial();
+  const hide = useHidden();
+  const ty = useSharedValue(0);
+  const names = order ?? state.routes.map((r) => r.name);
+  const routes = names.map((name) => state.routes.find((r) => r.name === name)).filter((r): r is { key: string; name: string } => !!r && !!meta[r.name]);
+  const items: FloatingTabItem[] = routes.map((r) => ({ id: r.name, label: meta[r.name].label, icon: meta[r.name].icon, badge: meta[r.name].badge }));
+  const currentName = state.routes[state.index]?.name ?? null;
+  useEffect(() => {
+    ty.value = m.reduceMotion ? (hide ? 140 : 0) : withTiming(hide ? FLOAT_TAB_H + insets.bottom + 24 : 0, { duration: 220 });
+  }, [hide]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setHidden(false); }, [state.index]);
+  const bar = useAnimatedStyle(() => ({ transform: [{ translateY: ty.value }] }));
+  return (
+    <FloatingGlassTabBar
+      items={items}
+      activeId={currentName}
+      animatedStyle={bar}
+      onPress={(id) => {
+        const target = state.routes.find((r) => r.name === id);
+        if (!target) return;
+        const ev = emitter.emit({ type: "tabPress", target: target.key, canPreventDefault: true });
+        if (target.key !== state.routes[state.index]?.key && !ev?.defaultPrevented) navigateToTab(target.key);
+      }}
+    />
+  );
+}
+
 const t = StyleSheet.create({
-  wrap: { position: "absolute", left: 14, right: 14 },
+  wrap: { position: "absolute", left: 14, right: 14, elevation: 24 },
   row: { flex: 1, flexDirection: "row", alignItems: "center", paddingHorizontal: 4 },
-  ind: { position: "absolute", left: 8, top: 7, bottom: 7, borderRadius: 25, borderWidth: StyleSheet.hairlineWidth },
-  item: { flex: 1, height: FLOAT_TAB_H, alignItems: "center", justifyContent: "center", gap: 2 },
-  label: { fontFamily: font, fontSize: 10, letterSpacing: 0.2 },
+  ind: { position: "absolute", top: 7, bottom: 7, borderRadius: 25, borderWidth: StyleSheet.hairlineWidth },
+  item: { flex: 1, minWidth: 44, height: FLOAT_TAB_H, alignItems: "center", justifyContent: "center", gap: 2 },
+  iconWrap: { width: 26, height: 24, alignItems: "center", justifyContent: "center" },
+  label: { fontFamily: font, fontSize: 10, letterSpacing: 0.2, textAlign: "center" },
   badge: { position: "absolute", top: -4, right: -10, minWidth: 16, height: 16, borderRadius: 8, backgroundColor: "#E5484D", alignItems: "center", justifyContent: "center", paddingHorizontal: 3 },
   badgeText: { color: "#F8F8FF", fontFamily: font, fontWeight: "900", fontSize: 9 },
 });

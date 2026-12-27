@@ -4,7 +4,9 @@ import { useEffect, useMemo, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { LoopzBottomNav } from "@/src/components/LoopzBottomNav";
 import { Icon, toast } from "@/src/components/ui";
+import { floatingTabBarSpace } from "@/src/navigation";
 import { BRAND, font, makeStyles, radius, spacing } from "@/src/theme";
 
 const STORAGE_KEY = "loopz_academy_v1";
@@ -147,7 +149,7 @@ export default function LoopzAcademy() {
   return (
     <View style={[s.root, { paddingTop: insets.top }]}>
       <View style={s.header}>
-        <Pressable testID="academy-back" accessibilityLabel="Back" onPress={() => router.back()} style={s.iconBtn}><Icon name="chevron-back" size={24} color={BRAND.pearl} /></Pressable>
+        <Pressable testID="academy-back" accessibilityLabel="Back" onPress={() => (router.canGoBack() ? router.back() : router.replace("/create" as any))} style={s.iconBtn}><Icon name="chevron-back" size={24} color={BRAND.pearl} /></Pressable>
         <View style={{ flex: 1 }}>
           <Text style={s.title}>VlBΞ Academy</Text>
           <Text style={s.subtitle}>Interactive LOOPZ + ScreenCast course</Text>
@@ -155,7 +157,7 @@ export default function LoopzAcademy() {
         <View style={s.version}><Text style={s.versionText}>Updated · {VERSION}</Text></View>
       </View>
 
-      <ScrollView contentContainerStyle={{ padding: spacing.lg, gap: spacing.md, paddingBottom: insets.bottom + 120 }} showsVerticalScrollIndicator={false}>
+      <ScrollView contentContainerStyle={{ padding: spacing.lg, gap: spacing.md, paddingBottom: floatingTabBarSpace(insets.bottom) + spacing.xl }} showsVerticalScrollIndicator={false}>
         <View style={s.progressCard}>
           <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
             <Text style={s.progressTitle}>Your progress</Text>
@@ -244,6 +246,7 @@ export default function LoopzAcademy() {
           </View>
         )}
       </ScrollView>
+      <LoopzBottomNav />
     </View>
   );
 }

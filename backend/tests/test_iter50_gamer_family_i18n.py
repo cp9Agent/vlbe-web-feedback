@@ -1,4 +1,4 @@
-# Iteration 50: Gamer Match (cards, deck, swipe/match, unmatch, reset), hashtag tribes, family emblem/emoji + live chat 'fb',
+# Iteration 50: Gamer Match (cards, deck, swipe/match, reset passes; unmatch was removed), hashtag tribes, family emblem/emoji + live chat 'fb',
 # handle_glow, recap card PNG with top gifters podium, AI translation (UI + content), language on register/me.
 import io
 import os
@@ -114,12 +114,17 @@ class TestGamer:
         assert requests.post(f"{BASE}/gamer/swipe", headers=H(ctx["a"]["token"]), json={"user_id": ctx["a"]["id"], "like": True}).status_code == 404
         assert requests.post(f"{BASE}/gamer/swipe", headers=H(ctx["a"]["token"]), json={"user_id": ctx["h"]["id"], "like": True}).status_code == 404
 
-    def test_unmatch_and_reset(self, ctx):
-        assert requests.post(f"{BASE}/gamer/unmatch/{ctx['b']['id']}", headers=H(ctx["a"]["token"])).json()["ok"] is True
+    def test_unmatch_removed_and_reset_passes(self, ctx):
+        # /gamer/unmatch was removed for App Store 2.5.19 compliance; matches stay connected.
+        r = requests.post(f"{BASE}/gamer/unmatch/{ctx['b']['id']}", headers=H(ctx["a"]["token"]))
+        assert r.status_code in (404, 405), r.text
         m = requests.get(f"{BASE}/gamer/matches", headers=H(ctx["a"]["token"])).json()
-        assert ctx["b"]["id"] not in [x["user"]["user_id"] for x in m]
-        m_b = requests.get(f"{BASE}/gamer/matches", headers=H(ctx["b"]["token"])).json()
-        assert ctx["a"]["id"] not in [x["user"]["user_id"] for x in m_b]
+        assert ctx["b"]["id"] in [x["user"]["user_id"] for x in m]
+        # Passing on someone removes them from the deck; reset-passes brings them back.
+        p = requests.post(f"{BASE}/gamer/swipe", headers=H(ctx["a"]["token"]), json={"user_id": ctx["b"]["id"], "like": False})
+        assert p.status_code == 200 and p.json()["match"] is False, p.text
+        deck = requests.get(f"{BASE}/gamer/deck", headers=H(ctx["a"]["token"])).json()
+        assert ctx["b"]["id"] not in [c["user"]["user_id"] for c in deck]
         r = requests.post(f"{BASE}/gamer/reset-passes", headers=H(ctx["a"]["token"])).json()
         assert r["restored"] >= 1
         deck = requests.get(f"{BASE}/gamer/deck", headers=H(ctx["a"]["token"])).json()

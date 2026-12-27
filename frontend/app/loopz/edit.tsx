@@ -8,8 +8,10 @@ import { api } from "@/src/api";
 import { useAuth } from "@/src/auth";
 import { fmtTime, MusicEditor, MusicSelection } from "@/src/components/MusicEditor";
 import { LibrarySong, SongLibrary } from "@/src/components/SongLibrary";
+import { LoopzBottomNav } from "@/src/components/LoopzBottomNav";
 import { Icon, toast } from "@/src/components/ui";
 import { LOOPZ_CATEGORIES, type LoopzPost } from "@/src/loopz";
+import { floatingTabBarSpace } from "@/src/navigation";
 import { BRAND, font, radius, spacing } from "@/src/theme";
 
 const GOLD = "#E2B04A";
@@ -129,7 +131,7 @@ export default function LoopzEditScreen() {
   return (
     <KeyboardAvoidingView style={{ flex: 1, backgroundColor: BRAND.obsidian }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
       <View style={[st.header, { paddingTop: insets.top + spacing.sm }]}>
-        <Pressable testID="loopz-edit-back" accessibilityLabel="Back" onPress={() => router.back()} style={st.hIcon}><Icon name="chevron-back" size={24} color={INK} /></Pressable>
+        <Pressable testID="loopz-edit-back" accessibilityLabel="Back" onPress={() => (router.canGoBack() ? router.back() : router.replace("/create" as any))} style={st.hIcon}><Icon name="chevron-back" size={24} color={INK} /></Pressable>
         <Text style={st.title}>Edit LOOPZ</Text>
         <Pressable testID="loopz-edit-save" accessibilityLabel="Save changes" disabled={!post || !!busy || !mine} onPress={save} style={[st.saveBtn, (!post || !!busy || !mine) && { opacity: 0.4 }]}>
           {busy === "save" ? <ActivityIndicator color="#1A1305" size="small" /> : <Text style={st.saveText}>Save</Text>}
@@ -142,7 +144,7 @@ export default function LoopzEditScreen() {
       ) : !mine ? (
         <View style={st.center}><Icon name="lock-closed-outline" size={44} color={GOLD} /><Text style={st.title}>Only the creator can edit this LOOPZ</Text></View>
       ) : (
-        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: spacing.lg, gap: spacing.md, paddingBottom: insets.bottom + 60 }}>
+        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: spacing.lg, gap: spacing.md, paddingBottom: floatingTabBarSpace(insets.bottom) + spacing.xl }}>
           <View style={st.card}>
             <Text style={st.label}>Caption</Text>
             <TextInput testID="loopz-edit-caption" style={[st.input, { minHeight: 92, textAlignVertical: "top" }]} multiline maxLength={2200} value={caption} onChangeText={setCaption} placeholder="Write a caption…" placeholderTextColor={DIM} />
@@ -222,6 +224,7 @@ export default function LoopzEditScreen() {
       <MusicEditor visible={musicEdit && !!music} context="loopz" track={music} initial={music}
         onClose={() => setMusicEdit(false)}
         onConfirm={(sel) => { setMusic((m) => ({ ...(m ?? {}), ...sel } as MusicSelection)); setMusicDirty(true); setMusicEdit(false); toast("Music clip updated"); }} />
+      <LoopzBottomNav />
     </KeyboardAvoidingView>
   );
 }

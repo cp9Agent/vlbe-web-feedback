@@ -6,7 +6,9 @@ import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, T
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { api, imgSrc } from "@/src/api";
+import { LoopzBottomNav } from "@/src/components/LoopzBottomNav";
 import { Icon } from "@/src/components/ui";
+import { floatingTabBarSpace } from "@/src/navigation";
 import { BRAND, font, makeStyles, radius, spacing } from "@/src/theme";
 
 type Totals = {
@@ -62,7 +64,7 @@ export default function LoopzAnalytics() {
   return (
     <View style={[s.root, { paddingTop: insets.top }]}>
       <View style={s.header}>
-        <Pressable testID="analytics-back" accessibilityLabel="Back" onPress={() => router.back()} style={s.iconBtn}><Icon name="chevron-back" size={24} color={BRAND.pearl} /></Pressable>
+        <Pressable testID="analytics-back" accessibilityLabel="Back" onPress={() => (router.canGoBack() ? router.back() : router.replace("/create" as any))} style={s.iconBtn}><Icon name="chevron-back" size={24} color={BRAND.pearl} /></Pressable>
         <View style={{ flex: 1 }}>
           <Text style={s.title}>LOOPZ Analytics</Text>
           <Text style={s.subtitle}>Understand what resonates with your audience</Text>
@@ -71,7 +73,7 @@ export default function LoopzAnalytics() {
       </View>
 
       <ScrollView
-        contentContainerStyle={{ padding: spacing.lg, gap: spacing.lg, paddingBottom: insets.bottom + 110 }}
+        contentContainerStyle={{ padding: spacing.lg, gap: spacing.lg, paddingBottom: floatingTabBarSpace(insets.bottom) + spacing.xl }}
         refreshControl={<RefreshControl refreshing={q.isFetching} onRefresh={() => { q.refetch(); }} tintColor={BRAND.gold} />}
         showsVerticalScrollIndicator={false}
       >
@@ -187,6 +189,7 @@ export default function LoopzAnalytics() {
           </>
         )}
       </ScrollView>
+      <LoopzBottomNav />
     </View>
   );
 }
