@@ -2,7 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import * as Haptics from "expo-haptics";
 import { Image } from "expo-image";
 import { useRouter } from "expo-router";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Alert, Platform, Pressable, Text, View } from "react-native";
 import Animated, { useAnimatedStyle, useSharedValue, withSequence, withSpring, withTiming } from "react-native-reanimated";
 
@@ -22,11 +22,14 @@ import { speak } from "@/src/speech";
 import { TranslatableText } from "@/src/components/Translatable";
 import { font, makeStyles, spacing, useTheme } from "@/src/theme";
 import { useGlassCard } from "@/src/glass/Surface";
+import { useMediaSource } from "@/src/media/FeedPlayback";
 
 const etaText = (h?: number | null) => (!h ? "a day" : h < 2 ? "an hour" : h < 24 ? `${h} hours` : h < 48 ? "a day" : `${Math.round(h / 24)} days`);
 
 
-export function PostCard({ post, onDeleted }: { post: Post; onDeleted?: () => void }) {
+export function PostCard({ post, onDeleted, active = true, preload = true, priority = 1, detail = false }: {
+  post: Post; onDeleted?: () => void; active?: boolean; preload?: boolean; priority?: number; detail?: boolean;
+}) {
   const s = useStyles();
   const gc = useGlassCard(24);
   const { colors } = useTheme();
@@ -36,8 +39,27 @@ export function PostCard({ post, onDeleted }: { post: Post; onDeleted?: () => vo
   const [liked, setLiked] = useState(post.liked);
   const [count, setCount] = useState(post.like_count);
   const lastTap = useRef(0);
+  const playTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const heart = useSharedValue(0);
   const heartStyle = useAnimatedStyle(() => ({ opacity: heart.value, transform: [{ scale: 0.6 + heart.value * 0.6 }] }));
+  const [reposted, setReposted] = useState(!!post.reposted);
+  const [reposts, setReposts] = useState(post.repost_count ?? 0);
+  const [music, setMusic] = useState<any>(post.music ?? null);
+  const [videoGain, setVideoGain] = useState<number>(() => Math.max(0, Math.min(1, Number(post.music?.original_volume ?? 1))));
+  const [musicEdit, setMusicEdit] = useState(false);
+  const [musicLib, setMusicLib] = useState(false);
+  const [userPaused, setUserPaused] = useState(false);
+  const [userStarted, setUserStarted] = useState(false);
+  const feedMedia = useMediaSource(`post:${post.post_id}${detail ? ":detail" : ""}`, active, detail ? 5_000_000 : priority);
+  const mediaMuted = feedMedia.muted || feedMedia.autoplayBlocked;
+  const isPlaying = active && feedMedia.ownsAudio && (feedMedia.autoplay || userStarted) && !userPaused;
+  const playMusic = useMemo(() => (music ? { ...music, loop: true } : null), [music]);
+  const togglePlayback = () => {
+    if (isPlaying) setUserPaused(true);
+    else { setUserPaused(false); setUserStarted(true); }
+  };
+  const toggleMute = () => feedMedia.toggleMuted();
+  useEffect(() => () => { if (playTimer.current) clearTimeout(playTimer.current); }, []);
 
   const toggle = async (forceLike = false) => {
     if (forceLike && liked) return;
@@ -64,11 +86,19 @@ export function PostCard({ post, onDeleted }: { post: Post; onDeleted?: () => vo
       return;
     }
     if (now - lastTap.current < 300) {
+      if (playTimer.current) { clearTimeout(playTimer.current); playTimer.current = null; }
+      lastTap.current = 0;
+      // eslint-disable-next-line react-hooks/immutability -- Reanimated shared values are mutable animation stores
       heart.value = withSequence(withSpring(1), withTiming(0, { duration: 500 }));
       if (Platform.OS !== "web") Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
       toggle(true);
+      return;
     }
     lastTap.current = now;
+    // A photo post with attached music: single tap pauses/resumes, double tap still likes.
+    if (music) {
+      playTimer.current = setTimeout(() => { playTimer.current = null; togglePlayback(); }, 280);
+    }
   };
 
   const link = shareUrl(post.post_id);
@@ -77,13 +107,8 @@ export function PostCard({ post, onDeleted }: { post: Post; onDeleted?: () => vo
       await shareLink(`${post.author.name} on VlBΞ: ${post.caption || "Check out this post"}`, link);
     } catch {}
   };
-  const [reposted, setReposted] = useState(!!post.reposted);
-  const [reposts, setReposts] = useState(post.repost_count ?? 0);
-  const [music, setMusic] = useState<any>(post.music ?? null);
-  const [videoGain, setVideoGain] = useState<number>(() => Math.max(0, Math.min(1, Number(post.music?.original_volume ?? 1))));
-  const [musicEdit, setMusicEdit] = useState(false);
-  const [musicLib, setMusicLib] = useState(false);
   const minePost = post.author?.user_id === user?.user_id;
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- reset the video mix when the post's music is removed
   useEffect(() => { if (!music) setVideoGain(1); }, [music]);
   const replaceMusic = async (sel: MusicSelection | null) => {
     try {
@@ -138,6 +163,7 @@ export function PostCard({ post, onDeleted }: { post: Post; onDeleted?: () => vo
     }
   };
   const video = post.media_type === "video";
+  const showMute = !!post.image && (video || !!music);
   const mine = a.user_id === user?.user_id || user?.role === "admin";
   return (
     <View testID={`post-card-${post.post_id}`} style={s.outer}>
@@ -154,13 +180,27 @@ export function PostCard({ post, onDeleted }: { post: Post; onDeleted?: () => vo
           <View style={[s.timeChip, s.timeGlass]}><Text style={[s.time, { color: colors.onSurface }]}>{timeAgo(post.created_at)}</Text></View>
         </Pressable>
         {!!post.image && <View style={s.frame}>
-          {video ? <PostVideo testID={`post-video-${post.post_id}`} path={post.image} style={s.image} volume={music ? videoGain : 1} /> : (
+          {video ? (preload ? (
+            <Pressable testID={`post-media-tap-${post.post_id}`} accessibilityRole="button" accessibilityLabel={isPlaying ? "Pause video" : "Play video"} onPress={togglePlayback} style={s.mediaTap}>
+              <PostVideo testID={`post-video-${post.post_id}`} path={post.image} style={s.image} volume={music ? videoGain : 1} muted={mediaMuted} active={isPlaying} dataSaver={feedMedia.dataSaver} />
+              {!isPlaying && <View pointerEvents="none" style={s.playBadge}><View style={s.playCircle}><Icon name="play" size={26} color="#FFFFFF" /></View></View>}
+            </Pressable>
+          ) : (
+            <View testID={`post-video-placeholder-${post.post_id}`} style={[s.image, s.mediaPlaceholder]} />
+          )) : (
             <Pressable testID={`post-image-${post.post_id}`} onPress={onImagePress}>
-              {post.live?.frames?.length ? <ClipFrames frames={post.live.frames} style={s.image} testID={`post-clip-${post.post_id}`} />
+              {post.live?.frames?.length ? <ClipFrames frames={post.live.frames} style={s.image} testID={`post-clip-${post.post_id}`} playing={isPlaying} />
                 : <Image source={imgSrc(post.image)} style={s.image} contentFit="cover" transition={200} />}
+              {!isPlaying && !!music && <View pointerEvents="none" style={s.playBadge}><View style={s.playCircle}><Icon name="play" size={26} color="#FFFFFF" /></View></View>}
               <Animated.View pointerEvents="none" style={[s.bigHeart, heartStyle]}>
                 <Icon name="heart" size={96} color={colors.accent3} />
               </Animated.View>
+            </Pressable>
+          )}
+          {showMute && (
+            <Pressable testID={`post-mute-${post.post_id}`} accessibilityRole="button" accessibilityLabel={mediaMuted ? "Unmute media" : "Mute media"} hitSlop={8}
+              onPress={(e) => { (e as any)?.stopPropagation?.(); toggleMute(); }} style={s.muteBtn}>
+              <Icon name={mediaMuted ? "volume-mute" : "volume-high"} size={16} color="#FFFFFF" />
             </Pressable>
           )}
           {!!post.source && <View style={s.srcTag}><SourceBadge source={post.source} testID={`post-source-${post.post_id}`} /></View>}
@@ -191,15 +231,15 @@ export function PostCard({ post, onDeleted }: { post: Post; onDeleted?: () => vo
             )}
           </View>
         )}
-        {!!music && <MusicClipChip selection={music} testID={`post-music-${post.post_id}`} onEdit={minePost ? () => setMusicEdit(true) : undefined} hasOriginalAudio={video} onOriginalGain={setVideoGain} />}
+        {!!playMusic && <MusicClipChip selection={playMusic} autoPlay paused={!isPlaying} muted={mediaMuted} mounted={preload} testID={`post-music-${post.post_id}`} onEdit={minePost ? () => setMusicEdit(true) : undefined} hasOriginalAudio={video} onOriginalGain={setVideoGain} />}
         {minePost && !music && (
           <Pressable testID={`post-add-music-${post.post_id}`} onPress={() => setMusicLib(true)} style={{ minHeight: 40, justifyContent: "center", flexDirection: "row", alignItems: "center", gap: 6 }}>
             <Icon name="musical-notes-outline" size={15} color={colors.accent1} />
             <Text style={[s.caption, { fontWeight: "800" }]}>Add music to this post</Text>
           </Pressable>
         )}
-        <MusicEditor visible={musicEdit} track={music} context="post" initial={music} onClose={() => setMusicEdit(false)} onConfirm={(sel) => { replaceMusic(sel); }} />
-        <SongLibrary visible={musicLib} context="post" onClose={() => setMusicLib(false)} onPick={(sel) => { setMusicLib(false); replaceMusic(sel); }} />
+        {musicEdit && <MusicEditor visible track={music} context="post" initial={music} onClose={() => setMusicEdit(false)} onConfirm={(sel) => { replaceMusic(sel); }} />}
+        {musicLib && <SongLibrary visible context="post" onClose={() => setMusicLib(false)} onPick={(sel) => { setMusicLib(false); replaceMusic(sel); }} />}
         {!!post.caption && <TranslatableText testID={`post-caption-${post.post_id}`} text={post.caption} style={s.caption} />}
         <VibeCheck post={post} />
         {!!post.topic && <View testID={`post-topic-${post.post_id}`} style={s.topic}><Text style={s.topicText}>#{post.topic}</Text></View>}
@@ -261,6 +301,12 @@ const useStyles = makeStyles((c) => ({
   time: { fontFamily: font, fontWeight: "800", fontSize: 11, color: c.onAccent },
   frame: { borderRadius: 18, borderWidth: 3, borderColor: c.onSurface, overflow: "hidden", backgroundColor: c.surfaceTertiary },
   image: { width: "100%", aspectRatio: 1 },
+  mediaTap: { width: "100%" },
+  mediaPlaceholder: { backgroundColor: c.surfaceTertiary },
+  mediaPlaceholderVideo: { backgroundColor: "#0A0A0A" },
+  playBadge: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0, alignItems: "center", justifyContent: "center" },
+  playCircle: { width: 54, height: 54, borderRadius: 27, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(10,10,10,0.6)", borderWidth: 1, borderColor: "rgba(226,176,74,0.8)" },
+  muteBtn: { position: "absolute", top: spacing.sm, right: spacing.sm, width: 34, height: 34, borderRadius: 17, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(10,10,10,0.62)", borderWidth: 1, borderColor: "rgba(226,176,74,0.7)" },
   srcTag: { position: "absolute", top: spacing.sm, left: spacing.sm },
   bigHeart: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0, alignItems: "center", justifyContent: "center" },
   caption: { fontFamily: font, fontSize: 15, color: c.onSurface, lineHeight: 21 },

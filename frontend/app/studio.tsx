@@ -39,6 +39,8 @@ type StudioClip = {
 type CaptionLine = { t: number; text: string };
 type Snapshot = { edit: GlimpseEdit; clips: StudioClip[] };
 type Targets = { post: boolean; glimpse: boolean; loopz: boolean };
+type TargetKey = keyof Targets;
+type Audience = "all" | "followers" | "close" | "private";
 type ToolId = "text" | "stickers" | "music" | "voice" | "sfx" | "mixer" | "captions" | "draw" | "filters" | "effects" | "edit" | "layout" | "vibe" | "publish";
 type SfxCue = { id: string; key: string; title: string; at: number };
 
@@ -58,6 +60,10 @@ const FORMATS: { id: Format; label: string; icon: any }[] = [
 const AUDIENCES = [
   { id: "all", label: "Public" }, { id: "followers", label: "Followers" }, { id: "close", label: "Close friends" }, { id: "private", label: "Private" },
 ] as const;
+const TARGET_LABEL: Record<TargetKey, string> = { post: "Posts", glimpse: "Glimpses", loopz: "LOOPZ" };
+const TARGET_AUDIENCES: Record<TargetKey, Audience[]> = { post: ["all"], glimpse: ["all", "close"], loopz: ["all", "followers", "close", "private"] };
+const AUDIENCE_LABEL: Record<Audience, string> = { all: "Public", followers: "Followers", close: "Close friends", private: "Private" };
+const targetSupportsAudience = (target: TargetKey, audience: Audience) => TARGET_AUDIENCES[target].includes(audience);
 const LIGHTING = [
   { id: "none", label: "Off" }, { id: "golden_hour", label: "Golden" }, { id: "soft_ring", label: "Soft ring" },
   { id: "neon", label: "Neon" }, { id: "candle", label: "Candle" }, { id: "studio", label: "Studio" },
@@ -139,6 +145,20 @@ const makeClip = (uri: string, type: "video" | "image", extra: Partial<StudioCli
   fileName: nameFor({ uri, type, fileName: extra.fileName }), mimeType: mimeFor({ uri, type, fileName: extra.fileName }), ...extra,
 });
 const durableUri = (uri?: string | null) => !!uri && /^(file|content|ph|assets-library):/i.test(uri);
+const restorableUri = (uri?: string | null) => durableUri(uri) || /^data:/i.test(String(uri || ""));
+// Keep web picks recordable in drafts after a reload; native file URIs are already durable.
+const toDraftUri = async (uri: string): Promise<string> => {
+  if (Platform.OS !== "web" || !uri.startsWith("blob:")) return uri;
+  try {
+    const blob = await (await fetch(uri)).blob();
+    return await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || uri));
+      reader.onerror = () => reject(new Error("Couldn't read file"));
+      reader.readAsDataURL(blob);
+    });
+  } catch { return uri; }
+};
 
 function useAppActive() {
   const [active, setActive] = useState(() => AppState.currentState === "active" || AppState.currentState === "unknown");
@@ -366,7 +386,7 @@ export default function CreativeStudio() {
   const [hashtags, setHashtags] = useState("");
   const [tagged, setTagged] = useState("");
   const [location, setLocation] = useState("");
-  const [audience, setAudience] = useState<"all" | "followers" | "close" | "private">("all");
+  const [audience, setAudience] = useState<Audience>("all");
   const [disclosures, setDisclosures] = useState<string[]>([]);
   const [coverAsset, setCoverAsset] = useState<{ uri: string; fileName?: string | null; mimeType?: string | null } | null>(null);
   const [busy, setBusy] = useState<"" | "publish" | "draft">("");
@@ -375,6 +395,11 @@ export default function CreativeStudio() {
   const uploadCache = useRef<Record<string, string>>({});
   const [draftStatus, setDraftStatus] = useState<"" | "saved">("");
   const [draftLoaded, setDraftLoaded] = useState(false);
+  const [published, setPublished] = useState<Partial<Record<TargetKey, boolean>>>({});
+  const publishedRef = useRef<Partial<Record<TargetKey, boolean>>>({});
+  const [publishSession, setPublishSession] = useState(() => nowId("studio_pub"));
+  const publishedLoopzRef = useRef("");
+  const draftDoneRef = useRef(false);
 
   useEffect(() => { clipsRef.current = clips; }, [clips]);
   useEffect(() => { editRef.current = edit; }, [edit]);
@@ -413,7 +438,14 @@ export default function CreativeStudio() {
             if (typeof d.tagged === "string") { setTagged(d.tagged); if (d.tagged.trim()) restored = true; }
             if (typeof d.location === "string") { setLocation(d.location); if (d.location.trim()) restored = true; }
             if (typeof d.bg === "string" && GLIMPSE_BGS[d.bg]) { setBg(d.bg); if (d.bg !== "obsidian") restored = true; }
-            if (typeof d.audience === "string") setAudience(d.audience);
+            if (typeof d.audience === "string" && AUDIENCES.some((a) => a.id === d.audience)) {
+              const savedTargets = d.targets && typeof d.targets === "object"
+                ? { post: !!d.targets.post, glimpse: !!d.targets.glimpse, loopz: !!d.targets.loopz }
+                : { post: d.format === "post", glimpse: d.format === "glimpse", loopz: d.format === "loopz" };
+              const keys = (Object.keys(savedTargets) as TargetKey[]).filter((t) => savedTargets[t]);
+              setTargets(savedTargets);
+              setAudience(keys.length && keys.every((t) => targetSupportsAudience(t, d.audience as Audience)) ? d.audience as Audience : "all");
+            }
             if (typeof d.layout === "string") { setLayout(d.layout); if (d.layout !== "single") restored = true; }
             if (Array.isArray(d.disclosures)) { setDisclosures(d.disclosures); if (d.disclosures.length) restored = true; }
             if (Array.isArray(d.captions)) { setCaptions(d.captions); if (d.captions.length) restored = true; }
@@ -431,7 +463,21 @@ export default function CreativeStudio() {
               const good = d.clips.filter((c: any) => c && durableUri(c.uri)).map((c: any) => makeClip(c.uri, c.type === "image" ? "image" : "video", c));
               if (good.length) { clipsRef.current = good; setClipsState(good); setActiveIdx(0); restored = true; }
             }
-            if (d.voicePath) { restored = true; }
+            if (d.voiceover && typeof d.voiceover === "object" && restorableUri(d.voiceover.uri)) {
+              setVoiceover({ uri: String(d.voiceover.uri), ms: Math.max(0, Number(d.voiceover.ms) || 0), fileName: String(d.voiceover.fileName || "voice.m4a"), mimeType: String(d.voiceover.mimeType || "audio/mp4") });
+              restored = true;
+            }
+            if (d.coverAsset && typeof d.coverAsset === "object" && restorableUri(d.coverAsset.uri)) {
+              setCoverAsset({ uri: String(d.coverAsset.uri), fileName: d.coverAsset.fileName ?? null, mimeType: d.coverAsset.mimeType ?? null });
+              restored = true;
+            }
+            if (typeof d.publishSession === "string" && d.publishSession) setPublishSession(d.publishSession);
+            if (d.published && typeof d.published === "object") {
+              const p = { post: !!d.published.post, glimpse: !!d.published.glimpse, loopz: !!d.published.loopz };
+              publishedRef.current = p;
+              setPublished(p);
+            }
+            if (typeof d.publishedLoopzId === "string") publishedLoopzRef.current = d.publishedLoopzId;
             if (typeof d.fadeIn === "number") setFadeIn(d.fadeIn);
             if (typeof d.fadeOut === "number") setFadeOut(d.fadeOut);
             if (typeof d.beatSync === "boolean") setBeatSync(d.beatSync);
@@ -455,20 +501,23 @@ export default function CreativeStudio() {
 
   // Auto-save draft settings while editing.
   useEffect(() => {
-    if (!draftLoaded) return;
-    const hasSomething = clips.length > 0 || !!caption.trim() || edit.overlays.length > 0 || edit.filter !== "none" || !!music || !!voiceover;
+    if (!draftLoaded || draftDoneRef.current) return;
+    const hasSomething = clips.length > 0 || !!caption.trim() || edit.overlays.length > 0 || edit.filter !== "none" || !!music || !!voiceover || !!coverAsset;
     if (!hasSomething) return;
     const t = setTimeout(async () => {
       const payload = {
         version: 1, format, targets, caption, hashtags, tagged, location, bg, audience, layout, disclosures, captions,
         edit: editRef.current, clips: clipsRef.current.filter((c) => durableUri(c.uri)), music,
+        voiceover: voiceover && restorableUri(voiceover.uri) ? voiceover : null,
+        coverAsset: coverAsset && restorableUri(coverAsset.uri) ? coverAsset : null,
+        publishSession, published, publishedLoopzId: publishedLoopzRef.current || "",
         fadeIn, fadeOut, beatSync, noiseReduction, lighting, teleportGreen, teleportRemove, savedAt: Date.now(),
       };
       const ok = await storage.setItem(draftKey, JSON.stringify(payload));
       if (ok) setDraftStatus("saved");
     }, 750);
     return () => clearTimeout(t);
-  }, [draftLoaded, draftKey, format, targets, caption, hashtags, tagged, location, bg, audience, layout, disclosures, captions, edit, clips, music, fadeIn, fadeOut, beatSync, noiseReduction, lighting, teleportGreen, teleportRemove, voiceover]);
+  }, [draftLoaded, draftKey, format, targets, caption, hashtags, tagged, location, bg, audience, layout, disclosures, captions, edit, clips, music, voiceover, coverAsset, publishSession, published, fadeIn, fadeOut, beatSync, noiseReduction, lighting, teleportGreen, teleportRemove]);
 
   const hasMedia = clips.length > 0 && !!activeClip;
   const activeSourceDur = activeClip ? clipDurs[activeClip.id] ?? (activeClip.durationMs ? activeClip.durationMs / 1000 : 0) : 0;
@@ -485,13 +534,28 @@ export default function CreativeStudio() {
   }, [edit, activeClip, activeSourceDur]);
 
   const previewPaused = paused || !appActive || gifOpen || libOpen || musicEditOpen || recordingVoice || busy === "publish";
-  const musicForPlay = useMemo<Partial<MusicSelection> | null>(() => (music ? { ...music, source: music.source ?? "deezer", artist: music.artist ?? "" } : null), [music]);
+  const musicForPlay = useMemo<Partial<MusicSelection> | null>(() => (music ? { ...music, source: music.source ?? "deezer", artist: music.artist ?? "", fade_in: Math.max(Number(music.fade_in || 0), fadeIn), fade_out: Math.max(Number(music.fade_out || 0), fadeOut) } : null), [music, fadeIn, fadeOut]);
   const sync = activeClip?.type === "video" ? { time: videoTime, playing: videoPlaying && !previewPaused, windowStart: 0, windowEnd: null } : null;
   const { originalGain } = useSelectionPlayer(musicForPlay, { autoPlay: true, paused: previewPaused, hasOriginalAudio: activeClip?.type === "video", sync });
   const origVol = edit.video.originalVolume ?? 1;
   const videoVolume = music ? clamp(originalGain * origVol, 0, 1) : clamp(origVol, 0, 1);
   const currentCaption = captions.filter((c) => videoTime + 0.05 >= c.t).slice(-1)[0]?.text || (!activeClip || activeClip.type !== "video" ? captions[0]?.text : "");
   const selectedOverlayObj = edit.overlays.find((o) => o.id === selectedOverlay) || null;
+  const enabledTargets = (Object.keys(targets) as TargetKey[]).filter((t) => targets[t]);
+  const audienceAllowed = !enabledTargets.length || enabledTargets.every((t) => targetSupportsAudience(t, audience));
+  const publishedTargetNames = enabledTargets.filter((t) => published[t]).map((t) => TARGET_LABEL[t]);
+  const pendingTargetNames = enabledTargets.filter((t) => !published[t]).map((t) => TARGET_LABEL[t]);
+  const togglePublishTarget = (t: TargetKey) => {
+    const on = !targets[t];
+    if (on) {
+      if (t !== "glimpse" && !hasMedia) return toast(`Add a photo or video to publish to ${TARGET_LABEL[t]}`);
+      if (!targetSupportsAudience(t, audience)) {
+        const allowed = TARGET_AUDIENCES[t].map((a) => AUDIENCE_LABEL[a]).join(" or ");
+        return toast(`${TARGET_LABEL[t]} supports ${allowed}. Change Audience before adding ${TARGET_LABEL[t]}.`);
+      }
+    }
+    setTargets((prev) => ({ ...prev, [t]: !prev[t] }));
+  };
 
   // Reset preview clock when active clip changes.
   useEffect(() => {
@@ -500,6 +564,7 @@ export default function CreativeStudio() {
   }, [activeClip?.id]);
 
   const switchFormat = (f: Format) => {
+    if (!targetSupportsAudience(f, audience)) setAudience("all");
     setFormatState(f);
     setTargets({ post: f === "post", glimpse: f === "glimpse", loopz: f === "loopz" });
   };
@@ -658,6 +723,7 @@ export default function CreativeStudio() {
       const res = await cam.recordAsync({ maxDuration: limit, progressUpdateInterval: 0.4 } as any);
       if (res?.uri) {
         const sec = Math.max(0.5, Math.min(limit, recSecRef.current || limit));
+        if (!clipsRef.current.length) liveEdit((e) => ({ ...e, video: { ...e.video, speed: recSpeed } }));
         addClip(makeClip(res.uri, "video", { fileName: `${nowId("video")}.mp4`, mimeType: "video/mp4", durationMs: Math.round(sec * 1000), start: 0, end: sec, speed: recSpeed }));
       }
     } catch (e: any) {
@@ -692,15 +758,28 @@ export default function CreativeStudio() {
     if (recordingRef.current || countSec !== null) return;
     heldRef.current = false;
     clearTimeout(pressTimer.current);
-    pressTimer.current = setTimeout(() => { heldRef.current = true; startRecordFlow(); }, 300);
+    if (!handsFree) pressTimer.current = setTimeout(() => { heldRef.current = true; startRecordFlow(); }, 300);
   };
   const shutterPressOut = () => {
     clearTimeout(pressTimer.current);
-    if (recordingRef.current) {
-      if (heldRef.current) { heldRef.current = false; stopRecording(); }
+    if (!handsFree && heldRef.current && countSec !== null) {
+      heldRef.current = false;
+      setCountSec(null);
       return;
     }
-    if (!heldRef.current && countSec === null && captureMode === "video") startRecordFlow();
+    if (recordingRef.current) {
+      heldRef.current = false;
+      stopRecording();
+      return;
+    }
+    if (heldRef.current) return;
+    if (captureMode !== "video" || countSec !== null) return;
+    if (handsFree) startRecordFlow();
+    else toast("Hold the shutter to record");
+  };
+  const toggleHandsFree = () => {
+    if (recordingRef.current || countSec !== null) return toast("Stop recording before changing Hands-free");
+    setHandsFree((h) => !h);
   };
   const flipCamera = () => {
     if (recordingRef.current) return toast("Stop recording before switching camera");
@@ -872,6 +951,12 @@ export default function CreativeStudio() {
   };
 
   // ---- audio ----
+  const finishVoiceover = async (r: Recording) => {
+    const uri = await toDraftUri(r.uri);
+    setVoiceover(uri === r.uri ? r : { ...r, uri });
+    setRecordingVoice(false);
+    toast("Voiceover recorded");
+  };
   const playSfx = (key: string, title: string) => {
     try {
       stopSounds();
@@ -937,23 +1022,31 @@ export default function CreativeStudio() {
   const pickCover = async () => {
     try {
       const r = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], allowsEditing: true, aspect: [9, 16], quality: 0.9 });
-      if (!r.canceled && r.assets?.[0]?.uri) setCoverAsset({ uri: r.assets[0].uri, fileName: r.assets[0].fileName ?? null, mimeType: r.assets[0].mimeType ?? null });
+      const a = r.assets?.[0];
+      if (!r.canceled && a?.uri) {
+        const uri = await toDraftUri(a.uri);
+        setCoverAsset({ uri, fileName: a.fileName ?? null, mimeType: a.mimeType ?? null });
+      }
     } catch (e: any) { toast(e?.message || "Couldn't pick a cover"); }
   };
 
   // ---- drafts / save device / publish ----
   const saveDraft = async (silent = false) => {
-    if (!hasMedia && !caption.trim() && !edit.overlays.length) { if (!silent) toast("Add media or text before saving a draft"); return; }
+    if (!hasMedia && !caption.trim() && !edit.overlays.length && !music && !voiceover && !coverAsset) { if (!silent) toast("Add media or text before saving a draft"); return; }
     setBusy("draft");
     try {
       const payload = {
         version: 1, format, targets, caption, hashtags, tagged, location, bg, audience, layout, disclosures, captions,
         edit: editRef.current, clips: clipsRef.current.filter((c) => durableUri(c.uri)), music,
+        voiceover: voiceover && restorableUri(voiceover.uri) ? voiceover : null,
+        coverAsset: coverAsset && restorableUri(coverAsset.uri) ? coverAsset : null,
+        publishSession, published, publishedLoopzId: publishedLoopzRef.current || "",
         fadeIn, fadeOut, beatSync, noiseReduction, lighting, teleportGreen, teleportRemove, savedAt: Date.now(),
       };
       const ok = await storage.setItem(draftKey, JSON.stringify(payload));
       setDraftStatus(ok ? "saved" : "");
-      if (!silent) toast(ok ? (clips.some((c) => !durableUri(c.uri)) ? "Draft settings saved in this browser tab" : "Draft saved on this device") : "Couldn't save the draft");
+      const temporary = clips.some((c) => !durableUri(c.uri)) || (!!voiceover && !restorableUri(voiceover.uri)) || (!!coverAsset && !restorableUri(coverAsset.uri));
+      if (!silent) toast(ok ? (temporary ? "Draft settings saved in this browser tab" : "Draft saved on this device") : "Couldn't save the draft");
     } catch (e: any) { if (!silent) toast(e?.message || "Couldn't save the draft"); }
     setBusy("");
   };
@@ -986,16 +1079,33 @@ export default function CreativeStudio() {
 
   const publish = async () => {
     if (busy) return;
-    const enabled = (Object.entries(targets) as [keyof Targets, boolean][]).filter(([, v]) => v).map(([k]) => k);
+    const enabled = (Object.keys(targets) as TargetKey[]).filter((t) => targets[t]);
     if (!enabled.length) return toast("Pick at least one place to publish");
-    if (!hasMedia && enabled.some((t) => t !== "glimpse")) return toast("Text cards publish to Glimpses. Add a photo or video to publish to Posts or LOOPZ.");
-    if (hasMedia && !caption.trim() && !edit.overlays.length && enabled.includes("glimpse")) return toast("Add a caption or overlay before posting a Glimpse");
-    if (remixId && !clips.length) return toast("Record or import your remix video first");
+    if (!audienceAllowed) return toast("Change Audience to one that all selected destinations support.");
+    const pending = enabled.filter((t) => !publishedRef.current[t]);
+    if (!pending.length) {
+      draftDoneRef.current = true;
+      await storage.removeItem(draftKey).catch(() => {});
+      toast("All selected destinations are already published");
+      if (publishedLoopzRef.current) router.replace(`/loopz?start=${publishedLoopzRef.current}` as any);
+      else router.replace("/" as any);
+      return;
+    }
+    if (!hasMedia && pending.some((t) => t !== "glimpse")) return toast("Text cards publish to Glimpses. Add a photo or video to publish to Posts or LOOPZ.");
+    if (hasMedia && !caption.trim() && !edit.overlays.length && pending.includes("glimpse")) return toast("Add a caption or overlay before posting a Glimpse");
+    if (remixId && pending.includes("loopz") && !clips.length) return toast("Record or import your remix video first");
     setBusy("publish"); setPublishError(""); setProgress(2);
+    const markPublished = (t: TargetKey, loopzPid?: string) => {
+      if (loopzPid) publishedLoopzRef.current = loopzPid;
+      publishedRef.current = { ...publishedRef.current, [t]: true };
+      setPublished(publishedRef.current);
+    };
+    // Stable per draft-session keys stop retries (including after reload) from creating duplicates.
+    const keyFor = (t: TargetKey) => `${publishSession}_${t}`;
     try {
-      const needAllClips = enabled.includes("loopz");
-      const uploadClips = needAllClips ? clips : clips.slice(0, 1);
-      const units = uploadClips.length + (voiceover && enabled.includes("loopz") ? 1 : 0) + (coverAsset && enabled.includes("loopz") ? 1 : 0);
+      const needLoopz = pending.includes("loopz");
+      const uploadClips = needLoopz ? clips : clips.slice(0, 1);
+      const units = uploadClips.length + (voiceover && needLoopz ? 1 : 0) + (coverAsset && needLoopz ? 1 : 0);
       let done = 0;
       const report = (p: number) => setProgress(Math.max(2, Math.min(88, Math.round(((done + clamp(p, 0, 100) / 100) / Math.max(1, units)) * 88))));
       const clipPayload: any[] = [];
@@ -1017,7 +1127,7 @@ export default function CreativeStudio() {
       const primaryType = primary?.media_type === "video" ? "video" : "image";
 
       let voicePath: string | null = null;
-      if (voiceover && enabled.includes("loopz")) {
+      if (voiceover && needLoopz) {
         const vkey = `voice|${voiceover.uri}`;
         voicePath = uploadCache.current[vkey];
         if (!voicePath) { voicePath = await uploadLoopzAsset({ uri: voiceover.uri, fileName: voiceover.fileName, mimeType: voiceover.mimeType }, report); uploadCache.current[vkey] = voicePath; }
@@ -1025,7 +1135,7 @@ export default function CreativeStudio() {
         done++;
       }
       let coverPath: string | null = null;
-      if (coverAsset && enabled.includes("loopz")) {
+      if (coverAsset && needLoopz) {
         const ckey = `cover|${coverAsset.uri}`;
         coverPath = uploadCache.current[ckey];
         if (!coverPath) { coverPath = await uploadLoopzAsset({ uri: coverAsset.uri, fileName: coverAsset.fileName || "studio-cover.jpg", mimeType: coverAsset.mimeType || "image/jpeg" }, report); uploadCache.current[ckey] = coverPath; }
@@ -1034,16 +1144,15 @@ export default function CreativeStudio() {
       }
       const hashtagList = hashtags.split(/[\s,]+/).map((x) => x.replace(/^#+/, "").trim()).filter(Boolean).slice(0, 30);
       const taggedList = tagged.split(/[,\s]+/).map((x) => x.replace(/^@+/, "").trim()).filter(Boolean).slice(0, 20);
-      const captionWithTags = caption.trim() + (hashtagList.length && enabled.includes("post") ? `\n${hashtagList.map((h) => `#${h}`).join(" ")}` : "");
-      let loopzPid = "";
-      let publishedAny = false;
+      const hashtagText = hashtagList.map((h) => `#${h}`).join(" ");
+      const captionWithTags = caption.trim() + (hashtagText && pending.includes("post") ? `\n${hashtagText}` : "");
 
-      if (enabled.includes("post")) {
+      if (pending.includes("post")) {
         setProgress((p) => Math.max(p, 90));
-        await api("/posts", { method: "POST", body: { image: primary?.media_path || "", caption: captionWithTags, media_type: primaryType, source: null, music: musicFor("post") } });
-        publishedAny = true;
+        await api("/posts", { method: "POST", body: { image: primary?.media_path || "", caption: captionWithTags, media_type: primaryType, source: null, music: musicFor("post"), idempotency_key: keyFor("post") } });
+        markPublished("post");
       }
-      if (enabled.includes("glimpse")) {
+      if (pending.includes("glimpse")) {
         setProgress((p) => Math.max(p, 91));
         const captionLines: GlimpseOverlay[] = captions.map((c, i) => ({
           id: nowId("cap"), kind: "text", text: c.text, color: "#F5F5F5", bg: "rgba(0,0,0,0.46)", size: 18, fontWeight: "800", fontStyle: "normal",
@@ -1057,17 +1166,19 @@ export default function CreativeStudio() {
           stickers = [{ ...cleanMusic, type: "music", deezer_id: music?.ext_id ?? undefined, title: music?.title || "Music", artist: music?.artist || "", cover: music?.cover ?? null }];
         }
         const cardText = hasMedia ? caption.trim() : (caption.trim() || editRef.current.overlays.find((o) => o.kind === "text")?.text || "");
+        const glimpseText = [cardText.trim(), hashtagText].filter(Boolean).join("\n").slice(0, 300);
         const r = await api<{ glimpse_id?: string }>("/glimpses", {
           method: "POST",
           body: {
             media_path: primary?.media_path || undefined,
-            text: cardText.slice(0, 300),
-            bg, audience: audience === "close" ? "close" : "all", stickers, edit: glimpseEdit,
+            text: glimpseText,
+            bg, audience: audience === "close" ? "close" : "all", stickers, edit: glimpseEdit, idempotency_key: keyFor("glimpse"),
           },
         });
-        if (r?.glimpse_id) publishedAny = true;
+        if (!r?.glimpse_id) throw new Error("Glimpse was not published. Retry to finish it.");
+        markPublished("glimpse");
       }
-      if (enabled.includes("loopz")) {
+      if (pending.includes("loopz")) {
         if (!clipPayload.length) throw new Error("Record or import at least one clip first");
         const crop = editRef.current.transform.cropAspect;
         const aspect = crop === "16:9" ? "16:9" : crop === "1:1" ? "1:1" : crop === "4:5" ? "4:5" : "9:16";
@@ -1094,24 +1205,23 @@ export default function CreativeStudio() {
         const endpoint = remixId ? `/loopz/${remixId}/remix` : "/loopz";
         const res = await api<any>(endpoint, {
           method: "POST",
-          body: { image: primary.media_path, media_path: primary.media_path, caption: caption.trim(), media_type: primaryType, loopz: loopzData, music: musicFor("loopz"), clips: clipPayload.map((c) => ({ media_path: c.media_path, media_type: c.media_type, duration_ms: c.duration_ms, start: c.start, end: c.end, speed: c.speed, reverse: c.reverse })) },
+          body: { image: primary.media_path, media_path: primary.media_path, caption: caption.trim(), media_type: primaryType, loopz: loopzData, music: musicFor("loopz"), clips: clipPayload.map((c) => ({ media_path: c.media_path, media_type: c.media_type, duration_ms: c.duration_ms, start: c.start, end: c.end, speed: c.speed, reverse: c.reverse })), idempotency_key: keyFor("loopz") },
         });
-        loopzPid = res?.post_id || "";
-        publishedAny = true;
+        if (!res?.post_id) throw new Error("LOOPZ was not published. Retry to finish it.");
+        markPublished("loopz", res.post_id);
       }
       setProgress(100);
-      await storage.removeItem(draftKey);
+      draftDoneRef.current = true;
+      await storage.removeItem(draftKey).catch(() => {});
       qc.invalidateQueries({ queryKey: ["feed"] });
       qc.invalidateQueries({ queryKey: ["user-posts"] });
       qc.invalidateQueries({ queryKey: ["glimpse-feed"] });
       qc.invalidateQueries({ queryKey: ["loopz-feed"] });
       qc.invalidateQueries({ queryKey: ["loopz-analytics"] });
       qc.invalidateQueries({ queryKey: ["user"] });
-      toast(enabled.length > 1 ? `Published to ${enabled.map((t) => t === "post" ? "Posts" : t === "glimpse" ? "Glimpses" : "LOOPZ").join(", ")}` : "Published!");
-      if (publishedAny) {
-        if (loopzPid) router.replace(`/loopz?start=${loopzPid}` as any);
-        else router.replace("/" as any);
-      }
+      toast(enabled.length > 1 ? `Published to ${enabled.map((t) => TARGET_LABEL[t]).join(", ")}` : "Published!");
+      if (publishedLoopzRef.current) router.replace(`/loopz?start=${publishedLoopzRef.current}` as any);
+      else router.replace("/" as any);
     } catch (e: any) {
       const msg = e?.message || "Couldn't publish. Check your connection and try again.";
       setPublishError(msg); toast(msg);
@@ -1135,7 +1245,7 @@ export default function CreativeStudio() {
     { id: "exposure", icon: "contrast-outline", label: "Focus marker & exposure", active: exposure !== 0, onPress: () => setCamControl(camControl === "exposure" ? null : "exposure"), testID: "studio-cam-exposure" },
     { id: "timer", icon: "timer-outline", label: `Timer ${countdown}s`, active: countdown > 0, onPress: () => setCamControl(camControl === "timer" ? null : "timer"), testID: "studio-cam-timer" },
     { id: "speed", icon: "speedometer-outline", label: `Speed ${recSpeed}×`, active: recSpeed !== 1, onPress: () => setCamControl(camControl === "speed" ? null : "speed"), testID: "studio-cam-speed" },
-    { id: "hands", icon: "hand-left-outline", label: "Hands-free recording", active: handsFree, onPress: () => setHandsFree((h) => !h), testID: "studio-cam-handsfree" },
+    { id: "hands", icon: "hand-left-outline", label: "Hands-free recording", active: handsFree, onPress: toggleHandsFree, testID: "studio-cam-handsfree" },
     { id: "mode", icon: captureMode === "video" ? "videocam-outline" : "camera-outline", label: captureMode === "video" ? "Switch to photo" : "Switch to video", active: captureMode === "photo", onPress: () => setCapture(captureMode === "video" ? "photo" : "video"), testID: "studio-cam-mode" },
     { id: "mirror", icon: "swap-horizontal-outline", label: "Mirror front camera", active: mirror, onPress: () => setMirror((m) => !m), testID: "studio-cam-mirror" },
     { id: "quality", icon: "sparkles-outline", label: `Quality ${quality}`, onPress: () => setCamControl(camControl === "quality" ? null : "quality"), testID: "studio-cam-quality" },
@@ -1174,7 +1284,7 @@ export default function CreativeStudio() {
             <View style={st.wrapRow}>{RECORD_LIMITS.map((l) => <ActionChip key={l.sec} label={l.label} active={recordLimit === l.sec} onPress={() => setRecordLimit(l.sec)} testID={`studio-limit-${l.sec}`} />)}</View>
           </>
         )}
-        {camControl === "speed" && <View style={st.wrapRow}>{[0.5, 1, 1.5, 2].map((sp) => <ActionChip key={sp} label={`${sp}×`} active={recSpeed === sp} onPress={() => setRecSpeed(sp)} testID={`studio-speed-${sp}`} />)}<ActionChip label="Slow motion" icon="hourglass-outline" active={recSpeed === 0.5} onPress={() => setRecSpeed(0.5)} /></View>}
+        {camControl === "speed" && (<><View style={st.wrapRow}>{[0.5, 1, 1.5, 2].map((sp) => <ActionChip key={sp} label={`${sp}×`} active={recSpeed === sp} onPress={() => setRecSpeed(sp)} testID={`studio-speed-${sp}`} />)}<ActionChip label="Slow motion" icon="hourglass-outline" active={recSpeed === 0.5} onPress={() => setRecSpeed(0.5)} /></View><Text style={st.hint}>Clip speed applies to the first clip&apos;s playback in Glimpses and LOOPZ. Posts ignore studio edits.</Text></>)}
         {camControl === "quality" && <View style={st.wrapRow}>{(["720p", "1080p", "2160p"] as const).map((q) => <ActionChip key={q} label={q === "2160p" ? "4K" : q} active={quality === q} onPress={() => setQuality(q)} testID={`studio-quality-${q}`} />)}<Text style={st.hint}>Higher quality uses more memory. The camera falls back to a supported size when 4K is unavailable.</Text></View>}
       </View>
     );
@@ -1336,9 +1446,9 @@ export default function CreativeStudio() {
                   {captureMode === "photo" ? <View style={st.shutterPhoto} /> : recording ? <View style={st.shutterStop} /> : <View style={st.shutterVideo} />}
                 </LinearGradient>
               </Pressable>
-              <Text style={st.shutterHint}>{captureMode === "photo" ? "Tap for photo" : recording ? "Tap to stop" : "Tap or hold to record"}</Text>
+              <Text style={st.shutterHint}>{captureMode === "photo" ? "Tap for photo" : recording ? (handsFree ? "Tap to stop" : "Release to stop") : handsFree ? "Tap to record" : "Hold to record"}</Text>
             </View>
-            <Pressable testID="studio-handsfree-button" accessibilityLabel="Hands-free recording" accessibilityState={{ selected: handsFree }} onPress={() => setHandsFree((h) => !h)} style={[st.sideCaptureBtn, handsFree && st.sideCaptureOn]}>
+            <Pressable testID="studio-handsfree-button" accessibilityLabel="Hands-free recording" accessibilityState={{ selected: handsFree }} onPress={toggleHandsFree} style={[st.sideCaptureBtn, handsFree && st.sideCaptureOn]}>
               <Icon name="hand-left-outline" size={22} color={handsFree ? LUX.obsidian : INK} /><Text style={[st.sideCaptureText, handsFree && { color: LUX.obsidian }]}>Hands-free</Text>
             </Pressable>
           </View>
@@ -1424,7 +1534,7 @@ export default function CreativeStudio() {
     } else if (tool === "voice") {
       body = (
         <>
-          <Text style={st.hint}>Record a voiceover for your video. Voiceover is stored with LOOPZ posts and can create automatic captions.</Text>
+          <Text style={st.hint}>Record a voiceover to create automatic captions. The recording is saved with LOOPZ metadata; feed playback is not available yet.</Text>
           {voiceover ? (
             <View style={{ gap: 8 }}>
               <VoiceBubble src={voiceover.uri} ms={voiceover.ms} testID="studio-voice-preview" />
@@ -1436,13 +1546,13 @@ export default function CreativeStudio() {
           ) : recordingVoice ? (
             <View style={st.recordBox}>
               <Text style={st.hint}>Tap the mic to record your voiceover, then tap stop when done.</Text>
-              <VoiceRecorder onDone={(r) => { setVoiceover(r); setRecordingVoice(false); toast("Voiceover recorded"); }} />
+              <VoiceRecorder onDone={finishVoiceover} />
               <Pressable onPress={() => setRecordingVoice(false)} style={st.softBtn}><Text style={st.softBtnText}>Cancel</Text></Pressable>
             </View>
           ) : (
             <Pressable testID="studio-record-voice" onPress={() => setRecordingVoice(true)} style={st.goldBtn}><Icon name="mic" size={16} color={LUX.obsidian} /><Text style={st.goldBtnText}>Record voiceover</Text></Pressable>
           )}
-          <SliderRow label="Voiceover volume" value={voiceVolume} onChange={(v) => setVoiceVolume(clamp(round2(v), 0, 1))} />
+          <SliderRow label="Voiceover volume · saved for later" value={voiceVolume} onChange={(v) => setVoiceVolume(clamp(round2(v), 0, 1))} />
         </>
       );
     } else if (tool === "sfx") {
@@ -1471,13 +1581,13 @@ export default function CreativeStudio() {
         <>
           <SliderRow label="Music volume" value={music?.volume ?? 0.7} onChange={changeMusicVolume} />
           <SliderRow label="Original video volume" value={edit.video.originalVolume ?? 1} onChange={changeOriginalVolume} />
-          <SliderRow label="Voiceover volume" value={voiceVolume} onChange={(v) => setVoiceVolume(clamp(round2(v), 0, 1))} />
+          <SliderRow label="Voiceover volume · saved for later" value={voiceVolume} onChange={(v) => setVoiceVolume(clamp(round2(v), 0, 1))} />
           <SliderRow label="Sound effects volume (preview)" value={sfxVolume} onChange={(v) => setSfxVolume(clamp(round2(v), 0, 1))} />
           <SliderRow label="Music fade in" value={fadeIn} min={0} max={3} step={0.1} onChange={(v) => setFadeIn(round2(v))} format={(v) => `${v.toFixed(1)}s`} />
           <SliderRow label="Music fade out" value={fadeOut} min={0} max={3} step={0.1} onChange={(v) => setFadeOut(round2(v))} format={(v) => `${v.toFixed(1)}s`} />
-          <ToggleRow label="Noise reduction" hint="Clean wind and background hiss" value={noiseReduction} onChange={setNoiseReduction} testID="studio-noise-reduction" />
+          <ToggleRow label="Noise reduction" hint="Saved as a LOOPZ flag; audio is not cleaned yet" value={noiseReduction} onChange={setNoiseReduction} testID="studio-noise-reduction" />
           <ToggleRow label="Pulse beat sync" hint="Align the music clip start and end to the beat grid" value={beatSync} onChange={(v) => { setBeatSync(v); setMusic((m) => (m ? { ...m, beat_sync: v } : m)); }} testID="studio-mixer-beat-sync" />
-          <Text style={st.hint}>Audio is mixed live in the preview. Music, original audio, voiceover, fades, noise reduction and Pulse beat sync are saved for LOOPZ; Glimpses and Posts use the selected music clip. Sound effects and SFX cues are preview-only and are not uploaded.</Text>
+          <Text style={st.hint}>Music, original audio, fades and Pulse beat sync play in the preview and on LOOPZ. Voiceover playback, noise reduction and Teleport are stored as LOOPZ metadata but not applied yet. Posts ignore studio edits; Glimpses apply filters, effects, overlays, captions, playback speed and music. SFX cues are preview-only.</Text>
         </>
       );
     } else if (tool === "captions") {
@@ -1554,9 +1664,9 @@ export default function CreativeStudio() {
           </View>
           <Text style={st.hint}>AR-style layers add animated emoji over the video. Face tracking and live AR masks are not available in this build.</Text>
           <Text style={st.fieldLabel}>Teleport backgrounds</Text>
-          <ToggleRow label="Green screen replacement" hint="Replace a green backdrop in LOOPZ renders" value={teleportGreen} onChange={setTeleportGreen} testID="studio-teleport-green" />
-          <ToggleRow label="Background removal" hint="Cut yourself out without a green screen in LOOPZ" value={teleportRemove} onChange={setTeleportRemove} testID="studio-teleport-remove" />
-          <Text style={st.hint}>Vibe FX, Glow and film effects render live and are saved to Glimpses and LOOPZ. Teleport settings apply when publishing to LOOPZ.</Text>
+          <ToggleRow label="Green screen replacement" hint="Saved as a LOOPZ flag; background replacement is not applied yet" value={teleportGreen} onChange={setTeleportGreen} testID="studio-teleport-green" />
+          <ToggleRow label="Background removal" hint="Saved as a LOOPZ flag; background removal is not applied yet" value={teleportRemove} onChange={setTeleportRemove} testID="studio-teleport-remove" />
+          <Text style={st.hint}>Vibe FX, Glow and film effects render live and are saved to Glimpses and LOOPZ. Teleport flags are saved on LOOPZ; current playback does not replace backgrounds yet.</Text>
         </>
       );
     } else if (tool === "edit") {
@@ -1591,7 +1701,7 @@ export default function CreativeStudio() {
                 <ActionChip label="VibeCut · trim edges" icon="cut-outline" onPress={() => vibeCut("edges")} testID="studio-vibecut-edges" />
                 <ActionChip label="VibeCut · keep middle 15s" icon="flash-outline" onPress={() => vibeCut("highlight")} testID="studio-vibecut-highlight" />
               </View>
-              <Text style={st.hint}>VibeCut uses trim presets (start and end edges, or centered 15s), not scene or pause detection.</Text>
+              <Text style={st.hint}>VibeCut uses trim presets (start and end edges, or centered 15s), not scene or pause detection. Extra clips, trims, split and bounce are saved as metadata but current playback shows the first clip only. Playback speed applies to the first clip on Glimpses and LOOPZ; Posts ignore studio edits.</Text>
               <Text style={st.fieldLabel}>Transitions</Text>
               <View style={st.wrapRow}>{GLIMPSE_TRANSITIONS.map((tr) => <ActionChip key={tr} label={tr === "none" ? "None" : tr[0].toUpperCase() + tr.slice(1)} active={(edit.video.transition || "none") === tr} onPress={() => commitEdit((e) => ({ ...e, video: { ...e.video, transition: tr } }))} testID={`studio-transition-${tr}`} />)}</View>
             </>
@@ -1614,7 +1724,7 @@ export default function CreativeStudio() {
             <ActionChip label="Make vertical 9:16" onPress={() => commitEdit((e) => ({ ...e, transform: { ...e.transform, cropAspect: "9:16" } }))} />
           </View>
           <SliderRow label="Zoom / scale" value={edit.transform.scale} min={0.5} max={2} step={0.05} onChange={(v) => commitEdit((e) => ({ ...e, transform: { ...e.transform, scale: round2(v) } }))} format={(v) => `${v.toFixed(2)}×`} />
-          <Text style={st.hint}>Crop and scale apply to Glimpses and LOOPZ. Splitz layout metadata is saved for LOOPZ renders.</Text>
+          <Text style={st.hint}>Crop, scale and flip apply to Glimpses and LOOPZ. Splitz layout is saved as metadata; current playback does not compose split screens or PiP.</Text>
         </>
       );
     } else if (tool === "vibe") {
@@ -1636,7 +1746,7 @@ export default function CreativeStudio() {
               <Pressable onPress={() => removeOverlay(o.id)} hitSlop={8}><Icon name="trash-outline" size={15} color="#FF8A8A" /></Pressable>
             </Pressable>
           )) : <Text style={st.hint}>Add text, stickers or a drawing to create visual layers.</Text>}
-          <Text style={st.hint}>Audio layers: music {music ? `on (${Math.round((music.volume ?? 0.7) * 100)}%)` : "off"} · original {Math.round((edit.video.originalVolume ?? 1) * 100)}% · voiceover {voiceover ? "on" : "off"}. SFX play in preview only. Open the mixer to edit each layer.</Text>
+          <Text style={st.hint}>Audio layers: music {music ? `on (${Math.round((music.volume ?? 0.7) * 100)}%)` : "off"} · original {Math.round((edit.video.originalVolume ?? 1) * 100)}% · voiceover {voiceover ? "saved" : "off"}. SFX play in preview only. Open the mixer to edit each layer.</Text>
           <ActionChip label="Open audio mixer" icon="options-outline" onPress={() => setTool("mixer")} />
           <Text style={st.sectionTitle}>VibeMotion · animated layer presets</Text>
           {selectedOverlayObj && selectedOverlayObj.kind !== "drawing" ? (
@@ -1680,13 +1790,13 @@ export default function CreativeStudio() {
           <View style={st.wrapRow}>
             <ActionChip label={remixId ? `Remix source: ${remixTitle || remixId}` : "Load remix source"} icon="git-compare-outline" active={!!remixId} onPress={loadRemix} testID="studio-remix-load" />
             {!!remixId && <ActionChip label="Clear remix" icon="close" onPress={() => { setRemixId(""); setRemixTitle(""); }} />}
-            <ActionChip label="Sync side by side" icon="browsers-outline" active={layout === "side_by_side"} onPress={() => { setLayout("side_by_side"); toast("Sync layout set to side by side. Add a second clip for the partner video."); }} testID="studio-sync" />
-            <ActionChip label="DualView" icon="camera-reverse-outline" active={layout === "picture_in_picture"} onPress={() => { setLayout("picture_in_picture"); setTargets((t) => ({ ...t, loopz: true })); setStage("camera"); setFacing("front"); setCapture("video"); toast("DualView: record the front clip, flip, then record the rear clip. Both join as a picture-in-picture."); }} testID="studio-dualview" />
+            <ActionChip label="Sync side by side" icon="browsers-outline" active={layout === "side_by_side"} onPress={() => { setLayout("side_by_side"); toast("Sync layout tag set to side by side. Current LOOPZ playback shows the first clip only."); }} testID="studio-sync" />
+            <ActionChip label="DualView" icon="camera-reverse-outline" active={layout === "picture_in_picture"} onPress={() => { setLayout("picture_in_picture"); setTargets((t) => ({ ...t, loopz: true })); setStage("camera"); setFacing("front"); setCapture("video"); toast("DualView layout tag set. Record the front clip, flip, then record the rear clip. Current LOOPZ playback shows the first clip only."); }} testID="studio-dualview" />
           </View>
           <Text style={st.sectionTitle}>Live to Loopz · clip import</Text>
           <Text style={st.hint}>Direct conversion of a live replay is not available in this build. Save or export a clip from a Saved Live, then import it here to edit and publish.</Text>
           <ActionChip label="Import saved live clip" icon="cloud-download-outline" onPress={gallery} testID="studio-live-import" />
-          <Text style={st.hint}>DualView uses front and rear cameras on devices that support simultaneous recording, and falls back to clip-by-clip picture-in-picture when only one camera can record at a time.</Text>
+          <Text style={st.hint}>DualView records clips one after another and saves a picture-in-picture layout tag. Simultaneous recording and PiP composition are not available in this build.</Text>
         </>
       );
     } else if (tool === "publish") {
@@ -1694,23 +1804,56 @@ export default function CreativeStudio() {
         <>
           <Text style={st.fieldLabel}>Publish to</Text>
           <View style={st.wrapRow}>
-            <ActionChip label="Posts" icon="image-outline" active={targets.post} onPress={() => { if (!hasMedia) return toast("Add a photo or video to publish to Posts"); setTargets((t) => ({ ...t, post: !t.post })); }} testID="studio-target-post" />
-            <ActionChip label="Glimpses" icon="aperture-outline" active={targets.glimpse} onPress={() => setTargets((t) => ({ ...t, glimpse: !t.glimpse }))} testID="studio-target-glimpse" />
-            <ActionChip label="LOOPZ" icon="film-outline" active={targets.loopz} onPress={() => { if (!hasMedia) return toast("Add a photo or video to publish to LOOPZ"); setTargets((t) => ({ ...t, loopz: !t.loopz })); }} testID="studio-target-loopz" />
+            <ActionChip label="Posts" icon="image-outline" active={targets.post} onPress={() => togglePublishTarget("post")} testID="studio-target-post" />
+            <ActionChip label="Glimpses" icon="aperture-outline" active={targets.glimpse} onPress={() => togglePublishTarget("glimpse")} testID="studio-target-glimpse" />
+            <ActionChip label="LOOPZ" icon="film-outline" active={targets.loopz} onPress={() => togglePublishTarget("loopz")} testID="studio-target-loopz" />
           </View>
-          <Text style={st.hint}>{hasMedia ? "Upload once. Publish the same video to any selected destination." : "Text cards publish to Glimpses. Add media to publish to Posts or LOOPZ."}</Text>
+          <Text style={st.hint}>{hasMedia ? "One upload feeds the selected destinations. Posts and Glimpses use the first clip; LOOPZ receives every clip." : "Text cards publish to Glimpses. Add media to publish to Posts or LOOPZ."}</Text>
+          <View style={{ gap: 4 }} testID="studio-publish-scope">
+            {!enabledTargets.length && <Text style={st.hint}>Pick a destination to see what it applies.</Text>}
+            {enabledTargets.map((t) => (
+              <Text key={t} style={st.hint} testID={`studio-publish-scope-${t}`}>
+                {t === "post"
+                  ? "Posts: first clip only, original media, caption, hashtags and music. Studio edits, audience, tags, location, cover and disclosures are not applied."
+                  : t === "glimpse"
+                    ? "Glimpses: first clip only with filters, effects, overlays, captions, playback speed, hashtags and music (or a text card). Extra clips, trims, bounce and voiceover are not applied."
+                    : "LOOPZ: first clip only with filters, effects, overlays, captions, playback speed, music, cover, audience, hashtags, tags, location and disclosures. Extra clips, trims, bounce, voiceover playback, Teleport, noise reduction and layouts are saved but not shown in current playback."}
+              </Text>
+            ))}
+          </View>
+          {(publishedTargetNames.length > 0 || pendingTargetNames.length > 0) && !!enabledTargets.length && (
+            <Text style={[st.hint, { color: GOLD }]} testID="studio-publish-progress">
+              {publishedTargetNames.length ? `Already published: ${publishedTargetNames.join(", ")}. ` : ""}
+              {pendingTargetNames.length ? `${publishError ? "Retry" : "Publish"} sends only: ${pendingTargetNames.join(", ")}.` : "All selected destinations are published."}
+            </Text>
+          )}
           <Field testID="studio-caption" label={hasMedia ? "Caption" : "Text card"} value={caption} onChangeText={setCaption} placeholder="Write a caption or text card…" multiline />
-          <Field testID="studio-publish-hashtags" label="Hashtags" value={hashtags} onChangeText={setHashtags} placeholder="#goldenhour #loopz" />
-          <Field testID="studio-publish-tagged" label="Mentions & tagged people" value={tagged} onChangeText={setTagged} placeholder="@maya, @leo" />
-          <Field testID="studio-publish-location" label="Location" value={location} onChangeText={setLocation} placeholder="Add a place" />
+          <Field testID="studio-publish-hashtags" label="Hashtags · caption/text + LOOPZ tags" value={hashtags} onChangeText={setHashtags} placeholder="#goldenhour #loopz" />
+          {targets.loopz && <Field testID="studio-publish-tagged" label="Mentions & tagged people · LOOPZ only" value={tagged} onChangeText={setTagged} placeholder="@maya, @leo" />}
+          {targets.loopz && <Field testID="studio-publish-location" label="Location · LOOPZ only" value={location} onChangeText={setLocation} placeholder="Add a place" />}
           <Text style={st.fieldLabel}>Audience</Text>
-          <View style={st.wrapRow}>{AUDIENCES.map((a) => <ActionChip key={a.id} label={a.label} active={audience === a.id} onPress={() => setAudience(a.id)} testID={`studio-audience-${a.id}`} />)}</View>
-          <Text style={st.hint}>{audience === "private" ? "Private posts are only visible to you on LOOPZ. Posts are public; Glimpses support Public and Close friends." : audience === "followers" ? "Followers visibility applies to LOOPZ. Posts are public; Glimpses support Public and Close friends." : audience === "close" ? "Close friends applies to Glimpses and LOOPZ." : "Anyone on VlBΞ can see this."}</Text>
+          <View style={st.wrapRow}>
+            {AUDIENCES.map((a) => {
+              const supported = !enabledTargets.length || enabledTargets.every((t) => targetSupportsAudience(t, a.id));
+              return (
+                <View key={a.id} style={!supported ? { opacity: 0.4 } : undefined}>
+                  <ActionChip label={a.label} active={audience === a.id} onPress={() => {
+                    if (!supported) {
+                      const blocked = enabledTargets.filter((t) => !targetSupportsAudience(t, a.id)).map((t) => TARGET_LABEL[t]).join(", ");
+                      return toast(`${a.label} does not work for ${blocked}. Change the selected destinations or pick Public.`);
+                    }
+                    setAudience(a.id);
+                  }} testID={`studio-audience-${a.id}`} />
+                </View>
+              );
+            })}
+          </View>
+          <Text style={st.hint}>Posts are always Public. Glimpses support Public or Close friends. LOOPZ uses your choice.{enabledTargets.length ? ` Applied: ${enabledTargets.map((t) => `${TARGET_LABEL[t]} ${t === "post" ? "Public" : AUDIENCE_LABEL[audience]}`).join(" · ")}.` : ""}</Text>
           {!hasMedia && <Text style={st.fieldLabel}>Text card background</Text>}
           {!hasMedia && <View style={st.wrapRow}>{Object.entries(GLIMPSE_BGS).map(([id, colors]) => <Pressable key={id} accessibilityLabel={`Background ${id}`} onPress={() => setBg(id)} style={[st.bgSwatch, bg === id && { borderColor: GOLD, borderWidth: 2 }]}><LinearGradient colors={colors as any} style={StyleSheet.absoluteFill} /></Pressable>)}</View>}
-          {hasMedia && (
+          {hasMedia && targets.loopz && (
             <>
-              <Text style={st.fieldLabel}>Cover image</Text>
+              <Text style={st.fieldLabel}>Cover image · LOOPZ only</Text>
               <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
                 {!!coverAsset && <Image source={{ uri: coverAsset.uri }} style={st.coverThumb} contentFit="cover" />}
                 <Pressable testID="studio-pick-cover" onPress={pickCover} style={st.softBtn}><Icon name="image-outline" size={15} color={GOLD} /><Text style={st.softBtnText}>{coverAsset ? "Change cover" : "Choose cover"}</Text></Pressable>
@@ -1718,24 +1861,28 @@ export default function CreativeStudio() {
               </View>
             </>
           )}
-          <Text style={st.fieldLabel}>Partnership & content disclosures</Text>
-          <View style={st.wrapRow}>
-            {[{ id: "paid_partnership", label: "Paid partnership" }, { id: "ai_generated", label: "AI-generated" }, { id: "sensitive", label: "Sensitive content" }].map((d) => <ActionChip key={d.id} label={d.label} active={disclosures.includes(d.id)} onPress={() => setDisclosures((list) => list.includes(d.id) ? list.filter((x) => x !== d.id) : [...list, d.id])} testID={`studio-disclosure-${d.id}`} />)}
-          </View>
-          {!!publishError && <Text style={st.warn}>{publishError} You can retry — already uploaded clips will not upload again.</Text>}
+          {targets.loopz && (
+            <>
+              <Text style={st.fieldLabel}>Partnership & content disclosures · LOOPZ only</Text>
+              <View style={st.wrapRow}>
+                {[{ id: "paid_partnership", label: "Paid partnership" }, { id: "ai_generated", label: "AI-generated" }, { id: "sensitive", label: "Sensitive content" }].map((d) => <ActionChip key={d.id} label={d.label} active={disclosures.includes(d.id)} onPress={() => setDisclosures((list) => list.includes(d.id) ? list.filter((x) => x !== d.id) : [...list, d.id])} testID={`studio-disclosure-${d.id}`} />)}
+              </View>
+            </>
+          )}
+          {!!publishError && <Text style={st.warn}>{publishError} Retry skips destinations that already succeeded and reuses uploaded clips.</Text>}
           {busy === "publish" && (
             <View style={{ gap: 4 }}>
               <View style={st.progressTrack}><View style={[st.progressFill, { width: `${progress}%` }]} /></View>
               <Text style={st.hint}>{progress < 88 ? `Uploading media… ${progress}%` : progress < 100 ? "Finishing publish…" : "Done"}</Text>
             </View>
           )}
-          <Text style={st.hint}>Publish renders your edits. Save original clip downloads only the active source file without studio edits.</Text>
+          <Text style={st.hint}>Each destination uses only the fields listed above. Save original clip downloads only the active source file without studio edits.</Text>
           <View style={st.wrapRow}>
             <Pressable testID="studio-save-draft" disabled={busy === "publish"} onPress={() => saveDraft(false)} style={st.softBtn}><Icon name="save-outline" size={16} color={GOLD} /><Text style={st.softBtnText}>Save as draft</Text></Pressable>
             <Pressable testID="studio-save-device" onPress={saveToDevice} style={st.softBtn}><Icon name="download-outline" size={16} color={GOLD} /><Text style={st.softBtnText}>Save original clip</Text></Pressable>
             <Pressable testID="studio-publish-button" disabled={!!busy} onPress={publish} style={[st.goldBtn, !!busy && { opacity: 0.6 }]}>
               {busy === "publish" ? <ActivityIndicator color={LUX.obsidian} size="small" /> : <Icon name="arrow-up" size={16} color={LUX.obsidian} />}
-              <Text style={st.goldBtnText}>{publishError ? "Retry publish" : "Publish"}</Text>
+              <Text style={st.goldBtnText}>{publishError ? "Retry publish" : publishedTargetNames.length ? "Publish remaining" : "Publish"}</Text>
             </Pressable>
           </View>
         </>

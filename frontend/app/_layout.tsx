@@ -26,6 +26,7 @@ import { installCrashHandlers, markFirstScreen } from "@/src/perf/monitor";
 import { Button, ToastHost } from "@/src/components/ui";
 import { LogoLoader } from "@/src/components/GoldLogo";
 import { LaunchIntro } from "@/src/components/LaunchIntro";
+import { FeedPlaybackProvider } from "@/src/media/FeedPlayback";
 import { initGlass } from "@/src/glass/materials";
 import { queryClient } from "@/src/query-client";
 import { font, setColorScheme, setGiftedSchemes, useTheme } from "@/src/theme";
@@ -147,7 +148,9 @@ export default function RootLayout() {
       <ErrorBoundary>
         <QueryClientProvider client={queryClient}>
           <KeyboardProvider>
-            <AuthProvider>{loaded ? <Gate /> : null}{loaded && <LaunchIntro />}</AuthProvider>
+            <FeedPlaybackProvider>
+              <AuthProvider>{loaded ? <Gate /> : null}{loaded && <LaunchIntro />}</AuthProvider>
+            </FeedPlaybackProvider>
           </KeyboardProvider>
         </QueryClientProvider>
       </ErrorBoundary>

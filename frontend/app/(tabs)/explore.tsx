@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Image } from "expo-image";
-import { useRouter } from "expo-router";
-import { useEffect, useState } from "react";
+import { useIsFocused, useRouter } from "expo-router";
+import { useEffect, useMemo, useState } from "react";
 import { FlatList, Linking, Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -14,6 +14,8 @@ import { SchemeGallery } from "@/src/components/SchemeGallery";
 import { ScheduleCalendar } from "@/src/components/ScheduleCalendar";
 import { Button, Empty, Header, Icon, Loading } from "@/src/components/ui";
 import { tabBarSpace, usesNativeTabs } from "@/src/navigation";
+import { getPlaybackBudget, useFeedPlayback } from "@/src/media/FeedPlayback";
+import { useFeedVisibility } from "@/src/media/FeedVisibility";
 import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 
 type YtVideo = { id: string; title: string; channel: string; thumbnail?: string | null; views?: number | null; url: string };
@@ -39,7 +41,12 @@ export default function Explore() {
   const insets = useSafeAreaInsets();
   const bottom = (tabBarSpace(insets.bottom)) + spacing.xl;
   const [tab, setTab] = useState<(typeof TABS)[number]>("VlBΞ");
+  const focused = useIsFocused();
+  const playback = useFeedPlayback();
+  const budget = getPlaybackBudget(playback.dataSaver);
   const vybe = useQuery({ queryKey: ["explore-vybe"], queryFn: () => api<Post[]>("/explore/vybe"), enabled: tab === "VlBΞ" });
+  const vybeIds = useMemo(() => (vybe.data ?? []).map((p) => p.post_id), [vybe.data]);
+  const visibility = useFeedVisibility(vybeIds, focused && tab === "VlBΞ", budget.preloadNeighbors);
   const yt = useQuery({ queryKey: ["explore-youtube"], queryFn: () => api<YtResp>("/explore/youtube"), staleTime: 10 * 60000 });
   const users = useQuery({ queryKey: ["users"], queryFn: () => api<User[]>("/users") });
   const topics = useQuery({ queryKey: ["topics"], queryFn: () => api<{ id: string; label: string }[]>("/topics"), staleTime: Infinity });
@@ -94,13 +101,20 @@ export default function Explore() {
           testID="explore-vybe-list"
           data={vybe.data ?? []}
           keyExtractor={(p) => p.post_id}
+          extraData={`${visibility.activeId ?? ""}|${budget.preloadNeighbors}`}
           ListHeaderComponent={head}
           contentContainerStyle={{ padding: spacing.lg, gap: spacing.lg, paddingBottom: bottom }}
+          onScroll={visibility.onScroll}
+          scrollEventThrottle={32}
           refreshControl={<RefreshControl refreshing={vybe.isRefetching} onRefresh={() => { vybe.refetch(); }} />}
           ListEmptyComponent={vybe.isLoading ? <Loading /> : vybe.isError
             ? <Empty icon="cloud-offline-outline" title="Couldn't load Explore" action={<Button title="Retry" onPress={() => vybe.refetch()} />} />
             : <Empty icon="compass-outline" title="Nothing trending yet" subtitle="Post something and it could show up here!" />}
-          renderItem={({ item }) => <PostCard post={item} />}
+          renderItem={({ item, index }) => (
+            <View ref={(node) => visibility.registerItem(item.post_id, node)} collapsable={false} onLayout={visibility.measure}>
+              <PostCard post={item} active={visibility.activeId === item.post_id} preload={visibility.isNear(index)} />
+            </View>
+          )}
         />
       ) : (
         <FlatList

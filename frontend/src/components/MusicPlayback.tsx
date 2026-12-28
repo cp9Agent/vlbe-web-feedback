@@ -5,11 +5,12 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 import { Icon } from "@/src/components/ui";
 import { fmtTime, MusicSelection, selectionAudioSource } from "@/src/components/MusicEditor";
 import { LUX } from "@/src/liveUI";
+import { useFeedPlayback } from "@/src/media/FeedPlayback";
 import { font, spacing } from "@/src/theme";
 
 // When a video offers this clock, the music clip follows the edited video timeline instead of its own timer.
 export type TimelineSync = { time: number; playing: boolean; windowStart?: number | null; windowEnd?: number | null };
-type PlayOpts = { autoPlay?: boolean; paused?: boolean; muted?: boolean; hasOriginalAudio?: boolean; onEnd?: () => void; sync?: TimelineSync | null };
+type PlayOpts = { autoPlay?: boolean; paused?: boolean; muted?: boolean; hasOriginalAudio?: boolean; onEnd?: () => void; sync?: TimelineSync | null; gestureNonce?: number; onAutoplayBlocked?: () => void };
 
 export const clampGain = (v: number) => Math.max(0, Math.min(1, Number.isFinite(v) ? v : 0));
 
@@ -83,9 +84,15 @@ export function useSelectionPlayer(selection?: Partial<MusicSelection> | null, o
   const sync = opts.sync ?? null;
   const hasSync = !!sync;
   const trackLen = Number.isFinite(end) ? Math.max(0.05, end - start) : (Number(selection?.duration) > start ? Math.max(0.05, Number(selection?.duration) - start) : Number.POSITIVE_INFINITY);
-  const { paused, muted, autoPlay } = opts;
+  const { paused, muted, autoPlay, gestureNonce = 0 } = opts;
   const onEndRef = useRef(opts.onEnd);
-  useEffect(() => { onEndRef.current = opts.onEnd; }, [opts.onEnd]);
+  const blockedRef = useRef(opts.onAutoplayBlocked);
+  useEffect(() => { onEndRef.current = opts.onEnd; blockedRef.current = opts.onAutoplayBlocked; }, [opts.onEnd, opts.onAutoplayBlocked]);
+  // Surface browser autoplay blocks (expo-audio reports them through the status error instead of throwing).
+  useEffect(() => {
+    const err = String((st as any)?.error ?? "");
+    if (err && /notallowed|not allowed|gesture/i.test(err)) blockedRef.current?.();
+  }, [st]);
   // While music is not playing, the video keeps its own original_volume (no headroom is needed).
   const originalGain = hasOriginalAudio ? (st.playing ? gains.original : rangeOriginalVolume) : 1;
 
@@ -100,7 +107,7 @@ export function useSelectionPlayer(selection?: Partial<MusicSelection> | null, o
       } catch {}
     }, 450);
     return () => clearTimeout(t);
-  }, [src, autoPlay, paused, hasSync]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [src, autoPlay, paused, hasSync, gestureNonce, muted]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!src || hasSync) return;
@@ -108,7 +115,7 @@ export function useSelectionPlayer(selection?: Partial<MusicSelection> | null, o
       if (paused) player.pause();
       else if (autoPlay) player.play();
     } catch {}
-  }, [paused, src, autoPlay, player, hasSync]);
+  }, [paused, src, autoPlay, player, hasSync, gestureNonce, muted]);
 
   useEffect(() => {
     if (!src) return;
@@ -160,6 +167,29 @@ export function useSelectionPlayer(selection?: Partial<MusicSelection> | null, o
     } catch {}
   }, [st.currentTime, st.playing, start, end, loop, src, hasSync]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Status updates arrive every ~500 ms, which is too late for a precise clip end. Watch the media
+  // clock directly while playing so the creator's end timestamp is respected and the loop restarts tightly.
+  useEffect(() => {
+    if (!src || hasSync || !st.playing) return;
+    const tick = () => {
+      try {
+        let cur = 0;
+        try { cur = Number(player.currentTime || 0); } catch {}
+        if (!Number.isFinite(cur) || cur < start - 0.15) { player.seekTo(start); return; }
+        if (Number.isFinite(end) && cur >= end - 0.025) {
+          if (loop) { player.seekTo(start); }
+          else {
+            player.pause();
+            player.seekTo(start);
+            if (!ended.current) { ended.current = true; onEndRef.current?.(); }
+          }
+        }
+      } catch {}
+    };
+    const iv = setInterval(tick, 30);
+    return () => clearInterval(iv);
+  }, [src, st.playing, hasSync, loop, start, end, player]);
+
   // Music gain uses the mix headroom and fades; the video player receives originalGain in parallel,
   // so music + original audio stays at or below 1.0 and never clips.
   useEffect(() => {
@@ -188,14 +218,40 @@ export function useSelectionPlayer(selection?: Partial<MusicSelection> | null, o
   return { player, status: st, toggle, hasAudio: !!src, start, end, originalGain, musicGain: gains.music, limitedMix: gains.limited, beatStep: beats.step, beatBpm: beats.bpm, beatAligned: !!beats.step };
 }
 
+type MusicClipChipProps = {
+  selection: Partial<MusicSelection>; onEdit?: () => void; autoPlay?: boolean; testID?: string;
+  hasOriginalAudio?: boolean; onOriginalGain?: (gain: number) => void;
+  paused?: boolean; muted?: boolean; mounted?: boolean;
+};
+
 // Compact liquid-glass music chip used under posts and in other cards.
 // `onEdit` lets the owner replace or reposition music without losing their post edits.
 // `hasOriginalAudio` mixes the clip with the post video; `onOriginalGain` feeds the safe video volume to the video player.
-export function MusicClipChip({ selection, onEdit, autoPlay = false, testID, hasOriginalAudio = false, onOriginalGain }: {
-  selection: Partial<MusicSelection>; onEdit?: () => void; autoPlay?: boolean; testID?: string;
-  hasOriginalAudio?: boolean; onOriginalGain?: (gain: number) => void;
-}) {
-  const { status, toggle, hasAudio, start, end, originalGain, beatAligned, beatBpm } = useSelectionPlayer(selection, { autoPlay, hasOriginalAudio });
+// `mounted={false}` keeps a lightweight, player-free placeholder for cards far off screen.
+export function MusicClipChip(props: MusicClipChipProps) {
+  if (props.mounted === false) return <MusicClipIdle selection={props.selection} testID={props.testID} />;
+  return <MusicClipPlayer {...props} />;
+}
+
+function MusicClipIdle({ selection, testID }: { selection: Partial<MusicSelection>; testID?: string }) {
+  return (
+    <View testID={testID ?? "music-clip-chip"} style={ps.chip}>
+      <View style={ps.play}><Icon name="musical-notes" size={15} color={LUX.obsidian} /></View>
+      <View style={{ flex: 1, gap: 3 }}>
+        <Text numberOfLines={1} style={ps.title}>♫ {selection.title || "Music"}{selection.artist ? ` · ${selection.artist}` : ""}</Text>
+        <View style={ps.track} />
+        <Text numberOfLines={1} style={ps.meta}>Clip {fmtTime(Number(selection.start_sec ?? 0))}–{fmtTime(Number(selection.end_sec ?? selection.duration ?? 0))}</Text>
+      </View>
+    </View>
+  );
+}
+
+function MusicClipPlayer({ selection, onEdit, autoPlay = false, testID, hasOriginalAudio = false, onOriginalGain, paused, muted }: MusicClipChipProps) {
+  const feed = useFeedPlayback();
+  const { status, toggle, hasAudio, start, end, originalGain, beatAligned, beatBpm } = useSelectionPlayer(selection, {
+    autoPlay, paused, muted: Boolean(muted) || feed.autoplayBlocked, hasOriginalAudio,
+    gestureNonce: feed.gestureNonce, onAutoplayBlocked: feed.reportAutoplayBlocked,
+  });
   useEffect(() => { onOriginalGain?.(originalGain); }, [originalGain, onOriginalGain]);
   const len = Math.max(0.05, (Number.isFinite(end) ? end : start + Number(selection.duration ?? 0)) - start);
   const pct = Number.isFinite(end) ? Math.max(0, Math.min(1, (status.currentTime - start) / len)) : 0;

@@ -66,7 +66,7 @@ export default function Create() {
                   <Text style={{ fontFamily: font, fontWeight: "900", fontSize: 20, color: "#FFFFFF", marginTop: 2 }}>Camera · Edit · Vibe · Publish</Text>
                 </View>
               </View>
-              <Text style={{ fontFamily: font, fontWeight: "600", fontSize: 13, lineHeight: 19, color: "rgba(255,255,255,0.82)" }}>Record a Post, Glimpse or Loopz in one edge-to-edge studio. Add filters, text, music, voiceovers and VlBΞ tools, then publish everywhere at once.</Text>
+              <Text style={{ fontFamily: font, fontWeight: "600", fontSize: 13, lineHeight: 19, color: "rgba(255,255,255,0.82)" }}>Record a Post, Glimpse or Loopz in one edge-to-edge studio. Add filters, text, music, voiceovers and VlBΞ tools, then publish to Posts, Glimpses and LOOPZ with one upload and destination-specific output.</Text>
               <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
                 <Text style={{ fontFamily: font, fontWeight: "800", fontSize: 12, color: "#F3D58A" }}>One studio for Posts, Glimpses & Loopz</Text>
                 <View style={{ flexDirection: "row", alignItems: "center", gap: 4, backgroundColor: "#D4AF37", paddingHorizontal: 14, paddingVertical: 8, borderRadius: 999 }}>

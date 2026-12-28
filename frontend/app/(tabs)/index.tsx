@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useRouter } from "expo-router";
-import { useState } from "react";
+import { useIsFocused, useRouter } from "expo-router";
+import { useMemo, useState } from "react";
 import { FlatList, Pressable, RefreshControl, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -12,6 +12,8 @@ import { GlimpsesRow } from "@/src/components/GlimpsesRow";
 import { Button, Empty, Header, Loading } from "@/src/components/ui";
 import { tabBarSpace } from "@/src/navigation";
 import { onTabScroll } from "@/src/glass/TabBar";
+import { getPlaybackBudget, useFeedPlayback } from "@/src/media/FeedPlayback";
+import { useFeedVisibility } from "@/src/media/FeedVisibility";
 import { font, makeStyles, spacing, useTheme } from "@/src/theme";
 
 // Simplified Home: minimal header, Your Glimpse + Away Message, followed Glimpses, and the content feed.
@@ -24,7 +26,12 @@ export default function Home() {
   const qc = useQueryClient();
   const bottomChrome = tabBarSpace(insets.bottom);
   const [feedTab, setFeedTab] = useState<"foryou" | "following">("foryou");
+  const focused = useIsFocused();
   const feed = useQuery({ queryKey: ["feed", feedTab], queryFn: () => api<Post[]>(feedTab === "following" ? "/feed?following=1" : "/feed") });
+  const playback = useFeedPlayback();
+  const budget = getPlaybackBudget(playback.dataSaver);
+  const ids = useMemo(() => (feed.data ?? []).map((p) => p.post_id), [feed.data]);
+  const visibility = useFeedVisibility(ids, focused, budget.preloadNeighbors);
 
   const top = (
     <View>
@@ -55,10 +62,15 @@ export default function Home() {
           style={s.list}
           data={feed.data}
           keyExtractor={(p) => p.post_id}
-          renderItem={({ item }) => <PostCard post={item} />}
+          extraData={`${visibility.activeId ?? ""}|${budget.preloadNeighbors}`}
+          renderItem={({ item, index }) => (
+            <View ref={(node) => visibility.registerItem(item.post_id, node)} collapsable={false} onLayout={visibility.measure}>
+              <PostCard post={item} active={visibility.activeId === item.post_id} preload={visibility.isNear(index)} />
+            </View>
+          )}
           ListHeaderComponent={top}
           contentContainerStyle={{ paddingBottom: bottomChrome + spacing.lg }}
-          onScroll={onTabScroll}
+          onScroll={(e) => { onTabScroll(e); visibility.onScroll(); }}
           scrollEventThrottle={32}
           refreshControl={<RefreshControl refreshing={feed.isRefetching} onRefresh={() => { feed.refetch(); qc.invalidateQueries({ queryKey: ["glimpse-feed"] }); }} />}
           ListEmptyComponent={feedTab === "following"

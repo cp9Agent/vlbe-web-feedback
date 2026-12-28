@@ -18,6 +18,7 @@ import { PrivacyChoices } from "@/src/components/PrivacyChoices";
 import { VideoQualityPicker } from "@/src/components/VideoQualityPicker";
 import { DiscordConnect } from "@/src/components/DiscordConnect";
 import { LanguagePicker } from "@/src/components/LanguagePicker";
+import { useFeedPlayback } from "@/src/media/FeedPlayback";
 import { nativeName, setLanguage, useLang } from "@/src/i18n";
 
 const MODES = [
@@ -45,6 +46,7 @@ export default function Settings() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { logout, user, refresh } = useAuth();
+  const feedPlayback = useFeedPlayback();
   const supportWaiting = useSupportWaiting();
   const setPref = async (k: string, v: boolean) => {
     try {
@@ -174,6 +176,34 @@ export default function Settings() {
 
         <Text style={s.section}>App wallpaper</Text>
         <View style={s.card}><WallpaperPicker /></View>
+
+        <Text style={s.section}>Feed playback</Text>
+        <View style={s.card}>
+          <View style={s.toggleRow}>
+            <View style={{ flex: 1 }}>
+              <Text style={[s.rowText, { flex: 0, color: colors.onSurface }]}>Autoplay videos and music</Text>
+              <Text style={s.small}>Starts when at least 60% of a post is on screen and loops until you scroll away</Text>
+            </View>
+            <Switch testID="setting-feed-autoplay" value={feedPlayback.autoplay} onValueChange={(v) => feedPlayback.setPref("autoplay", v)}
+              trackColor={{ true: colors.success, false: colors.borderStrong }} />
+          </View>
+          <View style={s.toggleRow}>
+            <View style={{ flex: 1 }}>
+              <Text style={[s.rowText, { flex: 0, color: colors.onSurface }]}>Sound in feed</Text>
+              <Text style={s.small}>Your sound choice is remembered across videos, music and LOOPZ</Text>
+            </View>
+            <Switch testID="setting-feed-sound" value={!feedPlayback.muted} onValueChange={(v) => feedPlayback.setPref("muted", !v)}
+              trackColor={{ true: colors.success, false: colors.borderStrong }} />
+          </View>
+          <View style={s.toggleRow}>
+            <View style={{ flex: 1 }}>
+              <Text style={[s.rowText, { flex: 0, color: colors.onSurface }]}>Data saver</Text>
+              <Text style={s.small}>Uses lighter video quality and downloads fewer upcoming posts</Text>
+            </View>
+            <Switch testID="setting-feed-data-saver" value={feedPlayback.dataSaver} onValueChange={(v) => feedPlayback.setPref("dataSaver", v)}
+              trackColor={{ true: colors.success, false: colors.borderStrong }} />
+          </View>
+        </View>
 
         <Text style={s.section}>Comments on my posts</Text>
         <View style={s.card}>

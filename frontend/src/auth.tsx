@@ -5,6 +5,7 @@ import { Platform } from "react-native";
 
 import { iapLogin, iapLogout } from "@/src/iap";
 import { api, clearToken, loadToken, saveToken, setUnauthorizedHandler, User } from "@/src/api";
+import { queryClient } from "@/src/query-client";
 
 WebBrowser.maybeCompleteAuthSession();
 
@@ -55,7 +56,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [user?.user_id]);
 
   useEffect(() => {
-    setUnauthorizedHandler(() => setUser(null));
+    setUnauthorizedHandler(() => { queryClient.clear(); setUser(null); });
     (async () => {
       if (Platform.OS === "web") {
         const sid = sidFrom(window.location.href);
@@ -110,6 +111,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     await clearToken();
     iapLogout();
     setUser(null);
+    await queryClient.cancelQueries().catch(() => {});
+    queryClient.clear(); // release cached account data for the next user and lower memory
   };
 
   return <AuthCtx.Provider value={{ user, login, register, googleLogin, appleLogin, logout, refresh }}>{children}</AuthCtx.Provider>;

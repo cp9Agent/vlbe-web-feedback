@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import * as Haptics from "expo-haptics";
 import { Image } from "expo-image";
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { useIsFocused, useLocalSearchParams, useRouter } from "expo-router";
 import { useState } from "react";
 import { FlatList, Modal, Pressable, Text, TextInput, View } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
@@ -38,6 +38,7 @@ export default function PostDetail() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const qc = useQueryClient();
+  const focused = useIsFocused();
   const [text, setText] = useState("");
   const [att, setAtt] = useState<Attach | null>(null);
   const [gifOpen, setGifOpen] = useState(false);
@@ -313,7 +314,7 @@ export default function PostDetail() {
           keyExtractor={(c) => c.comment_id}
           ListHeaderComponent={post.data ? (
             <View>
-              <PostCard post={post.data} onDeleted={() => (router.canGoBack() ? router.back() : router.replace("/"))} />
+              <PostCard post={post.data} active={focused} detail onDeleted={() => (router.canGoBack() ? router.back() : router.replace("/"))} />
               {isPostOwner && (
                 <View testID="post-comments-owner-bar" style={s.ownerBar}>
                   <Text style={[s.ownerHint, { color: colors.muted }]}>{opts.comments ? "Commenting is on" : "Commenting is off"}</Text>

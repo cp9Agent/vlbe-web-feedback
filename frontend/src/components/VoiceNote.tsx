@@ -18,10 +18,6 @@ export function VoiceRecorder({ onDone }: { onDone: (r: Recording) => void }) {
   const st = useAudioRecorderState(rec, 200);
   const [ask, setAsk] = useState<null | "explain" | "blocked">(null);
 
-  useEffect(() => {
-    if (st.isRecording && st.durationMillis >= MAX_MS) stop();
-  }, [st.durationMillis]); // eslint-disable-line react-hooks/exhaustive-deps
-
   const begin = async () => {
     await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
     await rec.prepareToRecordAsync();
@@ -45,6 +41,10 @@ export function VoiceRecorder({ onDone }: { onDone: (r: Recording) => void }) {
     if (!rec.uri || ms < 800) return toast("Hold on a little longer to record a voice note");
     onDone({ uri: rec.uri, ms, fileName: Platform.OS === "web" ? "voice.webm" : "voice.m4a", mimeType: Platform.OS === "web" ? "audio/webm" : "audio/mp4" });
   };
+
+  useEffect(() => {
+    if (st.isRecording && st.durationMillis >= MAX_MS) stop();
+  }, [st.durationMillis]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <>
@@ -71,7 +71,7 @@ export function VoiceRecorder({ onDone }: { onDone: (r: Recording) => void }) {
 export function VoiceBubble({ src, ms, testID }: { src: string; ms?: number | null; testID?: string }) {
   const s = useStyles();
   const { colors } = useTheme();
-  const player = useAudioPlayer(src.startsWith("file:") || src.startsWith("blob:") ? { uri: src } : imgSrc(src));
+  const player = useAudioPlayer(src.startsWith("file:") || src.startsWith("blob:") || src.startsWith("data:") ? { uri: src } : imgSrc(src));
   const st = useAudioPlayerStatus(player);
   const total = (st.duration ? st.duration * 1000 : 0) || ms || 0;
   const pct = total ? Math.min(1, (st.currentTime * 1000) / total) : 0;

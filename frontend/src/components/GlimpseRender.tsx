@@ -340,6 +340,7 @@ type RenderProps = {
   onDuration?: (ms: number) => void;
   onSourceDuration?: (seconds: number) => void;
   onPlayingChange?: (playing: boolean) => void;
+  onAutoplayBlocked?: () => void;
   onEnd?: () => void;
   seekRef?: { current: ((t: number) => void) | null };
   toggleRef?: { current: (() => void) | null };
@@ -355,7 +356,7 @@ export function GlimpseRender(props: RenderProps) {
 function GlimpseRenderInner({
   uri, mediaType, bg = "obsidian", edit: rawEdit, paused, muted, onToggleMute, volume = 1, loop = false,
   showControls, interactive, selectedOverlayId, onSelectOverlay, onMoveOverlay, onTransformOverlay, onOverlayDragStart,
-  onTime, onDuration, onSourceDuration, onPlayingChange, onEnd, seekRef, toggleRef, testID, style,
+  onTime, onDuration, onSourceDuration, onPlayingChange, onAutoplayBlocked, onEnd, seekRef, toggleRef, testID, style,
 }: RenderProps) {
   const edit = useMemo(() => normalizeGlimpseEdit(rawEdit), [rawEdit]);
   const resolved = resolveMediaUri(uri);
@@ -406,7 +407,9 @@ function GlimpseRenderInner({
   const onSourceDurationRef = useRef(onSourceDuration);
   const onEndRef = useRef(onEnd);
   const onPlayingRef = useRef(onPlayingChange);
+  const onBlockedRef = useRef(onAutoplayBlocked);
   useEffect(() => {
+    onBlockedRef.current = onAutoplayBlocked;
     clipsRef.current = clips;
     speedRef.current = speed;
     totalRef.current = totalDur;
@@ -417,7 +420,8 @@ function GlimpseRenderInner({
     onSourceDurationRef.current = onSourceDuration;
     onEndRef.current = onEnd;
     onPlayingRef.current = onPlayingChange;
-  }, [clips, speed, totalDur, loop, effectivePaused, onTime, onDuration, onSourceDuration, onEnd, onPlayingChange]);
+    onBlockedRef.current = onAutoplayBlocked;
+  }, [clips, speed, totalDur, loop, effectivePaused, onTime, onDuration, onSourceDuration, onEnd, onPlayingChange, onAutoplayBlocked]);
 
   const seekPlayer = useCallback((sec: number) => {
     // expo-video exposes relative seeking with seekBy; currentTime is read-only here.
@@ -470,7 +474,33 @@ function GlimpseRenderInner({
     try {
       // eslint-disable-next-line react-hooks/set-state-in-effect -- keep the timeline tick in sync with expo-video playback
       if (effectivePaused) { player.pause(); setPlaying(false); onPlayingRef.current?.(false); }
-      else { player.play(); setPlaying(true); onPlayingRef.current?.(true); }
+      else {
+        const blocked = () => {
+          try { player.muted = true; player.play(); } catch {}
+          onBlockedRef.current?.();
+        };
+        try {
+          const result: any = player.play();
+          if (result && typeof result.catch === "function") {
+            result.catch((err: any) => { if (/notallowed|not allowed|gesture/i.test(`${err?.name ?? ""} ${err?.message ?? ""}`)) blocked(); });
+          }
+          // Web expo-video hides HTMLVideoElement.play()'s promise; guard it so a blocked autoplay asks for one tap.
+          const mounted = (player as any).mountedVideos ?? (player as any)._mountedVideos;
+          if (mounted && typeof mounted.forEach === "function") {
+            mounted.forEach((video: any) => {
+              if (!video) return;
+              const pr = video.play?.();
+              if (pr && typeof pr.catch === "function") {
+                pr.catch((err: any) => { if (/notallowed|not allowed|gesture/i.test(`${err?.name ?? ""} ${err?.message ?? ""}`)) blocked(); });
+              }
+              setTimeout(() => { if (video.paused && !pausedRef.current && video.muted === false) blocked(); }, 90);
+            });
+          }
+        } catch (err: any) {
+          if (/notallowed|not allowed|gesture/i.test(`${err?.name ?? ""} ${err?.message ?? ""}`)) blocked();
+        }
+        setPlaying(true); onPlayingRef.current?.(true);
+      }
     } catch {}
   }, [player, isVideo, volume, muted, localMuted, speed, effectivePaused]);
 

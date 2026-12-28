@@ -19,6 +19,7 @@ import { GiftSheet } from "@/src/components/gifts";
 import { ReportSheet, type ReportTarget } from "@/src/components/ReportSheet";
 import { Avatar, Icon, timeAgo, toast } from "@/src/components/ui";
 import { LUX } from "@/src/liveUI";
+import { useMediaSource } from "@/src/media/FeedPlayback";
 import { fmtTime, type LoopzPost } from "@/src/loopz";
 import { floatingTabBarSpace } from "@/src/navigation";
 import { shareLink } from "@/src/share";
@@ -64,8 +65,12 @@ export function LoopzPlayer({ post, active, topInset, onRemove }: LoopzPlayerPro
   const seekRef = useRef<((t: number) => void) | null>(null);
 
   const [userPaused, setUserPaused] = useState(false);
+  const [userStarted, setUserStarted] = useState(false);
   const [ended, setEnded] = useState(false);
-  const [muted, setMuted] = useState(false);
+  const media = useMediaSource(`loopz:${pid}`, active, 2_000_000 + (active ? 1 : 0));
+  const playbackActive = media.ownsAudio;
+  const muted = media.muted || media.autoplayBlocked;
+  const shouldRun = playbackActive && (media.autoplay || userStarted);
   const [time, setTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [playing, setPlaying] = useState(false);
@@ -100,7 +105,7 @@ export function LoopzPlayer({ post, active, topInset, onRemove }: LoopzPlayerPro
     setSaved(!!post.saved); setSaveCount(post.save_count ?? 0);
     setReactions(loopz?.reactions ?? {}); setMyReaction(loopz?.my_reaction ?? null);
     setFollowingOverride(null);
-    setUserPaused(false); setEnded(false); setTime(0); setClean(false); setReactionsOpen(false);
+    setUserPaused(false); setUserStarted(false); setEnded(false); setTime(0); setClean(false); setReactionsOpen(false);
     setSpeed(1); setAutoLoop(true); setShowCaptions(loopz?.captions_enabled !== false);
     setBurst(null);
   }, [pid]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -178,7 +183,7 @@ export function LoopzPlayer({ post, active, topInset, onRemove }: LoopzPlayerPro
     if (isVideo) return;
     // eslint-disable-next-line react-hooks/set-state-in-effect -- start the still-image playback clock
     setDuration(imageDuration);
-    if (!active || userPaused || ended || !appActive) { setPlaying(false); return; }
+    if (!shouldRun || userPaused || ended || !appActive) { setPlaying(false); return; }
     setPlaying(true);
     const started = Date.now() - Math.min(time, imageDuration) * 1000;
     const iv = setInterval(() => {
@@ -196,7 +201,7 @@ export function LoopzPlayer({ post, active, topInset, onRemove }: LoopzPlayerPro
       } else setTime(raw);
     }, 100);
     return () => clearInterval(iv);
-  }, [isVideo, active, userPaused, ended, imageDuration, autoLoop, appActive, seekNonce]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [isVideo, shouldRun, userPaused, ended, imageDuration, autoLoop, appActive, seekNonce]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---------- Music sync with the video output clock ----------
   const hasOriginalAudio = isVideo && (studio.original_volume ?? 1) > 0;
@@ -210,14 +215,14 @@ export function LoopzPlayer({ post, active, topInset, onRemove }: LoopzPlayerPro
     };
   }, [post.music, studio.music_volume, studio.original_volume, autoLoop]);
   const musicClock = post.music && isVideo
-    ? { time, playing: active && playing && !userPaused && !ended, windowStart: 0, windowEnd: null }
+    ? { time, playing: shouldRun && playing && !userPaused && !ended, windowStart: 0, windowEnd: null }
     : null;
   const { originalGain } = useSelectionPlayer(effectiveMusic, {
-    autoPlay: active && !userPaused && !ended && appActive, paused: !active || userPaused || ended || !appActive, muted,
-    hasOriginalAudio, sync: musicClock,
+    autoPlay: shouldRun && !userPaused && !ended && appActive, paused: !shouldRun || userPaused || ended || !appActive, muted,
+    hasOriginalAudio, sync: musicClock, gestureNonce: media.gestureNonce, onAutoplayBlocked: media.reportAutoplayBlocked,
   });
 
-  const effectivePaused = !active || userPaused || ended || !appActive;
+  const effectivePaused = !shouldRun || userPaused || ended || !appActive;
   const renderEdit = useMemo<Partial<GlimpseEdit>>(() => {
     const base: Partial<GlimpseEdit> = studio.edit ?? {};
     const baseSpeed = Number(base.video?.speed ?? studio.speed ?? 1) || 1;
@@ -261,9 +266,10 @@ export function LoopzPlayer({ post, active, topInset, onRemove }: LoopzPlayerPro
   }, [liked, likeCount, pid, qc, showBurst]);
 
   const togglePlay = useCallback(() => {
-    if (ended) { setEnded(false); setTime(0); seekRef.current?.(0); setUserPaused(false); return; }
+    if (ended) { setEnded(false); setTime(0); seekRef.current?.(0); setUserPaused(false); setUserStarted(true); return; }
+    if (!shouldRun) { setUserStarted(true); setUserPaused(false); return; }
     setUserPaused((p) => !p);
-  }, [ended]);
+  }, [ended, shouldRun]);
 
   const onTap = useCallback(() => {
     if (clean) { setClean(false); return; }
@@ -490,7 +496,8 @@ export function LoopzPlayer({ post, active, topInset, onRemove }: LoopzPlayerPro
             onSourceDuration={(sec) => { if ((!duration || duration <= 0) && sec > 0) setDuration(sec / (Number(studio.speed ?? 1) || 1)); }}
             onTime={(t) => { if (active) setTime(t); }}
             onPlayingChange={(p) => { if (active) setPlaying(p); }}
-            onEnd={() => { if (active && !autoLoop) { completedRef.current = true; setEnded(true); setUserPaused(true); } }}
+            onAutoplayBlocked={media.reportAutoplayBlocked}
+            onEnd={() => { if (shouldRun && !autoLoop) { completedRef.current = true; setEnded(true); setUserPaused(true); } }}
             seekRef={seekRef}
             toggleRef={toggleRef}
             style={StyleSheet.absoluteFill}
@@ -535,7 +542,7 @@ export function LoopzPlayer({ post, active, topInset, onRemove }: LoopzPlayerPro
               </Pressable>
             )}
             {!isMine && <View style={{ flex: 1 }} />}
-            <Pressable testID="loopz-mute" accessibilityLabel={muted ? "Unmute" : "Mute"} onPress={() => setMuted((m) => !m)} style={s.topIcon}>
+            <Pressable testID="loopz-mute" accessibilityLabel={muted ? "Unmute" : "Mute"} onPress={() => media.toggleMuted()} style={s.topIcon}>
               <Icon name={muted ? "volume-mute" : "volume-high"} size={19} color="#FFFFFF" />
             </Pressable>
             {loopz?.mode === "quick" || loopz?.quick_loop ? <View style={s.modePill}><Icon name="sync" size={11} color={LUX.obsidian} /><Text style={s.modePillText}>QUICK LOOP</Text></View> : null}
@@ -661,7 +668,7 @@ export function LoopzPlayer({ post, active, topInset, onRemove }: LoopzPlayerPro
         <View testID="loopz-controls-sheet" style={[s.sheet, { paddingBottom: insets.bottom + spacing.lg }]}>
           <View style={s.sheetHandle} />
           <Text style={s.sheetTitle}>Playback controls</Text>
-          <Text style={s.sheetMeta}>{fmtDuration(time)} / {fmtDuration(duration)}{speed !== 1 ? ` · ${speed}×` : ""}{ended ? " · ended" : userPaused ? " · paused" : ""}</Text>
+          <Text style={s.sheetMeta}>{fmtDuration(time)} / {fmtDuration(duration)}{speed !== 1 ? ` · ${speed}×` : ""}{ended ? " · ended" : userPaused || !shouldRun ? " · paused" : ""}</Text>
           <Slider
             testID="loopz-seek-slider" style={{ height: 36, width: "100%" }}
             minimumValue={0} maximumValue={Math.max(0.1, duration)} value={Math.min(time, Math.max(0.1, duration))}
@@ -675,8 +682,8 @@ export function LoopzPlayer({ post, active, topInset, onRemove }: LoopzPlayerPro
               </Pressable>
             ))}
             <Pressable testID="loopz-play-toggle" style={[s.chip, { borderColor: LUX.gold }]} onPress={togglePlay}>
-              <Icon name={ended || userPaused ? "play" : "pause"} size={14} color={LUX.gold} />
-              <Text style={[s.chipText, { color: LUX.gold }]}>{ended || userPaused ? "Play" : "Pause"}</Text>
+              <Icon name={ended || userPaused || !shouldRun ? "play" : "pause"} size={14} color={LUX.gold} />
+              <Text style={[s.chipText, { color: LUX.gold }]}>{ended || userPaused || !shouldRun ? "Play" : "Pause"}</Text>
             </Pressable>
           </View>
           <Text style={s.sectionLabel}>Playback speed</Text>

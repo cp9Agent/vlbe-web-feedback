@@ -8,6 +8,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { api, imgSrc, Stream, User } from "@/src/api";
 import { SupportInbox } from "@/src/components/SupportInbox";
 import { AdminSetup } from "@/src/components/AdminSetup";
+import { AdminPerfDashboard } from "@/src/components/AdminPerfDashboard";
 import { useAuth } from "@/src/auth";
 import { AdminWalletCard } from "@/src/components/AdminWalletCard";
 import { OwnerEarningsCard } from "@/src/components/OwnerEarningsCard";
@@ -17,7 +18,7 @@ import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 
 type AdminUser = User & { suspended: boolean; suspended_reason?: string | null; coins: number; diamonds_balance: number };
 type Payout = { payout_id: string; username?: string; diamonds: number; usd: number; platform_fee_usd: number; destination: string; status: string };
-const TABS = ["Users", "Setup", "Reports", "Support", "Live", "Payouts", "Age", "Appeals"] as const;
+const TABS = ["Users", "Setup", "Reports", "Support", "Live", "Performance", "Payouts", "Age", "Appeals"] as const;
 type Appeal = { user: User; banned: boolean; text: string; count: number; created_at: string };
 
 const confirm = (msg: string, go: () => void) => {
@@ -128,6 +129,7 @@ export default function Admin() {
       <Pressable testID="admin-perf-lab" onPress={() => router.push("/perf-lab" as any)} style={{ minHeight: 48, justifyContent: "center", paddingHorizontal: 16, marginHorizontal: 16, marginVertical: 8, borderRadius: 12, borderWidth: 1, borderColor: "#D4AF37" }}>
         <Text style={{ fontWeight: "800", color: "#D4AF37" }}>⚡ Vibe Performance Lab · device tests, overlay, crash log</Text>
       </Pressable>
+      {tab === "Performance" && <AdminPerfDashboard />}
       {tab === "Payouts" && (
         <FlatList
           testID="admin-payout-list"

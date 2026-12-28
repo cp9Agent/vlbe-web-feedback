@@ -20,6 +20,7 @@ import { glassHaptic, LiquidGlassBottomSheet, useGlass } from "@/src/glass";
 import { useMaterial } from "@/src/glass/Surface";
 import { Glimpse, GLIMPSE_BGS, GLIMPSE_REACTIONS } from "@/src/glimpses";
 import { LUX } from "@/src/liveUI";
+import { useMediaSource } from "@/src/media/FeedPlayback";
 import { font, spacing } from "@/src/theme";
 
 const PHOTO_MS = 6000;
@@ -47,7 +48,6 @@ export default function GlimpseViewer() {
   const mine = !!group?.is_me;
   const m = useMaterial();
   const [paused, setPaused] = useState(false);
-  const [muted, setMuted] = useState(false);
   const [playTime, setPlayTime] = useState(0);
   const [videoPlaying, setVideoPlaying] = useState(false);
   const [focused, setFocused] = useState(true);
@@ -78,15 +78,17 @@ export default function GlimpseViewer() {
   const seen = useRef(new Set<string>());
   const [answering, setAnswering] = useState(false);
   const hold = paused || !!sheet || !!report || text.length > 0 || answering;
-  // Pause playback when the Glimpse is not visible (route loses focus or app goes to the background).
-  const visibleHold = hold || !focused || !appActive;
+  // Pause when another surface owns audio (comment panel, live, call) or the route/app is not active.
+  const media = useMediaSource(`glimpse:${cur?.glimpse_id ?? who}`, focused && !!cur, 4_000_000);
+  const muted = media.muted || media.autoplayBlocked;
+  const visibleHold = hold || !focused || !appActive || !media.ownsAudio;
   const music = cur?.stickers?.find((s) => s.type === "music") as any;
   const curEdit = useMemo(() => normalizeGlimpseEdit(cur?.edit), [cur?.edit]);
   // Plays only the selected Glimpse clip, with beat-aligned start, volume, fades, loop and safe mixing with video.
   const hasVideoAudio = cur?.media_type === "video" && !!cur?.media_path;
   const musicSync = cur?.media_type === "video" ? { time: playTime, playing: videoPlaying, windowStart: music?.show_start ?? null, windowEnd: music?.show_end ?? null } : null;
   const { originalGain } = useSelectionPlayer(music ? { ...music, source: music.source ?? "deezer", artist: music.artist ?? "" } : null,
-    { autoPlay: true, paused: visibleHold, muted, hasOriginalAudio: hasVideoAudio, sync: musicSync });
+    { autoPlay: true, paused: visibleHold, muted, hasOriginalAudio: hasVideoAudio, sync: musicSync, gestureNonce: media.gestureNonce, onAutoplayBlocked: media.reportAutoplayBlocked });
 
   const close = () => { qc.invalidateQueries({ queryKey: ["glimpse-feed"] }); if (router.canGoBack()) router.back(); else router.replace("/"); };
   const nextUser = (dir: 1 | -1) => {
@@ -169,6 +171,7 @@ export default function GlimpseViewer() {
         paused={visibleHold}
         muted={muted}
         volume={music ? originalGain : curEdit.video.originalVolume}
+        onAutoplayBlocked={media.reportAutoplayBlocked}
         loop
         onDuration={setDur}
         onEnd={next}
@@ -205,7 +208,7 @@ export default function GlimpseViewer() {
             <Text style={st.time}>{timeAgo(cur.created_at)}</Text>
             {cur.audience === "close" && <View style={st.cfTag}><Icon name="star" size={10} color="#0A0A0A" /><Text style={st.cfText}>Close Friends</Text></View>}
           </Pressable>
-          {(cur.media_type === "video" || !!music) && <Pressable testID="glimpse-sound-toggle" accessibilityLabel={muted ? "Sound on" : "Sound off"} onPress={() => setMuted(!muted)} style={st.iconBtn}><Icon name={muted ? "volume-mute" : "volume-high"} color={LUX.pearl} /></Pressable>}
+          {(cur.media_type === "video" || !!music) && <Pressable testID="glimpse-sound-toggle" accessibilityLabel={muted ? "Sound on" : "Sound off"} onPress={() => media.toggleMuted()} style={st.iconBtn}><Icon name={muted ? "volume-mute" : "volume-high"} color={LUX.pearl} /></Pressable>}
           <Pressable testID="glimpse-pause-toggle" accessibilityLabel={paused ? "Play" : "Pause"} onPress={() => setPaused(!paused)} style={st.iconBtn}><Icon name={paused ? "play" : "pause"} color={LUX.pearl} /></Pressable>
           <Pressable testID="glimpse-more" accessibilityLabel="More options" onPress={() => setSheet(group?.is_me ? "viewers" : "more")} style={st.iconBtn}><Icon name="ellipsis-horizontal" color={LUX.pearl} /></Pressable>
           <Pressable testID="glimpse-viewer-close" accessibilityLabel="Close" onPress={close} style={st.iconBtn}><Icon name="close" color={LUX.pearl} /></Pressable>

@@ -1,5 +1,8 @@
 import time
 import io
+import gc
+import tempfile
+import threading
 from pymongo.errors import DuplicateKeyError
 import asyncio
 import contextvars
@@ -24,7 +27,7 @@ import requests
 from dotenv import load_dotenv
 from fastapi import FastAPI, APIRouter, HTTPException, Header, Query, UploadFile, File, Form, Depends, Request
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import Response
+from fastapi.responses import Response, StreamingResponse
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
 from pymongo import ASCENDING, DESCENDING, IndexModel
@@ -32,11 +35,24 @@ from pydantic import BaseModel, EmailStr, Field
 from pwdlib import PasswordHash
 import integrations as ig
 import hmac
+from perf_runtime import BoundedTTLCache, MODE_CACHE_BYTES, PerfMiddleware, SelectiveGZipMiddleware, runtime as perf_runtime
 
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / '.env')
 
-client = AsyncIOMotorClient(os.environ['MONGO_URL'])
+
+def _env_int(name: str, default: int, low: int, high: int) -> int:
+    try:
+        return max(low, min(high, int(os.environ.get(name, str(default)))))
+    except Exception:
+        return default
+
+
+# Bounded MongoDB connection pool (override with MONGO_MAX_POOL_SIZE / MONGO_MIN_POOL_SIZE if needed).
+MONGO_POOL_MAX = _env_int("MONGO_MAX_POOL_SIZE", 50, 5, 200)
+MONGO_POOL_MIN = _env_int("MONGO_MIN_POOL_SIZE", 2, 0, MONGO_POOL_MAX)
+client = AsyncIOMotorClient(os.environ['MONGO_URL'], maxPoolSize=MONGO_POOL_MAX, minPoolSize=MONGO_POOL_MIN,
+                            maxIdleTimeMS=300000, connectTimeoutMS=8000, serverSelectionTimeoutMS=8000)
 db = client[os.environ['DB_NAME']]
 JWT_SECRET = os.environ['JWT_SECRET']
 JWT_ALG = "HS256"
@@ -86,19 +102,50 @@ def get_object(path: str):
     return resp.content, resp.headers.get("Content-Type", "application/octet-stream")
 
 
+def put_object_stream(path: str, fileobj, size: int, content_type: str) -> dict:
+    """Upload a seekable file-like object without loading it into server memory."""
+    global storage_key
+
+    def send_attempt():
+        key = init_storage()
+        fileobj.seek(0)
+        return requests.put(f"{STORAGE_URL}/objects/{path}",
+                            headers={"X-Storage-Key": key, "Content-Type": content_type, "Content-Length": str(size)},
+                            data=fileobj, timeout=300)
+
+    resp = send_attempt()
+    if resp.status_code == 503:
+        storage_key = None
+        resp.close()
+        resp = send_attempt()
+    try:
+        resp.raise_for_status()
+        return resp.json()
+    finally:
+        resp.close()
+
+
 INDEXES: dict[str, list[IndexModel]] = {
     "users": [IndexModel([("email", ASCENDING)], name="email", unique=True),
               IndexModel([("user_id", ASCENDING)], name="user_id", unique=True),
-              IndexModel([("apple_sub", ASCENDING)], name="apple_sub", unique=True, partialFilterExpression={"apple_sub": {"$type": "string"}})],
+              IndexModel([("apple_sub", ASCENDING)], name="apple_sub", unique=True, partialFilterExpression={"apple_sub": {"$type": "string"}}),
+              IndexModel([("last_seen", DESCENDING)], name="last_seen")],
     "user_sessions": [IndexModel([("session_token", ASCENDING)], name="token", unique=True),
                       IndexModel([("expires_at", ASCENDING)], name="ttl", expireAfterSeconds=0)],
     "follows": [IndexModel([("follower_id", ASCENDING), ("following_id", ASCENDING)], name="pair", unique=True),
                 IndexModel([("following_id", ASCENDING)], name="following")],
     "posts": [IndexModel([("post_id", ASCENDING)], name="post_id", unique=True),
-              IndexModel([("created_at", DESCENDING)], name="created")],
+              IndexModel([("created_at", DESCENDING)], name="created"),
+              IndexModel([("user_id", ASCENDING), ("created_at", DESCENDING)], name="user_created"),
+              IndexModel([("user_id", ASCENDING), ("idempotency_scope", ASCENDING), ("client_request_id", ASCENDING)], name="post_idempotency", unique=True,
+                         partialFilterExpression={"client_request_id": {"$type": "string"}})],
+    "glimpses": [IndexModel([("user_id", ASCENDING), ("client_request_id", ASCENDING)], name="glimpse_idempotency", unique=True,
+                            partialFilterExpression={"client_request_id": {"$type": "string"}})],
     "comments": [IndexModel([("post_id", ASCENDING), ("created_at", ASCENDING)], name="post_created")],
     "messages": [IndexModel([("conv_id", ASCENDING), ("created_at", ASCENDING)], name="conv_created")],
-    "streams": [IndexModel([("stream_id", ASCENDING)], name="stream_id", unique=True)],
+    "streams": [IndexModel([("stream_id", ASCENDING)], name="stream_id", unique=True),
+                IndexModel([("is_live", ASCENDING), ("viewers", DESCENDING)], name="live_viewers"),
+                IndexModel([("user_id", ASCENDING), ("created_at", DESCENDING)], name="user_created")],
     "stream_chat": [IndexModel([("stream_id", ASCENDING), ("created_at", ASCENDING)], name="stream_created")],
     "stream_gifts": [IndexModel([("stream_id", ASCENDING), ("created_at", DESCENDING)], name="stream_created"),
                      IndexModel([("sender_id", ASCENDING), ("client_event_id", ASCENDING)], name="gift_dedupe", unique=True, partialFilterExpression={"client_event_id": {"$type": "string"}})],
@@ -134,9 +181,19 @@ INDEXES: dict[str, list[IndexModel]] = {
     "tribe_members": [IndexModel([("tag", ASCENDING), ("user_id", ASCENDING)], name="pair", unique=True), IndexModel([("user_id", ASCENDING)], name="user")],
     "battles": [IndexModel([("battle_id", ASCENDING)], name="battle_id", unique=True), IndexModel([("stream_ids", ASCENDING), ("status", ASCENDING)], name="stream_status")],
     "studio_gifts": [IndexModel([("id", ASCENDING)], name="id", unique=True)],
+    "music_blocks": [IndexModel([("source", ASCENDING), ("ext_id", ASCENDING)], name="source_ext")],
+    "user_sounds": [IndexModel([("sound_id", ASCENDING)], name="sound_id"),
+                    IndexModel([("user_id", ASCENDING), ("created_at", DESCENDING)], name="user_created")],
     "game_champs": [IndexModel([("week", ASCENDING)], name="week", unique=True)],
     "follow_requests": [IndexModel([("from_id", ASCENDING), ("to_id", ASCENDING)], name="pair", unique=True), IndexModel([("to_id", ASCENDING), ("created_at", DESCENDING)], name="to_time")],
     "vision_market": [IndexModel([("filter_id", ASCENDING)], name="fid", unique=True), IndexModel([("removed", ASCENDING), ("uses", DESCENDING)], name="browse")],
+    "live_alerts": [IndexModel([("user_id", ASCENDING), ("seen", ASCENDING), ("created_at", DESCENDING)], name="user_unseen"),
+                   IndexModel([("host_id", ASCENDING), ("stream_id", ASCENDING), ("created_at", DESCENDING)], name="host_stream_time")],
+    "perf_crashes": [IndexModel([("created_at", DESCENDING)], name="created"),
+                     IndexModel([("user_id", ASCENDING), ("created_at", DESCENDING)], name="user_created")],
+    "perf_samples": [IndexModel([("created_at", ASCENDING)], name="ttl", expireAfterSeconds=604800)],
+    "perf_reports": [IndexModel([("platform", ASCENDING), ("build", ASCENDING), ("created_at", DESCENDING)], name="platform_build_time")],
+    "gift_gen_tasks": [IndexModel([("status", ASCENDING), ("created_at", DESCENDING)], name="status_time")],
 }
 
 
@@ -1132,6 +1189,9 @@ async def digest_loop():
     """Weekly activity summary emails for members who turned them on."""
     while True:
         await asyncio.sleep(3600)
+        if perf_runtime.current_mode() == "protect":
+            logger.info("digest run deferred: memory protect mode is active")
+            continue
         try:
             await send_digests()
         except Exception as e:
@@ -1306,19 +1366,26 @@ async def age_report_action(rid: str, action: str, user=Depends(admin_only)):
 # ---------------- Files ----------------
 @api.post("/upload")
 async def upload(file: UploadFile = File(...), user=Depends(current_user)):
-    data = await file.read()
     ctype = (file.content_type or "image/jpeg").lower()
     # only media we display; SVG/HTML etc. could carry scripts when opened from our domain
     if not (re.fullmatch(r"image/(jpeg|jpg|png|webp|heic|heif|gif)", ctype) or ctype.startswith(("video/", "audio/")) or ctype == "application/pdf"):
         raise HTTPException(415, "That file type isn't supported. Use a photo, video or audio file.")
     ai_limit(f"upload:{user['user_id']}", 200, "You've uploaded a lot this hour. Try again in a bit.")
     limit = 200 if ctype.startswith("video/") else 40 if ctype.startswith("audio/") else 15
-    if len(data) > limit * 1024 * 1024:
-        raise HTTPException(413, f"File too large (max {limit}MB)")
+    # UploadFile already spools large multipart files to disk; stream that spool straight to object storage.
+    size = await run_in_threadpool(_upload_size, file.file)
     ext = (file.filename or "img.jpg").rsplit(".", 1)[-1].lower()[:5] or "jpg"
     path = f"{APP_NAME}/uploads/{user['user_id']}/{uuid.uuid4().hex}.{ext}"
     try:
-        res = await run_in_threadpool(put_object, path, data, file.content_type or "image/jpeg")
+        if size is None:  # non-seekable stream fallback keeps the old behaviour
+            data = await file.read()
+            if len(data) > limit * 1024 * 1024:
+                raise HTTPException(413, f"File too large (max {limit}MB)")
+            res = await run_in_threadpool(put_object, path, data, file.content_type or "image/jpeg")
+        else:
+            if size > limit * 1024 * 1024:
+                raise HTTPException(413, f"File too large (max {limit}MB)")
+            res = await run_in_threadpool(put_object_stream, path, file.file, size, file.content_type or "image/jpeg")
     except requests.HTTPError as e:
         if e.response is not None and e.response.status_code == 402:
             raise HTTPException(402, "Storage credits exhausted")
@@ -1328,18 +1395,140 @@ async def upload(file: UploadFile = File(...), user=Depends(current_user)):
     return {"path": res["path"]}
 
 
-# Small in-memory cache for gift clips/sounds: every viewer of a live fetches the same few files,
-# and players request them in byte ranges, so we avoid re-downloading the whole object per range.
-_MEDIA_CACHE: "dict[str, tuple[bytes, str]]" = {}
-_MEDIA_CACHE_MAX = 120 * 1024 * 1024
+def _upload_size(fileobj):
+    try:
+        fileobj.seek(0, os.SEEK_END)
+        size = fileobj.tell()
+        fileobj.seek(0)
+        return int(size)
+    except Exception:
+        return None
+
+
+# Bounded in-memory caches. Large media streams from object storage instead of being held in RAM.
+_MEDIA_CACHE_MAX = 32 * 1024 * 1024
+_MEDIA_CACHE_MAX_ITEM = 8 * 1024 * 1024
+_SMALL_MEDIA_CACHE_MAX = 1024 * 1024  # cache small images/assets only; video and audio always stream
+_MEDIA_CACHE = BoundedTTLCache("media", max_bytes=_MEDIA_CACHE_MAX, max_item=_MEDIA_CACHE_MAX_ITEM,
+                               ttl_sec=600.0, max_entries=96)
+_WP_CACHE_MAX = 8 * 1024 * 1024
+_wp_cache = BoundedTTLCache("wallpapers", max_bytes=_WP_CACHE_MAX, max_item=4 * 1024 * 1024,
+                            ttl_sec=900.0, max_entries=16)
 
 
 def _cache_put(path: str, content: bytes, ctype: str):
-    if len(content) > 30 * 1024 * 1024:
-        return
-    while _MEDIA_CACHE and sum(len(v[0]) for v in _MEDIA_CACHE.values()) + len(content) > _MEDIA_CACHE_MAX:
-        _MEDIA_CACHE.pop(next(iter(_MEDIA_CACHE)))
-    _MEDIA_CACHE[path] = (content, ctype)
+    _MEDIA_CACHE.put(path, (content, ctype), len(content))
+
+
+def _cache_stats_provider() -> dict:
+    return {"media": _MEDIA_CACHE.stats(), "wallpapers": _wp_cache.stats()}
+
+
+perf_runtime.register_cache_provider(_cache_stats_provider)
+
+
+def _media_headers() -> dict:
+    return {"Cache-Control": "private, max-age=86400", "Referrer-Policy": "no-referrer", "Accept-Ranges": "bytes",
+            "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'; sandbox"}
+
+
+def _range_bounds(rng_header: str, size: int):
+    m = re.match(r"bytes=(\d*)-(\d*)$", (rng_header or "").strip())
+    if not (m and (m.group(1) or m.group(2))):
+        return None
+    if m.group(1):
+        start = int(m.group(1))
+        end = min(int(m.group(2)) if m.group(2) else size - 1, size - 1)
+    else:
+        start = max(0, size - int(m.group(2)))
+        end = size - 1
+    if start >= size or start > end:
+        return "invalid"
+    return start, end
+
+
+def _serve_bytes(content: bytes, mt: str, rng_header: str):
+    base = _media_headers()
+    bounds = _range_bounds(rng_header, len(content))
+    if bounds == "invalid":
+        return Response(status_code=416, headers={**base, "Content-Range": f"bytes */{len(content)}"})
+    if bounds:
+        start, end = bounds
+        return Response(content=content[start:end + 1], status_code=206, media_type=mt,
+                        headers={**base, "Content-Range": f"bytes {start}-{end}/{len(content)}"})
+    return Response(content=content, media_type=mt, headers=base)
+
+
+def _open_media_stream(path: str, range_header: Optional[str] = None):
+    key = init_storage()
+    headers = {"X-Storage-Key": key}
+    if range_header:
+        headers["Range"] = range_header
+    return requests.get(f"{STORAGE_URL}/objects/{path}", headers=headers, stream=True, timeout=(10, 60))
+
+
+def _iter_media_response(resp):
+    try:
+        for chunk in resp.iter_content(chunk_size=64 * 1024):
+            if chunk:
+                yield chunk
+    finally:
+        with suppress(Exception):
+            resp.close()
+
+
+def _read_all_response(resp) -> tuple[bytes, str]:
+    ctype = resp.headers.get("Content-Type", "application/octet-stream")
+    buf = bytearray()
+    try:
+        for chunk in resp.iter_content(chunk_size=64 * 1024):
+            if chunk:
+                buf.extend(chunk)
+        return bytes(buf), ctype
+    finally:
+        with suppress(Exception):
+            resp.close()
+
+
+def _read_stream_to_temp(resp) -> tuple[str, int]:
+    """Spool an ignored-range upstream response to disk with bounded RAM."""
+    fd, tmp = tempfile.mkstemp(prefix="vlbe_media_", suffix=".bin")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            for chunk in resp.iter_content(chunk_size=64 * 1024):
+                if chunk:
+                    f.write(chunk)
+        return tmp, os.path.getsize(tmp)
+    except Exception:
+        with suppress(OSError):
+            os.unlink(tmp)
+        raise
+    finally:
+        with suppress(Exception):
+            resp.close()
+
+
+def _content_length(resp) -> Optional[int]:
+    try:
+        return int(resp.headers.get("Content-Length") or 0) or None
+    except ValueError:
+        return None
+
+
+def _iter_temp_range(path: str, start: int, end: int, chunk_size: int = 64 * 1024):
+    try:
+        remaining = end - start + 1
+        with open(path, "rb") as f:
+            f.seek(start)
+            while remaining > 0:
+                chunk = f.read(min(chunk_size, remaining))
+                if not chunk:
+                    break
+                remaining -= len(chunk)
+                yield chunk
+    finally:
+        with suppress(OSError):
+            os.unlink(path)
 
 
 @api.get("/files/{path:path}")
@@ -1360,29 +1549,83 @@ async def download(path: str, request: Request, token: Optional[str] = None, aut
         p = await db.posts.find_one({"$or": [{"image": path}, {"thumbnail": path}, {"video": path}]}, {"_id": 0, "user_id": 1})
         if p and (not await can_see(viewer, p["user_id"]) or await _glimpse_blocked(viewer["user_id"], p["user_id"]) or await private_locked(viewer, p["user_id"])):
             raise HTTPException(404, "Not found")
+    mt = rec.get("content_type") or "application/octet-stream"
+    rng = request.headers.get("range", "")
+    rng_clean = rng.strip()
+    _range_match = re.match(r"bytes=(\d*)-(\d*)$", rng_clean)
+    has_range = bool(_range_match and (_range_match.group(1) or _range_match.group(2)))
     cached = _MEDIA_CACHE.get(path)
     if cached:
         content, ctype = cached
-    else:
-        content, ctype = await run_in_threadpool(get_object, path)
-        if "/gift-assets/" in path or (rec.get("content_type") or "").startswith(("video/", "audio/")):
-            _cache_put(path, content, ctype)
-    mt = rec.get("content_type") or ctype
-    base = {"Cache-Control": "private, max-age=86400", "Referrer-Policy": "no-referrer", "Accept-Ranges": "bytes",
-            "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'; sandbox"}
-    # Byte ranges (206): iOS / Safari players need them to stream MP4 audio and video.
-    rng = request.headers.get("range", "")
-    m = re.match(r"bytes=(\d*)-(\d*)$", rng.strip())
-    if m and (m.group(1) or m.group(2)):
-        size = len(content)
-        if m.group(1):
-            start = int(m.group(1)); end = min(int(m.group(2)) if m.group(2) else size - 1, size - 1)
+        return _serve_bytes(content, rec.get("content_type") or ctype, rng)
+
+    # Stream from object storage. Range requests either forward upstream or spool to disk; they never
+    # load a whole video into server memory. Small cached assets still use the fast in-memory path.
+    global storage_key
+    resp = None
+    try:
+        try:
+            resp = await run_in_threadpool(_open_media_stream, path, rng_clean if has_range else None)
+            if resp.status_code == 503:
+                resp.close()
+                storage_key = None
+                resp = await run_in_threadpool(_open_media_stream, path, rng_clean if has_range else None)
+        except requests.RequestException:
+            raise HTTPException(502, "Media storage unavailable")
+        if resp.status_code == 416:
+            total_hdr = resp.headers.get("Content-Range", "")
+            mtotal = re.search(r"/(\d+)$", total_hdr)
+            resp.close()
+            resp = None
+            if mtotal:
+                return Response(status_code=416, headers={**_media_headers(), "Content-Range": f"bytes */{mtotal.group(1)}"})
+        elif has_range and resp.status_code == 200:
+            content_length = await run_in_threadpool(_content_length, resp)
+            if content_length is not None and content_length <= _MEDIA_CACHE_MAX_ITEM:
+                content, ctype = await run_in_threadpool(_read_all_response, resp)
+                resp = None
+                if "/gift-assets/" in path or mt.startswith(("video/", "audio/")):
+                    _cache_put(path, content, ctype or mt)
+                return _serve_bytes(content, mt if mt != "application/octet-stream" else (ctype or mt), rng)
+            tmp_path, total = await run_in_threadpool(_read_stream_to_temp, resp)
+            resp = None
+            bounds = _range_bounds(rng_clean, total)
+            if bounds in (None, "invalid"):
+                with suppress(OSError):
+                    os.unlink(tmp_path)
+                return Response(status_code=416, headers={**_media_headers(), "Content-Range": f"bytes */{total}"})
+            start, end = bounds
+            return StreamingResponse(_iter_temp_range(tmp_path, start, end), status_code=206, media_type=mt,
+                                     headers={**_media_headers(), "Content-Range": f"bytes {start}-{end}/{total}",
+                                              "Content-Length": str(end - start + 1)})
+        elif resp.status_code in (200, 206):
+            if resp.status_code == 200 and not has_range:
+                cl = await run_in_threadpool(_content_length, resp)
+                if cl is not None and cl <= _SMALL_MEDIA_CACHE_MAX:
+                    content, ctype = await run_in_threadpool(_read_all_response, resp)
+                    resp = None
+                    if not mt.startswith(("video/", "audio/")):
+                        _cache_put(path, content, ctype or mt)
+                    return Response(content=content, media_type=mt if mt != "application/octet-stream" else (ctype or mt), headers=_media_headers())
+            stream_resp = resp
+            resp = None
+            headers = _media_headers()
+            for h in ("Content-Range", "Content-Length"):
+                val = stream_resp.headers.get(h)
+                if val:
+                    headers[h] = val
+            stream_type = rec.get("content_type") or stream_resp.headers.get("Content-Type") or "application/octet-stream"
+            return StreamingResponse(_iter_media_response(stream_resp), status_code=stream_resp.status_code,
+                                     media_type=stream_type, headers=headers)
         else:
-            start = max(0, size - int(m.group(2))); end = size - 1
-        if start >= size or start > end:
-            return Response(status_code=416, headers={**base, "Content-Range": f"bytes */{size}"})
-        return Response(content=content[start:end + 1], status_code=206, media_type=mt, headers={**base, "Content-Range": f"bytes {start}-{end}/{size}"})
-    return Response(content=content, media_type=mt, headers=base)
+            with suppress(Exception):
+                resp.close()
+            resp = None
+    finally:
+        if resp is not None:
+            with suppress(Exception):
+                resp.close()
+    raise HTTPException(502, "Media storage unavailable")
 
 
 # ---------------- Users / follows ----------------
@@ -1671,6 +1914,7 @@ class PostIn(BaseModel):
     media_type: str = "image"   # image | video
     source: Optional[str] = None  # instagram | facebook when brought over from those apps
     music: Optional[MusicSelectionIn] = None
+    idempotency_key: Optional[str] = Field(None, max_length=120)  # retry guard: one key creates at most one post
 
 
 SOURCES = ("instagram", "facebook")
@@ -1680,6 +1924,7 @@ async def hydrate_posts(posts: list, me_id: str) -> list:
     uids = list({p["user_id"] for p in posts} | {p["repost_author_id"] for p in posts if p.get("repost_author_id")})
     users = {u["user_id"]: public_user(u) async for u in db.users.find({"user_id": {"$in": uids}}, {"_id": 0})}
     eta = await review_eta_hours() if any(p.get("auto_hidden") and p["user_id"] == me_id for p in posts) else None
+    music_ctx = await _music_output_context(posts) if any(p.get("music") for p in posts) else None
     out = []
     for p in posts:
         row = {"post_id": p["post_id"], "image": p["image"], "thumbnail": p.get("thumbnail"), "caption": p.get("caption", ""), "created_at": iso(p["created_at"]),
@@ -1693,7 +1938,7 @@ async def hydrate_posts(posts: list, me_id: str) -> list:
                "save_count": len(p.get("saves", [])), "share_count": p.get("share_count", 0),
                **({"auto_hidden": True, "review_requested": bool(p.get("review_requested")), "review_eta_hours": eta} if p.get("auto_hidden") and p["user_id"] == me_id else {})}
         if p.get("music"):
-            row["music"] = await music_selection_out(p["music"])
+            row["music"] = await music_selection_out(p["music"], ctx=music_ctx)
         if p.get("loopz") is not None:
             lz = dict(p["loopz"])
             lz.setdefault("permissions", {})
@@ -1876,6 +2121,10 @@ async def vote_post(pid: str, body: dict, user=Depends(current_user)):
 
 @api.post("/posts")
 async def create_post(body: PostIn, user=Depends(current_user)):
+    if body.idempotency_key:
+        existing = await db.posts.find_one({"user_id": user["user_id"], "client_request_id": body.idempotency_key, "kind": {"$ne": "loopz"}, "deleted": {"$ne": True}}, {"_id": 0})
+        if existing:
+            return (await hydrate_posts([existing], user["user_id"]))[0]
     inter = clean_interactive(body.interactive) if body.interactive else None
     if inter and inter["kind"] == "versus":
         opp = await db.users.find_one({"username": {"$regex": f"^{re.escape(inter['opponent'])}$", "$options": "i"}}, {"_id": 0})
@@ -1894,7 +2143,19 @@ async def create_post(body: PostIn, user=Depends(current_user)):
         extra["interactive"] = inter
     if music:
         extra["music"] = music
-    p = await insert_post(user, body.image, body.caption, body.media_type, body.source, extra or None)
+    if body.idempotency_key:
+        extra["client_request_id"] = body.idempotency_key
+        extra["idempotency_scope"] = "post"
+    try:
+        p = await insert_post(user, body.image, body.caption, body.media_type, body.source, extra or None)
+    except DuplicateKeyError:
+        # A concurrent retry won the insert race: return that post instead of failing or duplicating it.
+        if body.idempotency_key:
+            existing = await db.posts.find_one({"user_id": user["user_id"], "client_request_id": body.idempotency_key,
+                                                 "kind": {"$ne": "loopz"}, "deleted": {"$ne": True}}, {"_id": 0})
+            if existing:
+                return (await hydrate_posts([existing], user["user_id"]))[0]
+        raise
     bg(award_xp(user["user_id"], "post", p["post_id"]))
     if inter and inter["kind"] == "versus":
         bg(notify(opp["user_id"], "versus", user, post_id=p["post_id"], text=f"@{user.get('username')} challenged you to a Vibe Versus: {inter['question']}"))
@@ -1992,10 +2253,32 @@ _bg_tasks: set = set()
 
 
 def bg(coro):
-    """Fire-and-forget a coroutine; keeps a reference so it isn't garbage collected."""
+    """Fire-and-forget a coroutine with a strong reference, failure logging and bounded diagnostics."""
     t = asyncio.create_task(coro)
     _bg_tasks.add(t)
-    t.add_done_callback(_bg_tasks.discard)
+    perf_runtime.background_started()
+
+    def _done(task):
+        _bg_tasks.discard(task)
+        failed = False
+        kind = type(task).__name__
+        try:
+            exc = task.exception()
+            if exc is not None:
+                failed = True
+                kind = type(exc).__name__
+                logger.warning("background task failed: %s", kind)
+        except asyncio.CancelledError:
+            pass
+        except Exception:
+            pass
+        try:
+            perf_runtime.background_finished(failed=failed, kind=kind, detail=(kind + ": background task failed") if failed else "")
+        except Exception:
+            pass
+
+    t.add_done_callback(_done)
+    return t
 
 
 # ---------------- Jev fast decisions (Emergent LLM key) ----------------
@@ -4913,16 +5196,32 @@ async def set_name_colors(body: NameColorsIn, user=Depends(current_user)):
 
 
 # ---------------- Green screen: wallpaper replaces the room behind the streamer ----------------
+# The segmentation model is loaded lazily on first use and released after an idle period under
+# resource pressure, so lives without green screen do not pay its memory cost.
 _seg_session = None
-_wp_cache: dict = {}
+_seg_lock = threading.Lock()
+_seg_last_used = 0.0
 
 
 def _segmenter():
-    global _seg_session
+    global _seg_session, _seg_last_used
     if _seg_session is None:
-        from rembg import new_session
-        _seg_session = new_session("u2net_human_seg")
+        with _seg_lock:
+            if _seg_session is None:
+                from rembg import new_session
+                _seg_session = new_session("u2net_human_seg")
+    _seg_last_used = time.time()
     return _seg_session
+
+
+def _release_idle_segmenter(max_idle_sec: float = 300.0) -> bool:
+    global _seg_session
+    with _seg_lock:
+        if _seg_session is None or (time.time() - _seg_last_used) < max_idle_sec:
+            return False
+        _seg_session = None
+    gc.collect()
+    return True
 
 
 def green_screen(frame: bytes, wallpaper: bytes) -> bytes:
@@ -4952,9 +5251,7 @@ async def wallpaper_bytes(path: str) -> Optional[bytes]:
         data, _ = await run_in_threadpool(get_object, path)
     except Exception:
         return None
-    if len(_wp_cache) > 50:
-        _wp_cache.clear()
-    _wp_cache[path] = data
+    _wp_cache.put(path, data, len(data))
     return data
 
 
@@ -6209,6 +6506,245 @@ async def save_perf_report(body: PerfReportIn, user=Depends(admin_only)):
 async def list_perf_reports(user=Depends(admin_only)):
     rows = await db.perf_reports.find({}, {"_id": 0}).sort("created_at", -1).limit(50).to_list(50)
     return [{**r, "created_at": iso(r["created_at"])} for r in rows]
+
+
+# ---------- Server performance dashboard: bounded telemetry, adaptive modes and actionable alerts ----------
+_PERF_DB_CACHE = {"at": 0.0, "data": None}
+_perf_db_lock = asyncio.Lock()
+PERF_SAMPLE_SECONDS = 5
+
+
+async def _perf_db_metrics() -> dict:
+    """Aggregate DB/service workload counters with a short cache to prevent poll stampedes."""
+    mono = time.monotonic()
+    cached = _PERF_DB_CACHE["data"]
+    if cached is not None and mono - _PERF_DB_CACHE["at"] < 5.0:
+        return cached
+    async with _perf_db_lock:
+        mono = time.monotonic()
+        cached = _PERF_DB_CACHE["data"]
+        if cached is not None and mono - _PERF_DB_CACHE["at"] < 5.0:
+            return cached
+
+        async def safe(coro, timeout: float = 2.0):
+            try:
+                return await asyncio.wait_for(coro, timeout)
+            except Exception:
+                return None
+
+        since_5m, since_24h, since_act = now() - timedelta(minutes=5), now() - timedelta(hours=24), now() - timedelta(minutes=2)
+        t0 = time.perf_counter()
+        active_users, active_livestreams, ping_ok, status, crashes_24h, recent_crashes, running_gifts, failed_gifts = await asyncio.gather(
+            safe(db.users.count_documents({"last_seen": {"$gte": since_5m}, "ghost": {"$ne": True}, "suspended": {"$ne": True}})),
+            safe(db.streams.count_documents({"is_live": True})),
+            safe(db.command("ping"), 1.5),
+            safe(db.command("serverStatus"), 1.5),
+            safe(db.perf_crashes.count_documents({"created_at": {"$gte": since_24h}})),
+            safe(db.perf_crashes.find({}, {"_id": 0, "crash_id": 1, "kind": 1, "message": 1, "platform": 1, "build": 1, "created_at": 1}).sort("created_at", -1).limit(5).to_list(5)),
+            safe(db.gift_gen_tasks.count_documents({"status": "running"})),
+            safe(db.gift_gen_tasks.count_documents({"status": "failed", "created_at": {"$gte": since_24h}})),
+        )
+        db_ping_ms = round((time.perf_counter() - t0) * 1000.0, 2) if ping_ok is not None else None
+        db_info = {"current_connections": None, "available_connections": None, "total_created": None,
+                   "pool": {"max_pool_size": MONGO_POOL_MAX, "min_pool_size": MONGO_POOL_MIN, "max_idle_ms": 300000},
+                   "available": False}
+        if isinstance(status, dict):
+            conns = status.get("connections") or {}
+            db_info.update({"current_connections": conns.get("current"), "available_connections": conns.get("available"),
+                            "total_created": conns.get("totalCreated"), "available": True})
+        else:
+            db_info["note"] = "serverStatus is not available for this database user"
+        recent_crashes = [{**r, "message": (r.get("message") or "")[:140],
+                           "created_at": iso(r.get("created_at")) if r.get("created_at") else None} for r in (recent_crashes or [])]
+        data = {
+            "active_users": active_users,
+            "active_livestreams": active_livestreams,
+            "db_ping_ms": db_ping_ms,
+            "database": db_info,
+            "websockets": {"connections": 0, "note": "No WebSocket routes run in this API; LiveKit carries live media outside this process."},
+            "crashes": {"last_24h": crashes_24h, "recent": recent_crashes},
+            "media_workloads": {"gift_generation_running": running_gifts, "gift_generation_failed_24h": failed_gifts,
+                                "active_frame_green_screen_jobs": len(_gs_busy)},
+        }
+        _PERF_DB_CACHE["at"] = time.monotonic()
+        _PERF_DB_CACHE["data"] = data
+        return data
+
+
+
+def _perf_diagnostics(data: dict, dbm: dict) -> list[dict]:
+    items: list[dict] = []
+    mem_pct = (data.get("memory") or {}).get("percent") or 0.0
+    if mem_pct >= 85:
+        items.append({"severity": "critical", "code": "memory_critical", "message": f"Memory is at {mem_pct}%.",
+                      "action": "Alert administrators, keep only essential caches, defer nonessential background work and scale infrastructure if pressure continues."})
+    elif mem_pct >= 75:
+        items.append({"severity": "warning", "code": "memory_high", "message": f"Memory is at {mem_pct}%.",
+                      "action": "Keep small caches, release idle media models and prioritize active sessions."})
+    elif mem_pct >= 60:
+        items.append({"severity": "info", "code": "memory_elevated", "message": f"Memory is at {mem_pct}%.",
+                      "action": "Caches are trimmed automatically while pressure stays in this band."})
+    req = data.get("requests") or {}
+    err = req.get("error_rate_pct") or 0.0
+    if err > 1.0:
+        items.append({"severity": "warning", "code": "error_rate", "message": f"Server error rate is {err}%.",
+                      "action": "Open the recent errors list and fix the newest failing route first."})
+    elif err > 0.1:
+        items.append({"severity": "info", "code": "error_rate", "message": f"Server error rate is {err}% (target below 0.1%).",
+                      "action": "Check recent errors and retry/dead-letter diagnostics."})
+    p95 = req.get("p95_ms")
+    avg = req.get("avg_ms")
+    if p95 is not None and p95 > 500:
+        items.append({"severity": "warning", "code": "p95_latency", "message": f"P95 API latency is {p95} ms.",
+                      "action": "Inspect the slowest routes below, query plans and cache hit rate."})
+    elif avg is not None and avg > 150:
+        items.append({"severity": "info", "code": "avg_latency", "message": f"Average API latency is {avg} ms (target below 150 ms).",
+                      "action": "Review slow routes and database indexes."})
+    cpu_pct = max((data.get("cpu") or {}).get("process_pct") or 0.0, (data.get("cpu") or {}).get("container_pct") or 0.0)
+    if cpu_pct > 60:
+        items.append({"severity": "warning", "code": "cpu_high", "message": f"CPU usage is {cpu_pct}%.",
+                      "action": "Move media processing off the API worker or scale the worker pool after approval."})
+    leak = data.get("leak_indicator") or {}
+    if leak.get("status") in ("leak_suspected", "watch"):
+        items.append({"severity": "warning" if leak.get("status") == "leak_suspected" else "info", "code": "memory_growth",
+                      "message": leak.get("message") or "Memory is growing.",
+                      "action": "Inspect cache bytes, active background tasks and media buffer lifetimes."})
+    media_cache = ((data.get("cache") or {}).get("media") or {})
+    if (media_cache.get("misses") or 0) >= 50 and media_cache.get("hit_rate_pct") is not None and media_cache["hit_rate_pct"] < 30:
+        items.append({"severity": "info", "code": "cache_low_hit", "message": f"Media cache hit rate is {media_cache['hit_rate_pct']}%.",
+                      "action": "Check cache cap, TTL and whether large media is streaming directly from storage."})
+    bg = data.get("background") or {}
+    if (bg.get("failed") or 0) > 0:
+        items.append({"severity": "warning", "code": "background_failures", "message": f"{bg.get('failed')} background job failure(s) recorded.",
+                      "action": "Open the dead-letter list and retry or fix the failing job type."})
+    db_ping = dbm.get("db_ping_ms")
+    if db_ping is not None and db_ping > 100:
+        items.append({"severity": "warning", "code": "db_latency", "message": f"Database ping is {db_ping} ms.",
+                      "action": "Check active database connections, slow queries and connection pool size."})
+    crash_n = ((dbm.get("crashes") or {}).get("last_24h"))
+    if crash_n:
+        items.append({"severity": "info", "code": "crashes", "message": f"{crash_n} client crash report(s) in the last 24 hours.",
+                      "action": "Open Vibe Performance Lab for the crash log and build comparison."})
+    if not items:
+        items.append({"severity": "info", "code": "ok", "message": "No active performance alerts.", "action": "Keep monitoring."})
+    return items
+
+
+@api.get("/admin/perf/overview")
+async def perf_overview(user=Depends(admin_only)):
+    """Restricted server performance overview for the admin dashboard."""
+    perf_runtime.sample_system()
+    data = perf_runtime.overview()
+    try:
+        dbm = await _perf_db_metrics()
+    except Exception:
+        dbm = {}
+    data.update({
+        "database": dbm.get("database"),
+        "active_users": dbm.get("active_users"),
+        "active_livestreams": dbm.get("active_livestreams"),
+        "db_ping_ms": dbm.get("db_ping_ms"),
+        "websockets": dbm.get("websockets"),
+        "crashes": dbm.get("crashes"),
+        "media_workloads": dbm.get("media_workloads"),
+        "network_latency_ms": None,
+        "network_latency_note": "Measured by the admin dashboard on the device that opens this panel.",
+        "targets": {"response_ms": 150, "p95_ms": 500, "memory_pct": 65, "cpu_pct": 60, "error_rate_pct": 0.1},
+        "cache_budgets_bytes": MODE_CACHE_BYTES,
+    })
+    data["resources_by_service"] = {
+        "backend_api": {"process_rss_mb": (data.get("memory") or {}).get("rss_mb"),
+                        "process_cpu_pct": (data.get("cpu") or {}).get("process_pct"),
+                        "active_requests": (data.get("requests") or {}).get("active_requests")},
+        "media_cache": {"bytes": ((data.get("cache") or {}).get("media") or {}).get("bytes"),
+                        "max_bytes": ((data.get("cache") or {}).get("media") or {}).get("max_bytes")},
+        "wallpaper_cache": {"bytes": ((data.get("cache") or {}).get("wallpapers") or {}).get("bytes"),
+                            "max_bytes": ((data.get("cache") or {}).get("wallpapers") or {}).get("max_bytes")},
+        "database": {"current_connections": (dbm.get("database") or {}).get("current_connections"),
+                     "ping_ms": dbm.get("db_ping_ms")},
+        "livekit": {"active_livestreams": dbm.get("active_livestreams"),
+                    "note": "LiveKit is an external service; room-level CPU and bandwidth are on the LiveKit dashboard."},
+        "web_client": {"note": "Expo web is served outside this API process."},
+    }
+    data["diagnostics"] = _perf_diagnostics(data, dbm)
+    return data
+
+
+async def _apply_perf_mode(change: dict) -> None:
+    """Apply adaptive mode actions. Live media, calls, uploads and financial work are never touched."""
+    to_mode = change.get("to")
+    cap = MODE_CACHE_BYTES.get(to_mode, _MEDIA_CACHE_MAX)
+    _MEDIA_CACHE.resize(cap)
+    wp_cap = max(1024 * 1024, min(_WP_CACHE_MAX, cap // 4))
+    _wp_cache.resize(wp_cap, min(4 * 1024 * 1024, wp_cap))
+    if to_mode in ("constrained", "protect"):
+        with suppress(Exception):
+            await run_in_threadpool(_release_idle_segmenter, 120.0)
+    if to_mode == "protect":
+        with suppress(Exception):
+            aids = await staff_admin_ids()
+            if aids:
+                await db.live_alerts.update_many({"kind": "perf_memory", "seen": {"$ne": True}}, {"$set": {"seen": True}})
+                title = f"VlBΞ memory pressure {change.get('memory_pct')}%: protect mode is active"
+                await db.live_alerts.insert_many([{"alert_id": new_id("la"), "kind": "perf_memory", "user_id": a, "host_id": a,
+                                                   "stream_id": None, "title": title[:140], "created_at": now()} for a in aids])
+    elif change.get("from") == "protect":
+        with suppress(Exception):
+            aids = await staff_admin_ids()
+            if aids:
+                await db.live_alerts.update_many({"kind": "perf_memory", "seen": {"$ne": True}}, {"$set": {"seen": True}})
+                title = f"VlBΞ memory recovered to {to_mode} mode ({change.get('memory_pct')}%)"
+                await db.live_alerts.insert_many([{"alert_id": new_id("la"), "kind": "perf_memory_ok", "user_id": a, "host_id": a,
+                                                   "stream_id": None, "title": title[:140], "created_at": now()} for a in aids])
+
+
+def _prune_runtime_maps() -> None:
+    """Bound per-stream ephemeral maps; active streams refresh their entries every frame."""
+    for mapping in (_last_scan, _replay_last):
+        for key in list(mapping)[:max(0, len(mapping) - 2000)]:
+            mapping.pop(key, None)
+
+
+async def perf_monitor_loop():
+    """Sample CPU/memory every 5 s, publish adaptive mode changes and persist one sample per minute."""
+    ticks = 0
+    while True:
+        try:
+            perf_runtime.sample_system()
+            change = perf_runtime.take_mode_change()
+            if change:
+                await _apply_perf_mode(change)
+            if perf_runtime.current_mode() in ("constrained", "protect"):
+                with suppress(Exception):
+                    await run_in_threadpool(_release_idle_segmenter, 120.0)
+            ticks += 1
+            if ticks % 12 == 0:
+                ov = perf_runtime.overview()
+                req, cpu, mem = ov["requests"], ov["cpu"], ov["memory"]
+                with suppress(Exception):
+                    await db.perf_samples.insert_one({
+                        "created_at": now(), "mode": ov["mode"], "cpu_pct": cpu.get("process_pct"),
+                        "peak_cpu_pct": cpu.get("peak_process_pct"), "host_cpu_pct": cpu.get("host_pct"),
+                        "memory_pct": mem.get("percent"), "peak_memory_pct": mem.get("peak_percent"),
+                        "rss_mb": mem.get("rss_mb"), "p50_ms": req.get("p50_ms"), "p95_ms": req.get("p95_ms"),
+                        "p99_ms": req.get("p99_ms"), "avg_ms": req.get("avg_ms"),
+                        "error_rate_pct": req.get("error_rate_pct"), "requests": req.get("count"),
+                    })
+                _prune_runtime_maps()
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            logger.warning("perf monitor failed: %s", type(e).__name__)
+        await asyncio.sleep(PERF_SAMPLE_SECONDS)
+
+
+def _background_stats_provider() -> dict:
+    return {"active": len(_bg_tasks), "started": perf_runtime.bg_started, "finished": perf_runtime.bg_finished,
+            "failed": perf_runtime.bg_failed, "concurrency_cap": None,
+            "dead_letters": list(reversed(list(perf_runtime._dead_letters)))}
+
+
+perf_runtime.register_background_provider(_background_stats_provider)
 
 
 # ---------- VlBΞ Vision: camera looks (Signature, Studio custom filters, Marketplace, Sync) ----------
@@ -7836,6 +8372,7 @@ class GlimpseIn(BaseModel):
     revibe_post_id: Optional[str] = None  # ReVibe a Drop (post) or Rush (reel) into a Glimpse
     stickers: List[dict] = Field(default_factory=list, max_length=6)
     edit: Optional[dict] = None  # photo/video edit metadata rendered by the Glimpse viewer
+    idempotency_key: Optional[str] = Field(None, max_length=120)  # retry guard: one key creates at most one Glimpse
 
 
 GIPHY_MEDIA = re.compile(r"^https://media[0-9]?\.giphy\.com/[\w/\-.?=&%]+$")
@@ -8090,6 +8627,10 @@ def glimpse_out(g: dict, me: str) -> dict:
 
 @api.post("/glimpses")
 async def create_glimpse(body: GlimpseIn, user=Depends(current_user)):
+    if body.idempotency_key:
+        existing = await db.glimpses.find_one({"user_id": user["user_id"], "client_request_id": body.idempotency_key, "deleted": {"$ne": True}}, {"_id": 0})
+        if existing:
+            return await glimpse_out_playable(existing, user["user_id"])
     ai_limit(f"glimpse:{user['user_id']}", 60, "You've shared a lot of Glimpses this hour. Try again in a bit.")
     if user.get("suspended"):
         raise HTTPException(403, "Your account can't post right now")
@@ -8101,6 +8642,8 @@ async def create_glimpse(body: GlimpseIn, user=Depends(current_user)):
     g = {"glimpse_id": new_id("gl"), "user_id": user["user_id"], "text": text, "bg": body.bg, "audience": body.audience,
          "created_at": now(), "expires_at": now() + timedelta(hours=GLIMPSE_HOURS), "viewers": [], "likes": [], "reacted": {}, "reaction_counts": {},
          "stickers": await clean_stickers(user, body.stickers), "poll_votes": {}}
+    if body.idempotency_key:
+        g["client_request_id"] = body.idempotency_key
     cleaned_edit = await clean_glimpse_edit(user, body.edit)
     if cleaned_edit is not None:
         g["edit"] = cleaned_edit
@@ -8128,7 +8671,16 @@ async def create_glimpse(body: GlimpseIn, user=Depends(current_user)):
         raise HTTPException(400, "Add a photo, video or some text")
     else:
         g["media_type"] = "text"
-    await db.glimpses.insert_one(dict(g))
+    try:
+        await db.glimpses.insert_one(dict(g))
+    except DuplicateKeyError:
+        # A concurrent retry won the insert race: return that Glimpse and skip duplicate alerts/file updates.
+        if body.idempotency_key:
+            existing = await db.glimpses.find_one({"user_id": user["user_id"], "client_request_id": body.idempotency_key,
+                                                    "deleted": {"$ne": True}}, {"_id": 0})
+            if existing:
+                return await glimpse_out_playable(existing, user["user_id"])
+        raise
     for s in g["stickers"]:
         if s["type"] == "mention" and s["user_id"] != user["user_id"]:
             await db.live_alerts.insert_one({"alert_id": new_id("la"), "kind": "glimpse_mention", "user_id": s["user_id"], "host_id": user["user_id"],
@@ -8412,13 +8964,13 @@ async def set_close_friends(body: CloseFriendsIn, user=Depends(current_user)):
 
 @app.on_event("startup")
 async def startup():
+    perf_runtime.sample_system(force=True)
     app.state.index_task = asyncio.create_task(ensure_indexes())
+    app.state.perf_task = asyncio.create_task(perf_monitor_loop())
     app.state.digest_task = asyncio.create_task(digest_loop())
     app.state.reminder_task = asyncio.create_task(reminder_loop())
-    asyncio.create_task(sync_changelog())
-    asyncio.get_running_loop().run_in_executor(None, _segmenter)  # warm up the green-screen model
-    with suppress(Exception):
-        await db.orders.create_index("order_id", unique=True)
+    app.state.changelog_task = asyncio.create_task(sync_changelog())
+    # The green-screen segmentation model now loads lazily on first use, which keeps idle backend memory lower.
     with suppress(Exception):
         await db.payout_locks.create_index("user_id", unique=True)
         await db.streak_rewards.create_index([("user_id", 1), ("weeks", 1)], unique=True)
@@ -8430,6 +8982,11 @@ async def startup():
         await db.glimpses.create_index("glimpse_id", unique=True)
         await db.posts.create_index("image")
         await db.posts.create_index("thumbnail")
+        # Idempotency guard: concurrent retries with the same key cannot create a second document.
+        await db.posts.create_index([("user_id", 1), ("idempotency_scope", 1), ("client_request_id", 1)], name="post_idempotency", unique=True,
+                                    partialFilterExpression={"client_request_id": {"$type": "string"}})
+        await db.glimpses.create_index([("user_id", 1), ("client_request_id", 1)], name="glimpse_idempotency", unique=True,
+                                       partialFilterExpression={"client_request_id": {"$type": "string"}})
         await db.glimpse_gifts.create_index([("sender_id", 1), ("eid", 1)], unique=True)
         await db.glimpse_views.create_index([("glimpse_id", 1), ("viewer_id", 1)], unique=True)
     try:
@@ -9469,7 +10026,55 @@ def _selection_as_library_item(sel: dict) -> dict:
             "lyrics_available": bool(sel.get("lyrics_available")), "bpm": sel.get("bpm"), "tag": sel.get("title", "")}
 
 
-async def music_selection_out(sg: Optional[dict]) -> Optional[dict]:
+async def _music_output_context(posts: list) -> dict:
+    """Batch the music lookups used by hydrate_posts so a feed of 50 posts is not 50+ queries."""
+    sels = [p.get("music") for p in posts if isinstance(p.get("music"), dict)]
+    ctx: dict = {"blocks": set(), "deezer": {}, "jamendo": {}, "sounds": {}}
+    pairs = {(str(s.get("source")), str(s.get("ext_id"))) for s in sels
+             if s.get("source") in ("deezer", "jamendo") and s.get("ext_id")}
+    if pairs:
+        groups: dict = {}
+        for src, ext in pairs:
+            groups.setdefault(src, set()).add(ext)
+        q_parts = [{"source": src, "ext_id": {"$in": list(exts)}} for src, exts in groups.items()]
+        rows = await db.music_blocks.find({"$or": q_parts}, {"_id": 0, "source": 1, "ext_id": 1}).to_list(len(pairs))
+        ctx["blocks"] = {(str(r.get("source")), str(r.get("ext_id"))) for r in rows}
+    d_ids = sorted({str(s.get("ext_id")) for s in sels if s.get("source") == "deezer" and s.get("ext_id")})
+    if d_ids:
+        now_ts = time.time()
+        missing = []
+        for tid in d_ids:
+            hit = _deezer_cache.get(tid)
+            if hit and hit[0] > now_ts:
+                ctx["deezer"][tid] = hit[1]
+            else:
+                missing.append(tid)
+        if missing:
+            results = await asyncio.gather(*(deezer_track(t) for t in missing), return_exceptions=True)
+            for tid, res in zip(missing, results):
+                ctx["deezer"][tid] = res if isinstance(res, dict) else None
+    j_ids = sorted({str(s.get("ext_id")) for s in sels if s.get("source") == "jamendo" and s.get("ext_id")})
+    if j_ids:
+        now_ts = time.time()
+        missing = []
+        for tid in j_ids:
+            hit = _jamendo_cache.get(tid)
+            if hit and hit[0] > now_ts:
+                ctx["jamendo"][tid] = hit[1]
+            else:
+                missing.append(tid)
+        if missing:
+            results = await asyncio.gather(*(jamendo_track(t) for t in missing), return_exceptions=True)
+            for tid, res in zip(missing, results):
+                ctx["jamendo"][tid] = res if isinstance(res, dict) else None
+    s_ids = sorted({str(s.get("sound_id")) for s in sels if s.get("source") in ("upload", "freesound") and s.get("sound_id") and not s.get("path")})
+    if s_ids:
+        rows = await db.user_sounds.find({"sound_id": {"$in": s_ids}}, {"_id": 0, "sound_id": 1, "path": 1}).to_list(len(s_ids))
+        ctx["sounds"] = {str(r.get("sound_id")): r.get("path") for r in rows}
+    return ctx
+
+
+async def music_selection_out(sg: Optional[dict], ctx: Optional[dict] = None) -> Optional[dict]:
     """Playable form of a stored selection. Enforces the 30-second published cap on old and new records."""
     if not sg:
         return None
@@ -9481,14 +10086,21 @@ async def music_selection_out(sg: Optional[dict]) -> Optional[dict]:
         end = min(float(out["end_sec"]), start + MUSIC_PUBLISHED_MAX)
         out["start_sec"], out["end_sec"] = round(start, 3), round(end, 3)
     out["max_clip_sec"] = min(float(out.get("max_clip_sec") or 30), MUSIC_PUBLISHED_MAX)
-    if src in ("deezer", "jamendo") and out.get("ext_id") and await db.music_blocks.find_one({"source": src, "ext_id": str(out["ext_id"])}, {"_id": 1}):
+    blocked = False
+    if src in ("deezer", "jamendo") and out.get("ext_id"):
+        if ctx is not None:
+            blocked = (str(src), str(out["ext_id"])) in (ctx.get("blocks") or set())
+        else:
+            blocked = bool(await db.music_blocks.find_one({"source": src, "ext_id": str(out["ext_id"])}, {"_id": 1}))
+    if blocked:
         out["url"] = None
         out["preview_url"] = None
         out["playable"] = False
         out["muted"] = True
         return out
     if src == "deezer":
-        t = await deezer_track(str(out.get("ext_id") or ""))
+        ext = str(out.get("ext_id") or "")
+        t = (ctx.get("deezer") or {}).get(ext) if ctx is not None else await deezer_track(ext)
         stored_url = out.get("preview_url") or out.get("url")
         stored_url = stored_url if isinstance(stored_url, str) and stored_url.startswith("https://") and "deezer.com/" not in stored_url else None
         out["url"] = (t["preview"] if t else None) or stored_url
@@ -9502,7 +10114,8 @@ async def music_selection_out(sg: Optional[dict]) -> Optional[dict]:
             out["track_duration"] = out.get("track_duration") or t.get("track_duration") or t.get("duration")
         out["playable"] = bool(out.get("url"))
     elif src == "jamendo":
-        t = await jamendo_track(str(out.get("ext_id") or ""))
+        ext = str(out.get("ext_id") or "")
+        t = (ctx.get("jamendo") or {}).get(ext) if ctx is not None else await jamendo_track(ext)
         stored_url = out.get("url") if isinstance(out.get("url"), str) and out.get("url", "").startswith("https://") else None
         out["url"] = (t.get("url") if t else None) or stored_url
         out["preview_url"] = out["url"]
@@ -9519,13 +10132,19 @@ async def music_selection_out(sg: Optional[dict]) -> Optional[dict]:
         out["playable"] = bool(out.get("url"))
     elif src == "upload":
         if not out.get("path") and out.get("sound_id"):
-            sd = await db.user_sounds.find_one({"sound_id": out["sound_id"]}, {"_id": 0})
-            out["path"] = sd.get("path") if sd else None
+            if ctx is not None:
+                out["path"] = (ctx.get("sounds") or {}).get(str(out["sound_id"]))
+            else:
+                sd = await db.user_sounds.find_one({"sound_id": out["sound_id"]}, {"_id": 0})
+                out["path"] = sd.get("path") if sd else None
         out["playable"] = bool(out.get("path"))
     elif src == "freesound":
         if not out.get("path") and out.get("sound_id"):
-            sd = await db.user_sounds.find_one({"sound_id": out["sound_id"]}, {"_id": 0})
-            out["path"] = sd.get("path") if sd else None
+            if ctx is not None:
+                out["path"] = (ctx.get("sounds") or {}).get(str(out["sound_id"]))
+            else:
+                sd = await db.user_sounds.find_one({"sound_id": out["sound_id"]}, {"_id": 0})
+                out["path"] = sd.get("path") if sd else None
         out["playable"] = bool(out.get("url") or out.get("path"))
     else:
         out["playable"] = bool(out.get("builtin") or out.get("sound_id"))
@@ -11104,6 +11723,10 @@ _tr_hits: dict = defaultdict(deque)
 async def translate_ui(body: UiTrIn, request: Request):
     """App text (menus, buttons, labels). Open before login so the sign up screen can switch language; rate limited per device."""
     ip = (request.headers.get("x-forwarded-for") or (request.client.host if request.client else "?")).split(",")[0].strip()
+    if len(_tr_hits) > 10000:  # bounded rate map: forget client IPs with no activity in the last minute
+        cutoff = time.time() - 60
+        for k in [k for k, d in _tr_hits.items() if not d or d[-1] < cutoff]:
+            _tr_hits.pop(k, None)
     hits, t = _tr_hits[ip], time.time()
     while hits and hits[0] < t - 60:
         hits.popleft()
@@ -11257,6 +11880,9 @@ async def xp_leaderboard(user=Depends(current_user)):
 from loopz_screencast import screencast_out  # noqa: E402  (registers LOOPZ + ScreenCast routes; needs helpers above)
 
 app.include_router(api)
+# Middleware order (last added = outermost): CORS, then lightweight request timing, then selective gzip.
+app.add_middleware(SelectiveGZipMiddleware, runtime=perf_runtime)
+app.add_middleware(PerfMiddleware, runtime=perf_runtime)
 # Only VlBΞ's own web pages may call the API from a browser (the phone apps don't send an Origin, so they're unaffected).
 app.add_middleware(CORSMiddleware, allow_credentials=False, allow_methods=["*"], allow_headers=["*"],
                    allow_origin_regex=r"https://([a-z0-9-]+\.)*(emergent\.host|emergentagent\.com|emergent\.sh|exp\.direct|vibelive\.vip)|http://(localhost|127\.0\.0\.1)(:\d+)?")  # vibelive.vip: the planned VlBΞ website
@@ -11264,7 +11890,20 @@ app.add_middleware(CORSMiddleware, allow_credentials=False, allow_methods=["*"],
 
 @app.on_event("shutdown")
 async def shutdown():
-    app.state.index_task.cancel()
-    with suppress(asyncio.CancelledError):
-        await app.state.index_task
+    tasks = [getattr(app.state, name, None) for name in ("index_task", "perf_task", "digest_task", "reminder_task", "changelog_task")]
+    for t in tasks:
+        if t is not None:
+            t.cancel()
+    for t in tasks:
+        if t is not None:
+            with suppress(asyncio.CancelledError, Exception):
+                await t
+    pending = [t for t in list(_bg_tasks) if not t.done()]
+    if pending:
+        _, still = await asyncio.wait(pending, timeout=3)
+        for t in still:
+            t.cancel()
+        for t in still:
+            with suppress(asyncio.CancelledError, Exception):
+                await t
     client.close()

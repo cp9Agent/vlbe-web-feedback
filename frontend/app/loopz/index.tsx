@@ -9,6 +9,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { api } from "@/src/api";
 import { LoopzBottomNav } from "@/src/components/LoopzBottomNav";
+import { getPlaybackBudget, useFeedPlayback } from "@/src/media/FeedPlayback";
 import { LoopzPlayer } from "@/src/components/loopz/LoopzPlayer";
 import { GlassSurface } from "@/src/glass";
 import { Icon, toast } from "@/src/components/ui";
@@ -40,6 +41,9 @@ export default function LoopzScreen() {
   const [debouncedQ, setDebouncedQ] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
+  const [focused, setFocused] = useState(true);
+  const playback = useFeedPlayback();
+  const budget = getPlaybackBudget(playback.dataSaver);
   const [prefsOpen, setPrefsOpen] = useState(false);
   const [prefInterests, setPrefInterests] = useState<string[]>([]);
   const [prefAutoplay, setPrefAutoplay] = useState(true);
@@ -90,7 +94,9 @@ export default function LoopzScreen() {
   useEffect(() => { if (activeIndex >= items.length) setActiveIndex(Math.max(0, items.length - 1)); }, [items.length, activeIndex]);
 
   useFocusEffect(useCallback(() => {
+    setFocused(true);
     qc.invalidateQueries({ queryKey: ["loopz-feed"] });
+    return () => setFocused(false);
   }, [qc]));
 
   const prefs = useQuery<LoopzPrefs>({
@@ -171,8 +177,8 @@ export default function LoopzScreen() {
           keyExtractor={(item) => item.post_id}
           renderItem={({ item, index }) => (
             <View style={{ height, width: "100%" }}>
-              {Math.abs(index - activeIndex) <= 1 ? (
-                <LoopzPlayer post={item} active={index === activeIndex} topInset={headerH} onRemove={removeFromFeed} />
+              {Math.abs(index - activeIndex) <= budget.preloadNeighbors ? (
+                <LoopzPlayer post={item} active={index === activeIndex && focused} topInset={headerH} onRemove={removeFromFeed} />
               ) : (
                 <View style={s.placeholder}><Icon name="play-circle-outline" size={44} color="rgba(226,176,74,0.4)" /></View>
               )}

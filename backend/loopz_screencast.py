@@ -260,7 +260,20 @@ async def _resolve_users(items) -> list:
     return out
 
 
+async def _existing_loopz_for_key(user_id: str, key: Optional[str]) -> Optional[dict]:
+    """Return the LOOPZ created by an earlier attempt with this idempotency key, if any."""
+    if not key:
+        return None
+    p = await srv.db.posts.find_one({"user_id": user_id, "kind": "loopz", "client_request_id": key, "deleted": {"$ne": True}}, {"_id": 0})
+    if not p:
+        return None
+    return (await srv.hydrate_posts([p], user_id))[0]
+
+
 async def _create_loopz_core(user: dict, body, extra_lz: Optional[dict] = None, mode: Optional[str] = None, trusted_paths: Optional[list] = None) -> dict:
+    existing = await _existing_loopz_for_key(user["user_id"], getattr(body, "idempotency_key", None))
+    if existing:
+        return existing
     # trusted_paths: media already ownership-checked by the caller for this owner (e.g. Loop Together participant clips).
     trusted = set(trusted_paths or [])
     lz_raw = dict(body.loopz or {})
@@ -299,7 +312,17 @@ async def _create_loopz_core(user: dict, body, extra_lz: Optional[dict] = None, 
              "watch_total_ms": 0, "completions": 0, "replay_count": 0, "share_count": 0, "loopz_gift_coins": 0, "loopz_reaction_users": {}}
     if music:
         extra["music"] = music
-    p = await srv.insert_post(user, media, caption, mtype, None, extra)
+    if getattr(body, "idempotency_key", None):
+        extra["client_request_id"] = body.idempotency_key
+        extra["idempotency_scope"] = "loopz"
+    try:
+        p = await srv.insert_post(user, media, caption, mtype, None, extra)
+    except srv.DuplicateKeyError:
+        # A concurrent retry won the insert race: return that LOOPZ and skip duplicate notifications/XP.
+        existing = await _existing_loopz_for_key(user["user_id"], getattr(body, "idempotency_key", None))
+        if existing:
+            return existing
+        raise
     srv.bg(srv.award_xp(user["user_id"], "post", p["post_id"]))
     # Mentions, credits and collaboration alerts.
     for tu in lz.get("tagged_users") or []:
@@ -323,6 +346,7 @@ class LoopzIn(BaseModel):
     music: Optional[srv.MusicSelectionIn] = None
     clips: List[dict] = Field(default_factory=list)
     comment_id: Optional[str] = None
+    idempotency_key: Optional[str] = Field(None, max_length=120)  # retry guard: one key creates at most one LOOPZ
 
 
 class LoopzPatchIn(BaseModel):
@@ -361,6 +385,9 @@ async def _prefs_out(user: dict) -> dict:
 @api.post("/loopz")
 @api.post("/loopz/create")
 async def create_loopz(body: LoopzIn, user=Depends(srv.current_user)):
+    existing = await _existing_loopz_for_key(user["user_id"], getattr(body, "idempotency_key", None))
+    if existing:
+        return existing
     if body.loopz.get("mode") == "quick" or body.loopz.get("quick_loop"):
         body.loopz = {**body.loopz, "mode": "quick", "quick_loop": True, "studio": {**(body.loopz.get("studio") or {}), "loop": True, "seamless_loop": True}}
     mode = body.loopz.get("mode")

@@ -63,7 +63,9 @@ export async function api<T = any>(path: string, opts: { method?: string; body?:
       const j = await res.json();
       msg = typeof j.detail === "string" ? j.detail : Array.isArray(j.detail) ? j.detail[0]?.msg ?? msg : msg;
     } catch {}
-    throw new Error(msg);
+    const err: any = new Error(msg);
+    err.status = res.status;
+    throw err;
   }
   return res.json();
 }
