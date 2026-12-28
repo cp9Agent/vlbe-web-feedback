@@ -29,7 +29,8 @@ export default function LoopzScreen() {
   const router = useRouter();
   const qc = useQueryClient();
   const insets = useSafeAreaInsets();
-  const { height } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
+  const compact = width < 430;
   const params = useLocalSearchParams<{ start?: string; video?: string; tab?: string; sound?: string }>();
   const startId = params.start || params.video || "";
   const initialTab = tabs.some((t) => t.id === params.tab) ? String(params.tab) : "foryou";
@@ -149,7 +150,7 @@ export default function LoopzScreen() {
 
   const topButton = (icon: any, label: string, onPress: () => void, testID: string, gold = false) => (
     <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={({ pressed }) => [{ opacity: pressed ? 0.65 : 1 }]}>
-      <GlassSurface dark radius={19} noBlur style={[s.topBtn, gold && { backgroundColor: LUX.gold, borderColor: LUX.gold }]}>
+      <GlassSurface dark radius={compact ? 17 : 19} noBlur style={[s.topBtn, compact && s.topBtnCompact, gold && { backgroundColor: LUX.gold, borderColor: LUX.gold }]}>
         <Icon name={icon} size={19} color={gold ? LUX.obsidian : "#FFFFFF"} />
       </GlassSurface>
     </Pressable>
@@ -219,12 +220,12 @@ export default function LoopzScreen() {
       {/* Top liquid-glass header: LOOPZ brand, tools, discovery tabs and search */}
       <View pointerEvents="box-none" style={[s.header, { paddingTop: insets.top + 2 }]}>
         <LinearGradient pointerEvents="none" colors={["rgba(6,6,10,0.88)", "rgba(6,6,10,0.55)", "transparent"]} style={[StyleSheet.absoluteFill, { height: headerH + 44 }]} />
-        <View style={s.topRow}>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 7 }}>
-            <View style={s.logoMark}><Icon name="infinite" size={16} color={LUX.obsidian} /></View>
+        <View style={[s.topRow, compact && s.topRowCompact]}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: compact ? 5 : 7 }}>
+            <View style={[s.logoMark, compact && { width: 25, height: 25, borderRadius: 8 }]}><Icon name="infinite" size={15} color={LUX.obsidian} /></View>
             <View>
-              <Text style={s.brand}>LOOPZ</Text>
-              <Text style={s.brandSub}>VlBΞ short loops</Text>
+              <Text style={[s.brand, compact && { fontSize: 14 }]}>LOOPZ</Text>
+              {!compact && <Text style={s.brandSub}>VlBΞ short loops</Text>}
             </View>
           </View>
           <View style={{ flex: 1 }} />
@@ -333,6 +334,8 @@ const s = StyleSheet.create({
   placeholder: { flex: 1, backgroundColor: "#07070B", alignItems: "center", justifyContent: "center" },
   header: { position: "absolute", top: 0, left: 0, right: 0, zIndex: 20 },
   topRow: { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: spacing.md, height: 42 },
+  topRowCompact: { gap: 3, paddingHorizontal: spacing.sm },
+  topBtnCompact: { width: 33, height: 33 },
   logoMark: { width: 28, height: 28, borderRadius: 9, backgroundColor: LUX.gold, alignItems: "center", justifyContent: "center" },
   brand: { color: "#FFFFFF", fontFamily: font, fontWeight: "900", fontSize: 15, letterSpacing: 1.2 },
   brandSub: { color: "rgba(255,255,255,0.6)", fontFamily: font, fontWeight: "600", fontSize: 9, marginTop: -1 },

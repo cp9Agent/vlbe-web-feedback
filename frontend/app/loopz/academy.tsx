@@ -1,7 +1,7 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useRouter } from "expo-router";
 import { useEffect, useMemo, useState } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { LoopzBottomNav } from "@/src/components/LoopzBottomNav";
@@ -10,7 +10,7 @@ import { floatingTabBarSpace } from "@/src/navigation";
 import { BRAND, font, makeStyles, radius, spacing } from "@/src/theme";
 
 const STORAGE_KEY = "loopz_academy_v1";
-const VERSION = "LOOPZ + ScreenCast 1.0";
+const VERSION = "Creative Studio 2.0";
 
 type Lesson = {
   id: string; title: string; icon: string; minutes: number; summary: string; tips: string[];
@@ -19,6 +19,38 @@ type Lesson = {
 };
 
 const LESSONS: Lesson[] = [
+  {
+    id: "studio-camera", title: "Creative Studio Camera", icon: "diamond-outline", minutes: 5,
+    summary: "Creative Studio is one camera and editor for Posts, Glimpses and Loopz. The preview is edge-to-edge with translucent glass controls and gold accents. Swipe the bottom formats or tap Post, Glimpse or Loopz. Expand the right vertical toolbar for camera switch, flash, lighting presets, zoom, focus marker, exposure, countdown timer, slow or fast motion, hands-free, mirror, photo or video mode and HD or 4K quality. Use the live filter carousel, tap for photos, hold or tap for video, record several clips in one session and import multiple photos or videos.",
+    tips: ["Tap the preview to place a focus marker; exposure is saved as an edit adjustment.", "4K and DualView fall back gracefully on devices or browsers that cannot support them; DualView records front and rear clips one after another as picture-in-picture when simultaneous cameras are unavailable.", "The studio closes the camera while editing to save battery."],
+    practice: ["Swipe between Post, Glimpse and Loopz", "Expand the camera toolbar", "Try a live filter", "Record or import a clip", "Switch camera or flash"],
+    quiz: { q: "How do you record a video in Creative Studio?", options: ["Only hold-to-record works", "Tap or hold the shutter, or use Hands-free", "You cannot record video", "Open another app"], answer: 1 },
+    links: [{ label: "Open Creative Studio", to: "/studio" }],
+  },
+  {
+    id: "studio-edit", title: "Preview & Edit", icon: "options-outline", minutes: 6,
+    summary: "After recording or importing, the full-screen editor plays and loops your preview with play, pause, scrub and mute. Expand the right toolbar for text and animated typography, stickers, GIFs and emojis, music, voiceover, SFX preview, mixer, captions, drawing, filters and Glow, Vibe FX, trim and speed, layout and VlBΞ tools. Drag overlays on the video, pinch to resize and twist to rotate. Use undo and redo, open the multitrack timeline, save a draft or download the original active clip (publishing renders your edits).",
+    tips: ["Advanced tools stay inside expandable panels.", "Tap an overlay to select it, then drag, pinch or use the panel controls.", "The timeline shows video, overlay and audio layers."],
+    practice: ["Play and pause the preview", "Add text and drag it", "Draw a stroke", "Trim or split a clip", "Undo and redo"],
+    quiz: { q: "How do you resize and rotate a sticker on the video?", options: ["Pinch with two fingers and twist", "You cannot", "Only from Settings", "Double tap the caption"], answer: 0 },
+    links: [{ label: "Open Creative Studio", to: "/studio" }],
+  },
+  {
+    id: "music-vibe", title: "Music, Audio & VlBΞ Tools", icon: "musical-notes-outline", minutes: 6,
+    summary: "Open Music to browse VlBΞ libraries, pick any permitted 30-second segment on the interactive waveform and preview live. Set volumes for music, original video audio, voiceover and preview SFX; add fades, noise reduction and Pulse beat sync (which aligns the music clip to the beat grid). Record voiceovers, preview SFX (preview-only, not uploaded) and create automatic captions. VlBΞ tools include VibeShift looks, VibeCut trim-based edge and middle cuts, VibeLayers, VibeMotion animated layer presets (no face or object tracking), VibeSound mixing, VibePresets, VibeCollab shared drafts, Remix, Sync, DualView clip-by-clip fallback and Live to Loopz clip import.",
+    tips: ["Music licensing limits clips to 30 seconds where required.", "Save a VibePreset to reuse a look and layout.", "Remix only works when the creator allows it."],
+    practice: ["Pick a song segment", "Adjust two volumes", "Turn on beat sync", "Save a preset", "Record a voiceover"],
+    quiz: { q: "What does VibeShift change?", options: ["Your account name", "Lighting, atmosphere and cinematic mood", "Follower count", "The publish time"], answer: 1 },
+    links: [{ label: "Open Creative Studio", to: "/studio" }],
+  },
+  {
+    id: "studio-publish", title: "Publish from Preview", icon: "cloud-upload-outline", minutes: 4,
+    summary: "Open Publish from the editor preview. Pick Posts, Glimpses and Loopz to cross-publish the same media without recreating it. Add caption or text card, location, hashtags, mentions, cover image, audience and disclosures. Uploads show progress in the background, drafts recover after reload and failed uploads retry without re-uploading finished clips.",
+    tips: ["Posts and Glimpses have their own audience limits shown inline.", "Disclose paid partnerships and AI-generated content.", "Text cards publish to Glimpses."],
+    practice: ["Pick two destinations", "Add caption and hashtags", "Choose an audience", "Select a cover or disclosure", "Publish or save a draft"],
+    quiz: { q: "What happens after a failed publish?", options: ["You must rebuild the video", "Retry continues and reuses uploaded clips", "The draft is deleted", "You lose your edits"], answer: 1 },
+    links: [{ label: "Open Creative Studio", to: "/studio" }],
+  },
   {
     id: "record", title: "Record & Upload", icon: "videocam-outline", minutes: 3,
     summary: "Create a LOOPZ with the VlBΞ camera or from your gallery. Pick a suggested length — 6s Quick Loop, 15s, 30s, 60s, 90s, 3 min, 5 min or 10 min — then record hands-free with countdown, speed, pause/resume, flash, zoom and camera flip. You can record several clips and combine photos and videos.",
@@ -92,6 +124,8 @@ export default function LoopzAcademy() {
   const s = useStyles();
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const { width } = useWindowDimensions();
+  const compact = width < 430;
   const [idx, setIdx] = useState(0);
   const [done, setDone] = useState<string[]>([]);
   const [practice, setPractice] = useState<Record<string, string[]>>({});
@@ -150,11 +184,12 @@ export default function LoopzAcademy() {
     <View style={[s.root, { paddingTop: insets.top }]}>
       <View style={s.header}>
         <Pressable testID="academy-back" accessibilityLabel="Back" onPress={() => (router.canGoBack() ? router.back() : router.replace("/create" as any))} style={s.iconBtn}><Icon name="chevron-back" size={24} color={BRAND.pearl} /></Pressable>
-        <View style={{ flex: 1 }}>
-          <Text style={s.title}>VlBΞ Academy</Text>
-          <Text style={s.subtitle}>Interactive LOOPZ + ScreenCast course</Text>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text numberOfLines={1} style={[s.title, compact && { fontSize: 20 }]}>VlBΞ Academy</Text>
+          <Text numberOfLines={compact ? 2 : 1} style={s.subtitle}>Interactive LOOPZ + Creative Studio course</Text>
+          {compact && <View style={[s.version, { alignSelf: "flex-start", marginTop: 5 }]}><Text style={s.versionText}>Updated · {VERSION}</Text></View>}
         </View>
-        <View style={s.version}><Text style={s.versionText}>Updated · {VERSION}</Text></View>
+        {!compact && <View style={s.version}><Text style={s.versionText}>Updated · {VERSION}</Text></View>}
       </View>
 
       <ScrollView contentContainerStyle={{ padding: spacing.lg, gap: spacing.md, paddingBottom: floatingTabBarSpace(insets.bottom) + spacing.xl }} showsVerticalScrollIndicator={false}>
@@ -253,7 +288,7 @@ export default function LoopzAcademy() {
 
 const useStyles = makeStyles(() => ({
   root: { flex: 1, backgroundColor: BRAND.obsidian },
-  header: { flexDirection: "row", alignItems: "center", gap: spacing.sm, paddingHorizontal: spacing.md, paddingBottom: spacing.sm },
+  header: { flexDirection: "row", alignItems: "center", gap: spacing.sm, paddingHorizontal: spacing.md, paddingTop: spacing.xs, paddingBottom: spacing.sm },
   iconBtn: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(255,255,255,0.07)" },
   title: { fontFamily: font, fontWeight: "900", fontSize: 24, color: BRAND.pearl },
   subtitle: { fontFamily: font, fontSize: 12, color: "rgba(248,248,255,0.6)" },

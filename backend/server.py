@@ -7843,6 +7843,7 @@ GLIMPSE_FILTERS = {"none", "glow", "porcelain", "golden", "softfocus", "bubblegu
 GLIMPSE_EFFECTS = {"grain", "vignette", "glow", "lightleak", "bokeh", "flicker"}
 GLIMPSE_TRANSITIONS = {"none", "fade", "zoom", "slide", "flash", "glitch"}
 GLIMPSE_CROPS = {"original", "9:16", "1:1", "4:5", "16:9"}
+GLIMPSE_OVERLAY_ANIMATIONS = {"none", "pop", "float", "pulse", "slide", "typewriter"}
 
 
 def _clamp_num(v, lo: float, hi: float, default: float = 0.0) -> float:
@@ -7904,6 +7905,9 @@ async def clean_glimpse_edit(user: dict, raw: Optional[dict]) -> Optional[dict]:
                     item[k] = str(o.get(k))[:w]
             if o.get("size") is not None:
                 item["size"] = _clamp_num(o.get("size"), 8, 160, 24)
+        anim = str(o.get("animation") or "none")
+        if kind != "drawing" and anim in GLIMPSE_OVERLAY_ANIMATIONS:
+            item["animation"] = anim
         for k in ("start", "end"):
             if o.get(k) is not None:
                 try:

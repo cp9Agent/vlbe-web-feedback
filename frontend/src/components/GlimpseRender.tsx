@@ -4,6 +4,7 @@ import { LinearGradient } from "expo-linear-gradient";
 import { useVideoPlayer, VideoView } from "expo-video";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppState, PanResponder, Pressable, StyleProp, StyleSheet, Text, View, ViewStyle } from "react-native";
+import Animated, { Easing, useAnimatedStyle, useSharedValue, withRepeat, withTiming } from "react-native-reanimated";
 
 import { imgSrc } from "@/src/api";
 import { FilterOverlay } from "@/src/components/filters";
@@ -18,6 +19,7 @@ export type GlimpseOverlay = {
   id: string; kind: "text" | "emoji" | "sticker" | "gif" | "drawing";
   x: number; y: number; scale: number; rotation: number;
   text?: string; color?: string; bg?: string; size?: number; fontWeight?: string; fontStyle?: string;
+  animation?: string;
   url?: string; aspect?: number;
   points?: { x: number; y: number }[]; stroke?: string; strokeWidth?: number;
   start?: number | null; end?: number | null;
@@ -37,6 +39,7 @@ export type GlimpseEdit = {
 export const GLIMPSE_EFFECTS = ["grain", "vignette", "glow", "lightleak", "bokeh", "flicker"] as const;
 export const GLIMPSE_TRANSITIONS = ["none", "fade", "zoom", "slide", "flash", "glitch"] as const;
 export const GLIMPSE_CROPS = ["original", "9:16", "1:1", "4:5", "16:9"] as const;
+export const GLIMPSE_OVERLAY_ANIMATIONS = ["none", "pop", "float", "pulse", "slide", "typewriter"] as const;
 
 const clamp01 = (v: number) => Math.max(0, Math.min(1, Number.isFinite(v) ? v : 0));
 const clampNum = (v: any, lo: number, hi: number, fallback = 0) => {
@@ -77,6 +80,7 @@ export function normalizeGlimpseEdit(raw?: Partial<GlimpseEdit> | null): Glimpse
       size: (o as any).size != null ? clampNum((o as any).size, 8, 160, 24) : undefined,
       fontWeight: (o as any).fontWeight ? String((o as any).fontWeight).slice(0, 8) : undefined,
       fontStyle: (o as any).fontStyle ? String((o as any).fontStyle).slice(0, 10) : undefined,
+      animation: (GLIMPSE_OVERLAY_ANIMATIONS as readonly string[]).includes(String((o as any).animation || "")) ? String((o as any).animation) : undefined,
       url: (o as any).url ? String((o as any).url).slice(0, 600) : undefined,
       aspect: (o as any).aspect != null ? clampNum((o as any).aspect, 0.2, 5, 1) : undefined,
       stroke: (o as any).stroke ? String((o as any).stroke).slice(0, 24) : undefined,
@@ -172,28 +176,85 @@ export function fmtDuration(sec: number): string {
   return `${m}:${String(rem).padStart(2, "0")}`;
 }
 
-function OverlayItem({ o, w, h, time, interactive, selected, onSelect, onMove, onDragStart }: {
+function OverlayItem({ o, w, h, time, interactive, selected, onSelect, onMove, onTransform, onDragStart }: {
   o: GlimpseOverlay; w: number; h: number; time: number; interactive?: boolean; selected?: boolean;
-  onSelect?: (id: string) => void; onMove?: (id: string, x: number, y: number) => void; onDragStart?: (id: string) => void;
+  onSelect?: (id: string) => void; onMove?: (id: string, x: number, y: number) => void;
+  onTransform?: (id: string, scale: number, rotation: number) => void; onDragStart?: (id: string) => void;
 }) {
   const origin = useRef({ x: o.x, y: o.y });
-  const latest = useRef({ x: o.x, y: o.y, id: o.id, w, h });
-  latest.current = { x: o.x, y: o.y, id: o.id, w, h };
-  const cb = useRef({ onSelect, onMove, onDragStart });
-  cb.current = { onSelect, onMove, onDragStart };
+  const latest = useRef({ x: o.x, y: o.y, scale: o.scale || 1, rotation: o.rotation || 0, id: o.id, w, h });
+  const gesture = useRef({ pinch: 0, angle: 0, scale: 1, rotation: 0 });
+  const cb = useRef({ onSelect, onMove, onTransform, onDragStart });
+  useEffect(() => {
+    latest.current = { x: o.x, y: o.y, scale: o.scale || 1, rotation: o.rotation || 0, id: o.id, w, h };
+  }, [o.x, o.y, o.scale, o.rotation, o.id, w, h]);
+  useEffect(() => {
+    cb.current = { onSelect, onMove, onTransform, onDragStart };
+  }, [onSelect, onMove, onTransform, onDragStart]);
+  // eslint-disable-next-line react-hooks/refs -- stable pan handlers only read these refs on touch events
   const pan = useMemo(() => PanResponder.create({
     onStartShouldSetPanResponder: () => !!interactive,
     onMoveShouldSetPanResponder: (_, g) => !!interactive && Math.abs(g.dx) + Math.abs(g.dy) > 3,
-    onPanResponderGrant: () => {
+    onPanResponderGrant: (e) => {
       origin.current = { x: latest.current.x, y: latest.current.y };
+      const touches = e.nativeEvent.touches ?? [];
+      const dx = touches.length >= 2 ? touches[0].pageX - touches[1].pageX : 0;
+      const dy = touches.length >= 2 ? touches[0].pageY - touches[1].pageY : 0;
+      gesture.current = { pinch: Math.hypot(dx, dy), angle: Math.atan2(dy, dx), scale: latest.current.scale, rotation: latest.current.rotation };
       cb.current.onSelect?.(latest.current.id);
       cb.current.onDragStart?.(latest.current.id);
     },
-    onPanResponderMove: (_, g) => {
+    onPanResponderMove: (e, g) => {
       const { w: W, h: H, id } = latest.current;
+      const touches = e.nativeEvent.touches ?? [];
+      if (touches.length >= 2 && cb.current.onTransform) {
+        const dx = touches[0].pageX - touches[1].pageX;
+        const dy = touches[0].pageY - touches[1].pageY;
+        const dist = Math.hypot(dx, dy);
+        const angle = Math.atan2(dy, dx);
+        if (gesture.current.pinch > 0 && dist > 0) {
+          const scale = clampNum(gesture.current.scale * (dist / gesture.current.pinch), 0.2, 5, 1);
+          let delta = (angle - gesture.current.angle) * 180 / Math.PI;
+          if (delta > 180) delta -= 360; else if (delta < -180) delta += 360;
+          cb.current.onTransform(id, Math.round(scale * 100) / 100, Math.round((gesture.current.rotation + delta) * 10) / 10);
+        }
+        return;
+      }
       cb.current.onMove?.(id, clampNum(origin.current.x + g.dx / Math.max(1, W), -0.2, 1.2, 0.1), clampNum(origin.current.y + g.dy / Math.max(1, H), -0.2, 1.2, 0.1));
     },
-  }), [interactive]); // eslint-disable-line react-hooks/exhaustive-deps
+  }), [interactive]);
+
+  const animKind = o.kind === "drawing" ? "none" : (o.animation || "none");
+  const wave = useSharedValue(0);
+  const enter = useSharedValue(animKind === "pop" || animKind === "slide" ? 0 : 1);
+  const [chars, setChars] = useState(0);
+  useEffect(() => {
+    if (animKind === "float" || animKind === "pulse") {
+      wave.value = withRepeat(withTiming(1, { duration: animKind === "float" ? 1500 : 900, easing: Easing.inOut(Easing.ease) }), -1, true);
+    } else {
+      wave.value = 0;
+    }
+    if (animKind === "pop" || animKind === "slide") {
+      enter.value = 0;
+      enter.value = withTiming(1, { duration: 320, easing: Easing.out(Easing.back(1.4)) });
+    } else { enter.value = 1; }
+  }, [animKind, wave, enter]);
+  useEffect(() => {
+    if (animKind !== "typewriter" || o.kind !== "text") return;
+    const total = (o.text || "").length;
+    if (!total) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- restart the reveal when the text changes
+    setChars(0);
+    const t = setInterval(() => setChars((c) => (c >= total ? (clearInterval(t), c) : c + 1)), 45);
+    return () => clearInterval(t);
+  }, [animKind, o.kind, o.text]);
+  const portrait = useAnimatedStyle(() => {
+    if (animKind === "float") return { transform: [{ translateY: wave.value * 8 }] };
+    if (animKind === "pulse") return { transform: [{ scale: 1 + wave.value * 0.08 }] };
+    if (animKind === "pop") return { opacity: enter.value, transform: [{ scale: 0.6 + enter.value * 0.4 }] };
+    if (animKind === "slide") return { opacity: enter.value, transform: [{ translateX: (1 - enter.value) * -44 }] };
+    return {};
+  }, [animKind]);
 
   const start = o.start ?? null;
   const end = o.end ?? null;
@@ -218,7 +279,7 @@ function OverlayItem({ o, w, h, time, interactive, selected, onSelect, onMove, o
     body = (
       <View style={[st.ovTextWrap, { backgroundColor: o.bg || "rgba(0,0,0,0.4)" }]}>
         <Text style={{ color: o.color || "#F5F5F5", fontFamily: font, fontWeight: (o.fontWeight as any) || "800", fontStyle: (o.fontStyle as any) || "normal", fontSize: (o.size || 22) * scale, textAlign: "center" }}>
-          {o.text}
+          {animKind === "typewriter" ? (o.text || "").slice(0, chars) : o.text}
         </Text>
       </View>
     );
@@ -238,20 +299,21 @@ function OverlayItem({ o, w, h, time, interactive, selected, onSelect, onMove, o
         selected && { borderWidth: 1, borderColor: LUX.gold, borderStyle: "dashed", padding: 2, borderRadius: 8 },
       ]}
     >
-      {body}
+      <Animated.View style={portrait}>{body}</Animated.View>
     </View>
   );
 }
 
-export function GlimpseOverlays({ overlays, w, h, time, interactive, selectedId, onSelect, onMove, onDragStart }: {
+export function GlimpseOverlays({ overlays, w, h, time, interactive, selectedId, onSelect, onMove, onTransform, onDragStart }: {
   overlays: GlimpseOverlay[]; w: number; h: number; time: number; interactive?: boolean; selectedId?: string | null;
-  onSelect?: (id: string) => void; onMove?: (id: string, x: number, y: number) => void; onDragStart?: (id: string) => void;
+  onSelect?: (id: string) => void; onMove?: (id: string, x: number, y: number) => void;
+  onTransform?: (id: string, scale: number, rotation: number) => void; onDragStart?: (id: string) => void;
 }) {
   if (w <= 0 || h <= 0) return null;
   return (
     <View pointerEvents={interactive ? "box-none" : "none"} style={StyleSheet.absoluteFill}>
       {overlays.map((o) => (
-        <OverlayItem key={o.id} o={o} w={w} h={h} time={time} interactive={interactive} selected={selectedId === o.id} onSelect={onSelect} onMove={onMove} onDragStart={onDragStart} />
+        <OverlayItem key={o.id} o={o} w={w} h={h} time={time} interactive={interactive} selected={selectedId === o.id} onSelect={onSelect} onMove={onMove} onTransform={onTransform} onDragStart={onDragStart} />
       ))}
     </View>
   );
@@ -272,6 +334,7 @@ type RenderProps = {
   selectedOverlayId?: string | null;
   onSelectOverlay?: (id: string | null) => void;
   onMoveOverlay?: (id: string, x: number, y: number) => void;
+  onTransformOverlay?: (id: string, scale: number, rotation: number) => void;
   onOverlayDragStart?: (id: string) => void;
   onTime?: (seconds: number) => void;
   onDuration?: (ms: number) => void;
@@ -284,9 +347,14 @@ type RenderProps = {
   style?: StyleProp<ViewStyle>;
 };
 
-export function GlimpseRender({
+export function GlimpseRender(props: RenderProps) {
+  const key = `${resolveMediaUri(props.uri) ?? "none"}|${props.mediaType}`;
+  return <GlimpseRenderInner key={key} {...props} />;
+}
+
+function GlimpseRenderInner({
   uri, mediaType, bg = "obsidian", edit: rawEdit, paused, muted, onToggleMute, volume = 1, loop = false,
-  showControls, interactive, selectedOverlayId, onSelectOverlay, onMoveOverlay, onOverlayDragStart,
+  showControls, interactive, selectedOverlayId, onSelectOverlay, onMoveOverlay, onTransformOverlay, onOverlayDragStart,
   onTime, onDuration, onSourceDuration, onPlayingChange, onEnd, seekRef, toggleRef, testID, style,
 }: RenderProps) {
   const edit = useMemo(() => normalizeGlimpseEdit(rawEdit), [rawEdit]);
@@ -297,8 +365,10 @@ export function GlimpseRender({
   const [naturalDur, setNaturalDur] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [localMuted, setLocalMuted] = useState(false);
-  const [loadFailed, setLoadFailed] = useState(false);
-  const [videoError, setVideoError] = useState(false);
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const [errorSrc, setErrorSrc] = useState<string | null>(null);
+  const loadFailed = !!resolved && failedSrc === resolved;
+  const videoError = !!resolved && errorSrc === resolved;
   const [appActive, setAppActive] = useState(() => AppState.currentState === "active" || AppState.currentState === "unknown");
   const effectivePaused = Boolean(paused) || !appActive;
   const speed = Math.max(0.25, Math.min(4, edit.video.speed || 1));
@@ -307,8 +377,6 @@ export function GlimpseRender({
     const sub = AppState.addEventListener("change", (s) => setAppActive(s === "active"));
     return () => sub.remove();
   }, []);
-  useEffect(() => { setLoadFailed(false); setVideoError(false); }, [resolved]);
-
   const player = useVideoPlayer(isVideo ? resolved : null, (p) => { p.loop = false; p.muted = true; });
 
   const clipsKey = JSON.stringify(edit.video.clips);
@@ -325,29 +393,40 @@ export function GlimpseRender({
   }, [clipsKey, naturalDur]); // eslint-disable-line react-hooks/exhaustive-deps
   const totalDur = useMemo(() => clips.reduce((sum, c) => sum + (c.end - c.start), 0) / speed, [clips, speed]);
 
-  const clipsRef = useRef(clips); clipsRef.current = clips;
-  const speedRef = useRef(speed); speedRef.current = speed;
-  const totalRef = useRef(totalDur); totalRef.current = totalDur;
-  const loopRef = useRef(loop); loopRef.current = loop;
-  const pausedRef = useRef(effectivePaused); pausedRef.current = effectivePaused;
+  const clipsRef = useRef(clips);
+  const speedRef = useRef(speed);
+  const totalRef = useRef(totalDur);
+  const loopRef = useRef(loop);
+  const pausedRef = useRef(effectivePaused);
   const clipIdxRef = useRef(0);
   const endedRef = useRef(false);
   const timeRef = useRef(0);
-  const onTimeRef = useRef(onTime); onTimeRef.current = onTime;
-  const onDurationRef = useRef(onDuration); onDurationRef.current = onDuration;
-  const onSourceDurationRef = useRef(onSourceDuration); onSourceDurationRef.current = onSourceDuration;
-  const onEndRef = useRef(onEnd); onEndRef.current = onEnd;
-  const onPlayingRef = useRef(onPlayingChange); onPlayingRef.current = onPlayingChange;
+  const onTimeRef = useRef(onTime);
+  const onDurationRef = useRef(onDuration);
+  const onSourceDurationRef = useRef(onSourceDuration);
+  const onEndRef = useRef(onEnd);
+  const onPlayingRef = useRef(onPlayingChange);
+  useEffect(() => {
+    clipsRef.current = clips;
+    speedRef.current = speed;
+    totalRef.current = totalDur;
+    loopRef.current = loop;
+    pausedRef.current = effectivePaused;
+    onTimeRef.current = onTime;
+    onDurationRef.current = onDuration;
+    onSourceDurationRef.current = onSourceDuration;
+    onEndRef.current = onEnd;
+    onPlayingRef.current = onPlayingChange;
+  }, [clips, speed, totalDur, loop, effectivePaused, onTime, onDuration, onSourceDuration, onEnd, onPlayingChange]);
 
   const seekPlayer = useCallback((sec: number) => {
-    // expo-video seeks by setting currentTime (seekTo belongs to expo-audio).
-    try { player.currentTime = Math.max(0, sec); } catch {}
+    // expo-video exposes relative seeking with seekBy; currentTime is read-only here.
+    try {
+      const target = Math.max(0, sec);
+      const cur = Number(player.currentTime || 0);
+      if (Math.abs(target - cur) > 0.01) player.seekBy(target - cur);
+    } catch {}
   }, [player]);
-
-  // Reset playback state when the source changes.
-  useEffect(() => {
-    setTime(0); timeRef.current = 0; setNaturalDur(0); clipIdxRef.current = 0; endedRef.current = false; setPlaying(false);
-  }, [resolved, isVideo]);
 
   // Track the source duration. Some platforms do not emit sourceLoad for local files, so poll too.
   useEffect(() => {
@@ -378,15 +457,18 @@ export function GlimpseRender({
   }, [totalDur, isVideo]);
 
   // Audio, speed and play/pause state stay in one place, so original audio never duplicates.
+  // eslint-disable-next-line react-hooks/immutability -- expo-video exposes volume, mute and speed as mutable player properties
   useEffect(() => {
     if (!isVideo) return;
     const v = clamp01(volume);
     try {
+      // eslint-disable-next-line react-hooks/immutability -- expo-video exposes volume as a mutable player property
       player.volume = v;
       player.muted = Boolean(muted) || localMuted || v <= 0;
       player.playbackRate = speed;
     } catch {}
     try {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- keep the timeline tick in sync with expo-video playback
       if (effectivePaused) { player.pause(); setPlaying(false); onPlayingRef.current?.(false); }
       else { player.play(); setPlaying(true); onPlayingRef.current?.(true); }
     } catch {}
@@ -399,15 +481,25 @@ export function GlimpseRender({
     try {
       sub = player.addListener("playingChange", (e: any) => {
         const pl = Boolean(e?.isPlaying ?? (player as any).playing);
+        if (!pl) {
+          // At a natural clip end, let the timeline tick advance or loop instead of stopping it.
+          const list = clipsRef.current;
+          const idx = Math.max(0, Math.min(clipIdxRef.current, list.length - 1));
+          const clip = list[idx];
+          let cur = 0;
+          try { cur = Number(player.currentTime || 0); } catch {}
+          const canContinue = !!clip && cur >= clip.end - 0.25 && (loopRef.current || idx < list.length - 1);
+          if (canContinue) return;
+        }
         setPlaying(pl);
         onPlayingRef.current?.(pl);
       });
       errSub = player.addListener("statusChange", (e: any) => {
-        if (e?.status === "error" || (player as any).status === "error") setVideoError(true);
+        if (e?.status === "error" || (player as any).status === "error") setErrorSrc(resolved);
       });
     } catch {}
     return () => { try { sub?.remove?.(); } catch {} try { errSub?.remove?.(); } catch {} };
-  }, [player, isVideo]);
+  }, [player, isVideo, resolved]);
 
   // Seek to the first clip once the video is ready, and keep playback inside the ordered clip list.
   useEffect(() => {
@@ -560,7 +652,7 @@ export function GlimpseRender({
         <View testID="glimpse-crop-frame" pointerEvents="none" style={frameStyle}>
           {mediaType === "image" ? (
             <>
-              <Image testID="glimpse-render-image" source={{ uri: resolved }} style={[StyleSheet.absoluteFill, mediaStyle]} contentFit="cover" transition={0} onError={() => setLoadFailed(true)} />
+              <Image testID="glimpse-render-image" source={{ uri: resolved }} style={[StyleSheet.absoluteFill, mediaStyle]} contentFit="cover" transition={0} onError={() => setFailedSrc(resolved)} />
               {warm > 0.01 && <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: `rgba(255,140,50,${Math.min(0.35, warm * 0.35)})` }]} />}
               {warm < -0.01 && <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: `rgba(70,140,255,${Math.min(0.35, -warm * 0.35)})` }]} />}
             </>
@@ -604,7 +696,7 @@ export function GlimpseRender({
         if (tr === "slide") return <LinearGradient pointerEvents="none" testID={`glimpse-transition-${tr}`} colors={[`rgba(212,175,55,${o * 0.6})`, "transparent"]} start={{ x: 0, y: 0.5 }} end={{ x: 1, y: 0.5 }} style={StyleSheet.absoluteFill} />;
         return <View pointerEvents="none" testID={`glimpse-transition-${tr}`} style={[StyleSheet.absoluteFill, { backgroundColor: `rgba(0,0,0,${o * 0.45})` }]}>{[0, 1, 2, 3, 4].map((i) => <View key={i} style={{ position: "absolute", left: 0, right: 0, top: `${12 + i * 18}%`, height: 4, backgroundColor: `rgba(255,255,255,${o * 0.35})` }} />)}</View>;
       })()}
-      <GlimpseOverlays overlays={edit.overlays} w={layout.w} h={layout.h} time={time} interactive={interactive} selectedId={selectedOverlayId} onSelect={(id) => onSelectOverlay?.(id)} onMove={onMoveOverlay} onDragStart={onOverlayDragStart} />
+      <GlimpseOverlays overlays={edit.overlays} w={layout.w} h={layout.h} time={time} interactive={interactive} selectedId={selectedOverlayId} onSelect={(id) => onSelectOverlay?.(id)} onMove={onMoveOverlay} onTransform={onTransformOverlay} onDragStart={onOverlayDragStart} />
       {showControls && isVideo && (
         <View testID="glimpse-video-controls" style={st.controls}>
           <Pressable testID="glimpse-video-play" accessibilityLabel={playing ? "Pause video" : "Play video"} onPress={togglePlay} style={st.ctrlBtn}>

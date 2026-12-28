@@ -1537,7 +1537,7 @@ const st = StyleSheet.create({
   progressFill: { height: 8, borderRadius: 4, backgroundColor: GOLD },
   publishBtn: { flex: 1.5, minHeight: 52, borderRadius: 26, overflow: "hidden", flexDirection: "row", alignItems: "center", justifyContent: "center", gap: spacing.xs, paddingHorizontal: spacing.md },
   publishBtnText: { color: LUX.obsidian, fontFamily: font, fontWeight: "900", fontSize: 14 },
-  bottomBar: { position: "absolute", left: 0, right: 0, bottom: 0, flexDirection: "row", alignItems: "center", gap: spacing.sm, paddingHorizontal: spacing.md, paddingTop: spacing.sm, backgroundColor: "rgba(9,9,14,0.94)", borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: CARD_EDGE },
+  bottomBar: { position: "absolute", left: 0, right: 0, bottom: 0, flexDirection: "row", alignItems: "center", gap: spacing.sm, paddingHorizontal: 16, paddingTop: spacing.sm, backgroundColor: "rgba(9,9,14,0.94)", borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: CARD_EDGE },
   bottomTitle: { color: INK, fontFamily: font, fontWeight: "900", fontSize: 14 },
   bottomSub: { color: MUTED, fontFamily: font, fontSize: 11, marginTop: 1 },
   bottomPublish: { minHeight: 44, borderRadius: 22, paddingHorizontal: spacing.lg, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, backgroundColor: GOLD },
