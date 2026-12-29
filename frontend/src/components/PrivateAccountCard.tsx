@@ -36,7 +36,8 @@ export function PrivateAccountCard() {
           <Text style={s.title}>Private account</Text>
           <Text style={s.sub}>Only followers you approve see your posts, Glimpses and photos. Everyone else still sees your name, photo and bio.</Text>
         </View>
-        <Switch testID="private-account-switch" value={on} disabled={busy} onValueChange={toggle} accessibilityLabel="Private account" />
+        <Switch testID="private-account-switch" value={on} disabled={busy} onValueChange={toggle} accessibilityLabel="Private account"
+          trackColor={{ true: colors.success, false: colors.borderStrong }} thumbColor={colors.surface} />
       </View>
       {on && (
         <Pressable testID="open-follow-requests" style={s.link} onPress={() => router.push("/follow-requests" as any)}>

@@ -12,7 +12,7 @@ import { AdminWalletCard } from "@/src/components/AdminWalletCard";
 import { useAuth } from "@/src/auth";
 import { Coin } from "@/src/components/gifts";
 import { Header, Icon, IconButton, Loading, timeAgo, toast } from "@/src/components/ui";
-import { BRAND, font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
+import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 import { GlassSurface, useGlassCard } from "@/src/glass/Surface";
 
 type Pack = { id: string; coins: number; bonus: number; usd: number };
@@ -147,7 +147,7 @@ export default function WalletScreen() {
     <View style={s.root}>
       <Header title="Wallet" left={<IconButton testID="back-button" name="chevron-back" onPress={() => router.back()} />} />
       <ScrollView contentContainerStyle={{ padding: spacing.lg, gap: spacing.lg, paddingBottom: insets.bottom + spacing.xl }}>
-        <GlassSurface dark strong radius={24} style={s.heroGlass}>
+        <GlassSurface strong radius={24} style={s.heroGlass}>
         <View style={s.hero}>
           <Text style={s.heroLabel}>Coin balance</Text>
           <View style={s.heroRow}><Coin size={28} /><Text testID="wallet-coin-balance" style={s.heroNum}>{(d?.coins ?? 0).toLocaleString("en-US")}</Text></View>
@@ -199,7 +199,7 @@ export default function WalletScreen() {
               <Text style={{ fontFamily: font, color: colors.muted, marginVertical: spacing.sm }}>Gifts from VlBΞ. Turn them into coins to gift other streamers, or use them to speed up your next cash-out.</Text>
               <View style={s.row}>
                 <Pressable testID="convert-to-coins" style={[s.convertBtn, { backgroundColor: colors.brandPrimary }]} disabled={converting} onPress={() => convert("coins")}><Text style={s.convertTxt}>Turn into coins</Text></Pressable>
-                <Pressable testID="convert-to-boost" style={[s.convertBtn, { borderColor: colors.brandPrimary, borderWidth: 1 }]} disabled={converting} onPress={() => convert("boost")}><Text style={[s.convertTxt, { color: colors.brandPrimary }]}>Faster cash-out</Text></Pressable>
+                <Pressable testID="convert-to-boost" style={[s.convertBtn, { borderColor: colors.brandPrimary, borderWidth: 1 }]} disabled={converting} onPress={() => convert("boost")}><Text style={[s.convertTxt, { color: colors.onSurface }]}>Faster cash-out</Text></Pressable>
               </View>
             </View>
           )}
@@ -248,11 +248,11 @@ const useStyles = makeStyles((c) => ({
   root: { flex: 1, backgroundColor: c.surface },
   heroGlass: { borderWidth: 1, borderColor: "rgba(212,175,55,0.5)" },
   hero: { padding: spacing.xl, gap: spacing.xs },
-  heroLabel: { color: BRAND.pearl, opacity: 0.7, fontFamily: font, fontSize: 13 },
+  heroLabel: { color: c.onSurface, fontFamily: font, fontSize: 13 },
   heroRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
-  heroNum: { color: BRAND.liquidGold, fontFamily: font, fontWeight: "800", fontSize: 36 },
-  heroSub: { color: BRAND.pearl, opacity: 0.7, fontFamily: font, fontSize: 12 },
-  pending: { color: c.onSurfaceInverse, fontFamily: font, fontWeight: "700", fontSize: 13, marginTop: spacing.sm },
+  heroNum: { color: c.onSurface, fontFamily: font, fontWeight: "800", fontSize: 36 },
+  heroSub: { color: c.muted, fontFamily: font, fontSize: 12 },
+  pending: { color: c.onSurface, fontFamily: font, fontWeight: "700", fontSize: 13, marginTop: spacing.sm },
   section: { fontFamily: font, fontWeight: "800", fontSize: 13, color: c.muted, textTransform: "uppercase", letterSpacing: 0.6, marginBottom: -spacing.sm },
   packs: { flexDirection: "row", flexWrap: "wrap", gap: spacing.md },
   pack: { width: "47%", flexGrow: 1, backgroundColor: c.surfaceSecondary, borderRadius: radius.lg, borderWidth: 1, borderColor: c.border, padding: spacing.lg, alignItems: "center", gap: 4 },

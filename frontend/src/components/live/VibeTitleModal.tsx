@@ -3,13 +3,15 @@ import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleShee
 
 import { Icon } from "@/src/components/ui";
 import { LUX } from "@/src/liveUI";
-import { font, radius, spacing } from "@/src/theme";
+import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 
 // "Name Your Vibe": required stream title pop-up before going live, also used to edit the title mid-live.
 export function VibeTitleModal({ visible, initialTitle, initialCategory, categories, mode = "start", busy, onCancel, onSubmit }: {
   visible: boolean; initialTitle: string; initialCategory?: string; categories?: string[]; mode?: "start" | "edit"; busy?: boolean;
   onCancel: () => void; onSubmit: (title: string, category?: string) => void;
 }) {
+  const st = useStyles();
+  const { colors } = useTheme();
   const [title, setTitle] = useState(initialTitle);
   const [cat, setCat] = useState(initialCategory ?? categories?.[0] ?? "");
   useEffect(() => {
@@ -24,20 +26,20 @@ export function VibeTitleModal({ visible, initialTitle, initialCategory, categor
       <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={st.dim}>
         <View testID="vibe-title-modal" accessibilityViewIsModal style={st.card}>
           <View style={st.head}>
-            <View style={st.iconWrap}><Icon name="sparkles" size={20} color={LUX.gold} /></View>
+            <View style={st.iconWrap}><Icon name="sparkles" size={20} color={colors.onSurface} /></View>
             <View style={{ flex: 1, minWidth: 0 }}>
               <Text style={st.title}>Name Your Vibe</Text>
               <Text style={st.sub}>Give viewers a reason to join your live.</Text>
             </View>
             <Pressable testID="vibe-title-close" accessibilityRole="button" accessibilityLabel="Cancel" hitSlop={10} onPress={onCancel} style={st.close}>
-              <Icon name="close" size={20} color={LUX.pearl} />
+              <Icon name="close" size={20} color={colors.onSurface} />
             </Pressable>
           </View>
           <View style={st.inputWrap}>
             <TextInput testID="vibe-title-input" value={title} onChangeText={(t) => setTitle(t.slice(0, 100))} placeholder="e.g. Late night vibes & good music"
-              placeholderTextColor={LUX.muted} style={st.input} maxLength={100} autoFocus returnKeyType="done" onSubmitEditing={start}
+              placeholderTextColor={colors.muted} style={st.input} maxLength={100} autoFocus returnKeyType="done" onSubmitEditing={start}
               accessibilityLabel="Stream title" />
-            <Text testID="vibe-title-count" style={[st.count, title.length >= 100 && { color: LUX.live }]}>{title.length}/100</Text>
+            <Text testID="vibe-title-count" style={[st.count, title.length >= 100 && { color: colors.error }]}>{title.length}/100</Text>
           </View>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={st.cats} keyboardShouldPersistTaps="handled">
             <Text style={st.catsLabel}>Category</Text>
@@ -46,7 +48,7 @@ export function VibeTitleModal({ visible, initialTitle, initialCategory, categor
               return (
                 <Pressable key={c} testID={`vibe-title-cat-${c}`} accessibilityRole="button" accessibilityState={{ selected: on }} onPress={() => setCat(c)}
                   style={[st.chip, on && st.chipOn]}>
-                  <Text style={[st.chipText, on && { color: LUX.gold }]}>{c}</Text>
+                  <Text style={[st.chipText, on && { color: colors.onGold }]}>{c}</Text>
                 </Pressable>
               );
             })}
@@ -67,27 +69,27 @@ export function VibeTitleModal({ visible, initialTitle, initialCategory, categor
   );
 }
 
-const st = StyleSheet.create({
-  dim: { flex: 1, backgroundColor: "rgba(0,0,0,0.62)", justifyContent: "center", padding: spacing.lg },
+const useStyles = makeStyles((c) => ({
+  dim: { flex: 1, backgroundColor: c.scrim, justifyContent: "center", padding: spacing.lg },
   card: { alignSelf: "center", width: "100%", maxWidth: 420, borderRadius: 26, padding: spacing.lg, gap: spacing.md,
-    backgroundColor: "rgba(12,11,9,0.94)", borderWidth: 1, borderColor: "rgba(212,175,55,0.55)",
-    shadowColor: "#000000", shadowOpacity: 0.45, shadowRadius: 18, shadowOffset: { width: 0, height: 8 }, elevation: 12 },
+    backgroundColor: c.surface, borderWidth: 1, borderColor: c.accent4,
+    shadowColor: c.scrim, shadowOpacity: 0.45, shadowRadius: 18, shadowOffset: { width: 0, height: 8 }, elevation: 12 },
   head: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
-  iconWrap: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(212,175,55,0.16)", borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(212,175,55,0.5)" },
-  title: { color: LUX.pearl, fontFamily: font, fontWeight: "800", fontSize: 20, letterSpacing: 0.2 },
-  sub: { color: LUX.muted, fontFamily: font, fontSize: 13, marginTop: 1 },
+  iconWrap: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: c.surfaceTertiary, borderWidth: StyleSheet.hairlineWidth, borderColor: c.accent4 },
+  title: { color: c.onSurface, fontFamily: font, fontWeight: "800", fontSize: 20, letterSpacing: 0.2 },
+  sub: { color: c.muted, fontFamily: font, fontSize: 13, marginTop: 1 },
   close: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center" },
-  inputWrap: { borderRadius: 18, borderWidth: 1, borderColor: "rgba(212,175,55,0.4)", backgroundColor: "rgba(245,245,245,0.07)", paddingHorizontal: spacing.md, paddingTop: spacing.sm, paddingBottom: 6 },
-  input: { color: LUX.pearl, fontFamily: font, fontSize: 16, minHeight: 46, paddingVertical: 6 },
-  count: { alignSelf: "flex-end", color: LUX.muted, fontFamily: font, fontSize: 11 },
+  inputWrap: { borderRadius: 18, borderWidth: 1, borderColor: c.border, backgroundColor: c.surfaceTertiary, paddingHorizontal: spacing.md, paddingTop: spacing.sm, paddingBottom: 6 },
+  input: { color: c.onSurface, fontFamily: font, fontSize: 16, minHeight: 46, paddingVertical: 6 },
+  count: { alignSelf: "flex-end", color: c.muted, fontFamily: font, fontSize: 11 },
   cats: { alignItems: "center", gap: 8, paddingRight: spacing.md },
-  catsLabel: { color: LUX.muted, fontFamily: font, fontSize: 12, fontWeight: "700", marginRight: 2 },
-  chip: { minHeight: 36, paddingHorizontal: 12, borderRadius: 18, justifyContent: "center", borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(245,245,245,0.2)", backgroundColor: "rgba(245,245,245,0.06)" },
-  chipOn: { borderColor: LUX.gold, backgroundColor: "rgba(212,175,55,0.2)" },
-  chipText: { color: LUX.pearl, fontFamily: font, fontWeight: "700", fontSize: 13 },
+  catsLabel: { color: c.muted, fontFamily: font, fontSize: 12, fontWeight: "700", marginRight: 2 },
+  chip: { minHeight: 36, paddingHorizontal: 12, borderRadius: 18, justifyContent: "center", borderWidth: StyleSheet.hairlineWidth, borderColor: c.border, backgroundColor: c.surfaceTertiary },
+  chipOn: { borderColor: c.accent4, backgroundColor: c.accent4 },
+  chipText: { color: c.onSurface, fontFamily: font, fontWeight: "700", fontSize: 13 },
   actions: { flexDirection: "row", alignItems: "center", gap: spacing.sm, marginTop: 2 },
-  cancel: { flex: 1, minHeight: 48, borderRadius: radius.pill, alignItems: "center", justifyContent: "center", borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(245,245,245,0.22)" },
-  cancelText: { color: LUX.pearl, fontFamily: font, fontWeight: "700", fontSize: 15 },
-  go: { flex: 1.4, minHeight: 48, borderRadius: radius.pill, alignItems: "center", justifyContent: "center", backgroundColor: LUX.gold, borderWidth: 1, borderColor: "rgba(255,240,190,0.65)" },
-  goText: { color: LUX.obsidian, fontFamily: font, fontWeight: "900", fontSize: 15 },
-});
+  cancel: { flex: 1, minHeight: 48, borderRadius: radius.pill, alignItems: "center", justifyContent: "center", borderWidth: StyleSheet.hairlineWidth, borderColor: c.borderStrong },
+  cancelText: { color: c.onSurface, fontFamily: font, fontWeight: "700", fontSize: 15 },
+  go: { flex: 1.4, minHeight: 48, borderRadius: radius.pill, alignItems: "center", justifyContent: "center", backgroundColor: c.accent4, borderWidth: 1, borderColor: c.accent4 },
+  goText: { color: c.onGold, fontFamily: font, fontWeight: "900", fontSize: 15 },
+}));

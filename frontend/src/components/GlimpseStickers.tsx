@@ -11,8 +11,7 @@ import { Icon, toast } from "@/src/components/ui";
 import { LiquidGlassBottomSheet } from "@/src/glass";
 import { useMaterial } from "@/src/glass/Surface";
 import type { Sticker } from "@/src/glimpses";
-import { LUX } from "@/src/liveUI";
-import { font, spacing } from "@/src/theme";
+import { contrastInk, font, makeStyles, readableAccent, spacing, useTheme } from "@/src/theme";
 
 const GIPHY_KEY = process.env.EXPO_PUBLIC_GIPHY_API_KEY;
 
@@ -38,8 +37,15 @@ function left(ms: number) {
 }
 
 // One sticker on a Glimpse. `gid` = live Glimpse (interactive); without it the sticker is a preview in the editor.
+function useStickerTheme() {
+  const st = useStyles();
+  const { colors, scheme } = useTheme();
+  return { st, colors, LUX: { obsidian: contrastInk(colors.accent4), gold: readableAccent(colors.accent4, scheme), muted: colors.muted, pearl: colors.onSurface } };
+}
+
 export function StickerView({ s, gid, mine, onChanged, onFocusInput }: { s: Sticker; gid?: string; mine?: boolean; onChanged?: () => void; onFocusInput?: (on: boolean) => void }) {
   const router = useRouter();
+  const { st, colors, LUX } = useStickerTheme();
   const now = useNow(s.type === "countdown");
   const [ans, setAns] = useState("");
   const [busy, setBusy] = useState(false);
@@ -114,6 +120,7 @@ type GifHit = { id: string; images: { fixed_width_small?: { url: string; width: 
 
 function GifPicker({ visible, onClose, onPick }: { visible: boolean; onClose: () => void; onPick: (s: Sticker) => void }) {
   const m = useMaterial();
+  const { st } = useStickerTheme();
   const { user } = useAuth();
   const [q, setQ] = useState("");
   const [term, setTerm] = useState("");
@@ -161,6 +168,7 @@ const KINDS = [
 // Sticker tray + editors for the create screen.
 export function StickerTray({ stickers, onChange }: { stickers: Sticker[]; onChange: (s: Sticker[]) => void }) {
   const m = useMaterial();
+  const { st, colors, LUX } = useStickerTheme();
   const [open, setOpen] = useState<"" | (typeof KINDS)[number][0]>("");
   const [a, setA] = useState("");
   const [opts, setOpts] = useState(["", ""]);
@@ -233,30 +241,33 @@ export function StickerTray({ stickers, onChange }: { stickers: Sticker[]; onCha
   );
 }
 
-const st = StyleSheet.create({
-  card: { minWidth: 220, maxWidth: 300, gap: 6, padding: spacing.md, borderRadius: 18, backgroundColor: "rgba(10,10,10,0.72)", borderWidth: StyleSheet.hairlineWidth, borderColor: LUX.line },
+const useStyles = makeStyles((c) => {
+  const LUX = { obsidian: contrastInk(c.accent4), gold: c.accent4, muted: c.muted, pearl: c.onSurface, line: c.border, lineSoft: c.border };
+  return {
+  card: { minWidth: 220, maxWidth: 300, gap: 6, padding: spacing.md, borderRadius: 18, backgroundColor: c.surfaceSecondary, borderWidth: StyleSheet.hairlineWidth, borderColor: LUX.line },
   q: { color: LUX.pearl, fontFamily: font, fontWeight: "900", fontSize: 16, textAlign: "center" },
   opt: { minHeight: 44, borderRadius: 14, justifyContent: "center", paddingHorizontal: spacing.md, borderWidth: 1, borderColor: LUX.lineSoft, overflow: "hidden", flexDirection: "row", alignItems: "center" },
   fill: { position: "absolute", left: 0, top: 0, bottom: 0, backgroundColor: "rgba(212,175,55,0.35)" },
   optText: { flex: 1, color: LUX.pearl, fontFamily: font, fontWeight: "800", fontSize: 14 },
-  pct: { color: LUX.gold, fontFamily: font, fontWeight: "900", fontSize: 13 },
+  pct: { color: LUX.pearl, fontFamily: font, fontWeight: "900", fontSize: 13 },
   meta: { color: LUX.muted, fontFamily: font, fontSize: 12, textAlign: "center" },
   ansRow: { flexDirection: "row", alignItems: "center", gap: 6 },
-  ans: { flex: 1, minHeight: 44, borderRadius: 14, paddingHorizontal: spacing.md, color: LUX.pearl, fontFamily: font, backgroundColor: "rgba(255,255,255,0.08)" },
+  ans: { flex: 1, minHeight: 44, borderRadius: 14, paddingHorizontal: spacing.md, color: LUX.pearl, fontFamily: font, backgroundColor: c.surfaceTertiary },
   send: { width: 40, height: 40, borderRadius: 20, backgroundColor: LUX.gold, alignItems: "center", justifyContent: "center" },
-  chip: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 40, paddingHorizontal: 14, borderRadius: 20, backgroundColor: "rgba(10,10,10,0.72)", borderWidth: StyleSheet.hairlineWidth, borderColor: LUX.gold },
+  chip: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 40, paddingHorizontal: 14, borderRadius: 20, backgroundColor: c.surfaceSecondary, borderWidth: StyleSheet.hairlineWidth, borderColor: LUX.gold },
   chipText: { color: LUX.pearl, fontFamily: font, fontWeight: "800", fontSize: 14 },
   cover: { width: 24, height: 24, borderRadius: 4 },
-  count: { color: LUX.gold, fontFamily: font, fontWeight: "900", fontSize: 24, textAlign: "center" },
+  count: { color: LUX.pearl, fontFamily: font, fontWeight: "900", fontSize: 24, textAlign: "center" },
   search: { minHeight: 46, borderRadius: 16, paddingHorizontal: spacing.md, fontFamily: font, fontSize: 15, borderWidth: StyleSheet.hairlineWidth },
   powered: { fontFamily: font, fontWeight: "700", fontSize: 11, textAlign: "right" },
   gifCell: { flex: 1 / 3, aspectRatio: 1, margin: 2, borderRadius: 8, overflow: "hidden", backgroundColor: "rgba(127,127,127,0.2)" },
   label: { color: LUX.muted, fontFamily: font, fontWeight: "800", fontSize: 12, letterSpacing: 1 },
   tray: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
-  trayBtn: { width: "31%", minHeight: 56, borderRadius: 16, alignItems: "center", justifyContent: "center", gap: 2, backgroundColor: "rgba(245,245,245,0.06)", borderWidth: StyleSheet.hairlineWidth, borderColor: LUX.line },
+  trayBtn: { width: "31%", minHeight: 56, borderRadius: 16, alignItems: "center", justifyContent: "center", gap: 2, backgroundColor: c.surfaceSecondary, borderWidth: StyleSheet.hairlineWidth, borderColor: LUX.line },
   trayText: { color: LUX.pearl, fontFamily: font, fontWeight: "700", fontSize: 12, flexShrink: 1 },
   addedRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", minHeight: 40, paddingHorizontal: spacing.md, borderRadius: 12, backgroundColor: "rgba(212,175,55,0.12)" },
   link: { minHeight: 44, justifyContent: "center" },
   addBtn: { minHeight: 50, borderRadius: 25, backgroundColor: LUX.gold, alignItems: "center", justifyContent: "center" },
   addText: { color: LUX.obsidian, fontFamily: font, fontWeight: "900", fontSize: 15 },
+  };
 });

@@ -7,7 +7,7 @@ import { Alert, Dimensions, FlatList, Platform, Pressable, RefreshControl, Scrol
 import { api, imgSrc, PageStyle, Post, StreamerInfo, User } from "@/src/api";
 import { useAuth } from "@/src/auth";
 import { AdminBanSheet, BlockSheet } from "@/src/components/Contacts";
-import { MySpaceSections, pageInk, ThemeBackdrop } from "@/src/components/MySpace";
+import { contrastInk, MySpaceSections, pageInk, ThemeBackdrop } from "@/src/components/MySpace";
 import { FamilyBadge } from "@/src/components/FamilyEmblem";
 import { SharedSchemeButton } from "@/src/components/SharedScheme";
 import { ReportSheet, ReportTarget } from "@/src/components/ReportSheet";
@@ -78,7 +78,7 @@ export function ProfileView({ uid, bottomPad = 0 }: { uid: string; bottomPad?: n
         {p.badges.map((b) => (
           <View key={b.id} testID={`badge-${b.id}`} style={[s.badge, !b.earned && { opacity: 0.35 }]}>
             <View style={[s.badgeIcon, { backgroundColor: b.earned ? b.color : colors.surfaceTertiary }]}>
-              <Icon name={(b.earned ? b.icon : "lock-closed") as any} size={18} color={b.earned ? "#FFFFFF" : colors.muted} />
+              <Icon name={(b.earned ? b.icon : "lock-closed") as any} size={18} color={b.earned ? contrastInk(b.color) : colors.muted} />
             </View>
             <Text numberOfLines={1} style={s.badgeName}>{b.name}</Text>
             <Text style={s.badgeLv}>{b.earned ? "Earned" : `Lv ${b.level}`}</Text>
@@ -224,7 +224,7 @@ export function ProfileView({ uid, bottomPad = 0 }: { uid: string; bottomPad?: n
           {!!item.source && <View style={s.srcDot}><Icon name={item.source === "instagram" ? "logo-instagram" : "logo-facebook"} size={14} color={colors.onSurface} /></View>}
           {!!(item as any).auto_hidden && (
             <View testID={`grid-hidden-${item.post_id}`} style={[s.srcDot, { left: 6, right: undefined, top: undefined, bottom: 6, backgroundColor: colors.error }]}>
-              <Icon name="eye-off" size={14} color="#FFFFFF" />
+              <Icon name="eye-off" size={14} color={colors.onError} />
             </View>
           )}
         </Pressable>

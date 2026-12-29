@@ -4,13 +4,14 @@ import { ActivityIndicator, Pressable, Text } from "react-native";
 
 import { api, User } from "@/src/api";
 import { toast } from "@/src/components/ui";
-import { font, radius, spacing } from "@/src/theme";
+import { font, radius, spacing, useTheme } from "@/src/theme";
 
 // Fixed gold so it pops on both the dark live overlay and the themed cards.
 const GOLD = "#F5B301";
 
 // One tap: post a "thank you" shoutout card for a top gifter and let them know.
 export function ShoutoutButton({ fan }: { fan: User; dark?: boolean }) {
+  const { colors } = useTheme();
   const qc = useQueryClient();
   const [state, setState] = useState<"idle" | "busy" | "done">("idle");
   const go = async () => {
@@ -28,8 +29,8 @@ export function ShoutoutButton({ fan }: { fan: User; dark?: boolean }) {
   return (
     <Pressable testID={`shoutout-${fan.user_id}`} disabled={state !== "idle"} onPress={go}
       style={{ minHeight: 44, paddingHorizontal: spacing.md, borderRadius: radius.pill, backgroundColor: GOLD, justifyContent: "center", opacity: state === "done" ? 0.6 : 1 }}>
-      {state === "busy" ? <ActivityIndicator color="#000000" /> : (
-        <Text style={{ fontFamily: font, fontWeight: "800", fontSize: 13, color: "#000000" }}>{state === "done" ? "Thanked ✓" : "Thank them"}</Text>
+      {state === "busy" ? <ActivityIndicator color={colors.onGold} /> : (
+        <Text style={{ fontFamily: font, fontWeight: "800", fontSize: 13, color: colors.onGold }}>{state === "done" ? "Thanked ✓" : "Thank them"}</Text>
       )}
     </Pressable>
   );

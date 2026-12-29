@@ -59,5 +59,5 @@ const useStyles = makeStyles((c) => ({
   outcome: { fontFamily: font, fontWeight: "800", fontSize: 13 },
   meta: { fontFamily: font, fontSize: 12, color: c.muted },
   empty: { fontFamily: font, color: c.muted, textAlign: "center", marginTop: spacing.xl },
-  badge: { fontFamily: font, fontWeight: "900", fontSize: 10, color: "#FFFFFF", paddingHorizontal: 6, paddingVertical: 2, borderRadius: radius.pill, overflow: "hidden" },
+  badge: { fontFamily: font, fontWeight: "900", fontSize: 10, color: c.onSuccess, paddingHorizontal: 6, paddingVertical: 2, borderRadius: radius.pill, overflow: "hidden" },
 }));

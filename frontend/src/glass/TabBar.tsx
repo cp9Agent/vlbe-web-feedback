@@ -7,7 +7,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { glassHaptic, SPRING } from "@/src/glass/materials";
 import { GlassSurface, useMaterial } from "@/src/glass/Surface";
 import { FLOAT_TAB_H } from "@/src/navigation";
-import { font } from "@/src/theme";
+import { font, useTheme } from "@/src/theme";
 
 // Tab bar tucks away while scrolling down through content and returns on scroll up.
 let hidden = false;
@@ -32,6 +32,7 @@ export function FloatingGlassTabBar({ items, activeId, onPress, testIDPrefix = "
   items: FloatingTabItem[]; activeId: string | null; onPress: (id: string) => void; testIDPrefix?: string; zIndex?: number; animatedStyle?: any;
 }) {
   const m = useMaterial();
+  const { colors } = useTheme();
   const insets = useSafeAreaInsets();
   const [w, setW] = useState(0);
   const n = Math.max(1, items.length);
@@ -68,7 +69,7 @@ export function FloatingGlassTabBar({ items, activeId, onPress, testIDPrefix = "
                 style={t.item} onPress={() => { glassHaptic(); onPress(it.id); }}>
                 <View style={t.iconWrap}>
                   <Ionicons name={(focused ? it.icon : `${it.icon}-outline`) as any} size={22} color={color} />
-                  {!!it.badge && <View style={t.badge}><Text style={t.badgeText}>{it.badge}</Text></View>}
+                  {!!it.badge && <View style={[t.badge, { backgroundColor: colors.live }]}><Text style={[t.badgeText, { color: colors.onLive }]}>{it.badge}</Text></View>}
                 </View>
                 <Text numberOfLines={1} allowFontScaling={false} style={[t.label, { color, fontWeight: focused ? "800" : "600" }]}>{it.label}</Text>
               </Pressable>
@@ -119,6 +120,6 @@ const t = StyleSheet.create({
   item: { flex: 1, minWidth: 44, height: FLOAT_TAB_H, alignItems: "center", justifyContent: "center", gap: 2 },
   iconWrap: { width: 26, height: 24, alignItems: "center", justifyContent: "center" },
   label: { fontFamily: font, fontSize: 10, letterSpacing: 0.2, textAlign: "center" },
-  badge: { position: "absolute", top: -4, right: -10, minWidth: 16, height: 16, borderRadius: 8, backgroundColor: "#E5484D", alignItems: "center", justifyContent: "center", paddingHorizontal: 3 },
-  badgeText: { color: "#F8F8FF", fontFamily: font, fontWeight: "900", fontSize: 9 },
+  badge: { position: "absolute", top: -4, right: -10, minWidth: 16, height: 16, borderRadius: 8, alignItems: "center", justifyContent: "center", paddingHorizontal: 3 },
+  badgeText: { fontFamily: font, fontWeight: "900", fontSize: 9 },
 });

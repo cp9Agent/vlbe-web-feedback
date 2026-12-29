@@ -12,7 +12,7 @@ import { NotifySettings } from "@/src/components/Notify";
 import { PalettePicker, WallpaperPicker } from "@/src/components/Appearance";
 import { GlassAppearancePicker } from "@/src/glass/AppearancePicker";
 import { Avatar, Button, Header, Icon, IconButton, toast } from "@/src/components/ui";
-import { font, makeStyles, radius, setColorScheme, spacing, useTheme } from "@/src/theme";
+import { contrastInk, font, makeStyles, radius, setColorScheme, spacing, useTheme } from "@/src/theme";
 import { storage } from "@/src/utils/storage";
 import { PrivacyChoices } from "@/src/components/PrivacyChoices";
 import { VideoQualityPicker } from "@/src/components/VideoQualityPicker";
@@ -162,8 +162,8 @@ export default function Settings() {
         <View style={s.segment}>
           {MODES.map((m) => (
             <Pressable key={m.id} testID={`theme-${m.id}`} onPress={() => pick(m.id)} style={[s.seg, mode === m.id && s.segOn]}>
-              <Icon name={m.icon} size={18} color={mode === m.id ? colors.surface : colors.onSurface} />
-              <Text style={[s.segText, mode === m.id && { color: colors.surface }]}>{m.label}</Text>
+              <Icon name={m.icon} size={18} color={mode === m.id ? contrastInk(colors.accent4) : colors.onSurface} />
+              <Text style={[s.segText, mode === m.id && { color: contrastInk(colors.accent4) }]}>{m.label}</Text>
             </Pressable>
           ))}
         </View>
@@ -382,7 +382,7 @@ const useStyles = makeStyles((c) => ({
   section: { fontFamily: font, fontWeight: "800", fontSize: 13, color: c.muted, textTransform: "uppercase", letterSpacing: 0.6, marginBottom: -spacing.sm },
   segment: { flexDirection: "row", backgroundColor: c.surfaceTertiary, borderRadius: radius.pill, padding: 4 },
   seg: { flex: 1, height: 44, borderRadius: radius.pill, flexDirection: "row", gap: 6, alignItems: "center", justifyContent: "center" },
-  segOn: { backgroundColor: c.onSurface },
+  segOn: { backgroundColor: c.accent4 },
   segText: { fontFamily: font, fontWeight: "700", fontSize: 14, color: c.onSurface },
   card: { backgroundColor: c.surfaceSecondary, borderRadius: radius.lg, borderWidth: 1, borderColor: c.border, padding: spacing.lg, gap: spacing.md },
   row: { flexDirection: "row", gap: spacing.md, alignItems: "flex-start" },
@@ -396,7 +396,7 @@ const useStyles = makeStyles((c) => ({
   small: { fontFamily: font, fontSize: 12, color: c.muted, lineHeight: 17 },
   dot: { width: 10, height: 10, borderRadius: 5 },
   badge: { position: "absolute", top: -6, right: -4, minWidth: 24, height: 24, borderRadius: 12, alignItems: "center", justifyContent: "center", paddingHorizontal: 6 },
-  badgeText: { fontFamily: font, fontWeight: "900", fontSize: 12, color: "#FFFFFF" },
+  badgeText: { fontFamily: font, fontWeight: "900", fontSize: 12, color: c.onError },
   backdrop: { flex: 1, backgroundColor: c.scrim },
   sheetWrap: { position: "absolute", left: 0, right: 0, bottom: 0 },
   sheet: { backgroundColor: c.surface, borderTopLeftRadius: radius.lg, borderTopRightRadius: radius.lg, padding: spacing.xl, gap: spacing.md },

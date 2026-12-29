@@ -65,7 +65,7 @@ export default function Admin() {
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.segment}>
         {TABS.map((t) => (
           <Pressable key={t} testID={`admin-tab-${t.toLowerCase()}`} onPress={() => setTab(t)} style={[s.seg, { paddingHorizontal: spacing.md }, tab === t && s.segOn]}>
-            <Text numberOfLines={1} style={[s.segText, tab === t && { color: colors.surface }]}>{t}</Text>
+            <Text numberOfLines={1} style={[s.segText, tab === t && { color: colors.onBrandPrimary }]}>{t}</Text>
           </Pressable>
         ))}
       </ScrollView>
@@ -127,7 +127,7 @@ export default function Admin() {
         />
       )}
       <Pressable testID="admin-perf-lab" onPress={() => router.push("/perf-lab" as any)} style={{ minHeight: 48, justifyContent: "center", paddingHorizontal: 16, marginHorizontal: 16, marginVertical: 8, borderRadius: 12, borderWidth: 1, borderColor: "#D4AF37" }}>
-        <Text style={{ fontWeight: "800", color: "#D4AF37" }}>⚡ Vibe Performance Lab · device tests, overlay, crash log</Text>
+                    <Text style={{ fontWeight: "800", color: colors.onSurface }}>⚡ Vibe Performance Lab · device tests, overlay, crash log</Text>
       </Pressable>
       {tab === "Performance" && <AdminPerfDashboard />}
       {tab === "Payouts" && (
@@ -325,7 +325,7 @@ const useStyles = makeStyles((c) => ({
   root: { flex: 1, backgroundColor: c.surface },
   segment: { flexDirection: "row", backgroundColor: c.surfaceTertiary, borderRadius: radius.pill, padding: 4, marginHorizontal: spacing.lg },
   seg: { height: 44, borderRadius: radius.pill, alignItems: "center", justifyContent: "center" },
-  segOn: { backgroundColor: c.onSurface },
+  segOn: { backgroundColor: c.brandPrimary },
   segText: { fontFamily: font, fontWeight: "700", fontSize: 12, color: c.onSurface },
   search: { flexDirection: "row", alignItems: "center", gap: spacing.sm, height: 44, borderRadius: radius.md, backgroundColor: c.surfaceTertiary, paddingHorizontal: spacing.md, marginBottom: spacing.sm },
   input: { flex: 1, minWidth: 0, fontFamily: font, fontSize: 15, color: c.onSurface },

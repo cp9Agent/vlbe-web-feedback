@@ -22,7 +22,7 @@ import { LiquidGlassBottomSheet } from "@/src/glass";
 import { useMaterial } from "@/src/glass/Surface";
 import { GLIMPSE_BGS, type Sticker } from "@/src/glimpses";
 import { LUX } from "@/src/liveUI";
-import { font, spacing } from "@/src/theme";
+import { font, makeStyles, spacing, useTheme } from "@/src/theme";
 import { toFormDataPart, uploadForm } from "@/src/utils/upload";
 import { storage } from "@/src/utils/storage";
 
@@ -39,6 +39,12 @@ const ADJUST_KEYS: { key: keyof GlimpseEdit["adjustments"]; label: string }[] = 
   { key: "brightness", label: "Brightness" }, { key: "contrast", label: "Contrast" }, { key: "saturation", label: "Saturation" },
   { key: "exposure", label: "Exposure" }, { key: "warmth", label: "Warmth" }, { key: "sharpness", label: "Sharpness" },
 ];
+
+function useGlimpseEditTheme() {
+  const st = useStyles();
+  const { colors } = useTheme();
+  return { st, colors, th: colors, LUX: { obsidian: colors.onAccent, gold: colors.accent4, muted: colors.muted, pearl: colors.onSurface, line: colors.border, lineSoft: colors.border, glass: colors.surfaceSecondary, glassStrong: colors.surfaceSecondary, glassOn: colors.surfaceTertiary } };
+}
 
 function useAppActive() {
   const [active, setActive] = useState(() => AppState.currentState === "active" || AppState.currentState === "unknown");
@@ -130,6 +136,7 @@ function FullScreenPreview({ onClose, media, bg, edit, text, stickers, music, ha
 }) {
   const insets = useSafeAreaInsets();
   const appActive = useAppActive();
+  const { st, colors, LUX } = useGlimpseEditTheme();
   const [muted, setMuted] = useState(false);
   const [fsTime, setFsTime] = useState(0);
   const [fsPlaying, setFsPlaying] = useState(false);
@@ -695,6 +702,7 @@ export default function NewGlimpse() {
   ];
 
   const material = useMaterial();
+  const { st, colors, th, LUX } = useGlimpseEditTheme();
 
   return (
     <View style={[st.root, { paddingTop: insets.top }]}>
@@ -838,7 +846,7 @@ export default function NewGlimpse() {
         <View style={st.segment}>
           {([["all", "Everyone", "earth-outline"], ["close", "Close Friends", "star"]] as const).map(([k, l, ic]) => (
             <Pressable key={k} testID={`glimpse-audience-${k}`} accessibilityState={{ selected: audience === k }} onPress={() => setAudience(k)} style={[st.segBtn, audience === k && st.segOn]}>
-              <Icon name={ic} size={16} color={audience === k ? LUX.gold : LUX.pearl} /><Text style={[st.sourceText, audience === k && { color: LUX.gold }]}>{l}</Text>
+              <Icon name={ic} size={16} color={audience === k ? LUX.gold : LUX.pearl} /><Text style={[st.sourceText, audience === k && { color: LUX.pearl }]}>{l}</Text>
             </Pressable>
           ))}
         </View>
@@ -1153,6 +1161,7 @@ function CloseFriendsSheet({ visible, onClose, uid }: { visible: boolean; onClos
   const [sel, setSel] = useState<string[] | null>(null);
   const ids = sel ?? (cf.data ?? []).map((u) => u.user_id);
   const m = useMaterial();
+  const { st, colors } = useGlimpseEditTheme();
   const save = async () => {
     try { await api("/me/close-friends", { method: "PUT", body: { user_ids: ids } }); toast("Close Friends saved"); cf.refetch(); onClose(); } catch (e: any) { toast(e.message); }
   };
@@ -1166,7 +1175,7 @@ function CloseFriendsSheet({ visible, onClose, uid }: { visible: boolean; onClos
             <Pressable key={u.user_id} testID={`cf-${u.user_id}`} accessibilityState={{ checked: on }} onPress={() => setSel(on ? ids.filter((x) => x !== u.user_id) : [...ids, u.user_id])} style={st.cfRow}>
               <Avatar uri={u.avatar} name={u.name} size={36} />
               <Text style={[st.cfName, { color: m.text }]} numberOfLines={1}>{u.name}</Text>
-              <Icon name={on ? "checkmark-circle" : "ellipse-outline"} color={on ? "#22C55E" : undefined} />
+              <Icon name={on ? "checkmark-circle" : "ellipse-outline"} color={on ? colors.success : undefined} />
             </Pressable>
           );
         })}
@@ -1176,52 +1185,54 @@ function CloseFriendsSheet({ visible, onClose, uid }: { visible: boolean; onClos
   );
 }
 
-const st = StyleSheet.create({
-  root: { flex: 1, backgroundColor: LUX.obsidian },
+const useStyles = makeStyles((th) => {
+  const LUX = { obsidian: th.onAccent, gold: th.accent4, muted: th.muted, pearl: th.onSurface, line: th.border, lineSoft: th.border, glass: th.surfaceSecondary, glassStrong: th.surfaceSecondary, glassOn: th.surfaceTertiary };
+  return {
+  root: { flex: 1, backgroundColor: th.surface },
   head: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: spacing.sm },
   iconBtn: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
   title: { color: LUX.pearl, fontFamily: font, fontWeight: "800", fontSize: 17 },
   previewArea: { gap: spacing.xs, paddingBottom: spacing.xs },
-  canvas: { alignSelf: "center", borderRadius: 24, overflow: "hidden", borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(212,175,55,0.4)", backgroundColor: "#111" },
+  canvas: { alignSelf: "center", borderRadius: 24, overflow: "hidden", borderWidth: StyleSheet.hairlineWidth, borderColor: th.border, backgroundColor: th.surfaceSecondary },
   emptyHint: { ...StyleSheet.absoluteFill, alignItems: "center", justifyContent: "center", gap: spacing.sm, padding: spacing.lg },
   emptyText: { color: LUX.pearl, fontFamily: font, fontWeight: "700", fontSize: 13, textAlign: "center", opacity: 0.9 },
   textWrap: { ...StyleSheet.absoluteFill, alignItems: "center", justifyContent: "center", padding: spacing.lg },
   stickerWrap: { position: "absolute", left: 0, right: 0, bottom: spacing.md, alignItems: "center", gap: 4 },
   canvasText: { color: LUX.pearl, fontFamily: font, fontWeight: "900", fontSize: 24, textAlign: "center" },
-  canvasTextOver: { fontSize: 18, backgroundColor: "rgba(0,0,0,0.45)", paddingHorizontal: 10, paddingVertical: 4, borderRadius: 10, overflow: "hidden" },
+  canvasTextOver: { fontSize: 18, backgroundColor: th.surface, paddingHorizontal: 10, paddingVertical: 4, borderRadius: 10, overflow: "hidden" },
   floatTop: { position: "absolute", left: 8, right: 8, top: 8, flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start" },
   floatRow: { flexDirection: "row", gap: 6, flexWrap: "wrap", maxWidth: "58%", justifyContent: "flex-end" },
-  fab: { width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(10,10,10,0.68)", borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(212,175,55,0.45)" },
+  fab: { width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center", backgroundColor: th.surfaceSecondary, borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(212,175,55,0.45)" },
   drawPalette: { paddingHorizontal: spacing.md, paddingVertical: 2 },
-  drawSwatch: { width: 28, height: 28, borderRadius: 14, borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(245,245,245,0.4)" },
-  drawSize: { minHeight: 32, paddingHorizontal: 12, borderRadius: 16, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(10,10,10,0.68)", borderWidth: StyleSheet.hairlineWidth, borderColor: LUX.line },
+  drawSwatch: { width: 28, height: 28, borderRadius: 14, borderWidth: StyleSheet.hairlineWidth, borderColor: th.borderStrong },
+  drawSize: { minHeight: 32, paddingHorizontal: 12, borderRadius: 16, alignItems: "center", justifyContent: "center", backgroundColor: th.surfaceSecondary, borderWidth: StyleSheet.hairlineWidth, borderColor: LUX.line },
   drawSizeText: { color: LUX.pearl, fontFamily: font, fontWeight: "700", fontSize: 12 },
   toolRail: { flexGrow: 0 },
-  toolBtn: { width: 42, height: 42, borderRadius: 21, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(10,10,10,0.68)", borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(212,175,55,0.36)" },
+  toolBtn: { width: 42, height: 42, borderRadius: 21, alignItems: "center", justifyContent: "center", backgroundColor: th.surfaceSecondary, borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(212,175,55,0.36)" },
   toolBtnOn: { backgroundColor: LUX.gold, borderColor: LUX.gold },
   sources: { flexDirection: "row", gap: spacing.sm },
-  source: { flex: 1, minHeight: 56, borderRadius: 18, alignItems: "center", justifyContent: "center", gap: 4, backgroundColor: "rgba(245,245,245,0.06)", borderWidth: StyleSheet.hairlineWidth, borderColor: LUX.line },
+  source: { flex: 1, minHeight: 56, borderRadius: 18, alignItems: "center", justifyContent: "center", gap: 4, backgroundColor: th.surfaceSecondary, borderWidth: StyleSheet.hairlineWidth, borderColor: LUX.line },
   sourceText: { color: LUX.pearl, fontFamily: font, fontWeight: "700", fontSize: 13 },
   settingsBtn: { minHeight: 44, borderRadius: 14, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: LUX.gold },
-  input: { minHeight: 52, maxHeight: 110, color: LUX.pearl, fontFamily: font, fontSize: 15, borderRadius: 16, padding: spacing.md, backgroundColor: "rgba(245,245,245,0.06)", borderWidth: StyleSheet.hairlineWidth, borderColor: LUX.lineSoft },
+  input: { minHeight: 52, maxHeight: 110, color: LUX.pearl, fontFamily: font, fontSize: 15, borderRadius: 16, padding: spacing.md, backgroundColor: th.surfaceSecondary, borderWidth: StyleSheet.hairlineWidth, borderColor: LUX.lineSoft },
   swatch: { width: 42, height: 42, borderRadius: 21 },
   label: { color: LUX.muted, fontFamily: font, fontWeight: "800", fontSize: 12, letterSpacing: 1 },
   segment: { flexDirection: "row", gap: spacing.sm },
   segBtn: { flex: 1, minHeight: 46, borderRadius: 16, flexDirection: "row", gap: 6, alignItems: "center", justifyContent: "center", borderWidth: StyleSheet.hairlineWidth, borderColor: LUX.lineSoft },
   segOn: { borderColor: LUX.gold, backgroundColor: LUX.glassOn },
-  link: { color: LUX.gold, fontFamily: font, fontWeight: "700", fontSize: 14, minHeight: 44, textAlignVertical: "center" },
-  footer: { paddingHorizontal: spacing.md, paddingTop: spacing.xs, gap: spacing.xs, backgroundColor: "rgba(10,10,10,0.92)", borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: "rgba(212,175,55,0.25)" },
+  link: { color: LUX.pearl, fontFamily: font, fontWeight: "700", fontSize: 14, minHeight: 44, textAlignVertical: "center" },
+  footer: { paddingHorizontal: spacing.md, paddingTop: spacing.xs, gap: spacing.xs, backgroundColor: th.surface, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: "rgba(212,175,55,0.25)" },
   footerRow: { flexDirection: "row", gap: spacing.sm },
-  previewBtn: { minHeight: 50, borderRadius: 25, paddingHorizontal: spacing.lg, flexDirection: "row", gap: 6, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(10,10,10,0.6)", borderWidth: 1, borderColor: "rgba(212,175,55,0.55)" },
-  previewText: { color: LUX.gold, fontFamily: font, fontWeight: "800", fontSize: 15 },
+  previewBtn: { minHeight: 50, borderRadius: 25, paddingHorizontal: spacing.lg, flexDirection: "row", gap: 6, alignItems: "center", justifyContent: "center", backgroundColor: th.surfaceSecondary, borderWidth: 1, borderColor: "rgba(212,175,55,0.55)" },
+  previewText: { color: LUX.pearl, fontFamily: font, fontWeight: "800", fontSize: 15 },
   post: { flex: 1, minHeight: 50, borderRadius: 25, backgroundColor: LUX.gold, flexDirection: "row", gap: spacing.sm, alignItems: "center", justifyContent: "center", paddingHorizontal: spacing.md },
   postText: { color: LUX.obsidian, fontFamily: font, fontWeight: "900", fontSize: 15 },
   progressWrap: { gap: 3 },
   progressTrack: { height: 5, borderRadius: 3, backgroundColor: "rgba(245,245,245,0.16)", overflow: "hidden" },
   progressFill: { height: 5, backgroundColor: LUX.gold },
-  progressText: { color: LUX.gold, fontFamily: font, fontWeight: "700", fontSize: 11, textAlign: "center" },
+  progressText: { color: LUX.pearl, fontFamily: font, fontWeight: "700", fontSize: 11, textAlign: "center" },
   errorRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
-  errorText: { flex: 1, color: "#FF8A8A", fontFamily: font, fontSize: 12 },
+  errorText: { flex: 1, color: th.error, fontFamily: font, fontSize: 12 },
   retryBtn: { minHeight: 34, paddingHorizontal: spacing.md, borderRadius: 17, backgroundColor: LUX.gold, alignItems: "center", justifyContent: "center" },
   retryText: { color: LUX.obsidian, fontFamily: font, fontWeight: "900", fontSize: 12 },
   hint: { color: LUX.muted, fontFamily: font, fontSize: 12, textAlign: "center" },
@@ -1230,32 +1241,33 @@ const st = StyleSheet.create({
   sheetLabel: { fontFamily: font, fontWeight: "800", fontSize: 11, letterSpacing: 0.8 },
   sheetInput: { minHeight: 54, maxHeight: 110, borderRadius: 16, borderWidth: StyleSheet.hairlineWidth, padding: spacing.md, fontFamily: font, fontSize: 15 },
   wrapRow: { flexDirection: "row", flexWrap: "wrap", gap: spacing.xs, alignItems: "center" },
-  chip: { minHeight: 38, paddingHorizontal: 12, borderRadius: 19, flexDirection: "row", alignItems: "center", gap: 5, backgroundColor: "rgba(245,245,245,0.08)", borderWidth: StyleSheet.hairlineWidth, borderColor: LUX.line },
+  chip: { minHeight: 38, paddingHorizontal: 12, borderRadius: 19, flexDirection: "row", alignItems: "center", gap: 5, backgroundColor: th.surfaceSecondary, borderWidth: StyleSheet.hairlineWidth, borderColor: LUX.line },
   chipOn: { backgroundColor: LUX.gold, borderColor: LUX.gold },
   chipText: { color: LUX.pearl, fontFamily: font, fontWeight: "700", fontSize: 12 },
   slideRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
-  stepBtn: { width: 34, height: 34, borderRadius: 17, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(245,245,245,0.08)", borderWidth: StyleSheet.hairlineWidth, borderColor: LUX.line },
-  secondaryBtn: { minHeight: 44, borderRadius: 16, paddingHorizontal: spacing.md, flexDirection: "row", gap: spacing.sm, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(245,245,245,0.07)", borderWidth: StyleSheet.hairlineWidth, borderColor: LUX.line },
+  stepBtn: { width: 34, height: 34, borderRadius: 17, alignItems: "center", justifyContent: "center", backgroundColor: th.surfaceSecondary, borderWidth: StyleSheet.hairlineWidth, borderColor: LUX.line },
+  secondaryBtn: { minHeight: 44, borderRadius: 16, paddingHorizontal: spacing.md, flexDirection: "row", gap: spacing.sm, alignItems: "center", justifyContent: "center", backgroundColor: th.surfaceSecondary, borderWidth: StyleSheet.hairlineWidth, borderColor: LUX.line },
   secondaryText: { color: LUX.pearl, fontFamily: font, fontWeight: "700", fontSize: 14 },
   primaryBtn: { minHeight: 48, borderRadius: 24, paddingHorizontal: spacing.lg, flexDirection: "row", gap: spacing.sm, alignItems: "center", justifyContent: "center", backgroundColor: LUX.gold },
   primaryText: { color: LUX.obsidian, fontFamily: font, fontWeight: "900", fontSize: 15 },
-  colorSwatch: { width: 36, height: 36, borderRadius: 18, borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(245,245,245,0.4)" },
+  colorSwatch: { width: 36, height: 36, borderRadius: 18, borderWidth: StyleSheet.hairlineWidth, borderColor: th.borderStrong },
   emojiGrid: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm, justifyContent: "flex-start" },
-  emojiBtn: { width: 56, height: 56, borderRadius: 16, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(245,245,245,0.07)", borderWidth: StyleSheet.hairlineWidth, borderColor: LUX.line },
-  layerRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm, minHeight: 44, paddingHorizontal: spacing.sm, borderRadius: 12, borderWidth: StyleSheet.hairlineWidth, borderColor: LUX.line, backgroundColor: "rgba(245,245,245,0.05)" },
+  emojiBtn: { width: 56, height: 56, borderRadius: 16, alignItems: "center", justifyContent: "center", backgroundColor: th.surfaceSecondary, borderWidth: StyleSheet.hairlineWidth, borderColor: LUX.line },
+  layerRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm, minHeight: 44, paddingHorizontal: spacing.sm, borderRadius: 12, borderWidth: StyleSheet.hairlineWidth, borderColor: LUX.line, backgroundColor: th.surfaceTertiary },
   layerText: { flex: 1, fontFamily: font, fontWeight: "700", fontSize: 13 },
   layerDel: { width: 34, height: 34, borderRadius: 17, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(229,72,77,0.18)" },
-  clipChip: { minHeight: 46, minWidth: 82, paddingHorizontal: 10, borderRadius: 12, borderWidth: 1, borderColor: "rgba(245,245,245,0.2)", backgroundColor: "rgba(245,245,245,0.06)", alignItems: "center", justifyContent: "center" },
+  clipChip: { minHeight: 46, minWidth: 82, paddingHorizontal: 10, borderRadius: 12, borderWidth: 1, borderColor: th.border, backgroundColor: th.surfaceSecondary, alignItems: "center", justifyContent: "center" },
   clipText: { fontFamily: font, fontWeight: "800", fontSize: 12 },
   clipMeta: { color: LUX.muted, fontFamily: font, fontSize: 10 },
   musicBox: { gap: 3, padding: spacing.md, borderRadius: 14, backgroundColor: "rgba(212,175,55,0.1)", borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(212,175,55,0.4)" },
   musicTitle: { color: LUX.pearl, fontFamily: font, fontWeight: "800", fontSize: 14 },
   musicMeta: { color: LUX.muted, fontFamily: font, fontSize: 12 },
-  overlayBusy: { position: "absolute", alignSelf: "center", top: "45%", flexDirection: "row", gap: spacing.sm, alignItems: "center", padding: spacing.md, borderRadius: 18, backgroundColor: "rgba(10,10,10,0.85)", borderWidth: StyleSheet.hairlineWidth, borderColor: LUX.gold },
-  fsRoot: { flex: 1, backgroundColor: "#000" },
+  overlayBusy: { position: "absolute", alignSelf: "center", top: "45%", flexDirection: "row", gap: spacing.sm, alignItems: "center", padding: spacing.md, borderRadius: 18, backgroundColor: th.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: LUX.gold },
+  fsRoot: { flex: 1, backgroundColor: th.surface },
   fsTextWrap: { ...StyleSheet.absoluteFill, alignItems: "center", justifyContent: "center", padding: spacing.xl },
   fsText: { color: LUX.pearl, fontFamily: font, fontWeight: "900", fontSize: 28, textAlign: "center" },
   fsStickers: { position: "absolute", left: spacing.lg, right: spacing.lg, alignItems: "center", gap: spacing.sm },
   fsTop: { position: "absolute", top: 0, left: 0, right: 0, flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: spacing.md, gap: spacing.sm },
   fsTitle: { color: LUX.pearl, fontFamily: font, fontWeight: "800", fontSize: 15, flex: 1, textAlign: "center" },
+  };
 });

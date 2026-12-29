@@ -2,11 +2,7 @@ import { useEffect, useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 
 import { Icon } from "@/src/components/ui";
-import { font, radius, spacing } from "@/src/theme";
-
-// Over live video: fixed colors so it reads the same on any camera picture.
-const WHITE = "#FFFFFF";
-const GOLD = "#E2B04A";
+import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 
 const STEPS: { icon: any; title: string; body: string }[] = [
   { icon: "videocam", title: "Your camera & mic", body: "Flip the camera, mute yourself and guests with the mic buttons on the right. Tap again to unmute." },
@@ -19,6 +15,8 @@ const STEPS: { icon: any; title: string; body: string }[] = [
 
 // First live only: a short tutorial, then 3-2-1 and the live begins.
 export function LiveTutorial({ showTutorial, onDone }: { showTutorial: boolean; onDone: () => void }) {
+  const s = useStyles();
+  const { colors } = useTheme();
   const [step, setStep] = useState(showTutorial ? 0 : STEPS.length);
   const [count, setCount] = useState(3);
   const counting = step >= STEPS.length;
@@ -41,14 +39,14 @@ export function LiveTutorial({ showTutorial, onDone }: { showTutorial: boolean; 
   return (
     <View testID="live-tutorial" style={s.wrap}>
       <View style={s.card}>
-        <Icon name={st.icon} size={36} color={GOLD} />
+        <Icon name={st.icon} size={36} color={colors.onSurface} />
         <Text style={s.title}>{st.title}</Text>
         <Text style={s.body}>{st.body}</Text>
-        <View style={s.dots}>{STEPS.map((_, i) => <View key={i} style={[s.dot, i === step && { backgroundColor: GOLD, width: 18 }]} />)}</View>
+        <View style={s.dots}>{STEPS.map((_, i) => <View key={i} style={[s.dot, i === step && { backgroundColor: colors.accent4, width: 18 }]} />)}</View>
         <View style={{ flexDirection: "row", gap: spacing.sm, alignSelf: "stretch" }}>
           <Pressable testID="live-tutorial-skip" style={[s.btn, s.ghost]} onPress={() => setStep(STEPS.length)}><Text style={s.btnText}>Skip</Text></Pressable>
           <Pressable testID="live-tutorial-next" style={s.btn} onPress={() => setStep(step + 1)}>
-            <Text style={[s.btnText, { color: "#000000" }]}>{step === STEPS.length - 1 ? "Start my live" : "Next"}</Text>
+            <Text style={s.nextText}>{step === STEPS.length - 1 ? "Start my live" : "Next"}</Text>
           </Pressable>
         </View>
       </View>
@@ -56,16 +54,17 @@ export function LiveTutorial({ showTutorial, onDone }: { showTutorial: boolean; 
   );
 }
 
-const s = StyleSheet.create({
-  wrap: { ...StyleSheet.absoluteFill, backgroundColor: "rgba(0,0,0,0.7)", alignItems: "center", justifyContent: "center", padding: spacing.xl, zIndex: 50 },
-  card: { backgroundColor: "#17151C", borderRadius: radius.lg, padding: spacing.xl, alignItems: "center", gap: spacing.md, maxWidth: 380, width: "100%" },
-  title: { fontFamily: font, fontWeight: "900", fontSize: 20, color: WHITE, textAlign: "center" },
-  body: { fontFamily: font, fontSize: 15, lineHeight: 21, color: "rgba(255,255,255,0.85)", textAlign: "center" },
+const useStyles = makeStyles((c) => ({
+  wrap: { ...StyleSheet.absoluteFill, backgroundColor: c.surface + "E6", alignItems: "center", justifyContent: "center", padding: spacing.xl, zIndex: 50 },
+  card: { backgroundColor: c.surface, borderRadius: radius.lg, padding: spacing.xl, alignItems: "center", gap: spacing.md, maxWidth: 380, width: "100%", borderWidth: 1, borderColor: c.border },
+  title: { fontFamily: font, fontWeight: "900", fontSize: 20, color: c.onSurface, textAlign: "center" },
+  body: { fontFamily: font, fontSize: 15, lineHeight: 21, color: c.onSurface, textAlign: "center" },
   dots: { flexDirection: "row", gap: 6, marginVertical: spacing.sm },
-  dot: { width: 8, height: 8, borderRadius: 4, backgroundColor: "rgba(255,255,255,0.3)" },
-  btn: { flex: 1, minHeight: 48, borderRadius: radius.pill, backgroundColor: GOLD, alignItems: "center", justifyContent: "center" },
-  ghost: { backgroundColor: "transparent", borderWidth: 1, borderColor: "rgba(255,255,255,0.5)" },
-  btnText: { fontFamily: font, fontWeight: "800", fontSize: 15, color: WHITE },
-  count: { fontFamily: font, fontWeight: "900", fontSize: 140, color: WHITE },
-  sub: { fontFamily: font, fontWeight: "800", fontSize: 18, color: WHITE },
-});
+  dot: { width: 8, height: 8, borderRadius: 4, backgroundColor: c.borderStrong },
+  btn: { flex: 1, minHeight: 48, borderRadius: radius.pill, backgroundColor: c.accent4, alignItems: "center", justifyContent: "center" },
+  ghost: { backgroundColor: "transparent", borderWidth: 1, borderColor: c.borderStrong },
+  btnText: { fontFamily: font, fontWeight: "800", fontSize: 15, color: c.onSurface },
+  nextText: { fontFamily: font, fontWeight: "800", fontSize: 15, color: c.onGold },
+  count: { fontFamily: font, fontWeight: "900", fontSize: 140, color: c.onSurface },
+  sub: { fontFamily: font, fontWeight: "800", fontSize: 18, color: c.onSurface },
+}));

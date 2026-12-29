@@ -6,7 +6,7 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import Animated, { useAnimatedStyle, useSharedValue, withDelay, withRepeat, withTiming } from "react-native-reanimated";
 
 import { Icon } from "@/src/components/ui";
-import { font, radius, spacing } from "@/src/theme";
+import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 
 // Filter colors are artistic effects on top of video: identical in light and dark themes.
 type FilterDef = { id: string; name: string; group: "Beauty" | "Playful" | "Creative" | "Rare"; level: number; icon: IoniconsIconName; swatch: string[] };
@@ -89,6 +89,8 @@ export function FilterOverlay({ id }: { id?: string }) {
 }
 
 export function FilterPicker({ value, level, onChange }: { value: string; level: number; onChange: (id: string, locked: boolean, need: number) => void }) {
+  const pk = useStyles();
+  const { colors } = useTheme();
   return (
     <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }} contentContainerStyle={{ gap: spacing.sm, paddingHorizontal: spacing.lg }}>
       {FILTERS.map((f) => {
@@ -110,11 +112,11 @@ export function FilterPicker({ value, level, onChange }: { value: string; level:
   );
 }
 
-const pk = StyleSheet.create({
+const useStyles = makeStyles((c) => ({
   tile: { width: 56, height: 56, borderRadius: radius.md, overflow: "hidden", alignItems: "center", justifyContent: "center", borderWidth: 2, borderColor: "transparent" },
-  tileOn: { borderColor: "#FFFFFF" },
-  name: { color: "#FFFFFF", fontFamily: font, fontSize: 10, fontWeight: "600" },
-  lock: { color: "rgba(255,255,255,0.7)", fontFamily: font, fontSize: 9, marginTop: -2 },
-  rare: { position: "absolute", top: 2, right: 2, backgroundColor: "#F59E0B", borderRadius: 4, paddingHorizontal: 3 },
-  rareText: { color: "#000000", fontSize: 7, fontWeight: "900" },
-});
+  tileOn: { borderColor: c.accent4 },
+  name: { color: c.onSurface, fontFamily: font, fontSize: 10, fontWeight: "600" },
+  lock: { color: c.muted, fontFamily: font, fontSize: 9, marginTop: -2 },
+  rare: { position: "absolute", top: 2, right: 2, backgroundColor: c.warning, borderRadius: 4, paddingHorizontal: 3 },
+  rareText: { color: c.onWarning, fontSize: 7, fontWeight: "900" },
+}));

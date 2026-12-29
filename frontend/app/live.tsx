@@ -89,7 +89,7 @@ const useStyles = makeStyles((c) => ({
   thumbFallback: { backgroundColor: c.surfaceInverse },
   thumbScrim: { position: "absolute", left: 0, right: 0, bottom: 0, height: 60, borderBottomLeftRadius: radius.md, borderBottomRightRadius: radius.md },
   badgePos: { position: "absolute", top: spacing.sm, left: spacing.sm },
-  thumbViewers: { position: "absolute", bottom: spacing.sm, left: spacing.sm, color: "#FFFFFF", fontFamily: font, fontWeight: "700", fontSize: 12 },
+  thumbViewers: { position: "absolute", bottom: spacing.sm, left: spacing.sm, color: c.onSurface, backgroundColor: c.surface, borderRadius: radius.sm, paddingHorizontal: spacing.xs, overflow: "hidden", fontFamily: font, fontWeight: "700", fontSize: 12 },
   info: { flexDirection: "row", gap: spacing.sm, marginTop: spacing.sm },
   title: { fontFamily: font, fontWeight: "700", fontSize: 13, color: c.onSurface },
   meta: { fontFamily: font, fontSize: 12, color: c.muted, marginTop: 2 },
@@ -97,5 +97,5 @@ const useStyles = makeStyles((c) => ({
   live: { backgroundColor: c.live, borderRadius: radius.sm, paddingHorizontal: spacing.sm, paddingVertical: 2 },
   liveText: { color: c.onLive, fontFamily: font, fontWeight: "800", fontSize: 11, letterSpacing: 0.5 },
   viewers: { backgroundColor: c.scrim, borderRadius: radius.sm, paddingHorizontal: spacing.sm, paddingVertical: 2 },
-  viewersText: { color: "#FFFFFF", fontFamily: font, fontWeight: "600", fontSize: 11 },
+  viewersText: { color: c.onSurface, backgroundColor: c.surface, borderRadius: radius.sm, paddingHorizontal: spacing.xs, overflow: "hidden", fontFamily: font, fontWeight: "600", fontSize: 11 },
 }));

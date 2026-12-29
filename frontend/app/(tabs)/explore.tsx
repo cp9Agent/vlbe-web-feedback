@@ -24,10 +24,10 @@ type YtResp = { configured: boolean; items: YtVideo[]; error?: string };
 // TikTok, Instagram and Facebook don't share their explore feeds, so these open in their own app/site.
 // Brand colors stay the same in light and dark themes.
 const OUTSIDE = [
-  { id: "tiktok", label: "TikTok", icon: "logo-tiktok", color: "#000000", url: "https://www.tiktok.com/explore" },
-  { id: "instagram", label: "Instagram", icon: "logo-instagram", color: "#C13584", url: "https://www.instagram.com/explore/" },
-  { id: "facebook", label: "Facebook", icon: "logo-facebook", color: "#1877F2", url: "https://www.facebook.com/watch" },
-  { id: "youtube", label: "YouTube", icon: "logo-youtube", color: "#FF0000", url: "https://www.youtube.com/feed/trending" },
+  { id: "tiktok", label: "TikTok", icon: "logo-tiktok", url: "https://www.tiktok.com/explore" },
+  { id: "instagram", label: "Instagram", icon: "logo-instagram", url: "https://www.instagram.com/explore/" },
+  { id: "facebook", label: "Facebook", icon: "logo-facebook", url: "https://www.facebook.com/watch" },
+  { id: "youtube", label: "YouTube", icon: "logo-youtube", url: "https://www.youtube.com/feed/trending" },
 ] as const;
 
 const TABS = ["VlBΞ", "Schedule", "YouTube"] as const;
@@ -43,7 +43,7 @@ export default function Explore() {
   const [tab, setTab] = useState<(typeof TABS)[number]>("VlBΞ");
   const focused = useIsFocused();
   const playback = useFeedPlayback();
-  const budget = getPlaybackBudget(playback.dataSaver);
+  const budget = getPlaybackBudget(playback.dataSaver, playback.pressure);
   const vybe = useQuery({ queryKey: ["explore-vybe"], queryFn: () => api<Post[]>("/explore/vybe"), enabled: tab === "VlBΞ" });
   const vybeIds = useMemo(() => (vybe.data ?? []).map((p) => p.post_id), [vybe.data]);
   const visibility = useFeedVisibility(vybeIds, focused && tab === "VlBΞ", budget.preloadNeighbors);
@@ -53,6 +53,7 @@ export default function Explore() {
   const buddies = [...(users.data ?? [])].sort((a, b) => Number(b.online) - Number(a.online) || Number(b.is_following) - Number(a.is_following));
   // YouTube trending only shows once it's set up and working
   const tabs = TABS.filter((t) => t !== "YouTube" || (yt.data?.configured === true && !yt.data?.error));
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- redirect away from YouTube when it is unavailable
   useEffect(() => { if (tab === "YouTube" && yt.data && (!yt.data.configured || yt.data.error)) setTab("VlBΞ"); }, [tab, yt.data]);
 
   const head = (
@@ -75,17 +76,17 @@ export default function Explore() {
       <SchemeGallery />
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.outRow}>
         {OUTSIDE.map((o) => (
-          <Pressable key={o.id} testID={`explore-open-${o.id}`} style={[s.outBtn, { backgroundColor: o.color }]} onPress={() => Linking.openURL(o.url)}>
-            <Icon name={o.icon as any} size={18} color="#FFFFFF" />
-            <Text style={s.outText}>{o.label} explore</Text>
-            <Icon name="open-outline" size={14} color="#FFFFFF" />
+          <Pressable key={o.id} testID={`explore-open-${o.id}`} style={[s.outBtn, { backgroundColor: colors.surfaceSecondary, borderColor: colors.border }]} onPress={() => Linking.openURL(o.url)}>
+            <Icon name={o.icon as any} size={18} color={colors.onSurface} />
+            <Text style={[s.outText, { color: colors.onSurface }]}>{o.label} explore</Text>
+            <Icon name="open-outline" size={14} color={colors.onSurface} />
           </Pressable>
         ))}
       </ScrollView>
       <View style={s.segment}>
         {tabs.map((t) => (
-          <Pressable key={t} testID={`explore-tab-${TAB_ID[t]}`} onPress={() => setTab(t)} style={[s.seg, tab === t && { backgroundColor: colors.onSurface }]}>
-            <Text style={[s.segText, tab === t && { color: colors.surface }]}>{LABEL[t]}</Text>
+          <Pressable key={t} testID={`explore-tab-${TAB_ID[t]}`} onPress={() => setTab(t)} style={[s.seg, tab === t && { backgroundColor: colors.brandPrimary, borderColor: colors.brandPrimary }]}>
+            <Text style={[s.segText, tab === t && { color: colors.onBrandPrimary }]}>{LABEL[t]}</Text>
           </Pressable>
         ))}
       </View>
@@ -106,13 +107,17 @@ export default function Explore() {
           contentContainerStyle={{ padding: spacing.lg, gap: spacing.lg, paddingBottom: bottom }}
           onScroll={visibility.onScroll}
           scrollEventThrottle={32}
+          initialNumToRender={3}
+          maxToRenderPerBatch={3}
+          windowSize={5}
+          updateCellsBatchingPeriod={40}
           refreshControl={<RefreshControl refreshing={vybe.isRefetching} onRefresh={() => { vybe.refetch(); }} />}
           ListEmptyComponent={vybe.isLoading ? <Loading /> : vybe.isError
             ? <Empty icon="cloud-offline-outline" title="Couldn't load Explore" action={<Button title="Retry" onPress={() => vybe.refetch()} />} />
             : <Empty icon="compass-outline" title="Nothing trending yet" subtitle="Post something and it could show up here!" />}
           renderItem={({ item, index }) => (
             <View ref={(node) => visibility.registerItem(item.post_id, node)} collapsable={false} onLayout={visibility.measure}>
-              <PostCard post={item} active={visibility.activeId === item.post_id} preload={visibility.isNear(index)} />
+              <PostCard post={item} active={visibility.activeId === item.post_id} preload={visibility.isNear(index)} mediaRef={visibility.getMediaRef(item.post_id)} />
             </View>
           )}
         />
@@ -146,8 +151,8 @@ export default function Explore() {
 const useStyles = makeStyles((c) => ({
   root: { flex: 1, backgroundColor: c.surface },
   outRow: { gap: spacing.sm },
-  outBtn: { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: spacing.md, minHeight: 44, borderRadius: radius.pill },
-  outText: { fontFamily: font, fontWeight: "800", fontSize: 13, color: "#FFFFFF" },
+  outBtn: { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: spacing.md, minHeight: 44, borderRadius: radius.pill, borderWidth: 1 },
+  outText: { fontFamily: font, fontWeight: "800", fontSize: 13 },
   segment: { flexDirection: "row", gap: spacing.sm },
   seg: { flex: 1, minHeight: 44, alignItems: "center", justifyContent: "center", borderRadius: radius.pill, borderWidth: 2, borderColor: c.onSurface, backgroundColor: c.surface },
   segText: { fontFamily: font, fontWeight: "800", fontSize: 13, color: c.onSurface },

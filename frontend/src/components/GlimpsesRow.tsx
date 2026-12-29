@@ -12,7 +12,7 @@ import { Avatar, Icon } from "@/src/components/ui";
 import { glassHaptic } from "@/src/glass";
 import { useMaterial } from "@/src/glass/Surface";
 import { GlimpseGroup, RING } from "@/src/glimpses";
-import { font, spacing } from "@/src/theme";
+import { font, spacing, useTheme } from "@/src/theme";
 
 export const useGlimpseFeed = () => useQuery({ queryKey: ["glimpse-feed"], queryFn: () => api<GlimpseGroup[]>("/glimpses/feed"), refetchInterval: 60000 });
 
@@ -20,6 +20,7 @@ export const useGlimpseFeed = () => useQuery({ queryKey: ["glimpse-feed"], query
 export function GlimpsesRow() {
   const router = useRouter();
   const m = useMaterial();
+  const { colors } = useTheme();
   const q = useGlimpseFeed();
   const { user } = useAuth();
   const [awayOpen, setAwayOpen] = useState(false);
@@ -69,10 +70,10 @@ export function GlimpsesRow() {
                   <View style={[st.gap, { backgroundColor: m.fillSolid }]}><Avatar uri={r.user.avatar} name={r.user.name} size={58} /></View>
                 </LinearGradient>
               ) : <View style={[st.ring, { borderWidth: 1, borderColor: m.edge }]}><View style={[st.gap, { backgroundColor: m.fillSolid }]}><Avatar uri={r.user.avatar} name={r.user.name} size={58} /></View></View>}
-              {live && <View style={st.liveTag}><Text style={st.liveText}>LIVE</Text></View>}
+              {live && <View style={[st.liveTag, { backgroundColor: colors.live }]}><Text style={[st.liveText, { color: colors.onLive }]}>LIVE</Text></View>}
               {r.is_me && (
-                <Pressable testID="glimpse-add-button" accessibilityLabel="Create a Glimpse" hitSlop={12} onPress={() => router.push("/glimpse/new" as any)} style={[st.add, { borderColor: m.fillSolid }]}>
-                  <Icon name="add" size={16} color="#0A0A0A" />
+                <Pressable testID="glimpse-add-button" accessibilityLabel="Create a Glimpse" hitSlop={12} onPress={() => router.push("/glimpse/new" as any)} style={[st.add, { backgroundColor: colors.brandPrimary, borderColor: m.fillSolid }]}>
+                  <Icon name="add" size={16} color={colors.onBrandPrimary} />
                 </Pressable>
               )}
             </View>
@@ -90,8 +91,8 @@ const st = StyleSheet.create({
   item: { width: 72, alignItems: "center", gap: 4 },
   ring: { width: 70, height: 70, borderRadius: 35, alignItems: "center", justifyContent: "center" },
   gap: { width: 64, height: 64, borderRadius: 32, alignItems: "center", justifyContent: "center" },
-  liveTag: { position: "absolute", bottom: -4, alignSelf: "center", backgroundColor: "#E5484D", borderRadius: 6, paddingHorizontal: 6, paddingVertical: 1 },
-  liveText: { color: "#FFFFFF", fontFamily: font, fontWeight: "900", fontSize: 9, letterSpacing: 0.5 },
-  add: { position: "absolute", right: -2, bottom: -2, width: 24, height: 24, borderRadius: 12, backgroundColor: "#D4AF37", borderWidth: 2, alignItems: "center", justifyContent: "center" },
+  liveTag: { position: "absolute", bottom: -4, alignSelf: "center", borderRadius: 6, paddingHorizontal: 6, paddingVertical: 1 },
+  liveText: { fontFamily: font, fontWeight: "900", fontSize: 9, letterSpacing: 0.5 },
+  add: { position: "absolute", right: -2, bottom: -2, width: 24, height: 24, borderRadius: 12, borderWidth: 2, alignItems: "center", justifyContent: "center" },
   name: { fontFamily: font, fontWeight: "700", fontSize: 11, maxWidth: 72 },
 });

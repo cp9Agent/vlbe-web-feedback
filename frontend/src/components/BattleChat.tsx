@@ -11,7 +11,7 @@ import { ChatRow } from "@/src/components/live/LiveChat";
 import { Avatar, Icon, toast } from "@/src/components/ui";
 import { playBattleCue } from "@/src/giftSound";
 import { LUX } from "@/src/liveUI";
-import { font, radius, spacing } from "@/src/theme";
+import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 import { storage } from "@/src/utils/storage";
 
 type Msg = LiveState["chat"][number];
@@ -281,16 +281,18 @@ function ChatSide({ side, chat, battle, me, tr, topRank, prefs, animOn, fx, onUs
 function OptionChips<T extends string | number>({ label, options, value, onChange, testID }: {
   label: string; options: [string, T][]; value: T; onChange: (v: T) => void; testID: string;
 }) {
+  const sh = useSheetStyles();
+  const { colors } = useTheme();
   return (
     <View style={{ gap: 4 }}>
-      <Text style={s.optLabel}>{label}</Text>
-      <View style={s.chipRow}>
+      <Text style={sh.optLabel}>{label}</Text>
+      <View style={sh.chipRow}>
         {options.map(([l, v]) => {
           const on = v === value;
           return (
             <Pressable key={String(v)} testID={`${testID}-${String(v)}`} accessibilityRole="button" accessibilityLabel={`${label}: ${l}`} accessibilityState={{ selected: on }} onPress={() => onChange(v)}
-              style={[s.optChip, on && s.optChipOn]}>
-              <Text style={[s.optChipText, on && { color: LUX.gold }]}>{l}</Text>
+              style={[sh.optChip, on && sh.optChipOn]}>
+              <Text style={[sh.optChipText, on && { color: colors.onGold }]}>{l}</Text>
             </Pressable>
           );
         })}
@@ -300,13 +302,14 @@ function OptionChips<T extends string | number>({ label, options, value, onChang
 }
 
 function Swatches({ label, colors, value, onChange, testID }: { label: string; colors: string[]; value: string; onChange: (v: string) => void; testID: string }) {
+  const sh = useSheetStyles();
   return (
     <View style={{ gap: 4 }}>
-      <Text style={s.optLabel}>{label}</Text>
-      <View style={s.chipRow}>
+      <Text style={sh.optLabel}>{label}</Text>
+      <View style={sh.chipRow}>
         {colors.map((c, i) => (
           <Pressable key={`${c}-${i}`} testID={`${testID}-${i}`} accessibilityRole="button" accessibilityLabel={`${label} ${i + 1}`} accessibilityState={{ selected: value === c }} onPress={() => onChange(c)}
-            style={[s.swatch, { backgroundColor: c }, value === c && s.swatchOn]} />
+            style={[sh.swatch, { backgroundColor: c }, value === c && sh.swatchOn]} />
         ))}
       </View>
     </View>
@@ -319,6 +322,8 @@ export function BattleChat({ battle, chat, me, tr, topRank, onUser, onLong, onCh
   battle: Battle; chat: BattleChatState; me?: string; tr: Record<string, string>; topRank: Record<string, number>;
   onUser: (m: Msg, streamId: string) => void; onLong: (m: Msg) => void; onChange: () => void; targetSid: string | null; onTarget: (sid: string | null) => void; width: number;
 }) {
+  const sh = useSheetStyles();
+  const { colors } = useTheme();
   const insets = useSafeAreaInsets();
   const [prefs, setPrefs] = useState<ViewerPrefs>(DEFAULT_PREFS);
   const prefKey = me ? `battle.chat.prefs.${me}` : "";
@@ -577,17 +582,17 @@ export function BattleChat({ battle, chat, me, tr, topRank, onUser, onLong, onCh
       </View>
 
       <Modal visible={sheetOpen} transparent animationType="slide" onRequestClose={() => setSheetOpen(false)} supportedOrientations={["portrait", "landscape"]}>
-        <Pressable style={s.dim} accessibilityLabel="Close" onPress={() => setSheetOpen(false)} />
-        <View testID="battle-chat-sheet" style={[s.sheet, { paddingBottom: insets.bottom + spacing.md }]}>
-          <View style={s.sheetHead}>
-            <Text style={s.sheetTitle}>{tab === "theme" ? "Battle chat theme" : tab === "moderation" ? "Host moderation" : "Chat controls"}</Text>
-            <GlassButton testID="battle-chat-sheet-close" icon="close" label="Close" size={34} onPress={() => setSheetOpen(false)} />
+        <Pressable style={sh.dim} accessibilityLabel="Close" onPress={() => setSheetOpen(false)} />
+        <View testID="battle-chat-sheet" style={[sh.sheet, { paddingBottom: insets.bottom + spacing.md }]}>
+          <View style={sh.sheetHead}>
+            <Text style={sh.sheetTitle}>{tab === "theme" ? "Battle chat theme" : tab === "moderation" ? "Host moderation" : "Chat controls"}</Text>
+            <GlassButton adaptive testID="battle-chat-sheet-close" icon="close" label="Close" size={34} onPress={() => setSheetOpen(false)} />
           </View>
           {(chat.can_manage || chat.can_moderate) && (
-            <View style={s.tabRow}>
+            <View style={sh.tabRow}>
               {((chat.can_manage ? ["controls", "moderation", "theme"] : ["controls", "moderation"]) as ("controls" | "moderation" | "theme")[]).map((k) => (
-                <Pressable key={k} testID={`battle-chat-tab-${k}`} accessibilityRole="tab" accessibilityState={{ selected: tab === k }} onPress={() => openSheet(k)} style={[s.tabChip, tab === k && s.tabChipOn]}>
-                  <Text style={[s.optChipText, tab === k && { color: LUX.gold }]}>{k === "controls" ? "Viewer controls" : k === "moderation" ? "Moderation" : "Host theme"}</Text>
+                <Pressable key={k} testID={`battle-chat-tab-${k}`} accessibilityRole="tab" accessibilityState={{ selected: tab === k }} onPress={() => openSheet(k)} style={[sh.tabChip, tab === k && sh.tabChipOn]}>
+                  <Text style={[sh.optChipText, tab === k && { color: colors.onGold }]}>{k === "controls" ? "Viewer controls" : k === "moderation" ? "Moderation" : "Host theme"}</Text>
                 </Pressable>
               ))}
             </View>
@@ -595,25 +600,25 @@ export function BattleChat({ battle, chat, me, tr, topRank, onUser, onLong, onCh
           <ScrollView style={{ maxHeight: 430 }} contentContainerStyle={{ gap: spacing.md, paddingBottom: spacing.md }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
             {tab === "theme" && chat.can_manage ? (
               <>
-                <View style={s.preview}>
+                <View style={sh.preview}>
                   <BattleChatBackdrop draft={draft} width={300} height={150} active={animOn} compact />
-                  <View style={s.previewBody} pointerEvents="none">
-                    <Text style={[s.previewName, { color: draft.username }]}>{handle(ownSide?.host)} · your chat</Text>
-                    <View style={[s.previewBubble, { backgroundColor: draft.bubble, borderColor: draft.border }]}>
-                      <Text style={s.previewText}>Live from my side of the battle! ⚔️</Text>
+                  <View style={sh.previewBody} pointerEvents="none">
+                    <Text style={[sh.previewName, { color: draft.username }]}>{handle(ownSide?.host)} · your chat</Text>
+                    <View style={[sh.previewBubble, { backgroundColor: draft.bubble, borderColor: draft.border }]}>
+                      <Text style={sh.previewText}>Live from my side of the battle! ⚔️</Text>
                     </View>
                   </View>
-                  <View style={s.previewTag}><Text style={s.previewTagText}>LIVE PREVIEW · {themeOf(draft).label}</Text></View>
+                  <View style={sh.previewTag}><Text style={sh.previewTagText}>LIVE PREVIEW · {themeOf(draft).label}</Text></View>
                 </View>
                 <View style={{ gap: 5 }}>
-                  <Text style={s.optLabel}>Themes</Text>
+                  <Text style={sh.optLabel}>Themes</Text>
                   <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: spacing.sm, paddingRight: spacing.sm }}>
                     {BATTLE_CHAT_THEMES.map((t) => {
                       const on = draft.theme === t.id;
                       return (
-                        <Pressable key={t.id} testID={`battle-theme-${t.id}`} accessibilityRole="button" accessibilityLabel={`${t.label} theme`} accessibilityState={{ selected: on }} onPress={() => pickTheme(t.id)} style={[s.themeChip, on && { borderColor: t.accent }]}>
-                          <LinearGradient colors={[t.grad[0], t.grad[1], t.grad[2]]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={s.themeSwatch} />
-                          <Text numberOfLines={1} style={[s.themeChipText, on && { color: t.accent }]}>{t.label}</Text>
+                        <Pressable key={t.id} testID={`battle-theme-${t.id}`} accessibilityRole="button" accessibilityLabel={`${t.label} theme`} accessibilityState={{ selected: on }} onPress={() => pickTheme(t.id)} style={[sh.themeChip, on && { borderColor: t.accent }]}>
+                          <LinearGradient colors={[t.grad[0], t.grad[1], t.grad[2]]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={sh.themeSwatch} />
+                          <Text numberOfLines={1} style={[sh.themeChipText, on && { color: colors.onSurface }]}>{t.label}</Text>
                         </Pressable>
                       );
                     })}
@@ -631,32 +636,32 @@ export function BattleChat({ battle, chat, me, tr, topRank, onUser, onLong, onCh
                 <OptionChips label="3D depth" options={[["Flat", 0.5], ["3D", 1], ["Deep", 1.7]]} value={draft.depth} onChange={(depth) => setDraft((d) => ({ ...d, depth }))} testID="battle-depth" />
                 <OptionChips label="Holographic reflections" options={[["On", 1], ["Off", 0]]} value={draft.holo ? 1 : 0} onChange={(v) => setDraft((d) => ({ ...d, holo: v === 1 }))} testID="battle-holo" />
                 <View style={{ gap: 5 }}>
-                  <Text style={s.optLabel}>Saved presets</Text>
-                  <View style={s.chipRow}>
+                  <Text style={sh.optLabel}>Saved presets</Text>
+                  <View style={sh.chipRow}>
                     {presets.map((p) => (
-                      <Pressable key={p.id} testID={`battle-preset-${p.id}`} accessibilityRole="button" accessibilityLabel={`Apply preset ${p.name}`} onPress={() => setDraft(p.draft)} style={s.optChip}>
-                        <Text style={s.optChipText}>★ {p.name}</Text>
+                      <Pressable key={p.id} testID={`battle-preset-${p.id}`} accessibilityRole="button" accessibilityLabel={`Apply preset ${p.name}`} onPress={() => setDraft(p.draft)} style={sh.optChip}>
+                        <Text style={sh.optChipText}>★ {p.name}</Text>
                       </Pressable>
                     ))}
-                    <Pressable testID="battle-preset-save" accessibilityRole="button" accessibilityLabel="Save current theme as preset" onPress={savePreset} style={[s.optChip, { borderColor: LUX.gold }]}>
-                      <Text style={[s.optChipText, { color: LUX.gold }]}>＋ Save preset</Text>
+                    <Pressable testID="battle-preset-save" accessibilityRole="button" accessibilityLabel="Save current theme as preset" onPress={savePreset} style={[sh.optChip, { borderColor: LUX.gold }]}>
+                      <Text style={sh.optChipText}>＋ Save preset</Text>
                     </Pressable>
                   </View>
                 </View>
-                <Pressable testID="battle-theme-apply" accessibilityRole="button" accessibilityLabel="Apply theme to your chat" disabled={busy} onPress={applyTheme} style={[s.applyBtn, busy && { opacity: 0.6 }]}>
-                  <Text style={s.applyText}>{busy ? "Applying…" : "Apply to my chat"}</Text>
+                <Pressable testID="battle-theme-apply" accessibilityRole="button" accessibilityLabel="Apply theme to your chat" disabled={busy} onPress={applyTheme} style={[sh.applyBtn, busy && { opacity: 0.6 }]}>
+                  <Text style={sh.applyText}>{busy ? "Applying…" : "Apply to my chat"}</Text>
                 </Pressable>
               </>
             ) : tab === "moderation" && (chat.can_moderate || chat.can_manage) ? (
               <>
-                <Text style={s.sheetNote}>These controls apply only to your side of the battle chat. Your split chat stays private, and the other host cannot change your settings.</Text>
+                <Text style={sh.sheetNote}>These controls apply only to your side of the battle chat. Your split chat stays private, and the other host cannot change your settings.</Text>
                 <OptionChips label="Slow mode" options={[["Off", 0], ["2s", 2], ["5s", 5], ["10s", 10], ["30s", 30]]} value={sideSettings.slow_sec}
                   onChange={(v) => saveSideSettings({ slow_sec: v })} testID="battle-mod-slow" />
                 <OptionChips label="Followers-only chat" options={[["Off", 0], ["Followers only", 1]]} value={sideSettings.followers_only ? 1 : 0}
                   onChange={(v) => saveSideSettings({ followers_only: v === 1 })} testID="battle-mod-followers" />
                 <OptionChips label="Battle chat sound effects" options={[["On", 1], ["Off", 0]]} value={sideSettings.sounds === false ? 0 : 1}
                   onChange={(v) => saveSideSettings({ sounds: v === 1 })} testID="battle-mod-sounds" />
-                <Text style={s.sheetNote}>Your RΞF crew can use these controls for your chat only. You, your guests, your RΞF crew and admins are exempt. Viewers can mute sound effects locally.</Text>
+                <Text style={sh.sheetNote}>Your RΞF crew can use these controls for your chat only. You, your guests, your RΞF crew and admins are exempt. Viewers can mute sound effects locally.</Text>
               </>
             ) : (
               <>
@@ -669,10 +674,10 @@ export function BattleChat({ battle, chat, me, tr, topRank, onUser, onLong, onCh
                   onChange={(v) => savePrefs({ preferred: v as -1 | 0 | 1 })} testID="battle-chat-highlight" />
                 <OptionChips label="Chat sound effects (only you)" options={[["On", 1], ["Off", 0]]} value={prefs.muteSfx ? 0 : 1}
                   onChange={(v) => savePrefs({ muteSfx: v === 0 })} testID="battle-chat-sound" />
-                <Pressable testID="battle-chat-prefs-reset" accessibilityRole="button" accessibilityLabel="Reset battle chat preferences" onPress={() => { savePrefs(DEFAULT_PREFS); toast("Battle chat preferences reset"); }} style={s.optChip}>
-                  <Text style={s.optChipText}>Reset my preferences</Text>
+                <Pressable testID="battle-chat-prefs-reset" accessibilityRole="button" accessibilityLabel="Reset battle chat preferences" onPress={() => { savePrefs(DEFAULT_PREFS); toast("Battle chat preferences reset"); }} style={sh.optChip}>
+                  <Text style={sh.optChipText}>Reset my preferences</Text>
                 </Pressable>
-                {!chat.can_manage && <Text style={s.sheetNote}>Only the streamer can change their chat theme or merge/split their chat.</Text>}
+                {!chat.can_manage && <Text style={sh.sheetNote}>Only the streamer can change their chat theme or merge/split their chat.</Text>}
               </>
             )}
           </ScrollView>
@@ -681,6 +686,36 @@ export function BattleChat({ battle, chat, me, tr, topRank, onUser, onLong, onCh
     </View>
   );
 }
+
+const useSheetStyles = makeStyles((c) => ({
+  dim: { flex: 1, backgroundColor: c.scrim },
+  sheet: { backgroundColor: c.surface, borderTopLeftRadius: radius.lg, borderTopRightRadius: radius.lg, borderTopWidth: 1, borderColor: c.border, padding: spacing.md, gap: spacing.sm },
+  sheetHead: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+  sheetTitle: { color: c.onSurface, fontFamily: font, fontWeight: "900", fontSize: 17 },
+  tabRow: { flexDirection: "row", gap: 6 },
+  tabChip: { flex: 1, minHeight: 36, borderRadius: 18, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: c.border },
+  tabChipOn: { borderColor: c.accent4, backgroundColor: c.accent4 },
+  preview: { height: 150, borderRadius: radius.md, overflow: "hidden", borderWidth: 1, borderColor: c.accent4, justifyContent: "center" },
+  previewBody: { paddingHorizontal: 12, gap: 5, zIndex: 2 },
+  previewName: { fontFamily: font, fontWeight: "900", fontSize: 12 },
+  previewBubble: { alignSelf: "flex-start", borderRadius: 14, borderWidth: 1, paddingHorizontal: 9, paddingVertical: 5, maxWidth: "90%" },
+  previewText: { color: c.onSurface, fontFamily: font, fontSize: 12 },
+  previewTag: { position: "absolute", right: 8, bottom: 6, paddingHorizontal: 7, paddingVertical: 2, borderRadius: 10, backgroundColor: c.surface, zIndex: 3 },
+  previewTagText: { color: c.onSurface, fontFamily: font, fontWeight: "800", fontSize: 8, letterSpacing: 0.4 },
+  themeChip: { width: 92, alignItems: "center", gap: 3, padding: 4, borderRadius: 12, borderWidth: 1.5, borderColor: "transparent" },
+  themeSwatch: { width: 84, height: 34, borderRadius: 9, borderWidth: StyleSheet.hairlineWidth, borderColor: c.border },
+  themeChipText: { color: c.onSurface, fontFamily: font, fontWeight: "700", fontSize: 9, textAlign: "center" },
+  optLabel: { color: c.muted, fontFamily: font, fontWeight: "800", fontSize: 10, textTransform: "uppercase", letterSpacing: 0.5 },
+  chipRow: { flexDirection: "row", flexWrap: "wrap", gap: 6, alignItems: "center" },
+  optChip: { minHeight: 32, paddingHorizontal: 10, borderRadius: 16, justifyContent: "center", alignItems: "center", borderWidth: 1, borderColor: c.border, backgroundColor: c.surfaceTertiary },
+  optChipOn: { borderColor: c.accent4, backgroundColor: c.accent4 },
+  optChipText: { color: c.onSurface, fontFamily: font, fontWeight: "800", fontSize: 11 },
+  swatch: { width: 32, height: 32, borderRadius: 16, borderWidth: 2, borderColor: c.borderStrong },
+  swatchOn: { borderColor: c.onSurface, borderWidth: 2.5 },
+  applyBtn: { minHeight: 46, borderRadius: 23, alignItems: "center", justifyContent: "center", backgroundColor: c.accent4, borderWidth: 1, borderColor: c.accent4 },
+  applyText: { color: c.onGold, fontFamily: font, fontWeight: "900", fontSize: 14 },
+  sheetNote: { color: c.muted, fontFamily: font, fontSize: 11, lineHeight: 15 },
+}));
 
 const s = StyleSheet.create({
   root: { gap: 5 },

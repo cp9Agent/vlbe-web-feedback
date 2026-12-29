@@ -11,8 +11,7 @@ import { api, imgSrc, uploadImage } from "@/src/api";
 import { GlassButton } from "@/src/components/live/Glass";
 import { Icon, toast } from "@/src/components/ui";
 import { GlassSurface } from "@/src/glass";
-import { LUX } from "@/src/liveUI";
-import { font, radius, spacing } from "@/src/theme";
+import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 import { visionStats, visionSupport } from "@/src/vision/engine";
 import { getVision, replaceVision, setCompare, setVision, useVision } from "@/src/vision/store";
 import { ALL_LOOKS, CATEGORIES, changesAppearance, DEFAULT_VISION, isActive, lookOff, lookOn, type Category, type Look, type Vision } from "@/src/vision/types";
@@ -36,8 +35,15 @@ const KNOBS: Partial<Record<Category, Knob[]>> = {
 const SWATCHES = ["#FFF4E0", "#FFFFFF", "#FFB36B", "#FF3EA5", "#2F7BFF", "#22D3EE", "#A855F7", "#22C55E", "#F5C451", "#E5484D"];
 
 /** Animated look preview: the selected tile shimmers with a holographic gold sweep. */
+function useVisionTheme() {
+  const st = useStyles();
+  const { colors } = useTheme();
+  return { st, colors, LUX: { obsidian: colors.onAccent, gold: colors.accent4, muted: colors.muted, pearl: colors.onSurface, live: colors.error, line: colors.border, lineSoft: colors.border, glass: colors.surfaceSecondary } };
+}
+
 function LookTile({ l, on, fav, disabled, onPress, onLong, idPrefix = "vision-look" }: { idPrefix?: string; l: Look | { id: string; name: string; swatch: [string, string]; icon: any }; on: boolean; fav?: boolean; disabled?: boolean; onPress: () => void; onLong?: () => void }) {
   const t = useSharedValue(0);
+  const { st, LUX } = useVisionTheme();
   useEffect(() => { t.value = on ? withRepeat(withTiming(1, { duration: 1800 }), -1, true) : withTiming(0); }, [on, t]);
   const sweep = useAnimatedStyle(() => ({ opacity: 0.15 + t.value * 0.45, transform: [{ translateX: -40 + t.value * 80 }] }));
   return (
@@ -48,13 +54,14 @@ function LookTile({ l, on, fav, disabled, onPress, onLong, idPrefix = "vision-lo
         <Icon name={l.icon} size={22} color={LUX.pearl} />
         {fav && <View style={st.fav}><Icon name="star" size={10} color={LUX.gold} /></View>}
       </View>
-      <Text numberOfLines={1} style={[st.lookName, on && { color: LUX.gold }]}>{l.name}</Text>
+      <Text numberOfLines={1} style={[st.lookName, on && { color: LUX.pearl }]}>{l.name}</Text>
     </Pressable>
   );
 }
 
 export function VisionStudio({ visible, onClose, sid, isHost, sync, beautyFilter }: { visible: boolean; onClose: () => void; sid?: string; isHost?: boolean; sync?: { settings: Vision } | null; beautyFilter?: string }) {
   const insets = useSafeAreaInsets();
+  const { st, colors, LUX } = useVisionTheme();
   const qc = useQueryClient();
   const v = useVision();
   const sup = useMemo(() => visionSupport(), []);
@@ -150,7 +157,7 @@ export function VisionStudio({ visible, onClose, sid, isHost, sync, beautyFilter
       <GlassSurface dark noBlur strong radius={28} style={st.sheet}>
         <View testID="vision-studio" style={{ paddingBottom: insets.bottom + spacing.md, gap: spacing.sm }}>
           <View style={st.head}>
-            <Text style={st.brand}>VlBΞ <Text style={{ color: LUX.gold }}>Vision</Text></Text>
+            <Text style={st.brand}>VlBΞ <Text style={{ color: LUX.pearl }}>Vision</Text></Text>
             <View style={{ flex: 1 }} />
             <Pressable testID="vision-compare" accessibilityLabel="Hold to compare before and after" onPressIn={() => setCompare(true)} onPressOut={() => setCompare(false)} style={st.pill}>
               <Icon name="git-compare-outline" size={14} color={LUX.pearl} /><Text style={st.pillText}>Hold: before</Text>
@@ -167,7 +174,7 @@ export function VisionStudio({ visible, onClose, sid, isHost, sync, beautyFilter
           {!!stats.error && <Text testID="vision-error" style={[st.stat, { color: LUX.live }]}>Effects paused: sending your original camera. ({stats.error.slice(0, 80)})</Text>}
           <View style={st.row}>
             <View style={st.search}><Icon name="search" size={14} color={LUX.muted} /><TextInput testID="vision-search" value={q} onChangeText={setQ} placeholder="Search filters" placeholderTextColor={LUX.muted} style={st.searchInput} /></View>
-            <Pressable testID="vision-director" onPress={direct} style={[st.pill, { borderColor: LUX.gold }]}><Icon name="sparkles" size={14} color={LUX.gold} /><Text style={[st.pillText, { color: LUX.gold }]}>AI Director</Text></Pressable>
+            <Pressable testID="vision-director" onPress={direct} style={[st.pill, { borderColor: LUX.gold }]}><Icon name="sparkles" size={14} color={LUX.gold} /><Text style={[st.pillText, { color: LUX.pearl }]}>AI Director</Text></Pressable>
           </View>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }} style={{ flexGrow: 0 }}>
             {CATEGORIES.map((c) => (
@@ -233,7 +240,7 @@ export function VisionStudio({ visible, onClose, sid, isHost, sync, beautyFilter
                     <Pressable testID={`vision-live-preset-${c.id}`} accessibilityLabel={presetId === c.id ? `${c.name} starts every live, tap to stop` : `Use ${c.name} for every live`} onPress={() => togglePreset(c)}
                       style={[st.pill, presetId === c.id && { borderColor: LUX.gold, backgroundColor: "rgba(212,175,55,0.18)" }]}>
                       <Icon name={presetId === c.id ? "star" : "star-outline"} size={14} color={presetId === c.id ? LUX.gold : LUX.pearl} />
-                      <Text style={[st.pillText, presetId === c.id && { color: LUX.gold }]}>Every live</Text>
+                      <Text style={[st.pillText, presetId === c.id && { color: LUX.pearl }]}>Every live</Text>
                     </Pressable>
                     <Pressable testID={`vision-publish-${c.id}`} onPress={() => publish(c)} style={st.pill}><Text style={st.pillText}>Publish</Text></Pressable>
                     <Pressable testID={`vision-remove-${c.id}`} accessibilityLabel={`Delete ${c.name}`} onPress={() => api(`/me/vision/custom/${c.id}/remove`, { method: "POST", body: {} }).then(() => prefs.refetch()).catch((e) => toast(e.message))} style={st.pill}><Icon name="trash-outline" size={14} color={LUX.pearl} /></Pressable>
@@ -243,7 +250,7 @@ export function VisionStudio({ visible, onClose, sid, isHost, sync, beautyFilter
                 {(market.data ?? []).map((m) => (
                   <View key={m.filter_id} testID={`vision-market-${m.filter_id}`} style={st.row}>
                     <View style={{ flex: 1 }}><Text style={st.label}>{m.name}</Text><Text style={st.stat}>by @{m.owner.username} · {m.uses} use{m.uses === 1 ? "" : "s"}</Text></View>
-                    <Pressable testID={`vision-market-use-${m.filter_id}`} onPress={() => applyMarket(m)} style={[st.pill, { borderColor: LUX.gold }]}><Text style={[st.pillText, { color: LUX.gold }]}>Use</Text></Pressable>
+                    <Pressable testID={`vision-market-use-${m.filter_id}`} onPress={() => applyMarket(m)} style={[st.pill, { borderColor: LUX.gold }]}><Text style={[st.pillText, { color: LUX.pearl }]}>Use</Text></Pressable>
                     {m.mine && <Pressable testID={`vision-market-unpublish-${m.filter_id}`} onPress={() => api(`/vision/market/${m.filter_id}/remove`, { method: "POST", body: {} }).then(() => market.refetch())} style={st.pill}><Text style={st.pillText}>Unpublish</Text></Pressable>}
                   </View>
                 ))}
@@ -254,7 +261,7 @@ export function VisionStudio({ visible, onClose, sid, isHost, sync, beautyFilter
               <>
                 <Text style={st.section}>VlBΞ Fusion · {activeLooks.length} on together (tap to remove)</Text>
                 <View style={st.colors}>{activeLooks.map((l) => (
-                  <Pressable key={`a-${l.id}`} testID={`vision-active-${l.id}`} onPress={() => setVision(lookOff(l))} style={[st.pill, { borderColor: LUX.gold }]}><Text style={[st.pillText, { color: LUX.gold }]}>{l.name} ✕</Text></Pressable>
+                  <Pressable key={`a-${l.id}`} testID={`vision-active-${l.id}`} onPress={() => setVision(lookOff(l))} style={[st.pill, { borderColor: LUX.gold }]}><Text style={[st.pillText, { color: LUX.pearl }]}>{l.name} ✕</Text></Pressable>
                 ))}</View>
               </>
             )}
@@ -270,7 +277,7 @@ export function VisionStudio({ visible, onClose, sid, isHost, sync, beautyFilter
             )}
             {!!sid && !isHost && !!sync && (
               <Pressable testID="vision-use-sync" onPress={() => { replaceVision({ ...DEFAULT_VISION, ...sync.settings, on: true }); toast("You're matching the streamer's look"); }} style={[st.pill, { borderColor: LUX.gold, alignSelf: "flex-start" }]}>
-                <Icon name="link-outline" size={14} color={LUX.gold} /><Text style={[st.pillText, { color: LUX.gold }]}>Match the streamer&apos;s look</Text>
+                <Icon name="link-outline" size={14} color={LUX.gold} /><Text style={[st.pillText, { color: LUX.pearl }]}>Match the streamer&apos;s look</Text>
               </Pressable>
             )}
             <Text style={st.stat}>{changesAppearance(v) ? "Face-changing effects are on. " : "Face-changing effects stay off until you choose them. "}Everything is processed on your device and sent in your live video, so viewers see exactly this. No face data is stored.</Text>
@@ -281,7 +288,9 @@ export function VisionStudio({ visible, onClose, sid, isHost, sync, beautyFilter
   );
 }
 
-const st = StyleSheet.create({
+const useStyles = makeStyles((c) => {
+  const LUX = { obsidian: c.onAccent, gold: c.accent4, muted: c.muted, pearl: c.onSurface, live: c.error, line: c.border, lineSoft: c.border, glass: c.surfaceSecondary };
+  return {
   dim: { flex: 1 },
   sheet: { position: "absolute", left: 0, right: 0, bottom: 0, padding: spacing.lg, borderBottomLeftRadius: 0, borderBottomRightRadius: 0 },
   head: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
@@ -289,7 +298,7 @@ const st = StyleSheet.create({
   row: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
   label: { color: LUX.pearl, fontFamily: font, fontWeight: "700", fontSize: 13, flexShrink: 1 },
   stat: { color: LUX.muted, fontFamily: font, fontSize: 11, flexShrink: 1 },
-  section: { color: LUX.gold, fontFamily: font, fontWeight: "800", fontSize: 12, letterSpacing: 0.4, marginTop: 4 },
+  section: { color: LUX.pearl, fontFamily: font, fontWeight: "800", fontSize: 12, letterSpacing: 0.4, marginTop: 4 },
   pill: { minHeight: 44, minWidth: 44, justifyContent: "center", flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 12, borderRadius: 18, borderWidth: 1, borderColor: LUX.lineSoft, backgroundColor: LUX.glass },
   pillText: { color: LUX.pearl, fontFamily: font, fontWeight: "800", fontSize: 12 },
   search: { flex: 1, minHeight: 44, flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 12, borderRadius: radius.md, backgroundColor: LUX.glass, borderWidth: 1, borderColor: LUX.lineSoft },
@@ -306,4 +315,5 @@ const st = StyleSheet.create({
   colors: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
   dot: { width: 44, height: 44, borderRadius: 22, borderWidth: 2, borderColor: "transparent" },
   dotOn: { borderColor: LUX.gold },
+  };
 });

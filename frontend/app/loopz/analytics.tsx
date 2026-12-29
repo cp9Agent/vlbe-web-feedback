@@ -9,7 +9,7 @@ import { api, imgSrc } from "@/src/api";
 import { LoopzBottomNav } from "@/src/components/LoopzBottomNav";
 import { Icon } from "@/src/components/ui";
 import { floatingTabBarSpace } from "@/src/navigation";
-import { BRAND, font, makeStyles, radius, spacing } from "@/src/theme";
+import { contrastInk, font, makeStyles, radius, readableAccent, spacing, useTheme } from "@/src/theme";
 
 type Totals = {
   views: number; unique_viewers: number; avg_watch_ms: number; completion_rate: number; replays: number; likes: number; reactions: number;
@@ -31,6 +31,8 @@ const pct = (x?: number) => `${Math.round((x ?? 0) * (x && x <= 1 ? 100 : 1))}%`
 
 export default function LoopzAnalytics() {
   const s = useStyles();
+  const { colors, scheme } = useTheme();
+  const BRAND = { gold: colors.accent4, goldInk: readableAccent(colors.accent4, scheme), pearl: colors.onSurface, obsidian: contrastInk(colors.accent4) };
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const [compare, setCompare] = useState<string[]>([]);
@@ -69,16 +71,16 @@ export default function LoopzAnalytics() {
           <Text style={s.title}>LOOPZ Analytics</Text>
           <Text style={s.subtitle}>Understand what resonates with your audience</Text>
         </View>
-        <Pressable testID="analytics-open-sounds" onPress={() => router.push("/loopz/sounds" as any)} style={s.iconBtn}><Icon name="musical-notes-outline" size={21} color={BRAND.gold} /></Pressable>
+        <Pressable testID="analytics-open-sounds" onPress={() => router.push("/loopz/sounds" as any)} style={s.iconBtn}><Icon name="musical-notes-outline" size={21} color={BRAND.goldInk} /></Pressable>
       </View>
 
       <ScrollView
         contentContainerStyle={{ padding: spacing.lg, gap: spacing.lg, paddingBottom: floatingTabBarSpace(insets.bottom) + spacing.xl }}
-        refreshControl={<RefreshControl refreshing={q.isFetching} onRefresh={() => { q.refetch(); }} tintColor={BRAND.gold} />}
+        refreshControl={<RefreshControl refreshing={q.isFetching} onRefresh={() => { q.refetch(); }} tintColor={BRAND.goldInk} />}
         showsVerticalScrollIndicator={false}
       >
-        {q.isLoading ? <View style={s.center}><ActivityIndicator color={BRAND.gold} /></View> : q.isError ? (
-          <View style={s.card}><Icon name="analytics-outline" size={32} color={BRAND.gold} /><Text style={s.cardTitle}>Analytics couldn&apos;t load</Text><Text style={s.muted}>{(q.error as any)?.message}</Text></View>
+        {q.isLoading ? <View style={s.center}><ActivityIndicator color={BRAND.goldInk} /></View> : q.isError ? (
+          <View style={s.card}><Icon name="analytics-outline" size={32} color={BRAND.goldInk} /><Text style={s.cardTitle}>Analytics couldn&apos;t load</Text><Text style={s.muted}>{(q.error as any)?.message}</Text></View>
         ) : (
           <>
             <View style={s.earningsCard}>
@@ -94,7 +96,7 @@ export default function LoopzAnalytics() {
             <View style={s.grid}>
               {cards.map((c) => (
                 <View key={c.label} testID={`analytics-card-${c.label.toLowerCase().replace(/\s+/g, "-")}`} style={s.statCard}>
-                  <Icon name={c.icon as any} size={18} color={BRAND.gold} />
+                  <Icon name={c.icon as any} size={18} color={BRAND.goldInk} />
                   <Text style={s.statValue}>{c.value}</Text>
                   <Text style={s.statLabel}>{c.label}</Text>
                 </View>
@@ -134,7 +136,7 @@ export default function LoopzAnalytics() {
               </View>
               {!videos.length ? (
                 <View style={{ alignItems: "center", gap: spacing.sm, paddingVertical: spacing.lg }}>
-                  <Icon name="videocam-outline" size={34} color={BRAND.gold} />
+                  <Icon name="videocam-outline" size={34} color={BRAND.goldInk} />
                   <Text style={s.muted}>Publish your first LOOPZ to see views, watch time, followers and gift earnings per video.</Text>
                   <Pressable testID="analytics-create-loopz" onPress={() => router.push("/loopz/create" as any)} style={s.goldBtn}><Text style={s.goldBtnText}>Create a LOOPZ</Text></Pressable>
                 </View>
@@ -160,7 +162,7 @@ export default function LoopzAnalytics() {
                 <Text style={s.cardTitle}>Compare videos</Text>
                 {picked.map((v, i) => (
                   <View key={v.post_id} style={{ marginTop: spacing.sm }}>
-                    <Text style={[s.compareName, { color: i === 0 ? BRAND.gold : "#8FD3FF" }]} numberOfLines={1}>{v.caption || "Untitled LOOPZ"}</Text>
+                    <Text style={[s.compareName, { color: i === 0 ? BRAND.goldInk : readableAccent(colors.accent5, scheme) }]} numberOfLines={1}>{v.caption || "Untitled LOOPZ"}</Text>
                     {([
                       ["Views", v.views], ["Unique viewers", v.unique_viewers], ["Avg watch (s)", (v.avg_watch_ms / 1000).toFixed(1)], ["Completion", pct(v.completion_rate)],
                       ["Replays", v.replays], ["Likes", v.likes], ["Comments", v.comments], ["Shares", v.shares], ["Saves", v.saves], ["Gift coins", v.gift_earnings || 0],
@@ -177,7 +179,7 @@ export default function LoopzAnalytics() {
               <Text style={s.muted}>Transparent record of eligible LOOPZ gifts. Fees are applied when cashing out.</Text>
               {(!data?.transactions?.length) ? <Text style={s.muted}>No gift earnings yet. Eligible creators can receive gifts on their LOOPZ.</Text> : data.transactions.map((t) => (
                 <View key={t.id} style={s.txRow}>
-                  <View style={s.txIcon}><Icon name="gift" size={16} color={BRAND.gold} /></View>
+                  <View style={s.txIcon}><Icon name="gift" size={16} color={BRAND.goldInk} /></View>
                   <View style={{ flex: 1 }}>
                     <Text style={s.txTitle}>{t.from ? `Gift from ${t.from}` : "LOOPZ gift"}{t.gift_id ? ` · ${t.gift_id}` : ""}</Text>
                     <Text style={s.mutedSmall}>{t.created_at ? new Date(/Z|[+-]\d\d:\d\d$/.test(t.created_at) ? t.created_at : t.created_at + "Z").toLocaleString() : ""}{t.post_id ? ` · ${t.post_id}` : ""}</Text>
@@ -194,43 +196,46 @@ export default function LoopzAnalytics() {
   );
 }
 
-const useStyles = makeStyles(() => ({
-  root: { flex: 1, backgroundColor: BRAND.obsidian },
+const useStyles = makeStyles((c) => {
+  const BRAND = { gold: c.accent4, pearl: c.onSurface, obsidian: contrastInk(c.accent4) };
+  return {
+  root: { flex: 1, backgroundColor: c.surface },
   header: { flexDirection: "row", alignItems: "center", gap: spacing.sm, paddingHorizontal: spacing.md, paddingBottom: spacing.sm },
-  iconBtn: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(255,255,255,0.07)" },
+  iconBtn: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: c.surfaceSecondary },
   title: { fontFamily: font, fontWeight: "900", fontSize: 24, color: BRAND.pearl },
-  subtitle: { fontFamily: font, fontSize: 12, color: "rgba(248,248,255,0.6)" },
+  subtitle: { fontFamily: font, fontSize: 12, color: c.muted },
   center: { padding: spacing.xxl, alignItems: "center" },
-  card: { borderRadius: radius.lg, backgroundColor: "rgba(255,255,255,0.055)", borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(212,175,55,0.26)", padding: spacing.lg, gap: spacing.sm },
+  card: { borderRadius: radius.lg, backgroundColor: c.surfaceSecondary, borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(212,175,55,0.26)", padding: spacing.lg, gap: spacing.sm },
   cardTitle: { fontFamily: font, fontWeight: "800", fontSize: 17, color: BRAND.pearl },
-  muted: { fontFamily: font, fontSize: 12, color: "rgba(248,248,255,0.6)", lineHeight: 18 },
-  mutedSmall: { fontFamily: font, fontSize: 11, color: "rgba(248,248,255,0.58)", lineHeight: 16 },
+  muted: { fontFamily: font, fontSize: 12, color: c.muted, lineHeight: 18 },
+  mutedSmall: { fontFamily: font, fontSize: 11, color: c.muted, lineHeight: 16 },
   earningsCard: { flexDirection: "row", alignItems: "center", gap: spacing.md, borderRadius: radius.lg, padding: spacing.lg, backgroundColor: "rgba(212,175,55,0.13)", borderWidth: 1, borderColor: "rgba(212,175,55,0.55)" },
-  earningsLabel: { fontFamily: font, fontWeight: "800", fontSize: 10, letterSpacing: 1, color: BRAND.gold },
+  earningsLabel: { fontFamily: font, fontWeight: "800", fontSize: 10, letterSpacing: 1, color: BRAND.pearl },
   earningsValue: { fontFamily: font, fontWeight: "900", fontSize: 30, color: BRAND.pearl, marginTop: 4 },
-  earningsUnit: { fontWeight: "600", fontSize: 14, color: "rgba(248,248,255,0.65)" },
-  earningsNet: { fontFamily: font, fontWeight: "700", fontSize: 12, color: BRAND.gold, marginTop: 2 },
-  earningsNote: { fontFamily: font, fontSize: 10.5, color: "rgba(248,248,255,0.55)", lineHeight: 15, marginTop: 6 },
+  earningsUnit: { fontWeight: "600", fontSize: 14, color: c.muted },
+  earningsNet: { fontFamily: font, fontWeight: "700", fontSize: 12, color: BRAND.pearl, marginTop: 2 },
+  earningsNote: { fontFamily: font, fontSize: 10.5, color: c.muted, lineHeight: 15, marginTop: 6 },
   goldBtn: { backgroundColor: BRAND.gold, paddingHorizontal: spacing.md, height: 40, borderRadius: radius.pill, alignItems: "center", justifyContent: "center" },
   goldBtnText: { fontFamily: font, fontWeight: "800", fontSize: 13, color: BRAND.obsidian },
   grid: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
-  statCard: { width: "48.2%", borderRadius: radius.md, backgroundColor: "rgba(255,255,255,0.06)", borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(255,255,255,0.14)", padding: spacing.md, gap: 4 },
+  statCard: { width: "48.2%", borderRadius: radius.md, backgroundColor: c.surfaceSecondary, borderWidth: StyleSheet.hairlineWidth, borderColor: c.border, padding: spacing.md, gap: 4 },
   statValue: { fontFamily: font, fontWeight: "900", fontSize: 22, color: BRAND.pearl, marginTop: 4 },
-  statLabel: { fontFamily: font, fontWeight: "600", fontSize: 11.5, color: "rgba(248,248,255,0.62)" },
+  statLabel: { fontFamily: font, fontWeight: "600", fontSize: 11.5, color: c.muted },
   barRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm, marginTop: 4 },
-  barLabel: { width: 88, fontFamily: font, fontSize: 11.5, color: "rgba(248,248,255,0.75)" },
-  barTrack: { flex: 1, height: 8, borderRadius: 4, backgroundColor: "rgba(255,255,255,0.1)", overflow: "hidden" },
+  barLabel: { width: 88, fontFamily: font, fontSize: 11.5, color: c.muted },
+  barTrack: { flex: 1, height: 8, borderRadius: 4, backgroundColor: c.border, overflow: "hidden" },
   barFill: { height: 8, borderRadius: 4, backgroundColor: BRAND.gold },
   barValue: { width: 42, textAlign: "right", fontFamily: font, fontWeight: "700", fontSize: 11.5, color: BRAND.pearl },
-  videoRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm, padding: spacing.sm, borderRadius: radius.md, borderWidth: 1, borderColor: "rgba(255,255,255,0.1)", backgroundColor: "rgba(255,255,255,0.035)", marginTop: spacing.xs },
+  videoRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm, padding: spacing.sm, borderRadius: radius.md, borderWidth: 1, borderColor: c.border, backgroundColor: c.surfaceTertiary, marginTop: spacing.xs },
   thumb: { width: 44, height: 58, borderRadius: 9, overflow: "hidden", backgroundColor: "#000" },
   videoTitle: { fontFamily: font, fontWeight: "800", fontSize: 13.5, color: BRAND.pearl },
-  check: { width: 24, height: 24, borderRadius: 12, borderWidth: 1.5, borderColor: "rgba(255,255,255,0.35)", alignItems: "center", justifyContent: "center" },
+  check: { width: 24, height: 24, borderRadius: 12, borderWidth: 1.5, borderColor: c.borderStrong, alignItems: "center", justifyContent: "center" },
   compareName: { fontFamily: font, fontWeight: "800", fontSize: 14 },
-  compareRow: { flexDirection: "row", justifyContent: "space-between", paddingVertical: 4, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: "rgba(255,255,255,0.08)" },
+  compareRow: { flexDirection: "row", justifyContent: "space-between", paddingVertical: 4, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: c.border },
   compareVal: { fontFamily: font, fontWeight: "800", fontSize: 12.5, color: BRAND.pearl },
   txRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm, marginTop: spacing.xs },
   txIcon: { width: 34, height: 34, borderRadius: 17, backgroundColor: "rgba(212,175,55,0.16)", alignItems: "center", justifyContent: "center" },
   txTitle: { fontFamily: font, fontWeight: "700", fontSize: 12.5, color: BRAND.pearl },
-  txCoins: { fontFamily: font, fontWeight: "900", fontSize: 14, color: BRAND.gold },
-}));
+  txCoins: { fontFamily: font, fontWeight: "900", fontSize: 14, color: BRAND.pearl },
+  };
+});

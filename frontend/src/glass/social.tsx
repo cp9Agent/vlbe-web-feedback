@@ -7,7 +7,7 @@ import { usePressSpring } from "@/src/glass/controls";
 import { glassHaptic } from "@/src/glass/materials";
 import { GlassSurface, useMaterial } from "@/src/glass/Surface";
 import { Avatar } from "@/src/components/ui";
-import { BRAND, font } from "@/src/theme";
+import { BRAND, font, useTheme } from "@/src/theme";
 
 const RARITY: Record<string, string> = { common: BRAND.platinum, rare: BRAND.ice, epic: BRAND.violet, legendary: BRAND.gold, mythical: "#FF7AB6", celestial: BRAND.ice, primordial: BRAND.liquidGold };
 
@@ -26,7 +26,7 @@ export function LiquidGlassChatBubble({ name, text, avatar, mine, badge, nameCol
         ) : (
           <GlassSurface radius={18} noBlur={noBlur} style={{ borderBottomLeftRadius: 6 }}>
             <View style={s.bubble}>
-              {!!name && <View style={s.nameRow}><Text numberOfLines={1} style={[s.name, { color: nameColor ?? m.accent }]}>{name}</Text>{badge}</View>}
+              {!!name && <View style={s.nameRow}><Text numberOfLines={1} style={[s.name, { color: nameColor ?? m.text }]}>{name}</Text>{badge}</View>}
               <Text style={[s.text, { color: m.text }]}>{text}</Text>
             </View>
           </GlassSurface>
@@ -42,6 +42,7 @@ export function LiquidGlassGuestBox({ name, muted, speaking, width, height, chil
   name: string; muted?: boolean; speaking?: boolean; width: number; height: number; children: ReactNode; onPress?: () => void; testID?: string;
 }) {
   const m = useMaterial();
+  const { colors } = useTheme();
   const pulse = useSharedValue(0);
   useEffect(() => {
     if (speaking && !m.reduceMotion) pulse.value = withRepeat(withTiming(1, { duration: 700 }), -1, true);
@@ -50,13 +51,13 @@ export function LiquidGlassGuestBox({ name, muted, speaking, width, height, chil
   const ring = useAnimatedStyle(() => ({ opacity: interpolate(pulse.value, [0, 1], [speaking ? 0.55 : 0, 1]), transform: [{ scale: interpolate(pulse.value, [0, 1], [1, 1.025]) }] }));
   return (
     <Animated.View layout={m.reduceMotion ? undefined : LinearTransition.springify().damping(18)} style={{ width, height }}>
-      <Pressable testID={testID} disabled={!onPress} onPress={onPress} style={[s.box, { borderColor: m.edge }]} accessibilityLabel={`${name}${muted ? ", muted" : ""}${speaking ? ", speaking" : ""}`}>
+      <Pressable testID={testID} disabled={!onPress} onPress={onPress} style={[s.box, { borderColor: m.edge, backgroundColor: m.fillSolid }]} accessibilityLabel={`${name}${muted ? ", muted" : ""}${speaking ? ", speaking" : ""}`}>
         {children}
         <View pointerEvents="none" style={[StyleSheet.absoluteFill, s.boxRim, { borderTopColor: m.edgeHi }]} />
         <View pointerEvents="none" style={s.tag}>
           <GlassSurface radius={10} noBlur>
             <View style={s.tagRow}>
-              <Ionicons name={muted ? "mic-off" : "mic"} size={10} color={muted ? "#E5484D" : speaking ? BRAND.gold : m.text} />
+              <Ionicons name={muted ? "mic-off" : "mic"} size={10} color={muted ? colors.error : speaking ? BRAND.gold : m.text} />
               <Text numberOfLines={1} style={[s.tagText, { color: m.text }]}>{name}</Text>
             </View>
           </GlassSurface>
@@ -68,7 +69,7 @@ export function LiquidGlassGuestBox({ name, muted, speaking, width, height, chil
 }
 
 // Showroom card for the gift store: glass pedestal, rarity rim and label, clear price.
-export function LiquidGlassGiftCard({ name, price, rarity, selected, onPress, art, testID, priceIcon, dark = true }: {
+export function LiquidGlassGiftCard({ name, price, rarity, selected, onPress, art, testID, priceIcon, dark = false }: {
   name: string; price: string; rarity?: string; selected?: boolean; onPress: () => void; art: ReactNode; testID?: string; priceIcon?: ReactNode; dark?: boolean;
 }) {
   const m = useMaterial(dark ? "dark" : undefined);
@@ -97,7 +98,7 @@ const s = StyleSheet.create({
   nameRow: { flexDirection: "row", alignItems: "center", gap: 4, marginBottom: 1 },
   name: { fontFamily: font, fontWeight: "800", fontSize: 12 },
   text: { fontFamily: font, fontSize: 14, lineHeight: 19 },
-  box: { flex: 1, borderRadius: 16, overflow: "hidden", borderWidth: StyleSheet.hairlineWidth, backgroundColor: "rgba(8,8,12,0.55)" },
+  box: { flex: 1, borderRadius: 16, overflow: "hidden", borderWidth: StyleSheet.hairlineWidth },
   boxRim: { borderRadius: 16, borderWidth: StyleSheet.hairlineWidth, borderColor: "transparent" },
   speak: { position: "absolute", left: -2, right: -2, top: -2, bottom: -2, borderRadius: 18, borderWidth: 2, borderColor: BRAND.gold },
   tag: { position: "absolute", left: 4, right: 4, bottom: 4, alignItems: "flex-start" },

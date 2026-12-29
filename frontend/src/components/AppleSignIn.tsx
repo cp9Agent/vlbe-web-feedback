@@ -32,7 +32,7 @@ export function AppleSignInButton() {
     <AppleAuthentication.AppleAuthenticationButton
       testID="apple-login-button"
       buttonType={AppleAuthentication.AppleAuthenticationButtonType.CONTINUE}
-      buttonStyle={scheme === "dark" ? AppleAuthentication.AppleAuthenticationButtonStyle.WHITE : AppleAuthentication.AppleAuthenticationButtonStyle.BLACK}
+      buttonStyle={scheme === "dark" ? AppleAuthentication.AppleAuthenticationButtonStyle.BLACK : AppleAuthentication.AppleAuthenticationButtonStyle.WHITE_OUTLINE}
       cornerRadius={radius.pill}
       style={{ height: 52, width: "100%" }}
       onPress={press}

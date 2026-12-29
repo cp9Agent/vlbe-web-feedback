@@ -6,13 +6,13 @@ import { api, type LiveState } from "@/src/api";
 import { SCREENCAST_LAYOUTS } from "@/src/loopz";
 import { ScreenCastIcon } from "@/src/components/ScreenCastIcon";
 import { Icon, toast } from "@/src/components/ui";
-import { font, radius, spacing } from "@/src/theme";
+import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 
-const WHITE = "#FFFFFF";
-const GOLD = "#F5C24A";
-const SHEET = "rgba(18,15,10,0.98)";
-const DIM = "rgba(255,255,255,0.62)";
-const EDGE = "rgba(245,194,74,0.35)";
+function useScTheme() {
+  const s = useStyles();
+  const { colors } = useTheme();
+  return { s, colors, WHITE: colors.onSurface, GOLD: colors.accent4, DIM: colors.muted, EDGE: colors.border };
+}
 
 type Props = {
   sid: string; visible: boolean; onClose: () => void; lv: LiveState | null;
@@ -30,6 +30,7 @@ export function ScreenCastSheet(props: Props) {
 
 function ScreenCastSheetModal({ sid, visible, onClose, lv, isHost, role, myId, guest, onToggleMute, onRefresh, onOwnShareChange }: Props) {
   const insets = useSafeAreaInsets();
+  const { s, colors, WHITE, GOLD, DIM, EDGE } = useScTheme();
   const sc = lv?.screencast ?? null;
   const activeShares = useMemo(() => (sc?.shares ?? []).filter((s) => s.active), [sc]);
   const myShare = activeShares.find((s) => s.user_id === myId);
@@ -120,7 +121,7 @@ function ScreenCastSheetModal({ sid, visible, onClose, lv, isHost, role, myId, g
               </View>
               <Text style={s.note}>Everything on your screen will be visible to this live&apos;s viewers, including personal information, messages and notifications. Turn on Do Not Disturb first. Apps marked protected by your device (passwords, DRM video, banking) stay hidden by the operating system.</Text>
               <Pressable testID="screencast-consent-toggle" accessibilityRole="checkbox" accessibilityState={{ checked: consent }} onPress={() => setConsent(!consent)} style={[s.consentRow, consent && { borderColor: GOLD, backgroundColor: "rgba(245,194,74,0.12)" }]}>
-                <View style={[s.check, consent && { backgroundColor: GOLD, borderColor: GOLD }]}>{consent && <Icon name="checkmark" size={16} color="#000000" />}</View>
+                <View style={[s.check, consent && { backgroundColor: GOLD, borderColor: GOLD }]}>{consent && <Icon name="checkmark" size={16} color={colors.onGold} />}</View>
                 <Text style={s.consentText}>I understand and consent to share my screen and selected audio with this live.</Text>
               </Pressable>
               {role === "guest" && <Text style={s.note}>Your screen share is visible while the host keeps your permission approved.</Text>}
@@ -132,13 +133,13 @@ function ScreenCastSheetModal({ sid, visible, onClose, lv, isHost, role, myId, g
             <View style={s.card}>
               <Text style={s.h2}>{myShare ? "Your ScreenCast" : "ScreenCast controls"}</Text>
               {myShare ? (
-                <Pressable testID="screencast-stop-button" disabled={!!busy} onPress={stop} style={[s.btn, { backgroundColor: "#B4475B" }]}>
-                  {busy === "stop" ? <ActivityIndicator color={WHITE} /> : <Icon name="stop-circle-outline" size={20} color={WHITE} />}
-                  <Text style={[s.btnText, { color: WHITE }]}>Stop ScreenCast</Text>
+                <Pressable testID="screencast-stop-button" disabled={!!busy} onPress={stop} style={[s.btn, { backgroundColor: colors.error }]}>
+                  {busy === "stop" ? <ActivityIndicator color={colors.onError} /> : <Icon name="stop-circle-outline" size={20} color={colors.onError} />}
+                  <Text style={[s.btnText, { color: colors.onError }]}>Stop ScreenCast</Text>
                 </Pressable>
               ) : (
                 <Pressable testID="screencast-start-button" disabled={!consent || !!busy} onPress={start} style={[s.btn, { backgroundColor: GOLD }, (!consent || !!busy) && { opacity: 0.4 }]}>
-                  {busy === "start" ? <ActivityIndicator color="#000000" /> : <ScreenCastIcon size={22} color="#000000" />}
+                  {busy === "start" ? <ActivityIndicator color={colors.onGold} /> : <ScreenCastIcon size={22} color={colors.onGold} />}
                   <Text style={s.btnText}>Start ScreenCast</Text>
                 </Pressable>
               )}
@@ -149,8 +150,8 @@ function ScreenCastSheetModal({ sid, visible, onClose, lv, isHost, role, myId, g
               <View style={s.grid}>
                 {SCREENCAST_LAYOUTS.map((l) => (
                   <Pressable key={l.id} testID={`screencast-layout-${l.id}`} accessibilityState={{ selected: layout === l.id }} onPress={() => changeLayout(l.id)} style={[s.chip, layout === l.id && s.chipOn]}>
-                    <Icon name={l.icon as any} size={16} color={layout === l.id ? "#000000" : WHITE} />
-                    <Text style={[s.chipText, layout === l.id && { color: "#000000" }]}>{l.label}</Text>
+                    <Icon name={l.icon as any} size={16} color={layout === l.id ? colors.onGold : WHITE} />
+                    <Text style={[s.chipText, layout === l.id && { color: colors.onGold }]}>{l.label}</Text>
                   </Pressable>
                 ))}
               </View>
@@ -172,7 +173,7 @@ function ScreenCastSheetModal({ sid, visible, onClose, lv, isHost, role, myId, g
                 <>
                   <Text style={s.note}>Guests need the host&apos;s permission before sharing a screen in this live.</Text>
                   <Pressable testID="screencast-request-button" disabled={!!busy} onPress={request} style={[s.btn, { backgroundColor: GOLD }]}>
-                    {busy === "request" ? <ActivityIndicator color="#000000" /> : <ScreenCastIcon size={20} color="#000000" />}
+                    {busy === "request" ? <ActivityIndicator color={colors.onGold} /> : <ScreenCastIcon size={20} color={colors.onGold} />}
                     <Text style={s.btnText}>Request permission to share</Text>
                   </Pressable>
                 </>
@@ -191,7 +192,7 @@ function ScreenCastSheetModal({ sid, visible, onClose, lv, isHost, role, myId, g
                   {(sc?.requests ?? []).map((r) => (
                     <View key={r.user_id} style={s.personRow}>
                       <View style={{ flex: 1 }}><Text style={s.personName}>@{r.username || r.name || r.user_id}</Text><Text style={s.note}>wants to share their screen</Text></View>
-                      <Pressable testID={`screencast-approve-${r.user_id}`} disabled={!!busy} onPress={() => approve(r.user_id)} style={[s.smallBtn, { backgroundColor: GOLD }]}><Text style={[s.smallText, { color: "#000000" }]}>Approve</Text></Pressable>
+                      <Pressable testID={`screencast-approve-${r.user_id}`} disabled={!!busy} onPress={() => approve(r.user_id)} style={[s.smallBtn, { backgroundColor: GOLD }]}><Text style={[s.smallText, { color: colors.onGold }]}>Approve</Text></Pressable>
                       <Pressable testID={`screencast-decline-${r.user_id}`} disabled={!!busy} onPress={() => decline(r.user_id)} style={s.smallBtn}><Text style={s.smallText}>Decline</Text></Pressable>
                     </View>
                   ))}
@@ -200,7 +201,7 @@ function ScreenCastSheetModal({ sid, visible, onClose, lv, isHost, role, myId, g
               {activeShares.length === 0 && (sc?.requests ?? []).length === 0 && <Text style={s.note}>No one is sharing a screen.</Text>}
               {activeShares.map((sh) => (
                 <View key={sh.user_id} style={s.shareRow}>
-                  <View style={s.avatar}><Text style={{ color: GOLD, fontWeight: "900", fontFamily: font }}>{(sh.username || sh.name || "?").slice(0, 1).toUpperCase()}</Text></View>
+                  <View style={s.avatar}><Text style={{ color: colors.onSurface, fontWeight: "900", fontFamily: font }}>{(sh.username || sh.name || "?").slice(0, 1).toUpperCase()}</Text></View>
                   <View style={{ flex: 1 }}>
                     <Text style={s.personName}>@{sh.username || sh.name || sh.user_id}{sh.user_id === myId ? " (you)" : ""}</Text>
                     <Text style={s.note}>{sh.audio ? "Device audio on" : "Device audio off"} · {sh.keep_camera ? "Camera visible" : "Camera hidden"}{sc?.spotlight === sh.user_id ? " · Spotlit" : ""}</Text>
@@ -208,13 +209,13 @@ function ScreenCastSheetModal({ sid, visible, onClose, lv, isHost, role, myId, g
                   {isHost && (
                     <>
                       <Pressable testID={`screencast-spotlight-${sh.user_id}`} disabled={!!busy} onPress={() => spotlight(sc?.spotlight === sh.user_id ? null : sh.user_id)} style={[s.smallBtn, sc?.spotlight === sh.user_id && { backgroundColor: GOLD }]}>
-                        <Text style={[s.smallText, sc?.spotlight === sh.user_id && { color: "#000000" }]}>{sc?.spotlight === sh.user_id ? "Unspotlight" : "Spotlight"}</Text>
+                        <Text style={[s.smallText, sc?.spotlight === sh.user_id && { color: colors.onGold }]}>{sc?.spotlight === sh.user_id ? "Unspotlight" : "Spotlight"}</Text>
                       </Pressable>
                       {sh.user_id !== myId && <Pressable testID={`screencast-revoke-${sh.user_id}`} disabled={!!busy} onPress={() => revoke(sh.user_id)} style={s.smallBtn}><Text style={s.smallText}>Revoke</Text></Pressable>}
                     </>
                   )}
                   <Pressable testID={`screencast-terminate-${sh.user_id}`} disabled={!!busy} onPress={() => terminate(sh.user_id, role === "security")} style={[s.smallBtn, { borderColor: "rgba(229,72,77,0.7)" }]}>
-                    <Text style={[s.smallText, { color: "#FF9A9E" }]}>{role === "security" ? "Terminate" : "Stop"}</Text>
+                    <Text style={[s.smallText, { color: colors.error }]}>{role === "security" ? "Terminate" : "Stop"}</Text>
                   </Pressable>
                 </View>
               ))}
@@ -239,47 +240,55 @@ function ScreenCastSheetModal({ sid, visible, onClose, lv, isHost, role, myId, g
 }
 
 function Toggle({ testID, label, hint, value, onValueChange }: { testID: string; label: string; hint?: string; value: boolean; onValueChange: (v: boolean) => void }) {
+  const { s, colors, WHITE, GOLD } = useScTheme();
   return (
     <Pressable testID={testID} accessibilityRole="switch" accessibilityState={{ checked: value }} onPress={() => onValueChange(!value)} style={s.toggleRow}>
       <View style={{ flex: 1 }}><Text style={s.toggleLabel}>{label}</Text>{!!hint && <Text style={s.note}>{hint}</Text>}</View>
-      <View pointerEvents="none"><Switch value={value} onValueChange={onValueChange} trackColor={{ false: "rgba(255,255,255,0.25)", true: GOLD }} thumbColor={WHITE} /></View>
+      <View pointerEvents="none"><Switch value={value} onValueChange={onValueChange} trackColor={{ false: colors.borderStrong, true: GOLD }} thumbColor={colors.surface} /></View>
     </Pressable>
   );
 }
 
-const s = StyleSheet.create({
-  dim: { flex: 1, backgroundColor: "rgba(0,0,0,0.55)" },
+const useStyles = makeStyles((c) => {
+  const WHITE = c.onSurface;
+  const GOLD = c.accent4;
+  const SHEET = c.surface;
+  const DIM = c.muted;
+  const EDGE = c.border;
+  return {
+  dim: { flex: 1, backgroundColor: c.scrim },
   sheet: { backgroundColor: SHEET, borderTopLeftRadius: radius.lg, borderTopRightRadius: radius.lg, borderTopWidth: 1, borderColor: EDGE, paddingHorizontal: spacing.lg, paddingTop: spacing.lg, maxHeight: "92%" },
   head: { flexDirection: "row", alignItems: "center", gap: spacing.sm, marginBottom: spacing.sm },
-  title: { color: GOLD, fontFamily: font, fontWeight: "900", fontSize: 19 },
+  title: { color: WHITE, fontFamily: font, fontWeight: "900", fontSize: 19 },
   sub: { color: DIM, fontFamily: font, fontSize: 12, marginTop: 2 },
-  close: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(255,255,255,0.1)" },
-  livePill: { flexDirection: "row", alignItems: "center", gap: 5, borderRadius: 999, borderWidth: 1, borderColor: "rgba(229,72,77,0.6)", backgroundColor: "rgba(229,72,77,0.16)", paddingHorizontal: 9, minHeight: 26 },
-  liveDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: "#FF5A60" },
-  liveText: { color: "#FF9A9E", fontFamily: font, fontWeight: "900", fontSize: 10, letterSpacing: 0.8 },
-  card: { borderRadius: radius.md, borderWidth: 1, borderColor: "rgba(255,255,255,0.12)", backgroundColor: "rgba(255,255,255,0.05)", padding: spacing.md, gap: spacing.sm },
-  consentCard: { borderRadius: radius.md, borderWidth: 1, borderColor: EDGE, backgroundColor: "rgba(245,194,74,0.07)", padding: spacing.md, gap: spacing.sm },
+  close: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: c.surfaceSecondary },
+  livePill: { flexDirection: "row", alignItems: "center", gap: 5, borderRadius: 999, borderWidth: 1, borderColor: c.border, backgroundColor: c.surfaceSecondary, paddingHorizontal: 9, minHeight: 26 },
+  liveDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: c.live },
+  liveText: { color: c.error, fontFamily: font, fontWeight: "900", fontSize: 10, letterSpacing: 0.8 },
+  card: { borderRadius: radius.md, borderWidth: 1, borderColor: c.border, backgroundColor: c.surfaceSecondary, padding: spacing.md, gap: spacing.sm },
+  consentCard: { borderRadius: radius.md, borderWidth: 1, borderColor: EDGE, backgroundColor: c.surfaceSecondary, padding: spacing.md, gap: spacing.sm },
   h2: { color: WHITE, fontFamily: font, fontWeight: "900", fontSize: 15 },
-  label: { color: GOLD, fontFamily: font, fontWeight: "800", fontSize: 12, textTransform: "uppercase", letterSpacing: 0.7, marginTop: spacing.xs },
+  label: { color: DIM, fontFamily: font, fontWeight: "800", fontSize: 12, textTransform: "uppercase", letterSpacing: 0.7, marginTop: spacing.xs },
   note: { color: DIM, fontFamily: font, fontSize: 12, lineHeight: 17 },
-  footnote: { color: "rgba(255,255,255,0.45)", fontFamily: font, fontSize: 11, lineHeight: 16, textAlign: "center", paddingHorizontal: spacing.sm },
-  consentRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm, borderRadius: radius.md, borderWidth: 1, borderColor: "rgba(255,255,255,0.2)", padding: spacing.sm, minHeight: 48 },
-  check: { width: 24, height: 24, borderRadius: 7, borderWidth: 1.5, borderColor: "rgba(255,255,255,0.5)", alignItems: "center", justifyContent: "center" },
+  footnote: { color: c.muted, fontFamily: font, fontSize: 11, lineHeight: 16, textAlign: "center", paddingHorizontal: spacing.sm },
+  consentRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm, borderRadius: radius.md, borderWidth: 1, borderColor: c.border, padding: spacing.sm, minHeight: 48 },
+  check: { width: 24, height: 24, borderRadius: 7, borderWidth: 1.5, borderColor: c.borderStrong, alignItems: "center", justifyContent: "center" },
   consentText: { color: WHITE, fontFamily: font, fontWeight: "700", fontSize: 13, flex: 1, lineHeight: 18 },
   btn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: spacing.sm, minHeight: 50, borderRadius: radius.pill, paddingHorizontal: spacing.md },
-  btnText: { color: "#000000", fontFamily: font, fontWeight: "900", fontSize: 15 },
-  toggleRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm, minHeight: 46, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: "rgba(255,255,255,0.1)", paddingTop: spacing.xs },
+  btnText: { color: c.onGold, fontFamily: font, fontWeight: "900", fontSize: 15 },
+  toggleRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm, minHeight: 46, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.border, paddingTop: spacing.xs },
   toggleLabel: { color: WHITE, fontFamily: font, fontWeight: "800", fontSize: 14 },
   grid: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
-  chip: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 42, paddingHorizontal: 12, borderRadius: radius.pill, borderWidth: 1, borderColor: "rgba(255,255,255,0.25)", backgroundColor: "rgba(255,255,255,0.05)" },
+  chip: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 42, paddingHorizontal: 12, borderRadius: radius.pill, borderWidth: 1, borderColor: c.border, backgroundColor: c.surfaceSecondary },
   chipOn: { backgroundColor: GOLD, borderColor: GOLD },
   chipText: { color: WHITE, fontFamily: font, fontWeight: "800", fontSize: 12 },
-  okText: { color: "#9BE7A8", fontFamily: font, fontWeight: "800", fontSize: 13 },
-  waitText: { color: GOLD, fontFamily: font, fontWeight: "800", fontSize: 13 },
-  personRow: { flexDirection: "row", alignItems: "center", gap: 6, paddingVertical: 4, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: "rgba(255,255,255,0.08)" },
+  okText: { color: c.success, fontFamily: font, fontWeight: "800", fontSize: 13 },
+  waitText: { color: WHITE, fontFamily: font, fontWeight: "800", fontSize: 13 },
+  personRow: { flexDirection: "row", alignItems: "center", gap: 6, paddingVertical: 4, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.border },
   personName: { color: WHITE, fontFamily: font, fontWeight: "800", fontSize: 13 },
-  shareRow: { flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap", paddingVertical: 6, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: "rgba(255,255,255,0.08)" },
-  avatar: { width: 34, height: 34, borderRadius: 17, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(245,194,74,0.16)", borderWidth: 1, borderColor: EDGE },
-  smallBtn: { minHeight: 38, paddingHorizontal: 11, borderRadius: radius.pill, borderWidth: 1, borderColor: "rgba(255,255,255,0.25)", alignItems: "center", justifyContent: "center", backgroundColor: "rgba(255,255,255,0.06)" },
+  shareRow: { flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap", paddingVertical: 6, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.border },
+  avatar: { width: 34, height: 34, borderRadius: 17, alignItems: "center", justifyContent: "center", backgroundColor: c.surfaceSecondary, borderWidth: 1, borderColor: EDGE },
+  smallBtn: { minHeight: 38, paddingHorizontal: 11, borderRadius: radius.pill, borderWidth: 1, borderColor: c.border, alignItems: "center", justifyContent: "center", backgroundColor: c.surfaceSecondary },
   smallText: { color: WHITE, fontFamily: font, fontWeight: "800", fontSize: 11 },
+  };
 });

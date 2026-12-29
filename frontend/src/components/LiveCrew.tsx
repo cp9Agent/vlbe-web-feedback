@@ -16,9 +16,6 @@ import { font, makeStyles, spacing, useTheme } from "@/src/theme";
 import { setTileRect, useTiles } from "@/src/liveTiles";
 import { uploadForm } from "@/src/utils/upload";
 
-// Live overlay colors sit on top of video, so they stay the same in light and dark mode.
-const WHITE = "#FFFFFF";
-const DIM = "rgba(0,0,0,0.55)";
 
 type Guest = NonNullable<LiveState["guests"]>[number];
 const act = async (path: string, body?: any, ok?: string) => {
@@ -36,6 +33,7 @@ export function LiveTileSpot({ uid, audioOnly, radius }: { uid: string; audioOnl
 }
 
 function MyGuestCam({ sid, granted, onAsk }: { sid: string; granted: boolean; onAsk: () => void }) {
+  const { colors } = useTheme();
   const ref = useRef<CameraView>(null);
   const [ready, setReady] = useState(false);
   useEffect(() => {
@@ -54,13 +52,14 @@ function MyGuestCam({ sid, granted, onAsk }: { sid: string; granted: boolean; on
     }, 1500);
     return () => clearInterval(t);
   }, [ready, sid]);
-  if (!granted) return <Pressable testID="guest-enable-camera" style={{ flex: 1, alignItems: "center", justifyContent: "center" }} onPress={onAsk}><Icon name="videocam" size={20} color={WHITE} /></Pressable>;
+  if (!granted) return <Pressable testID="guest-enable-camera" style={{ flex: 1, alignItems: "center", justifyContent: "center" }} onPress={onAsk}><Icon name="videocam" size={20} color={colors.onSurface} /></Pressable>;
   return <CameraView ref={ref} style={{ flex: 1 }} facing="front" onCameraReady={() => setReady(true)} animateShutter={false} />;
 }
 
 // Up to 8 guest boxes on the stream.
 export function GuestBoxes({ sid, lv, myId, camGranted, askCam, width, big }: { sid: string; lv?: LiveState; myId?: string; camGranted: boolean; askCam: () => void; width: number; big?: boolean }) {
   const s = useStyles();
+  const { colors } = useTheme();
   const [pick, setPick] = useState<Guest | null>(null);
   const guests = lv?.guests ?? [];
   const tiles = useTiles();
@@ -78,13 +77,13 @@ export function GuestBoxes({ sid, lv, myId, camGranted, askCam, width, big }: { 
             <Pressable key={g.user_id} testID={`guest-box-${g.user_id}`} style={[s.box, tiles.connected && !g.audio_only && { backgroundColor: "transparent" },
               { width: tw, height: Math.round(tw * 4 / 3) },
               tiles.speaking.includes(g.user_id) && s.speaking]} onPress={() => (canMod || mine) && setPick(g)}>
-              {g.audio_only ? <View testID={`guest-speaker-${g.user_id}`} style={s.empty}><Avatar uri={g.avatar} name={g.name} size={40} /><Icon name="mic" size={12} color={WHITE} /></View>
+              {g.audio_only ? <View testID={`guest-speaker-${g.user_id}`} style={s.empty}><Avatar uri={g.avatar} name={g.name} size={40} /><Icon name="mic" size={12} color={colors.onSurface} /></View>
                 : tiles.connected ? <LiveTileSpot uid={g.user_id} />
                 : mine ? <MyGuestCam sid={sid} granted={camGranted} onAsk={askCam} />
                 : g.frame_seq ? <Image source={{ uri: guestFrameUrl(sid, g.user_id, g.frame_seq) }} style={{ flex: 1 }} contentFit="cover" transition={0} cachePolicy="none" />
                 : <View style={s.empty}><Avatar uri={g.avatar} name={g.name} size={36} /></View>}
               <View style={s.label}>
-                <Icon name={g.muted ? "mic-off" : "mic"} size={11} color={g.muted ? "#E5484D" : tiles.speaking.includes(g.user_id) ? "#D4AF37" : WHITE} />
+                <Icon name={g.muted ? "mic-off" : "mic"} size={11} color={g.muted ? colors.error : colors.onSurface} />
                 <Text numberOfLines={1} style={s.labelText}>@{g.username}</Text>
               </View>
             </Pressable>
@@ -98,6 +97,7 @@ export function GuestBoxes({ sid, lv, myId, camGranted, askCam, width, big }: { 
 
 // Mute / kick a guest (streamer & security), or mute yourself / leave (the guest). Used by guest boxes and the split screen.
 export function GuestActions({ sid, pick, myId, onClose }: { sid: string; pick: Guest | null; myId?: string; onClose: () => void }) {
+  const { colors } = useTheme();
   const qc = useQueryClient();
   const refresh = () => qc.invalidateQueries({ queryKey: ["live", sid] });
   const setPick = (_: null) => onClose();
@@ -108,7 +108,7 @@ export function GuestActions({ sid, pick, myId, onClose }: { sid: string; pick: 
           <>
           <Button testID="guest-self-mute" title={pick.muted ? "Unmute myself" : "Mute myself"} icon={pick.muted ? "mic" : "mic-off"} variant="secondary"
             onPress={async () => { await act(`/streams/${sid}/guests/me/mute`, { muted: !pick.muted }, pick.muted ? "You're unmuted" : "You're muted"); setPick(null); refresh(); }} />
-          {pick.muted && pick.muted_by === "host" && <Text style={{ color: WHITE, fontFamily: font, fontSize: 12 }}>The streamer muted you — only they can unmute you.</Text>}
+          {pick.muted && pick.muted_by === "host" && <Text style={{ color: colors.onSurface, fontFamily: font, fontSize: 12 }}>The streamer muted you — only they can unmute you.</Text>}
           <Button testID="guest-leave" title="Leave the guest box" variant="secondary" icon="exit-outline" onPress={async () => { await act(`/streams/${sid}/guests/leave`); setPick(null); refresh(); }} />
           </>
         ) : pick && (
@@ -127,6 +127,7 @@ export function GuestActions({ sid, pick, myId, onClose }: { sid: string; pick: 
 // Viewer "join" button / invite banner, and the host's list of requests.
 export function GuestPanel({ sid, lv, isMinor }: { sid: string; lv?: LiveState; isMinor?: boolean }) {
   const s = useStyles();
+  const { colors } = useTheme();
   const qc = useQueryClient();
   const refresh = () => qc.invalidateQueries({ queryKey: ["live", sid] });
   if (!lv?.is_live) return null;
@@ -140,7 +141,7 @@ export function GuestPanel({ sid, lv, isMinor }: { sid: string; lv?: LiveState; 
             <Avatar uri={r.avatar} name={r.name} size={28} />
             <Text numberOfLines={1} style={s.reqName}>@{r.username}{(r as any).mode === "audio" ? " · 🎙️ voice only" : " · 📹 video"}</Text>
             <Pressable testID={`guest-decline-${r.user_id}`} style={s.small} onPress={async () => { await act(`/streams/${sid}/guests/decline`, { user_id: r.user_id }); refresh(); }}><Text style={s.smallText}>No</Text></Pressable>
-            <Pressable testID={`guest-accept-${r.user_id}`} style={[s.small, s.yes]} onPress={async () => { await act(`/streams/${sid}/guests/accept`, { user_id: r.user_id }, "Guest added"); refresh(); }}><Text style={[s.smallText, { color: "#000000" }]}>Accept</Text></Pressable>
+            <Pressable testID={`guest-accept-${r.user_id}`} style={[s.small, s.yes]} onPress={async () => { await act(`/streams/${sid}/guests/accept`, { user_id: r.user_id }, "Guest added"); refresh(); }}><Text style={[s.smallText, { color: colors.onGold }]}>Accept</Text></Pressable>
           </View>
         ))}
       </View>
@@ -151,7 +152,7 @@ export function GuestPanel({ sid, lv, isMinor }: { sid: string; lv?: LiveState; 
   if (lv.invited) {
     return (
       <Pressable testID="guest-join-invite" style={[s.joinBtn, s.yes]} onPress={async () => { await act(`/streams/${sid}/guests/join`, {}, "You're in a guest box!"); refresh(); }}>
-        <Icon name="videocam" size={16} color="#000000" /><Text style={[s.joinText, { color: "#000000" }]}>You're invited — join the guest box</Text>
+        <Icon name="videocam" size={16} color={colors.onGold} /><Text style={[s.joinText, { color: colors.onGold }]}>You're invited — join the guest box</Text>
       </Pressable>
     );
   }
@@ -160,10 +161,10 @@ export function GuestPanel({ sid, lv, isMinor }: { sid: string; lv?: LiveState; 
     return (
       <View style={{ flexDirection: "row", gap: 8, alignSelf: "flex-start" }}>
         <Pressable testID="guest-request-button" style={s.joinBtn} onPress={async () => { await act(`/streams/${sid}/guests/request`, {}, "Request sent to the streamer"); refresh(); }}>
-          <Icon name="people" size={16} color={WHITE} /><Text style={s.joinText}>Ask to join</Text>
+          <Icon name="people" size={16} color={colors.onSurface} /><Text style={s.joinText}>Ask to join</Text>
         </Pressable>
         <Pressable testID="guest-request-voice-button" style={s.joinBtn} onPress={async () => { await act(`/streams/${sid}/guests/request`, { audio_only: true }, "Request to speak sent. Your camera stays off"); refresh(); }}>
-          <Icon name="mic" size={16} color={WHITE} /><Text style={s.joinText}>Ask to speak</Text>
+          <Icon name="mic" size={16} color={colors.onSurface} /><Text style={s.joinText}>Ask to speak</Text>
         </Pressable>
       </View>
     );
@@ -175,7 +176,7 @@ export function GuestPanel({ sid, lv, isMinor }: { sid: string; lv?: LiveState; 
         else await act(`/streams/${sid}/guests/request`, {}, "Request sent to the streamer");
         refresh();
       }}>
-      <Icon name={lv.requested ? "close-circle" : "people"} size={16} color={WHITE} />
+      <Icon name={lv.requested ? "close-circle" : "people"} size={16} color={colors.onSurface} />
       <Text style={s.joinText}>{lv.requested ? "Waiting for the streamer… tap to cancel" : "Ask to join as a guest"}</Text>
     </Pressable>
   );
@@ -183,6 +184,7 @@ export function GuestPanel({ sid, lv, isMinor }: { sid: string; lv?: LiveState; 
 
 // Tap a name in live chat: profile, security team, guest invite, kick.
 export function ChatUserSheet({ sid, target, lv, hostId, onClose, onReport, myRole, targetIsSecurity, targetIsOpposing }: { sid: string; target: { user_id: string; name: string; msg_id?: string } | null; lv?: LiveState; hostId?: string; onClose: () => void; onReport?: (t: ReportTarget) => void; myRole?: "host" | "security" | "viewer" | "admin" | null; targetIsSecurity?: boolean; targetIsOpposing?: boolean }) {
+  const { colors } = useTheme();
   const router = useRouter();
   const qc = useQueryClient();
   // In battle chat each host's side has its own role: the opposing host / RΞF ship viewer-only controls.
@@ -205,14 +207,14 @@ export function ChatUserSheet({ sid, target, lv, hostId, onClose, onReport, myRo
         <View style={{ flexDirection: "row", alignItems: "center", gap: spacing.md }}>
           <Avatar uri={p.avatar} name={p.name} size={48} />
           <View style={{ flex: 1 }}>
-            <Text style={{ fontFamily: font, fontWeight: "900", fontSize: 16, color: WHITE }}>{p.name}</Text>
+            <Text style={{ fontFamily: font, fontWeight: "900", fontSize: 16, color: colors.onSurface }}>{p.name}</Text>
             {!!(p.family || p.family_badge) && (
               <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
                 {p.family_badge ? <FamilyBadge testID="chat-user-family-badge" fb={p.family_badge} size={16} /> : <Text>👪</Text>}
-                {!!p.family && <Text testID="chat-user-family" style={{ fontFamily: font, fontWeight: "900", fontSize: 12, color: "#E2B957" }}>{p.family} family</Text>}
+                {!!p.family && <Text testID="chat-user-family" style={{ fontFamily: font, fontWeight: "900", fontSize: 12, color: colors.onSurface }}>{p.family} family</Text>}
               </View>
             )}
-            <Text style={{ fontFamily: font, fontSize: 12, color: "rgba(255,255,255,0.7)" }}>{p.followers} followers{p.can_security ? " · 🛡 Security" : ""}</Text>
+            <Text style={{ fontFamily: font, fontSize: 12, color: colors.muted }}>{p.followers} followers{p.can_security ? " · 🛡 Security" : ""}</Text>
           </View>
         </View>
       )}
@@ -245,7 +247,7 @@ function Sheet({ visible, onClose, title, children }: { visible: boolean; onClos
   const insets = useSafeAreaInsets();
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <Pressable style={{ flex: 1, backgroundColor: DIM }} onPress={onClose} />
+      <Pressable style={s.backdrop} onPress={onClose} />
       <View testID="live-user-sheet" style={[s.sheet, { paddingBottom: insets.bottom + spacing.lg }]}>
         <Text style={s.sheetTitle}>{title}</Text>
         {children}
@@ -256,20 +258,21 @@ function Sheet({ visible, onClose, title, children }: { visible: boolean; onClos
 
 const useStyles = makeStyles((c) => ({
   row: { flexDirection: "row", flexWrap: "wrap", gap: 6, paddingVertical: 4 },
-  box: { borderRadius: 14, borderWidth: 1, borderColor: "rgba(212,175,55,0.42)", overflow: "hidden", backgroundColor: "rgba(10,10,10,0.5)" },
-  speaking: { borderColor: "#D4AF37", borderWidth: 2, shadowColor: "#D4AF37", shadowOpacity: 0.6, shadowRadius: 8, shadowOffset: { width: 0, height: 0 } },
+  backdrop: { flex: 1, backgroundColor: c.scrim },
+  box: { borderRadius: 14, borderWidth: 1, borderColor: c.accent4, overflow: "hidden", backgroundColor: c.surfaceSecondary },
+  speaking: { borderColor: c.accent4, borderWidth: 2, shadowColor: c.accent4, shadowOpacity: 0.6, shadowRadius: 8, shadowOffset: { width: 0, height: 0 } },
   empty: { flex: 1, alignItems: "center", justifyContent: "center" },
-  label: { position: "absolute", left: 4, right: 4, bottom: 4, flexDirection: "row", alignItems: "center", gap: 3, paddingHorizontal: 6, paddingVertical: 2, borderRadius: 8, backgroundColor: "rgba(10,10,10,0.6)" },
-  labelText: { flex: 1, fontFamily: font, fontWeight: "800", fontSize: 10, color: WHITE },
-  panel: { padding: spacing.sm, borderRadius: 16, backgroundColor: "rgba(10,10,10,0.6)", borderWidth: 1, borderColor: "rgba(212,175,55,0.42)", gap: 6 },
-  panelTitle: { fontFamily: font, fontWeight: "900", fontSize: 12, color: WHITE },
+  label: { position: "absolute", left: 4, right: 4, bottom: 4, flexDirection: "row", alignItems: "center", gap: 3, paddingHorizontal: 6, paddingVertical: 2, borderRadius: 8, backgroundColor: c.surface },
+  labelText: { flex: 1, fontFamily: font, fontWeight: "800", fontSize: 10, color: c.onSurface },
+  panel: { padding: spacing.sm, borderRadius: 16, backgroundColor: c.surface, borderWidth: 1, borderColor: c.accent4, gap: 6 },
+  panelTitle: { fontFamily: font, fontWeight: "900", fontSize: 12, color: c.onSurface },
   reqRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
-  reqName: { flex: 1, fontFamily: font, fontWeight: "700", fontSize: 13, color: WHITE },
-  small: { minHeight: 36, paddingHorizontal: spacing.md, borderRadius: 18, borderWidth: 2, borderColor: WHITE, justifyContent: "center" },
-  smallText: { fontFamily: font, fontWeight: "900", fontSize: 12, color: WHITE },
-  yes: { backgroundColor: "#E2B957", borderColor: "#E2B957" },
-  joinBtn: { alignSelf: "flex-start", flexDirection: "row", alignItems: "center", gap: 6, minHeight: 40, paddingHorizontal: 12, borderRadius: 20, borderWidth: 1, borderColor: "rgba(212,175,55,0.42)", backgroundColor: "rgba(10,10,10,0.46)" },
-  joinText: { fontFamily: font, fontWeight: "800", fontSize: 12, color: WHITE },
-  sheet: { backgroundColor: "#15151C", borderTopLeftRadius: 20, borderTopRightRadius: 20, borderTopWidth: 2, borderColor: WHITE, padding: spacing.lg, gap: spacing.md },
-  sheetTitle: { fontFamily: font, fontWeight: "900", fontSize: 18, color: WHITE },
+  reqName: { flex: 1, fontFamily: font, fontWeight: "700", fontSize: 13, color: c.onSurface },
+  small: { minHeight: 36, paddingHorizontal: spacing.md, borderRadius: 18, borderWidth: 2, borderColor: c.borderStrong, justifyContent: "center" },
+  smallText: { fontFamily: font, fontWeight: "900", fontSize: 12, color: c.onSurface },
+  yes: { backgroundColor: c.accent4, borderColor: c.accent4 },
+  joinBtn: { alignSelf: "flex-start", flexDirection: "row", alignItems: "center", gap: 6, minHeight: 40, paddingHorizontal: 12, borderRadius: 20, borderWidth: 1, borderColor: c.accent4, backgroundColor: c.surface },
+  joinText: { fontFamily: font, fontWeight: "800", fontSize: 12, color: c.onSurface },
+  sheet: { backgroundColor: c.surface, borderTopLeftRadius: 20, borderTopRightRadius: 20, borderTopWidth: 1, borderColor: c.border, padding: spacing.lg, gap: spacing.md },
+  sheetTitle: { fontFamily: font, fontWeight: "900", fontSize: 18, color: c.onSurface },
 }));

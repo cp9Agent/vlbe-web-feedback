@@ -7,17 +7,13 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { api, User } from "@/src/api";
 import { useAuth } from "@/src/auth";
 import { Avatar } from "@/src/components/ui";
-import { font, radius, spacing } from "@/src/theme";
+import { font, makeStyles, radius, spacing } from "@/src/theme";
 
 type JoinAlert = { alert_id: string; kind: "join" | "reminder" | "shoutout" | "nudge" | "gamer_match" | "squad" | "game_night" | "support_overdue" | "livekit_down" | "livekit_ok" | "versus" | "glimpse_mention" | "glimpse_gift" | "glimpse_thanks" | "follow_request" | "follow_approved"; post_id?: string | null; tag?: string | null; stream_id: string | null; title: string; host: User; starts_at?: string | null; created_at: string };
 
-// Fixed colors: this banner floats over any screen.
-const WHITE = "#FFFFFF";
-const BG = "#17151C";
-const RED = "#EF4444";
-
 // In-app join alert: a streamer you follow asked you to join their live.
 export function JoinAlertWatcher() {
+  const s = useStyles();
   const router = useRouter();
   const path = usePathname();
   const me = useAuth().user?.user_id;
@@ -69,13 +65,13 @@ export function JoinAlertWatcher() {
   );
 }
 
-const s = StyleSheet.create({
+const useStyles = makeStyles((c) => ({
   box: { position: "absolute", left: spacing.md, right: spacing.md, zIndex: 100, flexDirection: "row", alignItems: "center", gap: spacing.sm,
-    backgroundColor: BG, borderRadius: radius.lg, padding: spacing.md, borderWidth: 2, borderColor: RED, elevation: 8 },
-  title: { color: WHITE, fontFamily: font, fontWeight: "800", fontSize: 14 },
-  sub: { color: "rgba(255,255,255,0.7)", fontFamily: font, fontSize: 12 },
+    backgroundColor: c.surface, borderRadius: radius.lg, padding: spacing.md, borderWidth: 1, borderColor: c.live, elevation: 8 },
+  title: { color: c.onSurface, fontFamily: font, fontWeight: "800", fontSize: 14 },
+  sub: { color: c.muted, fontFamily: font, fontSize: 12 },
   later: { minHeight: 44, justifyContent: "center", paddingHorizontal: spacing.xs },
-  laterText: { color: "rgba(255,255,255,0.7)", fontFamily: font, fontWeight: "700" },
-  join: { backgroundColor: RED, borderRadius: radius.pill, minHeight: 44, paddingHorizontal: spacing.lg, justifyContent: "center" },
-  joinText: { color: WHITE, fontFamily: font, fontWeight: "900" },
-});
+  laterText: { color: c.onSurface, fontFamily: font, fontWeight: "700" },
+  join: { backgroundColor: c.brandPrimary, borderRadius: radius.pill, minHeight: 44, paddingHorizontal: spacing.lg, justifyContent: "center" },
+  joinText: { color: c.onBrandPrimary, fontFamily: font, fontWeight: "900" },
+}));

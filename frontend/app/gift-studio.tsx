@@ -10,7 +10,7 @@ import { useAuth } from "@/src/auth";
 import { CinematicOverlay } from "@/src/components/CinematicOverlay";
 import { Button, Header, IconButton, toast } from "@/src/components/ui";
 import { playGiftSound } from "@/src/giftSound";
-import { font, makeStyles, radius, spacing } from "@/src/theme";
+import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 import { uploadForm } from "@/src/utils/upload";
 
 type Draft = { id?: string; name: string; coins: string; rarity: string; video_path: string | null; sound_path: string | null; duration: string; volume: string; season: string; published: boolean };
@@ -19,6 +19,7 @@ const EMPTY: Draft = { name: "", coins: "500", rarity: "", video_path: null, sou
 // Admin Gift Studio: upload a cinematic overlay video (with alpha) and a sound, set price/rarity/season, preview, publish.
 export default function GiftStudio() {
   const s = useStyles();
+  const { colors } = useTheme();
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { user } = useAuth();
@@ -74,16 +75,16 @@ export default function GiftStudio() {
         <Text style={s.note}>Upload a pre-rendered cinematic (WebM with alpha for web/Android, HEVC-alpha .mov for iPhone, up to 60 MB) and a 48 kHz sound. Gifts play as a separate overlay layer, never inside the live video.</Text>
         {d.id && <Button testID="studio-new" variant="secondary" title="+ New gift (stop editing)" onPress={() => setD(EMPTY)} />}
         <Text style={s.fieldLabel}>Gift name</Text>
-        <TextInput testID="studio-name" style={s.input} placeholder="Gift name" placeholderTextColor="#888" value={d.name} onChangeText={(t) => set({ name: t })} />
+        <TextInput testID="studio-name" style={s.input} placeholder="Gift name" placeholderTextColor={colors.muted} value={d.name} onChangeText={(t) => set({ name: t })} />
         <View style={s.row}>
           <Text style={[s.fieldLabel, s.cell]}>Coins</Text>
           <Text style={[s.fieldLabel, s.cell]}>Seconds</Text>
           <Text style={[s.fieldLabel, s.cell]}>Volume 0–1</Text>
         </View>
         <View style={s.row}>
-          <TextInput testID="studio-coins" style={[s.input, s.cell]} keyboardType="number-pad" placeholder="Coins" placeholderTextColor="#888" value={d.coins} onChangeText={(t) => set({ coins: t })} />
-          <TextInput testID="studio-duration" style={[s.input, s.cell]} keyboardType="decimal-pad" placeholder="Seconds" placeholderTextColor="#888" value={d.duration} onChangeText={(t) => set({ duration: t })} />
-          <TextInput testID="studio-volume" style={[s.input, s.cell]} keyboardType="decimal-pad" placeholder="Volume 0–1" placeholderTextColor="#888" value={d.volume} onChangeText={(t) => set({ volume: t })} />
+          <TextInput testID="studio-coins" style={[s.input, s.cell]} keyboardType="number-pad" placeholder="Coins" placeholderTextColor={colors.muted} value={d.coins} onChangeText={(t) => set({ coins: t })} />
+          <TextInput testID="studio-duration" style={[s.input, s.cell]} keyboardType="decimal-pad" placeholder="Seconds" placeholderTextColor={colors.muted} value={d.duration} onChangeText={(t) => set({ duration: t })} />
+          <TextInput testID="studio-volume" style={[s.input, s.cell]} keyboardType="decimal-pad" placeholder="Volume 0–1" placeholderTextColor={colors.muted} value={d.volume} onChangeText={(t) => set({ volume: t })} />
         </View>
         <View style={[s.row, { flexWrap: "wrap" }]}>
           <Text style={[s.fieldLabel, { width: "100%" }]}>Rarity</Text>
@@ -93,7 +94,7 @@ export default function GiftStudio() {
             </Pressable>
           ))}
         </View>
-        <TextInput testID="studio-season" style={s.input} placeholder="Season (optional, e.g. Winter 2026)" placeholderTextColor="#888" value={d.season} onChangeText={(t) => set({ season: t })} />
+        <TextInput testID="studio-season" style={s.input} placeholder="Season (optional, e.g. Winter 2026)" placeholderTextColor={colors.muted} value={d.season} onChangeText={(t) => set({ season: t })} />
         <View style={s.row}>
           <Button testID="studio-upload-video" variant="secondary" title={busy === "video_path" ? "Uploading…" : d.video_path ? "✓ Video" : "Upload video"} style={{ flex: 1 }} onPress={() => upload("video_path")} />
           <Button testID="studio-upload-sound" variant="secondary" title={busy === "sound_path" ? "Uploading…" : d.sound_path ? "✓ Sound" : "Upload sound"} style={{ flex: 1 }} onPress={() => upload("sound_path")} />
@@ -136,11 +137,11 @@ const useStyles = makeStyles((c) => ({
   chipTextOn: { color: c.onBrandPrimary },
   cell: { flex: 1, minWidth: 0 },
   fieldLabel: { fontFamily: font, fontWeight: "700", fontSize: 12, color: c.muted },
-  stageText: { fontFamily: font, fontWeight: "700", fontSize: 14, color: "#FFFFFF", textAlign: "center", padding: spacing.lg },
+  stageText: { fontFamily: font, fontWeight: "700", fontSize: 14, color: c.onSurface, textAlign: "center", padding: spacing.lg },
   chipText: { fontFamily: font, fontWeight: "700", fontSize: 12, color: c.onSurface },
   h: { fontFamily: font, fontWeight: "800", fontSize: 13, color: c.muted, textTransform: "uppercase" },
   item: { padding: spacing.md, borderRadius: radius.md, backgroundColor: c.surfaceSecondary, gap: 2 },
   label: { fontFamily: font, fontWeight: "700", fontSize: 14, color: c.onSurface },
   note: { fontFamily: font, fontSize: 12, color: c.muted },
-  stage: { position: "absolute", left: 0, right: 0, top: 0, bottom: 0, backgroundColor: "rgba(0,0,0,0.85)", alignItems: "center", justifyContent: "center" },
+  stage: { position: "absolute", left: 0, right: 0, top: 0, bottom: 0, backgroundColor: c.surface, alignItems: "center", justifyContent: "center" },
 }));

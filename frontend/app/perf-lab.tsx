@@ -116,7 +116,7 @@ export default function PerfLab() {
           <Text style={s.h}>Reports · build comparison</Text>
           {(reports.data ?? []).map((r) => (
             <View key={r.report_id} testID={`perf-report-${r.report_id}`} style={s.opt}>
-              <Text style={[s.k, { color: r.verdict === "pass" ? "#22C55E" : r.verdict === "warn" ? "#F5A524" : colors.error }]}>{r.verdict.toUpperCase()} · {r.report?.score}/100 · {r.report?.test} · {r.platform} build {r.build}</Text>
+              <Text style={[s.k, { color: r.verdict === "pass" ? colors.success : r.verdict === "warn" ? colors.warning : colors.error }]}>{r.verdict.toUpperCase()} · {r.report?.score}/100 · {r.report?.test} · {r.platform} build {r.build}</Text>
               <Text style={s.p}>{new Date(r.created_at).toLocaleString()} · {r.report?.device?.slice(0, 40)} · {r.mode} · avg {r.report?.fps?.avg} fps · {r.report?.network?.latency_ms} ms</Text>
               {[...(r.reasons ?? []), ...(r.report?.problems ?? [])].map((x: string, i: number) => <Text key={i} style={s.p}>⚠ {x}</Text>)}
               {(r.report?.fixes ?? []).map((x: string, i: number) => <Text key={`f${i}`} style={s.p}>→ {x}</Text>)}

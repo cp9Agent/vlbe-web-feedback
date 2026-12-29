@@ -7,6 +7,7 @@ import { Icon } from "@/src/components/ui";
 import { GlassSheet } from "@/src/components/live/Glass";
 import { type CameraChoice, listCameras, pickCamera, setExposure, setTorch, setZoom, useLiveCamera, zoomPresets } from "@/src/liveCamera";
 import { LUX } from "@/src/liveUI";
+import { useTheme } from "@/src/theme";
 
 // Streamer / guest camera helpers over the live video: tap-to-focus ring + brightness slider, zoom presets, light.
 export function CameraAssist({ width, height, top }: { width: number; height: number; top: number }) {
@@ -70,23 +71,24 @@ export function CameraAssist({ width, height, top }: { width: number; height: nu
 
 /** Browser streamers: choose any connected webcam (USB, capture card, built-in). */
 export function CameraPickerSheet({ visible, onClose }: { visible: boolean; onClose: () => void }) {
+  const { colors } = useTheme();
   const cam = useLiveCamera();
   const [list, setList] = useState<CameraChoice[] | null>(null);
   useEffect(() => { if (visible) listCameras().then(setList).catch(() => setList([])); }, [visible]);
   return (
     <GlassSheet testID="camera-picker-sheet" visible={visible} title="Choose camera" onClose={onClose}>
-      {list === null ? <Text style={s.note}>Looking for cameras…</Text>
-        : list.length === 0 ? <Text style={s.note}>No cameras found. Allow camera access in your browser, then try again.</Text>
+      {list === null ? <Text style={[s.note, { color: colors.muted }]}>Looking for cameras…</Text>
+        : list.length === 0 ? <Text style={[s.note, { color: colors.muted }]}>No cameras found. Allow camera access in your browser, then try again.</Text>
         : list.map((c, i) => {
           const on = cam.cameraId ? cam.cameraId === c.id : i === 0;
           return (
-            <Pressable key={c.id} testID={`camera-choice-${i}`} accessibilityLabel={`Use ${c.label}`} onPress={() => { pickCamera(c.id); onClose(); }} style={[s.row, on && s.rowOn]}>
-              <Text style={[s.rowText, on && { color: LUX.gold }]} numberOfLines={1}>{c.label}</Text>
-              {on && <Text style={s.rowTick}>In use</Text>}
+            <Pressable key={c.id} testID={`camera-choice-${i}`} accessibilityLabel={`Use ${c.label}`} onPress={() => { pickCamera(c.id); onClose(); }} style={[s.row, { borderColor: colors.border, backgroundColor: colors.surfaceTertiary }, on && { borderColor: colors.accent4, backgroundColor: colors.accent4 }]}>
+              <Text style={[s.rowText, { color: on ? colors.onGold : colors.onSurface }]} numberOfLines={1}>{c.label}</Text>
+              {on && <Text style={[s.rowTick, { color: colors.onGold }]}>In use</Text>}
             </Pressable>
           );
         })}
-      <Text style={s.note}>Switching keeps your live, mic and guests connected.</Text>
+      <Text style={[s.note, { color: colors.muted }]}>Switching keeps your live, mic and guests connected.</Text>
     </GlassSheet>
   );
 }

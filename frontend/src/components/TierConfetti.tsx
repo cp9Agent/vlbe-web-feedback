@@ -4,7 +4,7 @@ import Animated, { Easing, useAnimatedStyle, useSharedValue, withDelay, withTimi
 
 import { TIER_COLORS } from "@/src/components/FamilyEmblem";
 import { Avatar } from "@/src/components/ui";
-import { font, radius, spacing } from "@/src/theme";
+import { font, radius, spacing, useTheme } from "@/src/theme";
 
 // Fixed party colors: confetti looks the same in light and dark themes.
 const BITS = ["#FF6A00", "#F5B301", "#22C55E", "#3B82F6", "#EC4899", "#A855F7", "#FFFFFF"];
@@ -25,15 +25,16 @@ function Piece({ i, h, w }: { i: number; h: number; w: number }) {
 
 // A short confetti moment in the live when a subscriber reaches silver or gold.
 export function TierConfetti({ name, avatar, tier }: { name: string; avatar?: string | null; tier: "silver" | "gold" }) {
+  const { colors } = useTheme();
   const { height: h, width: w } = Dimensions.get("window");
   return (
     <View pointerEvents="none" testID="tier-confetti" style={StyleSheet.absoluteFill}>
       {Array.from({ length: 40 }, (_, i) => <Piece key={i} i={i} h={h} w={w} />)}
       <View style={s.wrap}>
-        <View testID={`tier-celebration-${tier}`} style={[s.card, { borderColor: TIER_COLORS[tier] }]}>
+        <View testID={`tier-celebration-${tier}`} style={[s.card, { borderColor: TIER_COLORS[tier], backgroundColor: colors.surfaceSecondary }]}>
           <View style={[s.ring, { borderColor: TIER_COLORS[tier] }]}><Avatar uri={avatar} name={name} size={56} /></View>
-          <Text style={s.title}>🎉 @{name}</Text>
-          <Text style={[s.sub, { color: TIER_COLORS[tier] }]}>is now a {tier === "gold" ? "Gold" : "Silver"} family member!</Text>
+          <Text style={[s.title, { color: colors.onSurface }]}>🎉 @{name}</Text>
+          <Text style={[s.sub, { color: colors.onSurface }]}>is now a {tier === "gold" ? "Gold" : "Silver"} family member!</Text>
         </View>
       </View>
     </View>
@@ -42,8 +43,8 @@ export function TierConfetti({ name, avatar, tier }: { name: string; avatar?: st
 
 const s = StyleSheet.create({
   wrap: { flex: 1, alignItems: "center", justifyContent: "center" },
-  card: { alignItems: "center", gap: spacing.xs, paddingHorizontal: spacing.xl, paddingVertical: spacing.lg, borderRadius: radius.lg, borderWidth: 3, backgroundColor: "rgba(10,10,14,0.85)" },
+  card: { alignItems: "center", gap: spacing.xs, paddingHorizontal: spacing.xl, paddingVertical: spacing.lg, borderRadius: radius.lg, borderWidth: 3 },
   ring: { borderWidth: 4, borderRadius: 40, padding: 2 },
-  title: { fontFamily: font, fontWeight: "900", fontSize: 18, color: "#FFFFFF" },
+  title: { fontFamily: font, fontWeight: "900", fontSize: 18 },
   sub: { fontFamily: font, fontWeight: "900", fontSize: 15 },
 });

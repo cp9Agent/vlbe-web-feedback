@@ -62,10 +62,10 @@ const useStyles = makeStyles((c) => ({
   sub: { fontFamily: font, fontSize: 12, color: c.muted },
   row: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
   pill: { paddingHorizontal: spacing.md, paddingVertical: spacing.xs, borderRadius: radius.md, borderWidth: 2, borderColor: c.onSurface, alignItems: "center" },
-  pillOn: { backgroundColor: c.onSurface },
+  pillOn: { backgroundColor: c.brandPrimary },
   pillTop: { fontFamily: font, fontWeight: "900", fontSize: 13, color: c.onSurface },
   pillSub: { fontFamily: font, fontSize: 11, color: c.onSurface },
-  on: { color: c.surface },
+  on: { color: c.onBrandPrimary },
   risk: { gap: spacing.sm, padding: spacing.sm, borderRadius: radius.md, backgroundColor: c.surfaceTertiary },
   riskText: { fontFamily: font, fontWeight: "800", fontSize: 13, color: c.onSurface },
 }));

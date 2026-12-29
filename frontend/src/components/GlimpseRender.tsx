@@ -3,15 +3,25 @@ import { Image } from "expo-image";
 import { LinearGradient } from "expo-linear-gradient";
 import { useVideoPlayer, VideoView } from "expo-video";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AppState, PanResponder, Pressable, StyleProp, StyleSheet, Text, View, ViewStyle } from "react-native";
+import { ActivityIndicator, AppState, PanResponder, Platform, Pressable, StyleProp, StyleSheet, Text, View, ViewStyle } from "react-native";
 import Animated, { Easing, useAnimatedStyle, useSharedValue, withRepeat, withTiming } from "react-native-reanimated";
 
 import { imgSrc } from "@/src/api";
 import { FilterOverlay } from "@/src/components/filters";
 import { Icon } from "@/src/components/ui";
 import { GLIMPSE_BGS } from "@/src/glimpses";
-import { LUX } from "@/src/liveUI";
-import { font, spacing } from "@/src/theme";
+import { mediaPlaybackManager } from "@/src/media/MediaPlaybackManager";
+import {
+  applyPlayerLoop,
+  currentPlayerTime,
+  isPlayerActuallyPlaying,
+  mountedVideos,
+  pausePlayerSafely,
+  playPlayerSafely,
+  seekPlayerTo,
+  setPlayerMuted,
+} from "@/src/media/VideoPlayback";
+import { contrastInk, font, makeStyles, readableAccent, spacing, useTheme } from "@/src/theme";
 
 export type GlimpseAdjustments = { brightness: number; contrast: number; saturation: number; exposure: number; warmth: number; sharpness: number };
 export type GlimpseTransform = { scale: number; x: number; y: number; rotation: number; flipH: boolean; flipV: boolean; cropAspect: string };
@@ -176,11 +186,18 @@ export function fmtDuration(sec: number): string {
   return `${m}:${String(rem).padStart(2, "0")}`;
 }
 
+function useGlimpseRenderTheme() {
+  const st = useStyles();
+  const { colors, scheme } = useTheme();
+  return { st, colors, LUX: { obsidian: contrastInk(colors.accent4), gold: colors.accent4, goldInk: readableAccent(colors.accent4, scheme), muted: colors.muted, pearl: colors.onSurface } };
+}
+
 function OverlayItem({ o, w, h, time, interactive, selected, onSelect, onMove, onTransform, onDragStart }: {
   o: GlimpseOverlay; w: number; h: number; time: number; interactive?: boolean; selected?: boolean;
   onSelect?: (id: string) => void; onMove?: (id: string, x: number, y: number) => void;
   onTransform?: (id: string, scale: number, rotation: number) => void; onDragStart?: (id: string) => void;
 }) {
+  const { st, LUX } = useGlimpseRenderTheme();
   const origin = useRef({ x: o.x, y: o.y });
   const latest = useRef({ x: o.x, y: o.y, scale: o.scale || 1, rotation: o.rotation || 0, id: o.id, w, h });
   const gesture = useRef({ pinch: 0, angle: 0, scale: 1, rotation: 0 });
@@ -344,20 +361,91 @@ type RenderProps = {
   onEnd?: () => void;
   seekRef?: { current: ((t: number) => void) | null };
   toggleRef?: { current: (() => void) | null };
+  positionKey?: string;
+  gestureNonce?: number;
   testID?: string;
   style?: StyleProp<ViewStyle>;
 };
 
+type InnerRenderProps = RenderProps & {
+  exhausted: boolean;
+  onRetry: () => void;
+  onMediaError: () => void;
+  onPlaybackStarted: () => void;
+};
+
+const MAX_GLIMPSE_RETRIES = 3;
+const BASE_GLIMPSE_RETRY_MS = 800;
+
+// Wrapper keeps retry/backoff outside the player instance; remounting creates a clean decoder.
 export function GlimpseRender(props: RenderProps) {
-  const key = `${resolveMediaUri(props.uri) ?? "none"}|${props.mediaType}`;
-  return <GlimpseRenderInner key={key} {...props} />;
+  const [generation, setGeneration] = useState(0);
+  const [retries, setRetries] = useState(0);
+  const [exhausted, setExhausted] = useState(false);
+  const retriesRef = useRef(retries);
+  const exhaustedRef = useRef(exhausted);
+  const shouldRun = !props.paused;
+  const shouldRunRef = useRef(shouldRun);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => { retriesRef.current = retries; }, [retries]);
+  useEffect(() => { exhaustedRef.current = exhausted; }, [exhausted]);
+  useEffect(() => {
+    shouldRunRef.current = shouldRun;
+    if (!shouldRun) {
+      if (timerRef.current) { clearTimeout(timerRef.current); timerRef.current = null; }
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- reset retry state when this player stops being active
+      setRetries(0);
+      setExhausted(false);
+    }
+  }, [shouldRun]);
+  useEffect(() => () => { if (timerRef.current) clearTimeout(timerRef.current); }, []);
+
+  const handleError = useCallback(() => {
+    if (!shouldRunRef.current || exhaustedRef.current) return;
+    const n = retriesRef.current;
+    if (n >= MAX_GLIMPSE_RETRIES) { setExhausted(true); return; }
+    setRetries(n + 1);
+    if (timerRef.current) clearTimeout(timerRef.current);
+    timerRef.current = setTimeout(() => {
+      timerRef.current = null;
+      if (shouldRunRef.current) setGeneration((g) => g + 1);
+    }, BASE_GLIMPSE_RETRY_MS * Math.pow(2, n));
+  }, []);
+
+  const manualRetry = useCallback(() => {
+    if (timerRef.current) { clearTimeout(timerRef.current); timerRef.current = null; }
+    setRetries(0);
+    setExhausted(false);
+    setGeneration((g) => g + 1);
+  }, []);
+
+  const handleStarted = useCallback(() => { setRetries(0); setExhausted(false); }, []);
+
+  useEffect(() => {
+    if (Platform.OS !== "web" || typeof window === "undefined") return;
+    const onOnline = () => {
+      if (!shouldRunRef.current) return;
+      if (exhaustedRef.current || retriesRef.current > 0) {
+        if (timerRef.current) { clearTimeout(timerRef.current); timerRef.current = null; }
+        setRetries(0); setExhausted(false); setGeneration((g) => g + 1);
+      }
+    };
+    window.addEventListener("online", onOnline);
+    return () => window.removeEventListener("online", onOnline);
+  }, []);
+
+  const key = `${resolveMediaUri(props.uri) ?? "none"}|${props.mediaType}|${generation}`;
+  return <GlimpseRenderInner key={key} {...props} exhausted={exhausted} onRetry={manualRetry} onMediaError={handleError} onPlaybackStarted={handleStarted} />;
 }
 
 function GlimpseRenderInner({
   uri, mediaType, bg = "obsidian", edit: rawEdit, paused, muted, onToggleMute, volume = 1, loop = false,
   showControls, interactive, selectedOverlayId, onSelectOverlay, onMoveOverlay, onTransformOverlay, onOverlayDragStart,
-  onTime, onDuration, onSourceDuration, onPlayingChange, onAutoplayBlocked, onEnd, seekRef, toggleRef, testID, style,
-}: RenderProps) {
+  onTime, onDuration, onSourceDuration, onPlayingChange, onAutoplayBlocked, onEnd, seekRef, toggleRef, positionKey, gestureNonce,
+  testID, style, exhausted, onRetry, onMediaError, onPlaybackStarted,
+}: InnerRenderProps) {
+  const { st, colors, LUX } = useGlimpseRenderTheme();
   const edit = useMemo(() => normalizeGlimpseEdit(rawEdit), [rawEdit]);
   const resolved = resolveMediaUri(uri);
   const isVideo = mediaType === "video" && !!resolved;
@@ -365,6 +453,7 @@ function GlimpseRenderInner({
   const [time, setTime] = useState(0);
   const [naturalDur, setNaturalDur] = useState(0);
   const [playing, setPlaying] = useState(false);
+  const [loading, setLoading] = useState(false);
   const [localMuted, setLocalMuted] = useState(false);
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
   const [errorSrc, setErrorSrc] = useState<string | null>(null);
@@ -393,11 +482,17 @@ function GlimpseRenderInner({
     return naturalDur > 0 ? [{ id: "full", start: 0, end: naturalDur }] : [];
   }, [clipsKey, naturalDur]); // eslint-disable-line react-hooks/exhaustive-deps
   const totalDur = useMemo(() => clips.reduce((sum, c) => sum + (c.end - c.start), 0) / speed, [clips, speed]);
+  // One full-length clip can use the browser/native video loop for a seamless, gapless loop.
+  const nativeLoop = useMemo(
+    () => isVideo && loop && clips.length === 1 && clips[0].start < 0.05 && naturalDur > 0.05 && clips[0].end >= naturalDur - 0.15,
+    [isVideo, loop, clips, naturalDur],
+  );
 
   const clipsRef = useRef(clips);
   const speedRef = useRef(speed);
   const totalRef = useRef(totalDur);
   const loopRef = useRef(loop);
+  const nativeLoopRef = useRef(nativeLoop);
   const pausedRef = useRef(effectivePaused);
   const clipIdxRef = useRef(0);
   const endedRef = useRef(false);
@@ -408,12 +503,21 @@ function GlimpseRenderInner({
   const onEndRef = useRef(onEnd);
   const onPlayingRef = useRef(onPlayingChange);
   const onBlockedRef = useRef(onAutoplayBlocked);
+  const onMediaErrorRef = useRef(onMediaError);
+  const onStartedRef = useRef(onPlaybackStarted);
+  const positionKeyRef = useRef(positionKey);
+  const restoredRef = useRef(false);
+  const errorReportedRef = useRef(false);
+  const desiredMuted = Boolean(muted) || localMuted || clamp01(volume) <= 0;
+  const desiredMutedRef = useRef(desiredMuted);
+  const reportFailureRef = useRef<() => void>(() => {});
   useEffect(() => {
     onBlockedRef.current = onAutoplayBlocked;
     clipsRef.current = clips;
     speedRef.current = speed;
     totalRef.current = totalDur;
     loopRef.current = loop;
+    nativeLoopRef.current = nativeLoop;
     pausedRef.current = effectivePaused;
     onTimeRef.current = onTime;
     onDurationRef.current = onDuration;
@@ -421,16 +525,39 @@ function GlimpseRenderInner({
     onEndRef.current = onEnd;
     onPlayingRef.current = onPlayingChange;
     onBlockedRef.current = onAutoplayBlocked;
-  }, [clips, speed, totalDur, loop, effectivePaused, onTime, onDuration, onSourceDuration, onEnd, onPlayingChange, onAutoplayBlocked]);
+    onMediaErrorRef.current = onMediaError;
+    onStartedRef.current = onPlaybackStarted;
+    positionKeyRef.current = positionKey;
+    desiredMutedRef.current = desiredMuted;
+  }, [clips, speed, totalDur, loop, nativeLoop, effectivePaused, onTime, onDuration, onSourceDuration, onEnd, onPlayingChange, onAutoplayBlocked, onMediaError, onPlaybackStarted, positionKey, desiredMuted]);
 
   const seekPlayer = useCallback((sec: number) => {
-    // expo-video exposes relative seeking with seekBy; currentTime is read-only here.
-    try {
-      const target = Math.max(0, sec);
-      const cur = Number(player.currentTime || 0);
-      if (Math.abs(target - cur) > 0.01) player.seekBy(target - cur);
-    } catch {}
+    try { seekPlayerTo(player, Math.max(0, sec)); } catch {}
   }, [player]);
+
+  const reportFailure = useCallback(() => {
+    if (errorReportedRef.current) return;
+    errorReportedRef.current = true;
+    onMediaErrorRef.current?.();
+  }, []);
+  useEffect(() => { reportFailureRef.current = reportFailure; }, [reportFailure]);
+
+  // Safe web/native play helper: catches rejected promises, falls back to muted autoplay once, never throws.
+  const safePlay = useCallback(async () => {
+    if (!isVideo) return "failed" as const;
+    const result = await playPlayerSafely(player, {
+      muted: desiredMutedRef.current,
+      loop: nativeLoopRef.current,
+      onBlocked: () => { onBlockedRef.current?.(); },
+    });
+    if (result === "playing" || result === "blocked") {
+      setPlaying(true);
+      onPlayingRef.current?.(true);
+    } else if (result === "failed") {
+      reportFailureRef.current?.();
+    }
+    return result;
+  }, [isVideo, player]);
 
   // Track the source duration. Some platforms do not emit sourceLoad for local files, so poll too.
   useEffect(() => {
@@ -461,48 +588,86 @@ function GlimpseRenderInner({
   }, [totalDur, isVideo]);
 
   // Audio, speed and play/pause state stay in one place, so original audio never duplicates.
-  // eslint-disable-next-line react-hooks/immutability -- expo-video exposes volume, mute and speed as mutable player properties
   useEffect(() => {
     if (!isVideo) return;
     const v = clamp01(volume);
     try {
       // eslint-disable-next-line react-hooks/immutability -- expo-video exposes volume as a mutable player property
       player.volume = v;
-      player.muted = Boolean(muted) || localMuted || v <= 0;
       player.playbackRate = speed;
     } catch {}
-    try {
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- keep the timeline tick in sync with expo-video playback
-      if (effectivePaused) { player.pause(); setPlaying(false); onPlayingRef.current?.(false); }
-      else {
-        const blocked = () => {
-          try { player.muted = true; player.play(); } catch {}
-          onBlockedRef.current?.();
-        };
-        try {
-          const result: any = player.play();
-          if (result && typeof result.catch === "function") {
-            result.catch((err: any) => { if (/notallowed|not allowed|gesture/i.test(`${err?.name ?? ""} ${err?.message ?? ""}`)) blocked(); });
-          }
-          // Web expo-video hides HTMLVideoElement.play()'s promise; guard it so a blocked autoplay asks for one tap.
-          const mounted = (player as any).mountedVideos ?? (player as any)._mountedVideos;
-          if (mounted && typeof mounted.forEach === "function") {
-            mounted.forEach((video: any) => {
-              if (!video) return;
-              const pr = video.play?.();
-              if (pr && typeof pr.catch === "function") {
-                pr.catch((err: any) => { if (/notallowed|not allowed|gesture/i.test(`${err?.name ?? ""} ${err?.message ?? ""}`)) blocked(); });
-              }
-              setTimeout(() => { if (video.paused && !pausedRef.current && video.muted === false) blocked(); }, 90);
-            });
-          }
-        } catch (err: any) {
-          if (/notallowed|not allowed|gesture/i.test(`${err?.name ?? ""} ${err?.message ?? ""}`)) blocked();
-        }
-        setPlaying(true); onPlayingRef.current?.(true);
+    setPlayerMuted(player, desiredMuted);
+    applyPlayerLoop(player, nativeLoop);
+  }, [player, isVideo, volume, speed, desiredMuted, nativeLoop]);
+
+  // Start/stop playback in one place, waiting for the <video> to mount on web and catching all play promises.
+  useEffect(() => {
+    if (!isVideo) return;
+    if (effectivePaused) {
+      pausePlayerSafely(player);
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- reflect paused state in controls
+      setPlaying(false);
+      setLoading(false);
+      onPlayingRef.current?.(false);
+      return;
+    }
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let waitCount = 0;
+    let failedAttempts = 0;
+    errorReportedRef.current = false;
+
+    const attempt = async () => {
+      if (cancelled) return;
+      if (Platform.OS === "web" && mountedVideos(player).length === 0) {
+        waitCount += 1;
+        if (waitCount > 40) { reportFailure(); return; }
+        timer = setTimeout(attempt, 45);
+        return;
       }
-    } catch {}
-  }, [player, isVideo, volume, muted, localMuted, speed, effectivePaused]);
+      applyPlayerLoop(player, nativeLoop);
+      setPlayerMuted(player, desiredMuted);
+      const result = await playPlayerSafely(player, {
+        muted: desiredMuted,
+        loop: nativeLoop,
+        onBlocked: () => { onBlockedRef.current?.(); },
+      });
+      if (cancelled) return;
+      if (result === "pending") {
+        waitCount += 1;
+        if (waitCount > 40) { reportFailure(); return; }
+        timer = setTimeout(attempt, 45);
+        return;
+      }
+      if (result === "failed") {
+        failedAttempts += 1;
+        if (failedAttempts < 3) timer = setTimeout(attempt, 250 * failedAttempts);
+        else reportFailure();
+        return;
+      }
+      if (result === "cancelled") return;
+      timer = setTimeout(() => {
+        if (cancelled || pausedRef.current) return;
+        if (isPlayerActuallyPlaying(player)) {
+          errorReportedRef.current = false;
+          setPlaying(true);
+          setLoading(false);
+          onPlayingRef.current?.(true);
+          onStartedRef.current?.();
+        } else if (result === "blocked" && !desiredMutedRef.current) {
+          onBlockedRef.current?.();
+          reportFailure();
+        } else {
+          reportFailure();
+        }
+      }, 350);
+    };
+    void attempt();
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, [player, isVideo, effectivePaused, desiredMuted, gestureNonce, nativeLoop, reportFailure]);
 
   useEffect(() => {
     if (!isVideo) return;
@@ -521,26 +686,35 @@ function GlimpseRenderInner({
           const canContinue = !!clip && cur >= clip.end - 0.25 && (loopRef.current || idx < list.length - 1);
           if (canContinue) return;
         }
-        setPlaying(pl);
-        onPlayingRef.current?.(pl);
+        const really = pl && (Platform.OS !== "web" || isPlayerActuallyPlaying(player));
+        setPlaying(really);
+        if (really) {
+          errorReportedRef.current = false;
+          setLoading(false);
+          onStartedRef.current?.();
+        }
+        onPlayingRef.current?.(really);
       });
       errSub = player.addListener("statusChange", (e: any) => {
-        if (e?.status === "error" || (player as any).status === "error") setErrorSrc(resolved);
+        if (e?.status === "error" || (player as any).status === "error") {
+          setErrorSrc(resolved);
+          reportFailure();
+        }
       });
     } catch {}
     return () => { try { sub?.remove?.(); } catch {} try { errSub?.remove?.(); } catch {} };
-  }, [player, isVideo, resolved]);
+  }, [player, isVideo, resolved, reportFailure]);
 
   // Seek to the first clip once the video is ready, and keep playback inside the ordered clip list.
   useEffect(() => {
-    if (!isVideo || !clips.length) return;
+    if (!isVideo || !clips.length || effectivePaused) return;
     if (clipIdxRef.current >= clips.length) clipIdxRef.current = 0;
     const clip = clips[clipIdxRef.current];
     let cur = 0;
     try { cur = Number(player.currentTime || 0); } catch {}
     if (cur < clip.start - 0.25 || cur > clip.end + 0.25) { seekPlayer(clip.start); }
-    if (!pausedRef.current) { try { player.play(); } catch {} }
-  }, [isVideo, clips, player, seekPlayer]);
+    if (!pausedRef.current) void safePlay();
+  }, [isVideo, clips, player, seekPlayer, effectivePaused, safePlay]);
 
   const seekToOutput = useCallback((out: number) => {
     if (!isVideo) return;
@@ -562,8 +736,57 @@ function GlimpseRenderInner({
     timeRef.current = target;
     setTime(target);
     onTimeRef.current?.(target);
-    if (!pausedRef.current) { try { player.play(); } catch {} }
-  }, [isVideo, player, seekPlayer]);
+    if (!pausedRef.current) void safePlay();
+  }, [isVideo, seekPlayer, safePlay]);
+
+  // Restore the saved position when returning from comments/interactions or after backgrounding.
+  useEffect(() => {
+    if (!isVideo || !clips.length) return;
+    if (effectivePaused) {
+      if (positionKeyRef.current && timeRef.current > 0.05) mediaPlaybackManager.savePosition(positionKeyRef.current, timeRef.current);
+      restoredRef.current = false;
+      return;
+    }
+    const key = positionKeyRef.current;
+    if (!key || restoredRef.current) return;
+    const saved = mediaPlaybackManager.getPosition(key);
+    restoredRef.current = true;
+    if (saved > 0.2 && totalRef.current > 0 && saved < totalRef.current - 0.15) {
+      seekToOutput(saved);
+    }
+  }, [isVideo, clips, effectivePaused, seekToOutput]);
+
+  // Save the timeline position while playing and on unmount.
+  useEffect(() => {
+    if (!isVideo || effectivePaused || !positionKey) return;
+    const save = () => { if (timeRef.current > 0.05) mediaPlaybackManager.savePosition(positionKey, timeRef.current); };
+    save();
+    const iv = setInterval(save, 500);
+    return () => { clearInterval(iv); save(); };
+  }, [isVideo, effectivePaused, positionKey]);
+
+  useEffect(() => {
+    return () => {
+      if (positionKeyRef.current && timeRef.current > 0.05) mediaPlaybackManager.savePosition(positionKeyRef.current, timeRef.current);
+      try { pausePlayerSafely(player); } catch {}
+    };
+  }, [player]);
+
+  // Loading and stall recovery for Loopz/Glimpse video playback.
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- hide spinner as soon as playback starts or stops
+    if (!isVideo || effectivePaused || playing || exhausted) { setLoading(false); return; }
+    const t = setTimeout(() => setLoading(true), 350);
+    return () => clearTimeout(t);
+  }, [isVideo, effectivePaused, playing, exhausted]);
+
+  useEffect(() => {
+    if (!isVideo || effectivePaused || playing || exhausted) return;
+    const t = setTimeout(() => {
+      if (!pausedRef.current && !isPlayerActuallyPlaying(player)) reportFailure();
+    }, 9000);
+    return () => clearTimeout(t);
+  }, [isVideo, player, effectivePaused, playing, exhausted, reportFailure]);
 
   useEffect(() => {
     if (!seekRef) return;
@@ -574,21 +797,23 @@ function GlimpseRenderInner({
   const togglePlay = useCallback(() => {
     if (!isVideo) return;
     try {
-      if ((player as any).playing) { player.pause(); setPlaying(false); onPlayingRef.current?.(false); return; }
+      if (isPlayerActuallyPlaying(player) || playing) {
+        pausePlayerSafely(player);
+        setPlaying(false);
+        onPlayingRef.current?.(false);
+        return;
+      }
       endedRef.current = false;
       const list = clipsRef.current;
       if (list.length) {
         const idx = Math.min(clipIdxRef.current, list.length - 1);
         const clip = list[idx];
-        let cur = 0;
-        try { cur = Number(player.currentTime || 0); } catch {}
+        const cur = currentPlayerTime(player);
         if (cur < clip.start - 0.1 || cur >= clip.end - 0.05) seekPlayer(clip.start);
       }
-      player.play();
-      setPlaying(true);
-      onPlayingRef.current?.(true);
+      void safePlay();
     } catch {}
-  }, [isVideo, player, seekPlayer]);
+  }, [isVideo, player, playing, seekPlayer, safePlay]);
 
   useEffect(() => {
     if (!toggleRef) return;
@@ -608,7 +833,7 @@ function GlimpseRenderInner({
       let clip = list[idx];
       let cur = 0;
       let isPlaying = false;
-      try { cur = Number(player.currentTime || 0); isPlaying = Boolean((player as any).playing); } catch {}
+      try { cur = currentPlayerTime(player); isPlaying = isPlayerActuallyPlaying(player) || Boolean((player as any).playing); } catch {}
       // External seeks or early loads can land outside the active clip.
       if (cur < clip.start - 0.35 || cur > clip.end + 0.35) {
         const found = list.findIndex((c) => cur >= c.start - 0.35 && cur <= c.end + 0.35);
@@ -616,16 +841,17 @@ function GlimpseRenderInner({
         else { seekPlayer(clip.start); cur = clip.start; }
       }
       const atEnd = cur >= clip.end - 0.05 || (!isPlaying && cur >= clip.end - 0.15);
-      if (atEnd) {
+      const seamless = nativeLoopRef.current && list.length === 1;
+      if (atEnd && !seamless) {
         const nextIdx = idx + 1;
         if (nextIdx < list.length) {
           clipIdxRef.current = nextIdx;
           seekPlayer(list[nextIdx].start);
-          try { player.play(); } catch {}
+          void safePlay();
         } else if (loopRef.current) {
           clipIdxRef.current = 0;
           seekPlayer(list[0].start);
-          try { player.play(); } catch {}
+          void safePlay();
         } else if (!endedRef.current) {
           endedRef.current = true;
           try { player.pause(); } catch {}
@@ -646,7 +872,7 @@ function GlimpseRenderInner({
       }
     }, 100);
     return () => clearInterval(iv);
-  }, [isVideo, player, seekPlayer, effectivePaused, playing]);
+  }, [isVideo, player, seekPlayer, effectivePaused, playing, safePlay]);
 
   const t = edit.transform;
   const adj = edit.adjustments;
@@ -688,7 +914,7 @@ function GlimpseRenderInner({
             </>
           ) : (
             <>
-              <VideoView testID="glimpse-render-video" player={player} style={[StyleSheet.absoluteFill, mediaStyle]} nativeControls={false} allowsPictureInPicture={false} contentFit="cover" />
+              <VideoView testID="glimpse-render-video" player={player} style={[StyleSheet.absoluteFill, mediaStyle]} nativeControls={false} playsInline allowsPictureInPicture={false} fullscreenOptions={{ enable: false }} contentFit="cover" />
               {warm > 0.01 && <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: `rgba(255,140,50,${Math.min(0.35, warm * 0.35)})` }]} />}
               {warm < -0.01 && <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: `rgba(70,140,255,${Math.min(0.35, -warm * 0.35)})` }]} />}
             </>
@@ -699,14 +925,25 @@ function GlimpseRenderInner({
       <EffectLayers effects={edit.effects} />
       {mediaType === "image" && resolved && loadFailed && (
         <View testID="glimpse-render-error" style={st.error} pointerEvents="none">
-          <Icon name="image-outline" size={28} color={LUX.gold} />
+          <Icon name="image-outline" size={28} color={LUX.goldInk} />
           <Text style={st.errorText}>Preview unavailable. Pick the photo again.</Text>
         </View>
       )}
-      {isVideo && videoError && (
-        <View testID="glimpse-render-video-error" style={st.error} pointerEvents="none">
-          <Icon name="videocam-outline" size={28} color={LUX.gold} />
-          <Text style={st.errorText}>This video format can&apos;t play here. Try an MP4 or MOV file.</Text>
+      {isVideo && loading && !effectivePaused && !exhausted && (
+        <View testID="glimpse-video-loading" accessibilityLabel="Loading video" pointerEvents="none" style={st.loading}>
+          <ActivityIndicator size="small" color={LUX.goldInk} />
+        </View>
+      )}
+      {isVideo && (videoError || exhausted) && (
+        <View testID="glimpse-render-video-error" style={st.error}>
+          <Icon name="videocam-outline" size={28} color={LUX.goldInk} />
+          <Text style={st.errorText}>{exhausted ? "Couldn't play this video. Check your connection." : "This video format can't play here. Try an MP4 or MOV file."}</Text>
+          {exhausted && (
+            <Pressable testID="glimpse-video-retry" accessibilityRole="button" accessibilityLabel="Retry video" onPress={onRetry} style={st.retryBtn}>
+              <Icon name="refresh-outline" size={15} color={LUX.obsidian} />
+              <Text style={st.retryText}>Retry</Text>
+            </Pressable>
+          )}
         </View>
       )}
       {isVideo && edit.video.transition !== "none" && clips.length > 1 && (() => {
@@ -740,7 +977,7 @@ function GlimpseRenderInner({
             maximumValue={Math.max(0.1, totalDur)}
             value={Math.min(time, Math.max(0.1, totalDur))}
             minimumTrackTintColor={LUX.gold}
-            maximumTrackTintColor="rgba(245,245,245,0.3)"
+            maximumTrackTintColor={colors.border}
             thumbTintColor={LUX.gold}
             onSlidingComplete={(v) => seekToOutput(v)}
           />
@@ -758,15 +995,21 @@ function GlimpseRenderInner({
   );
 }
 
-const st = StyleSheet.create({
-  root: { width: "100%", height: "100%", overflow: "hidden", backgroundColor: "#0A0A0A" },
-  error: { ...StyleSheet.absoluteFill, alignItems: "center", justifyContent: "center", gap: spacing.sm, padding: spacing.lg, backgroundColor: "rgba(10,10,10,0.82)" },
+const useStyles = makeStyles((c) => {
+  const LUX = { obsidian: contrastInk(c.accent4), gold: c.accent4, muted: c.muted, pearl: c.onSurface };
+  return {
+  root: { width: "100%", height: "100%", overflow: "hidden", backgroundColor: c.surfaceSecondary },
+  error: { ...StyleSheet.absoluteFill, alignItems: "center", justifyContent: "center", gap: spacing.sm, padding: spacing.lg, backgroundColor: c.surface },
   errorText: { color: LUX.pearl, fontFamily: font, fontWeight: "700", fontSize: 13, textAlign: "center" },
+  loading: { ...StyleSheet.absoluteFill, alignItems: "center", justifyContent: "center" },
+  retryBtn: { flexDirection: "row", alignItems: "center", gap: 5, minHeight: 36, paddingHorizontal: 14, borderRadius: 18, backgroundColor: LUX.gold },
+  retryText: { color: LUX.obsidian, fontFamily: font, fontWeight: "900", fontSize: 12 },
   ovTextWrap: { borderRadius: 10, paddingHorizontal: 10, paddingVertical: 4, maxWidth: 260 },
-  controls: { position: "absolute", left: spacing.sm, right: spacing.sm, bottom: spacing.sm, flexDirection: "row", alignItems: "center", gap: spacing.xs, minHeight: 40, paddingHorizontal: spacing.sm, paddingVertical: 4, borderRadius: 20, backgroundColor: "rgba(10,10,10,0.72)", borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(212,175,55,0.35)" },
+  controls: { position: "absolute", left: spacing.sm, right: spacing.sm, bottom: spacing.sm, flexDirection: "row", alignItems: "center", gap: spacing.xs, minHeight: 40, paddingHorizontal: spacing.sm, paddingVertical: 4, borderRadius: 20, backgroundColor: c.surfaceSecondary, borderWidth: StyleSheet.hairlineWidth, borderColor: c.border },
   ctrlBtn: { width: 30, height: 30, borderRadius: 15, backgroundColor: LUX.gold, alignItems: "center", justifyContent: "center" },
-  ctrlBtnGhost: { width: 30, height: 30, borderRadius: 15, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(245,245,245,0.1)" },
+  ctrlBtnGhost: { width: 30, height: 30, borderRadius: 15, alignItems: "center", justifyContent: "center", backgroundColor: c.surfaceTertiary },
   time: { color: LUX.pearl, fontFamily: font, fontWeight: "700", fontSize: 10, minWidth: 62 },
   slider: { flex: 1, height: 30 },
-  transitionRing: { ...StyleSheet.absoluteFill, borderWidth: 10, borderColor: "rgba(212,175,55,0.55)", borderRadius: 12 },
+  transitionRing: { ...StyleSheet.absoluteFill, borderWidth: 10, borderColor: c.accent4, borderRadius: 12 },
+  };
 });

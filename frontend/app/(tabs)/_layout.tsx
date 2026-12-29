@@ -8,12 +8,13 @@ import { usesNativeTabs } from "@/src/navigation";
 import { LiquidGlassTabBar } from "@/src/glass";
 import { useMaterial } from "@/src/glass/Surface";
 import { APP_TABS } from "@/src/tabs";
-import { BRAND } from "@/src/theme";
+import { useTheme } from "@/src/theme";
 
 // Bottom navigation: Home, Discover, Create (+), Worlds, Profile — five evenly spaced tabs.
 // LOOPZ lives inside Create, so there is no standalone LOOPZ tab.
 export default function TabsLayout() {
   const m = useMaterial();
+  const { colors } = useTheme();
   useLang(); // re-render tab labels when the app language changes
   const waiting = useSupportWaiting();
   const alerts = useAlerts();
@@ -38,7 +39,7 @@ export default function TabsLayout() {
   return (
     <Tabs
       tabBar={(p) => <LiquidGlassTabBar {...p} order={APP_TABS.map((t) => t.name)} meta={Object.fromEntries(APP_TABS.map((t) => [t.name, { icon: t.icon, label: tr(t.label), badge: badge(t.name) }]))} />}
-      screenOptions={{ headerShown: false, tabBarStyle: { position: "absolute", backgroundColor: "transparent", borderTopWidth: 0 }, sceneStyle: { backgroundColor: BRAND.obsidian } }}>
+      screenOptions={{ headerShown: false, tabBarStyle: { position: "absolute", backgroundColor: "transparent", borderTopWidth: 0 }, sceneStyle: { backgroundColor: colors.surface } }}>
       {APP_TABS.map((t) => <Tabs.Screen key={t.name} name={t.name} options={{ title: tr(t.label) }} />)}
     </Tabs>
   );

@@ -12,7 +12,7 @@ export const LUX = {
   line: "rgba(212,175,55,0.42)",
   lineSoft: "rgba(245,245,245,0.16)",
   muted: "rgba(245,245,245,0.72)",
-  live: "#E5484D",
+  live: "#C62828",
 };
 
 export type LiveMode = "creator" | "minimal" | "guest" | "battle" | "cinematic" | "clean";

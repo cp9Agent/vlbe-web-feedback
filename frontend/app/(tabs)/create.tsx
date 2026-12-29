@@ -12,7 +12,7 @@ import { AwayMessageSheet } from "@/src/components/Presence";
 import { Header, Icon } from "@/src/components/ui";
 import { useMaterial } from "@/src/glass/Surface";
 import { tabBarSpace } from "@/src/navigation";
-import { font, spacing, useTheme } from "@/src/theme";
+import { BRAND, font, spacing, useTheme } from "@/src/theme";
 
 type Action = { id: string; label: string; sub: string; icon: IoniconsIconName; to?: string; hidden?: boolean; onPress?: () => void };
 
@@ -56,22 +56,22 @@ export default function Create() {
       <ScrollView contentContainerStyle={{ paddingTop: spacing.lg, gap: spacing.lg, paddingBottom: tabBarSpace(insets.bottom) + spacing.xl }} showsVerticalScrollIndicator={false}>
         <View style={{ paddingHorizontal: spacing.lg }}>
           <Pressable testID="create-studio" accessibilityRole="button" accessibilityLabel="Open Creative Studio" onPress={() => router.push("/studio" as any)} style={({ pressed }) => [{ borderRadius: 24, overflow: "hidden", borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(212,175,55,0.55)", opacity: pressed ? 0.82 : 1 }]}>
-            <LinearGradient colors={["rgba(212,175,55,0.3)", "rgba(20,16,32,0.96)", "rgba(9,9,14,0.98)"]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ padding: 16, gap: 10 }}>
+            <LinearGradient colors={[colors.surfaceSecondary, colors.surfaceTertiary, colors.surface]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ padding: 16, gap: 10 }}>
               <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
-                <View style={{ width: 48, height: 48, borderRadius: 16, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(212,175,55,0.2)", borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(212,175,55,0.65)" }}>
-                  <Icon name="diamond-outline" size={26} color="#F3D58A" />
+                <View style={{ width: 48, height: 48, borderRadius: 16, alignItems: "center", justifyContent: "center", backgroundColor: colors.surfaceTertiary, borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(212,175,55,0.65)" }}>
+                  <Icon name="diamond-outline" size={26} color={colors.onSurface} />
                 </View>
                 <View style={{ flex: 1, minWidth: 0 }}>
-                  <Text style={{ fontFamily: font, fontWeight: "900", fontSize: 12, color: "#F3D58A", letterSpacing: 1.2 }}>VlBΞ CREATIVE STUDIO</Text>
-                  <Text style={{ fontFamily: font, fontWeight: "900", fontSize: 20, color: "#FFFFFF", marginTop: 2 }}>Camera · Edit · Vibe · Publish</Text>
+                  <Text style={{ fontFamily: font, fontWeight: "900", fontSize: 12, color: colors.onSurface, letterSpacing: 1.2 }}>VlBΞ CREATIVE STUDIO</Text>
+                  <Text style={{ fontFamily: font, fontWeight: "900", fontSize: 20, color: colors.onSurface, marginTop: 2 }}>Camera · Edit · Vibe · Publish</Text>
                 </View>
               </View>
-              <Text style={{ fontFamily: font, fontWeight: "600", fontSize: 13, lineHeight: 19, color: "rgba(255,255,255,0.82)" }}>Record a Post, Glimpse or Loopz in one edge-to-edge studio. Add filters, text, music, voiceovers and VlBΞ tools, then publish to Posts, Glimpses and LOOPZ with one upload and destination-specific output.</Text>
+              <Text style={{ fontFamily: font, fontWeight: "600", fontSize: 13, lineHeight: 19, color: colors.muted }}>Record a Post, Glimpse or Loopz in one edge-to-edge studio. Add filters, text, music, voiceovers and VlBΞ tools, then publish to Posts, Glimpses and LOOPZ with one upload and destination-specific output.</Text>
               <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
-                <Text style={{ fontFamily: font, fontWeight: "800", fontSize: 12, color: "#F3D58A" }}>One studio for Posts, Glimpses & Loopz</Text>
-                <View style={{ flexDirection: "row", alignItems: "center", gap: 4, backgroundColor: "#D4AF37", paddingHorizontal: 14, paddingVertical: 8, borderRadius: 999 }}>
-                  <Text style={{ fontFamily: font, fontWeight: "900", fontSize: 12, color: "#07070B" }}>Open studio</Text>
-                  <Icon name="arrow-forward" size={14} color="#07070B" />
+                <Text style={{ fontFamily: font, fontWeight: "800", fontSize: 12, color: colors.onSurface }}>One studio for Posts, Glimpses & Loopz</Text>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 4, backgroundColor: BRAND.gold, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 999 }}>
+                  <Text style={{ fontFamily: font, fontWeight: "900", fontSize: 12, color: colors.onGold }}>Open studio</Text>
+                  <Icon name="arrow-forward" size={14} color={colors.onGold} />
                 </View>
               </View>
             </LinearGradient>

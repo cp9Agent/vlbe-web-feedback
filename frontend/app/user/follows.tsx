@@ -37,7 +37,7 @@ export default function Follows() {
       <View style={s.tabs}>
         {TABS.map((t) => (
           <Pressable key={t} testID={`follows-tab-${t}`} onPress={() => setKind(t)} style={[s.tab, kind === t && s.tabOn]}>
-            <Text style={[s.tabText, kind === t && { color: colors.surface }]}>{t.toUpperCase()}</Text>
+            <Text style={[s.tabText, kind === t && { color: colors.onBrandPrimary }]}>{t.toUpperCase()}</Text>
           </Pressable>
         ))}
       </View>
@@ -57,7 +57,7 @@ export default function Follows() {
               </View>
               {!item.is_me && (
                 <Pressable testID={`follows-toggle-${item.user_id}`} onPress={() => toggle(item)} style={[s.btn, !item.is_following && s.btnOn]}>
-                  <Text style={[s.btnText, !item.is_following && { color: colors.surface }]}>{item.is_following ? "FOLLOWING" : "FOLLOW"}</Text>
+                  <Text style={[s.btnText, !item.is_following && { color: colors.onBrandPrimary }]}>{item.is_following ? "FOLLOWING" : "FOLLOW"}</Text>
                 </Pressable>
               )}
             </Pressable>
@@ -72,12 +72,12 @@ const useStyles = makeStyles((c) => ({
   root: { flex: 1, backgroundColor: c.surface },
   tabs: { flexDirection: "row", marginHorizontal: spacing.lg, borderWidth: 1, borderColor: c.onSurface, marginBottom: spacing.sm },
   tab: { flex: 1, height: 44, alignItems: "center", justifyContent: "center" },
-  tabOn: { backgroundColor: c.onSurface },
+  tabOn: { backgroundColor: c.brandPrimary },
   tabText: { fontFamily: mono, fontWeight: "700", fontSize: 12, color: c.onSurface },
   row: { flexDirection: "row", alignItems: "center", gap: spacing.md, paddingHorizontal: spacing.lg, paddingVertical: spacing.sm, borderBottomWidth: 0.5, borderBottomColor: c.border },
   name: { fontFamily: font, fontWeight: "800", fontSize: 15, color: c.onSurface },
   handle: { fontFamily: mono, fontSize: 11, color: c.muted, marginTop: 2 },
   btn: { height: 36, paddingHorizontal: spacing.md, borderWidth: 1, borderColor: c.onSurface, justifyContent: "center" },
-  btnOn: { backgroundColor: c.onSurface },
+  btnOn: { backgroundColor: c.brandPrimary, borderColor: c.brandPrimary },
   btnText: { fontFamily: mono, fontWeight: "700", fontSize: 11, color: c.onSurface },
 }));

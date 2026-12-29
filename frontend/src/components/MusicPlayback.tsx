@@ -1,16 +1,19 @@
 import { useAudioPlayer, useAudioPlayerStatus } from "expo-audio";
-import { useCallback, useEffect, useRef } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Platform, Pressable, StyleSheet, Text, View } from "react-native";
 
 import { Icon } from "@/src/components/ui";
 import { fmtTime, MusicSelection, selectionAudioSource } from "@/src/components/MusicEditor";
-import { LUX } from "@/src/liveUI";
 import { useFeedPlayback } from "@/src/media/FeedPlayback";
-import { font, spacing } from "@/src/theme";
+import { mediaPlaybackManager } from "@/src/media/MediaPlaybackManager";
+import { font, makeStyles, spacing, useTheme } from "@/src/theme";
 
 // When a video offers this clock, the music clip follows the edited video timeline instead of its own timer.
 export type TimelineSync = { time: number; playing: boolean; windowStart?: number | null; windowEnd?: number | null };
-type PlayOpts = { autoPlay?: boolean; paused?: boolean; muted?: boolean; hasOriginalAudio?: boolean; onEnd?: () => void; sync?: TimelineSync | null; gestureNonce?: number; onAutoplayBlocked?: () => void };
+type PlayOpts = { autoPlay?: boolean; paused?: boolean; muted?: boolean; hasOriginalAudio?: boolean; onEnd?: () => void; sync?: TimelineSync | null; gestureNonce?: number; onAutoplayBlocked?: () => void; positionKey?: string };
+const MAX_MUSIC_RETRIES = 3;
+const BASE_MUSIC_RETRY_MS = 800;
+const isBlockedError = (msg: string) => /notallowed|not allowed|gesture|interact|user did not/i.test(msg);
 
 export const clampGain = (v: number) => Math.max(0, Math.min(1, Number.isFinite(v) ? v : 0));
 
@@ -84,44 +87,103 @@ export function useSelectionPlayer(selection?: Partial<MusicSelection> | null, o
   const sync = opts.sync ?? null;
   const hasSync = !!sync;
   const trackLen = Number.isFinite(end) ? Math.max(0.05, end - start) : (Number(selection?.duration) > start ? Math.max(0.05, Number(selection?.duration) - start) : Number.POSITIVE_INFINITY);
-  const { paused, muted, autoPlay, gestureNonce = 0 } = opts;
+  const { paused, muted, autoPlay, gestureNonce = 0, positionKey } = opts;
   const onEndRef = useRef(opts.onEnd);
   const blockedRef = useRef(opts.onAutoplayBlocked);
-  useEffect(() => { onEndRef.current = opts.onEnd; blockedRef.current = opts.onAutoplayBlocked; }, [opts.onEnd, opts.onAutoplayBlocked]);
+  const positionKeyRef = useRef(positionKey);
+  const wasPlayingRef = useRef(false);
+  const error = String((st as any)?.error ?? "");
+  // On WebKit, streaming MP3s that are being re-seeked for video sync can stay at readyState 2, which makes
+  // expo-audio report playing=false even while the element is audibly playing. Read the element state directly.
+  const isPlaying = Boolean(src && (st.playing || (!st.didJustFinish && Number(st.currentTime || 0) > 0 && (player as any).paused === false)));
+  useEffect(() => { onEndRef.current = opts.onEnd; blockedRef.current = opts.onAutoplayBlocked; positionKeyRef.current = positionKey; }, [opts.onEnd, opts.onAutoplayBlocked, positionKey]);
   // Surface browser autoplay blocks (expo-audio reports them through the status error instead of throwing).
   useEffect(() => {
-    const err = String((st as any)?.error ?? "");
-    if (err && /notallowed|not allowed|gesture/i.test(err)) blockedRef.current?.();
-  }, [st]);
+    if (error && isBlockedError(error)) blockedRef.current?.();
+  }, [error]);
   // While music is not playing, the video keeps its own original_volume (no headroom is needed).
-  const originalGain = hasOriginalAudio ? (st.playing ? gains.original : rangeOriginalVolume) : 1;
+  const originalGain = hasOriginalAudio ? (isPlaying ? gains.original : rangeOriginalVolume) : 1;
 
-  // Autoplay once the source is ready; always start inside the selected range.
+  // Selected clips loop by range, never by the whole track.
+  useEffect(() => {
+    if (!src) return;
+    // eslint-disable-next-line react-hooks/immutability -- expo-audio players expose loop as a mutable property
+    try { player.loop = false; } catch {}
+  }, [src, player]);
+
+  // Autoplay once the source is ready; start inside the selected range (or the remembered position).
   useEffect(() => {
     if (!src || !autoPlay || paused || hasSync) return;
     const t = setTimeout(() => {
       try {
         ended.current = false;
-        if (st.currentTime < start || st.currentTime >= end - 0.05 || st.didJustFinish) player.seekTo(start);
+        if (isPlaying) return;
+        const saved = positionKeyRef.current ? mediaPlaybackManager.getPosition(positionKeyRef.current) : 0;
+        const inRange = saved >= start + 0.05 && saved < end - 0.05;
+        let cur = Number(player.currentTime || 0);
+        if (!Number.isFinite(cur) || cur < start || cur >= end - 0.05 || st.didJustFinish || (inRange && Math.abs(cur - saved) > 0.6)) {
+          cur = inRange ? saved : start;
+          player.seekTo(cur);
+        }
         player.play();
       } catch {}
-    }, 450);
+    }, 120);
     return () => clearTimeout(t);
   }, [src, autoPlay, paused, hasSync, gestureNonce, muted]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Pausing always stops music; playback starts only through the range-aware effect above or the video sync clock.
   useEffect(() => {
     if (!src || hasSync) return;
     try {
       if (paused) player.pause();
-      else if (autoPlay) player.play();
     } catch {}
-  }, [paused, src, autoPlay, player, hasSync, gestureNonce, muted]);
+  }, [paused, src, player, hasSync]);
 
   useEffect(() => {
     if (!src) return;
     // eslint-disable-next-line react-hooks/immutability -- expo-audio players expose muting as a mutable property
     try { player.muted = Boolean(muted); } catch {}
   }, [muted, src, player]);
+
+  // Remember the clip position for photo music when comments/interactions temporarily unmount it.
+  useEffect(() => {
+    if (!src || hasSync) return;
+    if (isPlaying) {
+      wasPlayingRef.current = true;
+      return;
+    }
+    if (wasPlayingRef.current) {
+      wasPlayingRef.current = false;
+      try {
+        const t = Number(player.currentTime || 0);
+        if (positionKeyRef.current && t > 0.05) mediaPlaybackManager.savePosition(positionKeyRef.current, t);
+      } catch {}
+    }
+  }, [isPlaying, src, hasSync, player]);
+
+  useEffect(() => {
+    if (!src || hasSync || !positionKey) return;
+    const save = () => {
+      try {
+        const t = Number(player.currentTime || 0);
+        if (t > 0.05) mediaPlaybackManager.savePosition(positionKey, t);
+      } catch {}
+    };
+    save();
+    const iv = setInterval(save, 500);
+    return () => { clearInterval(iv); save(); };
+  }, [src, hasSync, positionKey, player]);
+
+  useEffect(() => {
+    return () => {
+      if (src && !hasSync && positionKeyRef.current) {
+        try {
+          const t = Number(player.currentTime || 0);
+          if (t > 0.05) mediaPlaybackManager.savePosition(positionKeyRef.current, t);
+        } catch {}
+      }
+    };
+  }, [src, hasSync, player]);
 
   // With a video clock, pause, resume, seek and loop the music with the edited video clips.
   useEffect(() => {
@@ -143,34 +205,34 @@ export function useSelectionPlayer(selection?: Partial<MusicSelection> | null, o
     const pos = start + (Number.isFinite(usable) && usable > 0 ? (loop ? offset % usable : Math.min(offset, usable)) : offset);
     let cur = 0;
     try { cur = Number(st.currentTime || 0); } catch {}
-    if (!st.playing) ended.current = false;
+    if (!isPlaying) ended.current = false;
     if (!Number.isFinite(cur) || Math.abs(cur - pos) > 0.35 || cur < start - 0.1) {
       try { player.seekTo(Math.max(0, pos)); } catch {}
     }
-    if (!st.playing) { try { player.play(); } catch {} }
-  }, [src, sync?.time, sync?.playing, sync?.windowStart, sync?.windowEnd, paused, loop, start, end, trackLen, player]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (!isPlaying) { try { player.play(); } catch {} }
+  }, [src, sync?.time, sync?.playing, sync?.windowStart, sync?.windowEnd, paused, loop, start, end, trackLen, player, muted, gestureNonce]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Keep playback inside the selection; loop seamlessly or stop at the end marker.
   useEffect(() => {
     if (!src || hasSync) return;
     try {
-      if (st.playing && st.currentTime >= end - 0.02) {
+      if (isPlaying && st.currentTime >= end - 0.02) {
         if (loop) { player.seekTo(start); }
         else {
           player.pause();
           player.seekTo(start);
           if (!ended.current) { ended.current = true; onEndRef.current?.(); }
         }
-      } else if (st.playing && st.currentTime < start - 0.15) {
+      } else if (isPlaying && st.currentTime < start - 0.15) {
         player.seekTo(start);
       }
     } catch {}
-  }, [st.currentTime, st.playing, start, end, loop, src, hasSync]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [st.currentTime, isPlaying, start, end, loop, src, hasSync]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Status updates arrive every ~500 ms, which is too late for a precise clip end. Watch the media
   // clock directly while playing so the creator's end timestamp is respected and the loop restarts tightly.
   useEffect(() => {
-    if (!src || hasSync || !st.playing) return;
+    if (!src || hasSync || !isPlaying) return;
     const tick = () => {
       try {
         let cur = 0;
@@ -188,7 +250,7 @@ export function useSelectionPlayer(selection?: Partial<MusicSelection> | null, o
     };
     const iv = setInterval(tick, 30);
     return () => clearInterval(iv);
-  }, [src, st.playing, hasSync, loop, start, end, player]);
+  }, [src, isPlaying, hasSync, loop, start, end, player]);
 
   // Music gain uses the mix headroom and fades; the video player receives originalGain in parallel,
   // so music + original audio stays at or below 1.0 and never clips.
@@ -206,22 +268,22 @@ export function useSelectionPlayer(selection?: Partial<MusicSelection> | null, o
   const toggle = useCallback(() => {
     if (!src) return;
     try {
-      if (st.playing) player.pause();
+      if (isPlaying) player.pause();
       else {
         ended.current = false;
         if (st.currentTime < start || st.currentTime >= end - 0.05 || st.didJustFinish) player.seekTo(start);
         player.play();
       }
     } catch {}
-  }, [src, st.playing, st.currentTime, st.didJustFinish, start, end, player]);
+  }, [src, isPlaying, st.currentTime, st.didJustFinish, start, end, player]);
 
-  return { player, status: st, toggle, hasAudio: !!src, start, end, originalGain, musicGain: gains.music, limitedMix: gains.limited, beatStep: beats.step, beatBpm: beats.bpm, beatAligned: !!beats.step };
+  return { player, status: st, playing: isPlaying, toggle, hasAudio: !!src, start, end, originalGain, musicGain: gains.music, limitedMix: gains.limited, beatStep: beats.step, beatBpm: beats.bpm, beatAligned: !!beats.step, error };
 }
 
 type MusicClipChipProps = {
   selection: Partial<MusicSelection>; onEdit?: () => void; autoPlay?: boolean; testID?: string;
   hasOriginalAudio?: boolean; onOriginalGain?: (gain: number) => void;
-  paused?: boolean; muted?: boolean; mounted?: boolean;
+  paused?: boolean; muted?: boolean; mounted?: boolean; sync?: TimelineSync | null; positionKey?: string;
 };
 
 // Compact liquid-glass music chip used under posts and in other cards.
@@ -234,9 +296,11 @@ export function MusicClipChip(props: MusicClipChipProps) {
 }
 
 function MusicClipIdle({ selection, testID }: { selection: Partial<MusicSelection>; testID?: string }) {
+  const ps = useStyles();
+  const { colors } = useTheme();
   return (
     <View testID={testID ?? "music-clip-chip"} style={ps.chip}>
-      <View style={ps.play}><Icon name="musical-notes" size={15} color={LUX.obsidian} /></View>
+      <View style={ps.play}><Icon name="musical-notes" size={15} color={colors.onAccent} /></View>
       <View style={{ flex: 1, gap: 3 }}>
         <Text numberOfLines={1} style={ps.title}>♫ {selection.title || "Music"}{selection.artist ? ` · ${selection.artist}` : ""}</Text>
         <View style={ps.track} />
@@ -246,42 +310,122 @@ function MusicClipIdle({ selection, testID }: { selection: Partial<MusicSelectio
   );
 }
 
-function MusicClipPlayer({ selection, onEdit, autoPlay = false, testID, hasOriginalAudio = false, onOriginalGain, paused, muted }: MusicClipChipProps) {
+function MusicClipPlayer(props: MusicClipChipProps) {
+  const { selection, autoPlay = false, paused, mounted } = props;
+  const shouldPlay = !!autoPlay && !paused && mounted !== false;
+  const [generation, setGeneration] = useState(0);
+  const [retries, setRetries] = useState(0);
+  const [exhausted, setExhausted] = useState(false);
+  const retriesRef = useRef(retries);
+  const exhaustedRef = useRef(exhausted);
+  const shouldPlayRef = useRef(shouldPlay);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => { retriesRef.current = retries; }, [retries]);
+  useEffect(() => { exhaustedRef.current = exhausted; }, [exhausted]);
+  useEffect(() => {
+    shouldPlayRef.current = shouldPlay;
+    if (!shouldPlay) {
+      if (timerRef.current) { clearTimeout(timerRef.current); timerRef.current = null; }
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- reset retry state when this clip stops being active
+      setRetries(0);
+      setExhausted(false);
+    }
+  }, [shouldPlay]);
+  useEffect(() => () => { if (timerRef.current) clearTimeout(timerRef.current); }, []);
+
+  const handleError = useCallback(() => {
+    if (!shouldPlayRef.current || exhaustedRef.current) return;
+    const n = retriesRef.current;
+    if (n >= MAX_MUSIC_RETRIES) { setExhausted(true); return; }
+    setRetries(n + 1);
+    if (timerRef.current) clearTimeout(timerRef.current);
+    timerRef.current = setTimeout(() => {
+      timerRef.current = null;
+      if (shouldPlayRef.current) setGeneration((g) => g + 1);
+    }, BASE_MUSIC_RETRY_MS * Math.pow(2, n));
+  }, []);
+
+  const manualRetry = useCallback(() => {
+    if (timerRef.current) { clearTimeout(timerRef.current); timerRef.current = null; }
+    setRetries(0);
+    setExhausted(false);
+    setGeneration((g) => g + 1);
+  }, []);
+
+  useEffect(() => {
+    if (Platform.OS !== "web" || typeof window === "undefined") return;
+    const onOnline = () => {
+      if (!shouldPlayRef.current) return;
+      if (exhaustedRef.current || retriesRef.current > 0) {
+        if (timerRef.current) { clearTimeout(timerRef.current); timerRef.current = null; }
+        setRetries(0); setExhausted(false); setGeneration((g) => g + 1);
+      }
+    };
+    window.addEventListener("online", onOnline);
+    return () => window.removeEventListener("online", onOnline);
+  }, []);
+
+  return (
+    <MusicClipPlayerInner
+      key={`${selectionAudioSource(selection) ?? "none"}|${generation}`}
+      {...props}
+      exhausted={exhausted}
+      onManualRetry={manualRetry}
+      onMediaError={handleError}
+    />
+  );
+}
+
+function MusicClipPlayerInner({ selection, onEdit, autoPlay = false, testID, hasOriginalAudio = false, onOriginalGain, paused, muted, sync, positionKey, exhausted, onManualRetry, onMediaError }: MusicClipChipProps & { exhausted: boolean; onManualRetry: () => void; onMediaError: () => void }) {
   const feed = useFeedPlayback();
-  const { status, toggle, hasAudio, start, end, originalGain, beatAligned, beatBpm } = useSelectionPlayer(selection, {
+  const ps = useStyles();
+  const { colors } = useTheme();
+  const { status, playing, toggle, hasAudio, start, end, originalGain, beatAligned, beatBpm, error } = useSelectionPlayer(selection, {
     autoPlay, paused, muted: Boolean(muted) || feed.autoplayBlocked, hasOriginalAudio,
-    gestureNonce: feed.gestureNonce, onAutoplayBlocked: feed.reportAutoplayBlocked,
+    gestureNonce: feed.gestureNonce, onAutoplayBlocked: feed.reportAutoplayBlocked, sync, positionKey,
   });
+  const onErrorRef = useRef(onMediaError);
+  useEffect(() => { onErrorRef.current = onMediaError; }, [onMediaError]);
+  useEffect(() => {
+    // Autoplay blocks are handled by the sound gate/muted fallback, not as media failures.
+    if (error && !isBlockedError(error)) onErrorRef.current?.();
+  }, [error]);
   useEffect(() => { onOriginalGain?.(originalGain); }, [originalGain, onOriginalGain]);
   const len = Math.max(0.05, (Number.isFinite(end) ? end : start + Number(selection.duration ?? 0)) - start);
   const pct = Number.isFinite(end) ? Math.max(0, Math.min(1, (status.currentTime - start) / len)) : 0;
   return (
     <View testID={testID ?? "music-clip-chip"} style={ps.chip}>
-      <Pressable testID="music-clip-toggle" accessibilityLabel={status.playing ? "Pause music" : "Play music"} onPress={toggle} disabled={!hasAudio} style={ps.play}>
-        <Icon name={status.playing ? "pause" : "play"} size={15} color={LUX.obsidian} />
+      <Pressable testID="music-clip-toggle" accessibilityRole="button" accessibilityLabel={exhausted ? "Retry music" : playing ? "Pause music" : "Play music"} onPress={exhausted ? onManualRetry : toggle} disabled={!hasAudio} style={ps.play}>
+        <Icon name={exhausted ? "refresh-outline" : playing ? "pause" : "play"} size={15} color={colors.onAccent} />
       </Pressable>
       <View style={{ flex: 1, gap: 3 }}>
         <Text numberOfLines={1} style={ps.title}>♫ {selection.title || "Music"}{selection.artist ? ` · ${selection.artist}` : ""}</Text>
         <View style={ps.track}><View style={[ps.fill, { width: `${pct * 100}%` }]} /></View>
         <Text style={ps.meta}>
-          Clip {fmtTime(start)}–{fmtTime(Number.isFinite(end) ? end : selection.duration ?? end)}{selection.label ? ` · ${selection.label}` : ""}{selection.loop ? " · loops" : ""}{beatAligned ? ` · beat ${beatBpm} BPM` : selection.beat_sync ? " · beat sync" : ""}{hasOriginalAudio && selection.original_volume != null ? ` · video ${Math.round(clampGain(Number(selection.original_volume)) * 100)}%` : ""}
+          Clip {fmtTime(start)}–{fmtTime(Number.isFinite(end) ? end : selection.duration ?? end)}{selection.label ? ` · ${selection.label}` : ""}{selection.loop ? " · loops" : ""}{beatAligned ? ` · beat ${beatBpm} BPM` : selection.beat_sync ? " · beat sync" : ""}{hasOriginalAudio && selection.original_volume != null ? ` · video ${Math.round(clampGain(Number(selection.original_volume)) * 100)}%` : ""}{exhausted ? " · tap retry" : ""}
         </Text>
       </View>
+      {exhausted && (
+        <Pressable testID="music-clip-retry" accessibilityRole="button" accessibilityLabel="Retry music" onPress={onManualRetry} style={ps.edit}>
+          <Icon name="refresh-outline" size={15} color={colors.accent4} />
+        </Pressable>
+      )}
       {!!onEdit && (
         <Pressable testID="music-clip-edit" accessibilityLabel="Edit music" onPress={onEdit} style={ps.edit}>
-          <Icon name="options-outline" size={15} color={LUX.gold} />
+          <Icon name="options-outline" size={15} color={colors.accent4} />
         </Pressable>
       )}
     </View>
   );
 }
 
-const ps = StyleSheet.create({
-  chip: { flexDirection: "row", alignItems: "center", gap: spacing.sm, padding: spacing.sm, borderRadius: 16, backgroundColor: "rgba(10,10,10,0.62)", borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(212,175,55,0.34)" },
-  play: { width: 34, height: 34, borderRadius: 17, backgroundColor: LUX.gold, alignItems: "center", justifyContent: "center" },
-  title: { color: LUX.pearl, fontFamily: font, fontWeight: "800", fontSize: 12 },
-  track: { height: 3, borderRadius: 2, backgroundColor: "rgba(245,245,245,0.18)", overflow: "hidden" },
-  fill: { height: 3, backgroundColor: LUX.gold },
-  meta: { color: LUX.muted, fontFamily: font, fontSize: 10 },
-  edit: { width: 34, height: 34, borderRadius: 17, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(212,175,55,0.14)", borderWidth: StyleSheet.hairlineWidth, borderColor: LUX.line },
-});
+const useStyles = makeStyles((c) => ({
+  chip: { flexDirection: "row", alignItems: "center", gap: spacing.sm, padding: spacing.sm, borderRadius: 16, backgroundColor: c.surfaceSecondary, borderWidth: StyleSheet.hairlineWidth, borderColor: c.border },
+  play: { width: 34, height: 34, borderRadius: 17, backgroundColor: c.accent4, alignItems: "center", justifyContent: "center" },
+  title: { color: c.onSurface, fontFamily: font, fontWeight: "800", fontSize: 12 },
+  track: { height: 3, borderRadius: 2, backgroundColor: c.border, overflow: "hidden" },
+  fill: { height: 3, backgroundColor: c.accent4 },
+  meta: { color: c.muted, fontFamily: font, fontSize: 10 },
+  edit: { width: 34, height: 34, borderRadius: 17, alignItems: "center", justifyContent: "center", backgroundColor: c.surfaceTertiary, borderWidth: StyleSheet.hairlineWidth, borderColor: c.border },
+}));

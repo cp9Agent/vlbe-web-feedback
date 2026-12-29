@@ -30,7 +30,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response, StreamingResponse
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
-from pymongo import ASCENDING, DESCENDING, IndexModel
+from pymongo import ASCENDING, DESCENDING, IndexModel, ReturnDocument
 from pydantic import BaseModel, EmailStr, Field
 from pwdlib import PasswordHash
 import integrations as ig
@@ -1531,6 +1531,219 @@ def _iter_temp_range(path: str, start: int, end: int, chunk_size: int = 64 * 102
             os.unlink(path)
 
 
+POST_MEDIA_FIELDS = (
+    "image", "thumbnail", "thumb", "video", "live.frames", "music.path",
+    "loopz.cover", "loopz.sound.path",
+    "loopz.studio.voiceover_path",
+    "loopz.clips.media_path", "loopz.together.clips.media_path", "loopz.studio.clips.media_path",
+)
+USER_PUBLIC_MEDIA_FIELDS = ("avatar", "banner", "style.bg_image", "family_emblem.path", "song.path")
+
+
+async def _post_media_visible(viewer: dict, p: dict) -> bool:
+    """Same visibility rules as the post feed/detail: owner, admin, privacy, blocks, LOOPZ audience, not deleted/hidden."""
+    if not p or p.get("deleted"):
+        return False
+    uid = viewer["user_id"]
+    if uid == p.get("user_id") or viewer.get("role") == "admin":
+        return True
+    if p.get("auto_hidden"):
+        return False
+    if p.get("loopz") is not None and not await loopz_can_view(viewer, p):
+        return False
+    for oid in {x for x in (p.get("user_id"), p.get("repost_author_id")) if x}:
+        if not await can_see(viewer, oid) or await _glimpse_blocked(uid, oid) or await private_locked(viewer, oid):
+            return False
+    return True
+
+
+LOCAL_GIF_URL_RE = re.compile(r"^[A-Za-z0-9][\w.\-/]*\.(gif|png|jpg|jpeg|webp)$", re.I)
+
+
+def _local_gif_urls(edit) -> set:
+    urls = set()
+    if not isinstance(edit, dict):
+        return urls
+    for o in edit.get("overlays") or []:
+        if not isinstance(o, dict) or o.get("kind") != "gif":
+            continue
+        url = o.get("url")
+        if isinstance(url, str) and LOCAL_GIF_URL_RE.match(url):
+            urls.add(url)
+    return urls
+
+
+async def _repost_overlay_source_post(root_id: Optional[str], owner_id: Optional[str], path: str) -> Optional[dict]:
+    """Legacy repost fallback: a post by the file owner under the same root that already shows path."""
+    if not root_id or not owner_id:
+        return None
+    cand = await db.posts.find_one(
+        {"$or": [{"post_id": root_id}, {"repost_of": root_id}], "user_id": owner_id,
+         "deleted": {"$ne": True}, "loopz.studio.edit.overlays.url": path},
+        {"_id": 0})
+    if not cand:
+        return None
+    edit = ((cand.get("loopz") or {}).get("studio") or {}).get("edit")
+    return cand if path in _local_gif_urls(edit) else None
+
+
+async def _loopz_overlay_url_allowed(p: dict, url: str, owner: Optional[str], viewer: Optional[dict] = None) -> bool:
+    if not owner:
+        return False
+    edit = ((p.get("loopz") or {}).get("studio") or {}).get("edit")
+    if url not in _local_gif_urls(edit):
+        return False
+    if owner == p.get("user_id"):
+        return True
+    if not (p.get("repost_of") or p.get("repost_author_id")):
+        return False
+    inherited = p.get("loopz_inherited_overlay_urls")
+    if isinstance(inherited, list) and url not in inherited:
+        return False
+    cand = await _repost_overlay_source_post(p.get("repost_of"), owner, url)
+    return bool(cand and (viewer is None or await _post_media_visible(viewer, cand)))
+
+
+async def _valid_loopz_overlay_urls(p: dict) -> set:
+    """Local GIF overlay URLs that p is allowed to keep: its author's own files plus inherited ones."""
+    edit = ((p.get("loopz") or {}).get("studio") or {}).get("edit")
+    ok = set()
+    for url in _local_gif_urls(edit):
+        rec = await db.files.find_one({"storage_path": url, "is_deleted": {"$ne": True}}, {"_id": 0, "owner_id": 1})
+        owner = rec.get("owner_id") if rec else None
+        if await _loopz_overlay_url_allowed(p, url, owner):
+            ok.add(url)
+    return ok
+
+
+async def _post_overlay_visible(viewer: dict, p: dict, path: str, media_owner: Optional[str]) -> bool:
+    return await _loopz_overlay_url_allowed(p, path, media_owner, viewer)
+
+
+async def _allowed_post_media(viewer: dict, path: str, media_owner: Optional[str] = None) -> bool:
+    direct = {"$or": [{f: path} for f in POST_MEDIA_FIELDS]}
+    async for p in db.posts.find(direct, {"_id": 0}):
+        if await _post_media_visible(viewer, p):
+            return True
+    if not media_owner:
+        return False
+    # Local GIF overlays: own uploads, or files inherited from the copied parent post.
+    async for p in db.posts.find({"loopz.studio.edit.overlays.url": path}, {"_id": 0}):
+        if await _post_media_visible(viewer, p) and await _post_overlay_visible(viewer, p, path, media_owner):
+            return True
+    return False
+
+
+async def _allowed_user_media(viewer: dict, path: str) -> bool:
+    q = {"$or": [{f: path} for f in USER_PUBLIC_MEDIA_FIELDS]}
+    async for u in db.users.find(q, {"_id": 0, "user_id": 1}).limit(10):
+        if await can_see(viewer, u["user_id"]):
+            return True
+    return False
+
+
+async def _glimpse_media_visible(viewer: dict, g: dict) -> bool:
+    if not g or g.get("deleted"):
+        return False
+    if g.get("live_stream_id"):
+        st = await db.streams.find_one({"stream_id": g["live_stream_id"]}, {"_id": 0, "kicked": 1})
+        if st and viewer["user_id"] in (st.get("kicked") or []):
+            return False
+    return await glimpse_can_view(viewer, g)
+
+
+async def _allowed_glimpse_media(viewer: dict, path: str, rec: dict) -> bool:
+    ors = [{"media_path": path}, {"stickers.path": path}]
+    if rec.get("glimpse_id"):
+        ors.append({"glimpse_id": rec["glimpse_id"]})
+    if rec.get("owner_id"):
+        ors.append({"edit.overlays.url": path, "user_id": rec["owner_id"]})
+    async for g in db.glimpses.find({"deleted": {"$ne": True}, "$or": ors}, {"_id": 0}):
+        if await _glimpse_media_visible(viewer, g):
+            return True
+    return False
+
+
+async def _allowed_message_media(viewer: dict, path: str) -> bool:
+    uid = viewer["user_id"]
+    q = {"$and": [
+        {"$or": [{"image": path}, {"audio": path}, {"gif": path}, {"clip.image": path}, {"clip.thumb": path}]},
+        {"$or": [{"sender_id": uid}, {"recipient_id": uid}]},
+    ]}
+    return bool(await db.messages.find_one(q, {"_id": 1}))
+
+
+async def _allowed_comment_media(viewer: dict, path: str) -> bool:
+    q = {"deleted": {"$ne": True}, "$or": [{"image": path}, {"audio": path}, {"gif": path}]}
+    async for c in db.comments.find(q, {"_id": 0}).limit(20):
+        p = await db.posts.find_one({"post_id": c.get("post_id")}, {"_id": 0})
+        if not p or not await _post_media_visible(viewer, p):
+            continue
+        if (c.get("hidden") or c.get("auto_hidden")) and viewer["user_id"] != p.get("user_id"):
+            continue
+        return True
+    return False
+
+
+async def _allowed_stream_media(viewer: dict, path: str) -> bool:
+    q = {"$or": [{"cover": path}, {"wallpaper": path}, {"thumbnail": path}, {"replay_frames": path}]}
+    async for s in db.streams.find(q, {"_id": 0, "user_id": 1, "kicked": 1}).limit(20):
+        if await can_see(viewer, s["user_id"]) and viewer["user_id"] not in (s.get("kicked") or []):
+            return True
+    return False
+
+
+async def _allowed_clip_job_media(viewer: dict, path: str) -> bool:
+    return bool(await db.clip_jobs.find_one({"user_id": viewer["user_id"], "frames": path}, {"_id": 1}))
+
+
+async def _allowed_user_sound_media(viewer: dict, path: str) -> bool:
+    q = {"is_deleted": {"$ne": True}, "$or": [{"path": path}, {"selection.path": path}]}
+    docs = await db.user_sounds.find(q, {"_id": 0, "sound_id": 1, "user_id": 1}).limit(20).to_list(20)
+    if not docs:
+        return False
+    uid = viewer["user_id"]
+    owner_by_sound = {sd["sound_id"]: sd["user_id"] for sd in docs if sd.get("sound_id")}
+    for sd in docs:
+        owner = await db.users.find_one({"user_id": sd["user_id"]}, {"_id": 0, "sound_pads": 1, "gift_sounds": 1}) or {}
+        assigned = sd["sound_id"] in (owner.get("sound_pads") or []) or sd["sound_id"] in ((owner.get("gift_sounds") or {}).values())
+        if assigned and await can_see(viewer, sd["user_id"]) and not await _glimpse_blocked(uid, sd["user_id"]):
+            return True
+    ids = list(owner_by_sound)
+    if not ids:
+        return False
+    # Legacy selections may store only the saved sound_id and hydrate `path` on read.
+    async for u in db.users.find({"song.sound_id": {"$in": ids}}, {"_id": 0, "user_id": 1, "song": 1}).limit(10):
+        sg = u.get("song") or {}
+        if owner_by_sound.get(sg.get("sound_id")) == u["user_id"] and await can_see(viewer, u["user_id"]):
+            return True
+    async for p in db.posts.find({"music.sound_id": {"$in": ids}}, {"_id": 0}).limit(20):
+        if owner_by_sound.get((p.get("music") or {}).get("sound_id")) == p.get("user_id") and await _post_media_visible(viewer, p):
+            return True
+    async for g in db.glimpses.find({"deleted": {"$ne": True}, "stickers.sound_id": {"$in": ids}}, {"_id": 0}).limit(20):
+        if any(owner_by_sound.get(st.get("sound_id")) == g.get("user_id") for st in (g.get("stickers") or []) if isinstance(st, dict) and st.get("type") == "music") and await _glimpse_media_visible(viewer, g):
+            return True
+    return False
+
+
+async def _allowed_gift_media(path: str) -> bool:
+    if await db.gift_assets.find_one({"published": True, "$or": [{"video_path": path}, {"sound_path": path}, {"cues.sound_path": path}]}, {"_id": 1}):
+        return True
+    return bool(await db.studio_gifts.find_one({"published": True, "$or": [{"video_path": path}, {"sound_path": path}]}, {"_id": 1}))
+
+
+async def _media_allowed(viewer: dict, path: str, rec: dict) -> bool:
+    """SEC-02: a file is readable only by its owner/admin or through a feature the viewer may see."""
+    if viewer.get("role") == "admin" or rec.get("owner_id") == viewer["user_id"]:
+        return True
+    return (await _allowed_post_media(viewer, path, rec.get("owner_id")) or await _allowed_user_media(viewer, path)
+            or await _allowed_glimpse_media(viewer, path, rec) or await _allowed_message_media(viewer, path)
+            or await _allowed_comment_media(viewer, path) or await _allowed_stream_media(viewer, path)
+            or await _allowed_clip_job_media(viewer, path)
+            or await _allowed_user_sound_media(viewer, path) or await _allowed_gift_media(path)
+            or bool(await db.loopz_sounds.find_one({"$or": [{"path": path}, {"cover": path}]}, {"_id": 1})))
+
+
 @api.get("/files/{path:path}")
 async def download(path: str, request: Request, token: Optional[str] = None, authorization: Annotated[Optional[str], Header()] = None):
     viewer = await resolve_media_token(token, authorization)
@@ -1539,16 +1752,8 @@ async def download(path: str, request: Request, token: Optional[str] = None, aut
     rec = await db.files.find_one({"storage_path": path, "is_deleted": False}, {"_id": 0})
     if not rec:
         raise HTTPException(404, "Not found")
-    if rec.get("glimpse_id"):  # Glimpse media follows its audience (close friends, blocks) and 24-hour expiry
-        g = await db.glimpses.find_one({"glimpse_id": rec["glimpse_id"]}, {"_id": 0})
-        if not await glimpse_can_view(viewer, g) and not await db.posts.find_one(
-                {"$or": [{"image": path}, {"thumbnail": path}, {"video": path}], "auto_hidden": {"$ne": True}}, {"_id": 1}):
-            raise HTTPException(404, "Not found")  # same file also used in a normal post: the post's own visibility applies
-    elif viewer.get("role") != "admin" and rec.get("owner_id") != viewer["user_id"]:
-        # media inside a post follows the post owner's privacy (private accounts, blocks, age groups)
-        p = await db.posts.find_one({"$or": [{"image": path}, {"thumbnail": path}, {"video": path}]}, {"_id": 0, "user_id": 1})
-        if p and (not await can_see(viewer, p["user_id"]) or await _glimpse_blocked(viewer["user_id"], p["user_id"]) or await private_locked(viewer, p["user_id"])):
-            raise HTTPException(404, "Not found")
+    if not await _media_allowed(viewer, path, rec):
+        raise HTTPException(404, "Not found")
     mt = rec.get("content_type") or "application/octet-stream"
     rng = request.headers.get("range", "")
     rng_clean = rng.strip()
@@ -2134,6 +2339,9 @@ async def create_post(body: PostIn, user=Depends(current_user)):
         inter["opponent_id"] = opp["user_id"]
     if not body.image and not inter:
         raise HTTPException(400, "Image is required")
+    if body.image and not body.image.startswith(("http://", "https://")):
+        if not await db.files.find_one({"storage_path": body.image, "owner_id": user["user_id"], "is_deleted": {"$ne": True}}, {"_id": 1}):
+            raise HTTPException(400, "Upload the photo or video first")
     await check_text(user, f"{body.caption}\n{inter['question'] if inter else ''}\n{' '.join(inter['options']) if inter else ''}", where="post")
     music = None
     if body.music is not None:
@@ -2610,8 +2818,10 @@ async def repost(pid: str, body: RepostIn, user=Depends(current_user)):
     if p.get("loopz") is not None:  # reposted LOOPZ keeps its Studio/sound metadata but gets fresh counters and attribution
         import copy
         lz_copy = copy.deepcopy(p.get("loopz") or {})
-        lz_copy.update({"pinned": False, "archived": False, "scheduled_at": None, "repost_of": root_id, "original_author_id": root_author})
-        extra.update({"loopz": lz_copy, "music": p.get("music"), "saves": [], "view_count": 0, "unique_viewers": 0, "loopz_view_events": 0,
+        lz_copy.update({"pinned": False, "archived": False, "scheduled_at": None, "repost_of": root_id})
+        inherited_urls = await _valid_loopz_overlay_urls(p)
+        extra.update({"loopz": lz_copy, "loopz_inherited_overlay_urls": sorted(inherited_urls),
+                      "music": p.get("music"), "saves": [], "view_count": 0, "unique_viewers": 0, "loopz_view_events": 0,
                       "watch_total_ms": 0, "completions": 0, "replay_count": 0, "share_count": 0, "loopz_gift_coins": 0, "loopz_reaction_users": {}})
     np = await insert_post(user, p["image"], body.caption or p.get("caption", ""), p.get("media_type", "image"), p.get("source"), extra)
     await db.posts.update_one({"post_id": root_id}, {"$inc": {"repost_count": 1}})
@@ -4502,6 +4712,9 @@ async def list_streams(user=Depends(current_user)):
 async def go_live(body: StreamIn, user=Depends(adult_user)):
     if not body.title.strip():
         raise HTTPException(400, "Title is required")
+    if body.cover and not body.cover.startswith(("http://", "https://")):
+        if not await db.files.find_one({"storage_path": body.cover, "owner_id": user["user_id"], "is_deleted": {"$ne": True}}, {"_id": 1}):
+            raise HTTPException(400, "Upload the cover image first")
     await check_text(user, body.title, body.goal_title, where="stream_title", gaming=body.category == "Gaming")
     await db.streams.update_many({"user_id": user["user_id"], "is_live": True}, {"$set": {"is_live": False, "ended_at": now()}})
     s = {"stream_id": new_id("live"), "user_id": user["user_id"], "title": body.title.strip()[:100], "category": body.category,
@@ -5925,33 +6138,62 @@ async def payment_status(order_id: str, user=Depends(current_user)):
         except Exception as e:
             logger.error("stripe status failed: %s", type(e).__name__)
             raise HTTPException(503, "Could not check payment right now")
+        sd = _stripe_dict(sess)
         # amount_subtotal = pack price before any tax Managed Payments adds on top
-        if sess.payment_status == "paid" and sess.amount_subtotal == int(round(o["usd"] * 100)):
-            # idempotency gate: only the request that flips credited False->True adds coins
-            await credit_order(o, {"payment_intent": sess.payment_intent, "amount_total_cents": sess.amount_total,
-                                   "tax_cents": ((sess.get("total_details") or {}).get("amount_tax") or 0)})
+        if sd.get("payment_status") == "paid" and sd.get("amount_subtotal") == int(round(o["usd"] * 100)):
+            # idempotency gate: only the request that claims the order adds coins
+            await credit_order(o, {"payment_intent": sd.get("payment_intent"), "amount_total_cents": sd.get("amount_total"),
+                                   "tax_cents": ((sd.get("total_details") or {}).get("amount_tax") or 0)})
             o["status"] = "paid"
-        elif sess.status == "expired":
+        elif sd.get("status") == "expired":
             await db.orders.update_one({"order_id": order_id, "credited": False}, {"$set": {"status": "expired"}})
             o["status"] = "expired"
     u = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0, "coins": 1})
     return {"status": o["status"], "coins_added": o["coins"], "balance": u.get("coins", 0)}
 
 
+def _stripe_dict(obj) -> dict:
+    """stripe-python 12+ StripeObject rejects dict.get(); convert it to plain dicts before reading optional fields."""
+    if isinstance(obj, dict):
+        return obj
+    to_dict = getattr(obj, "to_dict", None)
+    if callable(to_dict):
+        return to_dict()
+    try:
+        return dict(obj)
+    except Exception:
+        return {}
+
+
 async def credit_order(o: dict, extra: Optional[dict] = None) -> bool:
-    """Idempotent: only the call that flips credited False->True adds coins (and sends the receipt)."""
-    r = await db.orders.update_one({"order_id": o["order_id"], "credited": False}, {"$set": {"credited": True, "status": "paid", "paid_at": now(), **(extra or {})}})
-    if not r.modified_count:
+    """Idempotent: only the call that claims an uncredited order adds coins (and sends the receipt).
+    A temporary 'crediting' claim blocks parallel calls; it is released if crediting fails, so a retry can finish."""
+    oid = o["order_id"]
+    claim = await db.orders.update_one({"order_id": oid, "credited": False, "crediting": {"$ne": True}}, {"$set": {"crediting": True}})
+    if not claim.modified_count:
         return False
-    await ensure_wallet(o["user_id"])
-    await db.users.update_one({"user_id": o["user_id"]}, {"$inc": {"coins": o["coins"]}})
-    await ledger(o["user_id"], "purchase", o["coins"], o["order_id"], {"usd": o["usd"]})
-    # coins still owed from an earlier refunded/charged-back purchase are settled first
-    owed = int(((await db.users.find_one({"user_id": o["user_id"]}, {"_id": 0, "coins_owed": 1})) or {}).get("coins_owed") or 0)
-    if owed > 0:
-        pay = min(owed, o["coins"])
-        await db.users.update_one({"user_id": o["user_id"]}, {"$inc": {"coins": -pay, "coins_owed": -pay}})
-        await ledger(o["user_id"], "owed_settled", -pay, o["order_id"], {})
+    try:
+        coins = int(o["coins"])
+        if coins < 0:
+            raise ValueError("negative coin credit")
+        await ensure_wallet(o["user_id"])
+        # coins still owed from an earlier refunded/charged-back purchase are settled first
+        u0 = await db.users.find_one({"user_id": o["user_id"]}, {"_id": 0, "coins_owed": 1}) or {}
+        owed = max(0, int(u0.get("coins_owed") or 0))
+        pay = min(owed, coins)
+        inc = {"coins": coins - pay}
+        if pay:
+            inc["coins_owed"] = -pay
+        await db.users.update_one({"user_id": o["user_id"]}, {"$inc": inc})
+        if pay:
+            await ledger(o["user_id"], "owed_settled", -pay, oid, {})
+        # mark the order paid only after the coins are in the wallet
+        await db.orders.update_one({"order_id": oid, "credited": False},
+                                   {"$set": {"credited": True, "status": "paid", "paid_at": now(), **(extra or {})}, "$unset": {"crediting": ""}})
+        await ledger(o["user_id"], "purchase", coins, oid, {"usd": o["usd"]})
+    except BaseException:
+        await db.orders.update_one({"order_id": oid, "credited": False, "status": {"$ne": "paid"}}, {"$unset": {"crediting": ""}})
+        raise
     u = await db.users.find_one({"user_id": o["user_id"]}, {"_id": 0, "email": 1, "name": 1})
     price = f"₹{o['inr_paise'] // 100:,}" if o.get("provider") == "razorpay" else f"${o['usd']:.2f}"
     method = RECEIPT_METHOD.get(o.get("provider") or "", "Card")
@@ -5986,15 +6228,42 @@ def _stripe_key() -> str:
 async def reverse_order(o: dict, reason: str) -> bool:
     """Idempotent refund/chargeback reversal: removes the purchased coins (never below zero; any shortfall is
     recorded as owed so it isn't spent twice) and marks the order refunded."""
-    r = await db.orders.update_one({"order_id": o["order_id"], "credited": True, "refunded": {"$ne": True}},
-                                   {"$set": {"refunded": True, "status": "refunded", "refunded_at": now(), "refund_reason": reason}})
-    if not r.modified_count:
+    oid = o["order_id"]
+    claim = await db.orders.update_one({"order_id": oid, "credited": True, "refunded": {"$ne": True}, "refunding": {"$ne": True}},
+                                        {"$set": {"refunding": True}})
+    if not claim.modified_count:
         return False
-    u = await db.users.find_one({"user_id": o["user_id"]}, {"_id": 0, "coins": 1}) or {}
-    take = min(o["coins"], max(0, int(u.get("coins", 0))))
-    owed = o["coins"] - take
-    await db.users.update_one({"user_id": o["user_id"]}, {"$inc": {"coins": -take, "coins_owed": owed}})
-    await ledger(o["user_id"], "purchase_reversed", -take, o["order_id"], {"usd": o["usd"], "reason": reason, "owed": owed})
+    try:
+        coins = max(0, int(o["coins"]))
+        take = owed = 0
+        # Conditional decrement: if the balance changed (concurrent spend/credit), retry against the new balance.
+        for _ in range(50):
+            u = await db.users.find_one({"user_id": o["user_id"]}, {"_id": 0, "coins": 1}) or {}
+            cur = u.get("coins")
+            if cur is None:
+                take, owed = 0, coins
+                await db.users.update_one({"user_id": o["user_id"]}, {"$inc": {"coins_owed": owed}})
+                break
+            bal = max(0, int(cur))
+            take, owed = min(coins, bal), coins - min(coins, bal)
+            inc = {"coins": -take}
+            if owed:
+                inc["coins_owed"] = owed
+            # exact-value match (or $gte when no owed) makes the coins+owed write atomic and safe under concurrent spend
+            filt = {"user_id": o["user_id"], "coins": cur}
+            r = await db.users.update_one(filt, {"$inc": inc})
+            if r.modified_count:
+                break
+        else:
+            logger.error("reverse_order could not settle balance for %s; recording full debt", oid)
+            take, owed = 0, coins
+            await db.users.update_one({"user_id": o["user_id"]}, {"$inc": {"coins_owed": owed}})
+        await ledger(o["user_id"], "purchase_reversed", -take, oid, {"usd": o["usd"], "reason": reason, "owed": owed, "coins": coins})
+        await db.orders.update_one({"order_id": oid},
+                                   {"$set": {"refunded": True, "status": "refunded", "refunded_at": now(), "refund_reason": reason}, "$unset": {"refunding": ""}})
+    except BaseException:
+        await db.orders.update_one({"order_id": oid, "refunded": {"$ne": True}}, {"$unset": {"refunding": ""}})
+        raise
     if reason == "refund":
         ru = await db.users.find_one({"user_id": o["user_id"]}, {"_id": 0, "email": 1, "name": 1}) or {}
         receipt_no = re.sub(r"^(rc_|ord_|claim_)", "", o["order_id"])[-12:].upper()
@@ -6013,27 +6282,32 @@ async def stripe_webhook(request: Request, stripe_signature: Annotated[Optional[
         raise HTTPException(503, "Stripe webhook isn't configured")
     payload = await request.body()
     try:
-        ev = stripe.Webhook.construct_event(payload, stripe_signature or "", secret)  # verifies signature + timestamp (5 min tolerance)
+        ev = _stripe_dict(stripe.Webhook.construct_event(payload, stripe_signature or "", secret))  # verifies signature + timestamp (5 min tolerance)
     except (ValueError, stripe.error.SignatureVerificationError):
         raise HTTPException(400, "Invalid signature")
-    try:  # each Stripe event is processed once, even if Stripe retries it
-        await db.stripe_events.insert_one({"event_id": ev["id"], "type": ev["type"], "created_at": now()})
+    ev_id, t = ev.get("id"), ev.get("type")
+    try:  # reserve the event id so parallel retries don't run twice
+        await db.stripe_events.insert_one({"event_id": ev_id, "type": t, "created_at": now()})
     except DuplicateKeyError:
         return {"ok": True, "duplicate": True}
-    obj = ev["data"]["object"]
-    t = ev["type"]
-    if t in ("checkout.session.completed", "checkout.session.async_payment_succeeded"):
-        o = await db.orders.find_one({"order_id": obj.get("client_reference_id"), "stripe_session_id": obj.get("id")}, {"_id": 0})
-        if o and obj.get("payment_status") == "paid" and obj.get("amount_subtotal") == int(round(o["usd"] * 100)):
-            await credit_order(o, {"payment_intent": obj.get("payment_intent"), "amount_total_cents": obj.get("amount_total"),
-                                   "tax_cents": ((obj.get("total_details") or {}).get("amount_tax") or 0)})
-    elif t == "checkout.session.expired":
-        await db.orders.update_one({"stripe_session_id": obj.get("id"), "credited": False}, {"$set": {"status": "expired"}})
-    elif t in ("charge.refunded", "charge.dispute.created"):
-        o = await db.orders.find_one({"payment_intent": obj.get("payment_intent")}, {"_id": 0})
-        if o and (t == "charge.dispute.created" or obj.get("amount_refunded", 0) >= int(round(o["usd"] * 100))):
-            await reverse_order(o, "chargeback" if t == "charge.dispute.created" else "refund")
-    return {"ok": True}
+    obj = (ev.get("data") or {}).get("object") or {}
+    try:
+        if t in ("checkout.session.completed", "checkout.session.async_payment_succeeded"):
+            o = await db.orders.find_one({"order_id": obj.get("client_reference_id"), "stripe_session_id": obj.get("id")}, {"_id": 0})
+            if o and obj.get("payment_status") == "paid" and obj.get("amount_subtotal") == int(round(o["usd"] * 100)):
+                await credit_order(o, {"payment_intent": obj.get("payment_intent"), "amount_total_cents": obj.get("amount_total"),
+                                       "tax_cents": ((obj.get("total_details") or {}).get("amount_tax") or 0)})
+        elif t == "checkout.session.expired":
+            await db.orders.update_one({"stripe_session_id": obj.get("id"), "credited": False}, {"$set": {"status": "expired"}})
+        elif t in ("charge.refunded", "charge.dispute.created"):
+            o = await db.orders.find_one({"payment_intent": obj.get("payment_intent")}, {"_id": 0})
+            if o and (t == "charge.dispute.created" or obj.get("amount_refunded", 0) >= int(round(o["usd"] * 100))):
+                await reverse_order(o, "chargeback" if t == "charge.dispute.created" else "refund")
+        return {"ok": True}
+    except Exception:
+        # processing failed: release the event id so Stripe's retry is handled instead of being marked duplicate
+        await db.stripe_events.delete_one({"event_id": ev_id})
+        raise
 
 
 class RefundIn(BaseModel):
@@ -7516,6 +7790,10 @@ async def request_payout(body: PayoutIn, user=Depends(adult_user)):
             await db.payout_locks.insert_one({"user_id": user["user_id"], "until": now() + timedelta(seconds=10)})
         except Exception:
             raise HTTPException(409, "You already have a cash-out request in review")
+    # re-check under the lock: a request that passed the check above before another payout was inserted must not slip through
+    if await db.payouts.find_one({"user_id": user["user_id"], "status": {"$in": ["pending", "sending"]}}):
+        await db.payout_locks.delete_one({"user_id": user["user_id"]})
+        raise HTTPException(409, "You already have a cash-out request in review")
     r = await db.users.update_one({"user_id": user["user_id"], "diamonds_balance": {"$gte": body.diamonds}},
                                   {"$inc": {"diamonds_balance": -body.diamonds}})
     if not r.modified_count:
@@ -7785,8 +8063,8 @@ async def wallet_restore(body: CoinRestoreIn, user=Depends(current_user)):
             already += 1
             continue
         if o and o["user_id"] == user["user_id"]:
-            await credit_order(o)
-            credited, coins = credited + 1, coins + o["coins"]
+            if await credit_order(o):
+                credited, coins = credited + 1, coins + o["coins"]
             continue
         um = await db.iap_unmatched.find_one_and_delete({"txn": txn, "product_id": pid})
         if um:
@@ -7797,12 +8075,15 @@ async def wallet_restore(body: CoinRestoreIn, user=Depends(current_user)):
                 await db.orders.insert_one(dict(o))
             except DuplicateKeyError:
                 continue
-            await credit_order(o)
-            credited, coins = credited + 1, coins + o["coins"]
+            if await credit_order(o):
+                credited, coins = credited + 1, coins + o["coins"]
             continue
         if not o:
-            await db.coin_claims.update_one({"txn": txn}, {"$setOnInsert": {"txn": txn, "user_id": user["user_id"], "product_id": pid,
-                                            "purchase_date": str(t.get("purchase_date") or "")[:40], "status": "open", "created_at": now()}}, upsert=True)
+            try:
+                await db.coin_claims.update_one({"txn": txn}, {"$setOnInsert": {"txn": txn, "user_id": user["user_id"], "product_id": pid,
+                                                "purchase_date": str(t.get("purchase_date") or "")[:40], "status": "open", "created_at": now()}}, upsert=True)
+            except DuplicateKeyError:
+                pass  # concurrent restore already opened the same claim
             pending.append(pid)
     return {"credited": credited, "coins": coins, "already": already, "pending": len(pending)}
 
@@ -7817,17 +8098,20 @@ async def admin_coin_claims(user=Depends(admin_only)):
 @api.post("/admin/coin-claims/{txn}/{action}")
 async def admin_coin_claim_action(txn: str, action: str, user=Depends(admin_only)):
     """approve (after checking the transaction in the RevenueCat dashboard) or reject."""
-    c = await db.coin_claims.find_one({"txn": txn, "status": "open"}, {"_id": 0})
-    if not c or action not in ("approve", "reject"):
+    if action not in ("approve", "reject"):
         raise HTTPException(404, "Claim not found")
-    await db.coin_claims.update_one({"txn": txn}, {"$set": {"status": "approved" if action == "approve" else "rejected", "by": user["user_id"], "closed_at": now()}})
+    # atomic open->closed transition: of two admins approving/rejecting at once, only one wins
+    c = await db.coin_claims.find_one_and_update(
+        {"txn": txn, "status": "open"},
+        {"$set": {"status": "approved" if action == "approve" else "rejected", "by": user["user_id"], "closed_at": now()}},
+        projection={"_id": 0}, return_document=ReturnDocument.BEFORE)
+    if not c:
+        raise HTTPException(404, "Claim not found")
     pack = PACK_MAP.get(c["product_id"])
     n = (pack["coins"] + pack["bonus"]) if pack else 0
     text = (f"🪙 VlBΞ Support: good news — we confirmed your store purchase and added {n:,} coins to your wallet." if action == "approve"
             else "🪙 VlBΞ Support: we checked your missing-coins request but couldn't find a matching paid purchase in the store, so no coins were added. "
                  "If you were charged, reply here with your store receipt and we'll look again.")
-    await db.messages.insert_one({"message_id": new_id("msg"), "conv_id": conv_id(user["user_id"], c["user_id"]), "sender_id": user["user_id"],
-                                  "recipient_id": c["user_id"], "kind": "report_update", "text": text, "created_at": now()})
     if action == "approve" and pack:
         o = {"order_id": f"rc_{txn}", "user_id": c["user_id"], "pack_id": pack["id"], "coins": pack["coins"] + pack["bonus"], "usd": pack["usd"],
              "status": "pending", "credited": False, "created_at": now(), "provider": "store (manual check)", "approved_by": user["user_id"]}
@@ -7835,7 +8119,16 @@ async def admin_coin_claim_action(txn: str, action: str, user=Depends(admin_only
             await db.orders.insert_one(dict(o))
         except DuplicateKeyError:
             return {"ok": True, "already": True}
-        await credit_order(o)
+        try:
+            await credit_order(o)
+        except Exception:
+            # roll the claim back to open if the uncredited order can be removed, so the admin can retry
+            r = await db.orders.delete_one({"order_id": o["order_id"], "credited": False})
+            if r.deleted_count:
+                await db.coin_claims.update_one({"txn": txn, "status": "approved"}, {"$set": {"status": "open"}, "$unset": {"by": "", "closed_at": ""}})
+            raise
+    await db.messages.insert_one({"message_id": new_id("msg"), "conv_id": conv_id(user["user_id"], c["user_id"]), "sender_id": user["user_id"],
+                                  "recipient_id": c["user_id"], "kind": "report_update", "text": text, "created_at": now()})
     return {"ok": True}
 
 
@@ -8393,7 +8686,7 @@ def _clamp_num(v, lo: float, hi: float, default: float = 0.0) -> float:
     return max(lo, min(hi, n))
 
 
-async def clean_glimpse_edit(user: dict, raw: Optional[dict]) -> Optional[dict]:
+async def clean_glimpse_edit(user: dict, raw: Optional[dict], owner_ids: Optional[list] = None, inherited_urls: Optional[set] = None) -> Optional[dict]:
     """Validate and bound photo/video edit metadata so published Glimpses render safely."""
     if not isinstance(raw, dict):
         return None
@@ -8425,9 +8718,17 @@ async def clean_glimpse_edit(user: dict, raw: Optional[dict]) -> Optional[dict]:
             item["strokeWidth"] = _clamp_num(o.get("strokeWidth"), 1, 80, 8)
         elif kind == "gif":
             url = str(o.get("url") or "")[:600].strip()
-            ok_url = bool(GIPHY_MEDIA.match(url)) or bool(re.match(r"^https://[\w.\-/?=&%+:#@]+$", url)) or bool(re.match(r"^[A-Za-z0-9][\w.\-/]*\.(gif|png|jpg|jpeg|webp)$", url, re.I))
-            if not ok_url:
+            is_external = bool(GIPHY_MEDIA.match(url)) or bool(re.match(r"^https://[\w.\-/?=&%+:#@]+$", url))
+            is_local = bool(LOCAL_GIF_URL_RE.match(url))
+            if not is_external and not is_local:
                 continue
+            if is_local:
+                owners = [str(x) for x in (owner_ids if owner_ids is not None else [user["user_id"]]) if x]
+                rec = await db.files.find_one({"storage_path": url, "is_deleted": {"$ne": True}}, {"_id": 0, "owner_id": 1})
+                owner = rec.get("owner_id") if rec else None
+                allowed = bool(owner) and (owner in owners or bool(inherited_urls and url in inherited_urls))
+                if not allowed:
+                    raise HTTPException(400, "Upload the GIF first")
             item["url"] = url
             item["aspect"] = _clamp_num(o.get("aspect"), 0.2, 5, 1)
         else:
@@ -8973,6 +9274,7 @@ async def startup():
     # The green-screen segmentation model now loads lazily on first use, which keeps idle backend memory lower.
     with suppress(Exception):
         await db.payout_locks.create_index("user_id", unique=True)
+        await db.coin_claims.create_index("txn", unique=True)
         await db.streak_rewards.create_index([("user_id", 1), ("weeks", 1)], unique=True)
         await db.streak_shields.create_index([("user_id", 1), ("week", 1)], unique=True)
         await db.streak_nudges.create_index([("user_id", 1), ("week", 1)], unique=True)

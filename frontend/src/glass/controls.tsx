@@ -6,7 +6,7 @@ import Animated, { interpolate, useAnimatedStyle, useSharedValue, withSpring, wi
 
 import { glassHaptic, SPRING } from "@/src/glass/materials";
 import { GlassSurface, useMaterial } from "@/src/glass/Surface";
-import { font } from "@/src/theme";
+import { font, useTheme } from "@/src/theme";
 
 // Elastic press: a quick squash on touch, a springy release.
 export function usePressSpring(scaleTo = 0.94) {
@@ -58,8 +58,9 @@ export function LiquidGlassButton({ title, icon, onPress, variant = "glass", loa
 
 export function LiquidGlassBadge({ text, icon, tone = "glass", testID }: { text: string; icon?: string; tone?: "glass" | "gold" | "live"; testID?: string }) {
   const m = useMaterial();
-  const bg = tone === "gold" ? m.accent : tone === "live" ? "#E5484D" : undefined;
-  const fg = tone === "gold" ? m.accentText : tone === "live" ? "#F8F8FF" : m.text;
+  const { colors } = useTheme();
+  const bg = tone === "gold" ? m.accent : tone === "live" ? colors.live : undefined;
+  const fg = tone === "gold" ? m.accentText : tone === "live" ? colors.onLive : m.text;
   const body = (
     <View style={b.badge}>
       {!!icon && <Ionicons name={icon as any} size={11} color={fg} />}

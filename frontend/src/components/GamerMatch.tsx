@@ -20,11 +20,12 @@ type GamerProfile = { games: string[]; platforms: string[]; styles: string[]; bi
 
 export function ClipTile({ clip, size = 96, testID, onPress, on }: { clip: Clip; size?: number; testID: string; onPress: () => void; on?: boolean }) {
   const s = useStyles();
+  const { colors } = useTheme();
   return (
     <Pressable testID={testID} onPress={onPress} style={[s.clipTile, { width: size * 0.75, height: size }, on && s.clipOn]}>
       {clip.thumb ? <Image source={imgSrc(clip.thumb)} style={StyleSheet.absoluteFill} contentFit="cover" /> : null}
-      <View style={s.clipPlay}><Icon name="play" size={20} color="#FFFFFF" /></View>
-      {on && <View style={s.clipPin}><Icon name="pin" size={12} color="#FFFFFF" /></View>}
+      <View style={[s.clipPlay, { backgroundColor: colors.surface + "D9" }]}><Icon name="play" size={20} color={colors.onSurface} /></View>
+      {on && <View style={[s.clipPin, { backgroundColor: colors.brandPrimary }]}><Icon name="pin" size={12} color={colors.onBrandPrimary} /></View>}
     </Pressable>
   );
 }
@@ -149,6 +150,7 @@ function SetupSheet({ visible, onClose, initial }: { visible: boolean; onClose: 
 
 function SwipeCard({ card, onSwipe }: { card: Card; onSwipe: (like: boolean) => void }) {
   const s = useStyles();
+  const { colors } = useTheme();
   const router = useRouter();
   const x = useSharedValue(0);
   const fling = (like: boolean) => {
@@ -192,8 +194,8 @@ function SwipeCard({ card, onSwipe }: { card: Card; onSwipe: (like: boolean) => 
         </Animated.View>
       </GestureDetector>
       <View style={s.actions}>
-        <Pressable testID="gamer-pass-button" accessibilityLabel="Pass" onPress={() => fling(false)} style={[s.round, s.roundPass]}><Icon name="close" size={34} color="#FFFFFF" /></Pressable>
-        <Pressable testID="gamer-like-button" accessibilityLabel="Match" onPress={() => fling(true)} style={[s.round, s.roundLike]}><Icon name="game-controller" size={32} color="#FFFFFF" /></Pressable>
+        <Pressable testID="gamer-pass-button" accessibilityLabel="Pass" onPress={() => fling(false)} style={[s.round, s.roundPass]}><Icon name="close" size={34} color={colors.onLive} /></Pressable>
+        <Pressable testID="gamer-like-button" accessibilityLabel="Match" onPress={() => fling(true)} style={[s.round, s.roundLike]}><Icon name="game-controller" size={32} color={colors.onSuccess} /></Pressable>
       </View>
     </View>
   );
@@ -550,14 +552,14 @@ const useStyles = makeStyles((c) => ({
   subTabOn: { backgroundColor: c.accent1 },
   subTabText: { fontFamily: font, fontWeight: "700", fontSize: 13, color: c.onSurface },
   liveTag: { backgroundColor: c.live, borderRadius: radius.sm, paddingHorizontal: 6, paddingVertical: 2 },
-  liveText: { fontFamily: font, fontWeight: "900", fontSize: 11, color: "#FFFFFF" },
+  liveText: { fontFamily: font, fontWeight: "900", fontSize: 11, color: c.onLive },
   filterLabel: { fontFamily: font, fontWeight: "800", fontSize: 11, color: c.muted, textTransform: "uppercase", width: 64 },
   fchip: { flexDirection: "row", gap: 4, minHeight: 44, paddingHorizontal: spacing.md, borderRadius: radius.pill, borderWidth: 1.5, borderColor: c.border, alignItems: "center", justifyContent: "center" },
   fchipText: { fontFamily: font, fontWeight: "700", fontSize: 12, color: c.onSurface },
   clipTile: { borderRadius: radius.md, overflow: "hidden", backgroundColor: c.onSurface, alignItems: "center", justifyContent: "center", borderWidth: 2, borderColor: c.border },
   clipOn: { borderWidth: 3, borderColor: c.accent1 },
-  clipPlay: { width: 40, height: 40, borderRadius: 20, backgroundColor: "#00000088", alignItems: "center", justifyContent: "center" },
-  clipPin: { position: "absolute", top: 4, right: 4, width: 22, height: 22, borderRadius: 11, backgroundColor: c.accent1, alignItems: "center", justifyContent: "center" },
+  clipPlay: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center" },
+  clipPin: { position: "absolute", top: 4, right: 4, width: 22, height: 22, borderRadius: 11, alignItems: "center", justifyContent: "center" },
   champ: { paddingHorizontal: spacing.md, paddingVertical: 6, borderRadius: radius.pill, backgroundColor: c.surfaceTertiary, borderWidth: 2, borderColor: "#F5B301" },
   champText: { fontFamily: font, fontWeight: "800", fontSize: 12, color: c.onSurface },
   reactBtn: { width: 52, height: 52, borderRadius: 26, alignItems: "center", justifyContent: "center", backgroundColor: c.surfaceTertiary },

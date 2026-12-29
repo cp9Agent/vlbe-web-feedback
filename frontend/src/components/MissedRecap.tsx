@@ -5,18 +5,16 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { api, User } from "@/src/api";
 import { startCall } from "@/src/components/CallWatcher";
 import { Avatar, Icon, timeAgo, toast } from "@/src/components/ui";
-import { font, radius, spacing } from "@/src/theme";
+import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 
 type Missed = { user: User; reason: "missed_call" | "declined" | "alert"; stream_title: string; at: string };
 
-// Fixed dark colors: shown over the ended live and on the Interactions tab alike.
-const WHITE = "#FFFFFF";
-const BG = "#17151C";
-const GREEN = "#22C55E";
 const LABEL = { missed_call: "Missed your call", declined: "Declined your call", alert: "Didn't come after your alert" };
 
 // After a live: who missed the streamer's call or join alert, with one-tap call back.
 export function MissedRecap({ sid, testID = "missed-recap" }: { sid?: string; testID?: string }) {
+  const s = useStyles();
+  const { colors } = useTheme();
   const router = useRouter();
   const q = useQuery({ queryKey: ["missed-recap", sid ?? "all"], queryFn: () => api<Missed[]>(`/me/missed-recap${sid ? `?sid=${sid}` : ""}`), refetchInterval: 15000 });
   const rows = q.data ?? [];
@@ -41,7 +39,7 @@ export function MissedRecap({ sid, testID = "missed-recap" }: { sid?: string; te
               <Text numberOfLines={1} style={s.sub}>{LABEL[r.reason]} · {timeAgo(r.at)}</Text>
             </View>
             <Pressable testID={`missed-callback-${r.user.user_id}`} style={s.call} onPress={() => callBack(r.user)}>
-              <Icon name="call" size={16} color={WHITE} /><Text style={s.callText}>Call back</Text>
+              <Icon name="call" size={16} color={colors.onSuccess} /><Text style={s.callText}>Call back</Text>
             </Pressable>
           </View>
         ))}
@@ -50,12 +48,12 @@ export function MissedRecap({ sid, testID = "missed-recap" }: { sid?: string; te
   );
 }
 
-const s = StyleSheet.create({
-  box: { backgroundColor: BG, borderRadius: radius.lg, padding: spacing.md, gap: spacing.sm, borderWidth: 2, borderColor: GREEN },
-  title: { color: WHITE, fontFamily: font, fontWeight: "900", fontSize: 16 },
+const useStyles = makeStyles((c) => ({
+  box: { backgroundColor: c.surface, borderRadius: radius.lg, padding: spacing.md, gap: spacing.sm, borderWidth: 1, borderColor: c.success },
+  title: { color: c.onSurface, fontFamily: font, fontWeight: "900", fontSize: 16 },
   row: { flexDirection: "row", alignItems: "center", gap: spacing.sm, paddingVertical: spacing.xs },
-  name: { color: WHITE, fontFamily: font, fontWeight: "800", fontSize: 14 },
-  sub: { color: "rgba(255,255,255,0.65)", fontFamily: font, fontSize: 12 },
-  call: { flexDirection: "row", alignItems: "center", gap: 4, backgroundColor: GREEN, borderRadius: radius.pill, minHeight: 44, paddingHorizontal: spacing.md },
-  callText: { color: WHITE, fontFamily: font, fontWeight: "800", fontSize: 13 },
-});
+  name: { color: c.onSurface, fontFamily: font, fontWeight: "800", fontSize: 14 },
+  sub: { color: c.muted, fontFamily: font, fontSize: 12 },
+  call: { flexDirection: "row", alignItems: "center", gap: 4, backgroundColor: c.success, borderRadius: radius.pill, minHeight: 44, paddingHorizontal: spacing.md },
+  callText: { color: c.onSuccess, fontFamily: font, fontWeight: "800", fontSize: 13 },
+}));

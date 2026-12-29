@@ -7,20 +7,22 @@ import Animated, { FadeInDown, FadeOut } from "react-native-reanimated";
 import { GiftCue, imgSrc } from "@/src/api";
 import { giftVolume } from "@/src/giftSound";
 import { Avatar } from "@/src/components/ui";
-import { font } from "@/src/theme";
+import { font, useTheme } from "@/src/theme";
 
 type Sender = { name: string; avatar?: string | null; gift: string; combo?: number };
 
 // Sender spotlight: the gifter's photo and name presented inside the cinematic (lower third), in after
 // the opening beat and out before the end so it never covers the payoff.
 function Spotlight({ s, on }: { s: Sender; on: boolean }) {
+  const { colors } = useTheme();
   if (!on) return null;
   return (
-    <Animated.View entering={FadeInDown.springify().damping(15)} exiting={FadeOut.duration(250)} pointerEvents="none" testID="gift-sender-spotlight" style={st.spot}>
-      <View style={st.ring}><Avatar uri={s.avatar} name={s.name} size={44} /></View>
+    <Animated.View entering={FadeInDown.springify().damping(15)} exiting={FadeOut.duration(250)} pointerEvents="none" testID="gift-sender-spotlight"
+      style={[st.spot, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+      <View style={[st.ring, { borderColor: colors.accent4 }]}><Avatar uri={s.avatar} name={s.name} size={44} /></View>
       <View style={{ flexShrink: 1 }}>
-        <Text numberOfLines={1} style={st.spotName}>{s.name}</Text>
-        <Text numberOfLines={1} style={st.spotSub}>presents {s.gift}{s.combo && s.combo > 1 ? ` x${s.combo}` : ""}</Text>
+        <Text numberOfLines={1} style={[st.spotName, { color: colors.onSurface }]}>{s.name}</Text>
+        <Text numberOfLines={1} style={[st.spotSub, { color: colors.onSurface }]}>presents {s.gift}{s.combo && s.combo > 1 ? ` x${s.combo}` : ""}</Text>
       </View>
     </Animated.View>
   );
@@ -116,9 +118,9 @@ const st = StyleSheet.create({
   // brand gold rim; identical in light/dark since it sits over live video
   lower: { position: "absolute", left: 0, right: 0, bottom: "18%", alignItems: "center" },
   spot: { position: "absolute", bottom: 14, maxWidth: "92%", flexDirection: "row", alignItems: "center", gap: 10, padding: 8, paddingRight: 14, borderRadius: 30,
-    backgroundColor: "rgba(8,8,12,0.62)", borderWidth: 1, borderColor: "rgba(212,175,55,0.55)", alignSelf: "center" },
-  ring: { borderRadius: 24, borderWidth: 1.5, borderColor: "#D4AF37", padding: 1 },
-  spotName: { color: "#F8F8FF", fontFamily: font, fontWeight: "900", fontSize: 15 },
-  spotSub: { color: "#D4AF37", fontFamily: font, fontWeight: "700", fontSize: 12, letterSpacing: 0.3 },
+    borderWidth: 1, alignSelf: "center" },
+  ring: { borderRadius: 24, borderWidth: 1.5, padding: 1 },
+  spotName: { fontFamily: font, fontWeight: "900", fontSize: 15 },
+  spotSub: { fontFamily: font, fontWeight: "700", fontSize: 12, letterSpacing: 0.3 },
   card: { width: "62%", aspectRatio: 9 / 16, borderRadius: 28, overflow: "hidden", borderWidth: 1, borderColor: "rgba(212,175,55,0.6)", backgroundColor: "#08080C" },
 });

@@ -117,13 +117,13 @@ export default function CallScreen() {
       {c?.status === "ringing" && c.incoming && c.stream_id ? (
         <View style={s.row}>
           <CallBtn testID="call-decline" icon="close" label="Decline" bg={colors.error} fg={colors.onError} onPress={() => act("decline")} />
-          <CallBtn testID="call-accept-offstream" icon="call" label="Off stream" bg={colors.success} fg={colors.onBrandPrimary} onPress={() => act("accept", "off")} />
-          <CallBtn testID="call-accept-onstream" icon="videocam" label="On stream" bg={colors.live} fg={colors.onBrandPrimary} onPress={() => act("accept", "on")} />
+          <CallBtn testID="call-accept-offstream" icon="call" label="Off stream" bg={colors.success} fg={colors.onSuccess} onPress={() => act("accept", "off")} />
+          <CallBtn testID="call-accept-onstream" icon="videocam" label="On stream" bg={colors.live} fg={colors.onLive} onPress={() => act("accept", "on")} />
         </View>
       ) : c?.status === "ringing" && c.incoming ? (
         <View style={s.row}>
           <CallBtn testID="call-decline" icon="close" label="Decline" bg={colors.error} fg={colors.onError} onPress={() => act("decline")} />
-          <CallBtn testID="call-accept" icon={video ? "videocam" : "call"} label={c.first_time ? "Allow & answer" : "Answer"} bg={colors.success} fg={colors.onBrandPrimary} onPress={() => act("accept")} />
+          <CallBtn testID="call-accept" icon={video ? "videocam" : "call"} label={c.first_time ? "Allow & answer" : "Answer"} bg={colors.success} fg={colors.onSuccess} onPress={() => act("accept")} />
         </View>
       ) : c && !DONE[c.status] ? (
         <View style={s.row}>

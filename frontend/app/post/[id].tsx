@@ -15,7 +15,7 @@ import { PostCard } from "@/src/components/PostCard";
 import { StyledName } from "@/src/components/NameText";
 import { Avatar, Header, Icon, IconButton, Loading, pickImage, timeAgo, toast } from "@/src/components/ui";
 import { Recording, VoiceBubble, VoiceRecorder } from "@/src/components/VoiceNote";
-import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
+import { contrastInk, font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 
 type Attach = { kind: "photo"; asset: any } | { kind: "gif"; url: string } | { kind: "gifLocal"; asset: any } | { kind: "voice"; rec: Recording };
 
@@ -328,7 +328,7 @@ export default function PostDetail() {
                 <View style={s.sortRow}>
                   {(["best", "new"] as const).map((k) => (
                     <Pressable key={k} testID={`comments-sort-${k}`} onPress={() => setSort(k)} style={[s.sortChip, sort === k && { backgroundColor: colors.accent4 }]}>
-                      <Text style={[s.sortText, sort === k && { color: colors.onAccent }]}>{k === "best" ? "★ Best first" : "Newest"}</Text>
+                      <Text style={[s.sortText, sort === k && { color: contrastInk(colors.accent4) }]}>{k === "best" ? "★ Best first" : "Newest"}</Text>
                     </Pressable>
                   ))}
                 </View>
@@ -405,7 +405,7 @@ const useStyles = makeStyles((c) => ({
   text: { fontFamily: font, fontSize: 14, color: c.onSurface, lineHeight: 20 },
   bold: { fontWeight: "700" },
   best: { fontFamily: font, fontWeight: "900", fontSize: 10, color: c.onSurfaceSecondary, marginTop: 2 },
-  pinBadge: { fontFamily: font, fontWeight: "900", fontSize: 10, color: c.brandPrimary, marginTop: 2, letterSpacing: 0.4 },
+  pinBadge: { fontFamily: font, fontWeight: "900", fontSize: 10, color: c.onSurfaceSecondary, marginTop: 2, letterSpacing: 0.4 },
   hiddenBadge: { fontFamily: font, fontWeight: "800", fontSize: 10, color: c.muted, marginTop: 2, letterSpacing: 0.3 },
   transcript: { fontFamily: font, fontStyle: "italic", fontSize: 13, color: c.onSurfaceSecondary, marginTop: 4, lineHeight: 18 },
   sortRow: { flexDirection: "row", gap: spacing.sm, paddingHorizontal: spacing.lg, marginBottom: spacing.sm },

@@ -29,7 +29,7 @@ export default function Home() {
   const focused = useIsFocused();
   const feed = useQuery({ queryKey: ["feed", feedTab], queryFn: () => api<Post[]>(feedTab === "following" ? "/feed?following=1" : "/feed") });
   const playback = useFeedPlayback();
-  const budget = getPlaybackBudget(playback.dataSaver);
+  const budget = getPlaybackBudget(playback.dataSaver, playback.pressure);
   const ids = useMemo(() => (feed.data ?? []).map((p) => p.post_id), [feed.data]);
   const visibility = useFeedVisibility(ids, focused, budget.preloadNeighbors);
 
@@ -41,8 +41,8 @@ export default function Home() {
           const on = feedTab === k;
           return (
             <Pressable key={k} testID={`home-feed-${k}`} accessibilityRole="tab" accessibilityState={{ selected: on }} onPress={() => setFeedTab(k)}
-              style={[s.feedTab, { borderColor: on ? colors.onSurface : colors.border, backgroundColor: on ? colors.onSurface : "transparent" }]}>
-              <Text style={[s.feedTabText, { color: on ? colors.surface : colors.onSurfaceSecondary }]}>{label}</Text>
+              style={[s.feedTab, { borderColor: on ? colors.brandPrimary : colors.border, backgroundColor: on ? colors.brandPrimary : "transparent" }]}>
+              <Text style={[s.feedTabText, { color: on ? colors.onBrandPrimary : colors.onSurfaceSecondary }]}>{label}</Text>
             </Pressable>
           );
         })}
@@ -63,9 +63,13 @@ export default function Home() {
           data={feed.data}
           keyExtractor={(p) => p.post_id}
           extraData={`${visibility.activeId ?? ""}|${budget.preloadNeighbors}`}
+          initialNumToRender={3}
+          maxToRenderPerBatch={3}
+          windowSize={5}
+          updateCellsBatchingPeriod={40}
           renderItem={({ item, index }) => (
             <View ref={(node) => visibility.registerItem(item.post_id, node)} collapsable={false} onLayout={visibility.measure}>
-              <PostCard post={item} active={visibility.activeId === item.post_id} preload={visibility.isNear(index)} />
+              <PostCard post={item} active={visibility.activeId === item.post_id} preload={visibility.isNear(index)} mediaRef={visibility.getMediaRef(item.post_id)} />
             </View>
           )}
           ListHeaderComponent={top}

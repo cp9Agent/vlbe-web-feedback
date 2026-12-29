@@ -6,14 +6,13 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { api, authHeader, BASE } from "@/src/api";
 import { Icon } from "@/src/components/ui";
 import { flushPendingStreamEnds, getLive, setLive, useLive } from "@/src/liveSession";
-import { font, spacing } from "@/src/theme";
-
-const RED = "#E11D48"; // live pill stays the same in light and dark mode
-const WHITE = "#FFFFFF";
+import { font, makeStyles, spacing, useTheme } from "@/src/theme";
 
 // Keeps a live running while the streamer or viewer browses the rest of the app,
 // and shows a "back to live" pill on every other screen.
 export function LiveDock() {
+  const s = useStyles();
+  const { colors } = useTheme();
   const { hosting, watching, onScreen } = useLive();
   const router = useRouter();
   const path = usePathname();
@@ -76,19 +75,19 @@ export function LiveDock() {
           <Text numberOfLines={1} style={s.text}>{hosting ? "You're live · tap to go back" : `Watching ${watching!.host} · tap to go back`}</Text>
         </Pressable>
         {!hosting && (
-          <Pressable testID="live-dock-leave" hitSlop={8} style={s.x} onPress={leave}><Icon name="close" size={18} color={WHITE} /></Pressable>
+          <Pressable testID="live-dock-leave" hitSlop={8} style={s.x} onPress={leave}><Icon name="close" size={18} color={colors.onLive} /></Pressable>
         )}
       </View>
     </View>
   );
 }
 
-const s = StyleSheet.create({
+const useStyles = makeStyles((c) => ({
   wrap: { position: "absolute", left: spacing.lg, right: spacing.lg, alignItems: "center" },
-  pill: { flexDirection: "row", alignItems: "center", backgroundColor: RED, borderRadius: 24, minHeight: 48, paddingLeft: spacing.lg, paddingRight: spacing.xs, maxWidth: 420, width: "100%",
-    shadowColor: "#000000", shadowOpacity: 0.25, shadowRadius: 8, shadowOffset: { width: 0, height: 3 }, elevation: 6 },
+  pill: { flexDirection: "row", alignItems: "center", backgroundColor: c.live, borderRadius: 24, minHeight: 48, paddingLeft: spacing.lg, paddingRight: spacing.xs, maxWidth: 420, width: "100%",
+    shadowColor: c.scrim, shadowOpacity: 0.25, shadowRadius: 8, shadowOffset: { width: 0, height: 3 }, elevation: 6 },
   main: { flex: 1, flexDirection: "row", alignItems: "center", gap: spacing.sm, minHeight: 48 },
-  dot: { width: 8, height: 8, borderRadius: 4, backgroundColor: WHITE },
-  text: { flex: 1, color: WHITE, fontFamily: font, fontWeight: "800", fontSize: 14 },
+  dot: { width: 8, height: 8, borderRadius: 4, backgroundColor: c.onLive },
+  text: { flex: 1, color: c.onLive, fontFamily: font, fontWeight: "800", fontSize: 14 },
   x: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
-});
+}));

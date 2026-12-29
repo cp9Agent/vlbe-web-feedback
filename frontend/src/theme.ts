@@ -9,22 +9,22 @@ export type ColorScheme = "light" | "dark";
 
 const light = {
   surface: "#FFFFFF",
-  onSurface: "#111827",
-  surfaceSecondary: "#F9FAFB",
-  onSurfaceSecondary: "#374151",
-  surfaceTertiary: "#F3F4F6",
-  onSurfaceTertiary: "#4B5563",
-  surfaceInverse: "#0D0D12",
-  onSurfaceInverse: "#FFFFFF",
-  muted: "#6B7280",
+  onSurface: "#000000",
+  surfaceSecondary: "#F7F7F9",
+  onSurfaceSecondary: "#000000",
+  surfaceTertiary: "#ECEEF2",
+  onSurfaceTertiary: "#000000",
+  surfaceInverse: "#F3F4F6",
+  onSurfaceInverse: "#000000",
+  muted: "#000000",
   brand: "#000000",
   onBrand: "#FFFFFF",
-  brandPrimary: "#000000",
-  onBrandPrimary: "#FFFFFF",
+  brandPrimary: "#D4AF37",
+  onBrandPrimary: "#000000",
   brandSecondary: "#F3F4F6",
-  onBrandSecondary: "#111827",
+  onBrandSecondary: "#000000",
   brandTertiary: "#F3F4F6",
-  onBrandTertiary: "#111827",
+  onBrandTertiary: "#000000",
   success: "#15803D",
   onSuccess: "#FFFFFF",
   warning: "#B45309",
@@ -33,12 +33,12 @@ const light = {
   onError: "#FFFFFF",
   info: "#1D4ED8",
   onInfo: "#FFFFFF",
-  border: "#E5E7EB",
-  borderStrong: "#D1D5DB",
-  divider: "#F3F4F6",
-  live: "#EF4444",
+  border: "#D1D5DB",
+  borderStrong: "#9CA3AF",
+  divider: "#E5E7EB",
+  live: "#DC2626",
   onLive: "#FFFFFF",
-  scrim: "rgba(0,0,0,0.55)",
+  scrim: "rgba(0,0,0,0.45)",
   accent1: "#7FAF6A",
   accent2: "#D9804F",
   accent3: "#CC6685",
@@ -49,20 +49,23 @@ const light = {
   gradientA: "#A9C99A",
   gradientB: "#D98AA2",
   logo: "#FF5F1F",
+  text: "#000000",
+  textMuted: "#000000",
+  onGold: "#000000",
 };
 
 export type ThemeColors = typeof light;
 
 const dark: ThemeColors = {
   surface: "#0D0D12",
-  onSurface: "#F9FAFB",
+  onSurface: "#FFFFFF",
   surfaceSecondary: "#1C1C24",
-  onSurfaceSecondary: "#D1D5DB",
+  onSurfaceSecondary: "#FFFFFF",
   surfaceTertiary: "#282833",
-  onSurfaceTertiary: "#9CA3AF",
-  surfaceInverse: "#FFFFFF",
-  onSurfaceInverse: "#111827",
-  muted: "#6B7280",
+  onSurfaceTertiary: "#FFFFFF",
+  surfaceInverse: "#1C1C24",
+  onSurfaceInverse: "#FFFFFF",
+  muted: "#FFFFFF",
   brand: "#000000",
   onBrand: "#FFFFFF",
   brandPrimary: "#2A2A33",
@@ -70,20 +73,20 @@ const dark: ThemeColors = {
   brandSecondary: "#1C1C24",
   onBrandSecondary: "#FFFFFF",
   brandTertiary: "#1C1C24",
-  onBrandTertiary: "#E5E7EB",
+  onBrandTertiary: "#FFFFFF",
   success: "#22C55E",
   onSuccess: "#000000",
   warning: "#F59E0B",
   onWarning: "#000000",
-  error: "#EF4444",
-  onError: "#FFFFFF",
+  error: "#F87171",
+  onError: "#000000",
   info: "#3B82F6",
-  onInfo: "#FFFFFF",
+  onInfo: "#000000",
   border: "#282833",
   borderStrong: "#3F3F46",
   divider: "#1F1F2E",
   live: "#EF4444",
-  onLive: "#FFFFFF",
+  onLive: "#000000",
   scrim: "rgba(0,0,0,0.55)",
   accent1: "#8DBB78",
   accent2: "#E08D5E",
@@ -95,6 +98,9 @@ const dark: ThemeColors = {
   gradientA: "#A9C99A",
   gradientB: "#D98AA2",
   logo: "#FF5F1F",
+  text: "#FFFFFF",
+  textMuted: "#FFFFFF",
+  onGold: "#000000",
 };
 
 export const defaultScheme = "light" satisfies ColorScheme;
@@ -186,12 +192,21 @@ export function setCustomPalette(five: string[] | null, label?: string) {
   if (!custom && palette === "custom") palette = "jewel";
   listeners.forEach((fn) => fn());
 }
+// Text color with the higher WCAG contrast on any hex background. 0.179 is the black/white crossover.
+export function contrastInk(hex: string): "#000000" | "#FFFFFF" {
+  const h = (hex || "").replace("#", "");
+  const full = h.length === 3 ? h.split("").map((x) => x + x).join("") : h.padEnd(6, "0").slice(0, 6);
+  const [r, g, b] = [0, 2, 4].map((i) => {
+    const n = parseInt(full.slice(i, i + 2), 16) / 255;
+    return Number.isFinite(n) ? (n <= 0.03928 ? n / 12.92 : Math.pow((n + 0.055) / 1.055, 2.4)) : 0;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b < 0.179 ? "#FFFFFF" : "#000000";
+}
+
 // Theme colors for a given accent set (used by scheme previews without applying them).
 export function themedWith(base: ThemeColors, p: Accents | null, scheme: ColorScheme): ThemeColors {
   if (!p) return base;
-  // Text on accent buttons: white on dark accents (custom/shared schemes), black otherwise
-  const [r, g, b] = [1, 3, 5].map((i) => parseInt(p.accent1.slice(i, i + 2), 16) / 255);
-  const onAccent = 0.2126 * r + 0.7152 * g + 0.0722 * b < 0.42 ? "#FFFFFF" : base.onAccent;
+  const onAccent = contrastInk(p.accent1);
   return { ...base, ...p, onAccent, ...(scheme === "dark" ? { offsetShadow: p.accent1 } : {}) };
 }
 
@@ -229,24 +244,58 @@ export function useTheme(): { scheme: ColorScheme; colors: ThemeColors } {
 // React Native 0.88 removed the public StyleSheet.NamedStyles type, so keep the local shape.
 type NamedStyles<T> = { [P in keyof T]: ViewStyle | TextStyle | ImageStyle };
 
+const relLum = (hex: string) => {
+  const h = (hex || "").replace("#", "");
+  const full = h.length === 3 ? h.split("").map((x) => x + x).join("") : h.padEnd(6, "0").slice(0, 6);
+  const [r, g, b] = [0, 2, 4].map((i) => {
+    const n = parseInt(full.slice(i, i + 2), 16) / 255;
+    return Number.isFinite(n) ? (n <= 0.03928 ? n / 12.92 : Math.pow((n + 0.055) / 1.055, 2.4)) : 0;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+};
+const mixToHex = (r: number, g: number, b: number) => "#" + [r, g, b].map((x) => Math.max(0, Math.min(255, Math.round(x))).toString(16).padStart(2, "0")).join("").toUpperCase();
+// Keep accent text readable on light surfaces by darkening it until it reaches WCAG AA (4.5:1).
+function accentTextOnLight(hex: string): string {
+  const h = hex.replace("#", "");
+  if (h.length !== 3 && h.length !== 6) return hex;
+  const full = h.length === 3 ? h.split("").map((x) => x + x).join("") : h;
+  const [r, g, b] = [0, 2, 4].map((i) => parseInt(full.slice(i, i + 2), 16));
+  if (relLum(hex) <= 0.15) return hex;
+  for (let k = 0.95; k > 0; k -= 0.05) {
+    const c = mixToHex(r * k, g * k, b * k);
+    if (relLum(c) <= 0.15) return c;
+  }
+  return "#000000";
+}
+// Accent color safe to use for text or icons on a normal surface (darkened in light mode for WCAG AA).
+export function readableAccent(hex: string, scheme: ColorScheme): string {
+  return scheme === "dark" ? hex : accentTextOnLight(hex);
+}
+const isLightBackground = (bg: any, c: ThemeColors) =>
+  !bg || bg === "transparent" || bg === c.surface || bg === c.surfaceSecondary || bg === c.surfaceTertiary || bg === c.surfaceInverse || (typeof bg === "string" && /^#[0-9A-Fa-f]{6}$/.test(bg) && relLum(bg) > 0.5);
+
 export function makeStyles<T extends NamedStyles<T> | NamedStyles<any>>(
   factory: (colors: ThemeColors) => T & NamedStyles<any>,
 ): () => T {
   return function useStyles(): T {
     const { colors, scheme } = useTheme();
     const g = useGlass();
-    return useMemo(() => StyleSheet.create(glassify(factory(colors), colors, material(g.mode, scheme))), [colors, scheme, g.mode]);
+    return useMemo(() => StyleSheet.create(glassify(factory(colors), colors, material(g.mode, scheme), scheme)), [colors, scheme, g.mode]);
   };
 }
 
 // Liquid Glass everywhere: every screen's styles pass through here, so the old thick ink borders
 // become hairline glass rims, bordered surfaces become tinted glass, and tight corners soften.
-function glassify<T>(styles: T, c: ThemeColors, m: Material): T {
+function glassify<T>(styles: T, c: ThemeColors, m: Material, scheme: ColorScheme): T {
   const out: any = {};
+  const accents = new Set([c.accent1, c.accent2, c.accent3, c.accent4, c.accent5]);
   for (const [k, v] of Object.entries(styles as any)) {
     const st: any = v;
     if (!st || typeof st !== "object" || Array.isArray(st)) { out[k] = v; continue; }
     const n = { ...st };
+    if (scheme === "light" && typeof n.color === "string" && accents.has(n.color) && isLightBackground(n.backgroundColor, c)) {
+      n.color = accentTextOnLight(n.color);
+    }
     const ink = (col: any) => col === c.onSurface || col === c.brand || col === "#000" || col === "#000000";
     let bordered = false;
     if ((n.borderWidth ?? 0) >= 2 && ink(n.borderColor)) {

@@ -28,7 +28,7 @@ import { playSound, stopSounds } from "@/src/giftSound";
 import { GLIMPSE_BGS } from "@/src/glimpses";
 import { LUX } from "@/src/liveUI";
 import { uploadLoopzAsset } from "@/src/loopz";
-import { font, radius } from "@/src/theme";
+import { contrastInk, font, makeStyles, radius, readableAccent, useTheme } from "@/src/theme";
 import { storage } from "@/src/utils/storage";
 
 type Format = "post" | "glimpse" | "loopz";
@@ -44,13 +44,10 @@ type Audience = "all" | "followers" | "close" | "private";
 type ToolId = "text" | "stickers" | "music" | "voice" | "sfx" | "mixer" | "captions" | "draw" | "filters" | "effects" | "edit" | "layout" | "vibe" | "publish";
 type SfxCue = { id: string; key: string; title: string; at: number };
 
-const GOLD = "#D4AF37";
-const GOLD_SOFT = "rgba(212,175,55,0.24)";
-const EDGE = "rgba(212,175,55,0.3)";
-const INK = "#F6F3EA";
-const MUTED = "#A9A4B5";
-const OBSIDIAN = "#07070B";
 const REC_RED = "#E5484D";
+const REC_INK = contrastInk(REC_RED);
+const CAMERA_INK = "#FFFFFF";
+const CAMERA_MUTED = "rgba(255,255,255,0.86)";
 
 const FORMATS: { id: Format; label: string; icon: any }[] = [
   { id: "post", label: "Post", icon: "image-outline" },
@@ -169,7 +166,18 @@ function useAppActive() {
   return active;
 }
 
+function useStudioTheme() {
+  const st = useStyles();
+  const { colors, scheme } = useTheme();
+  return {
+    st, colors, th: colors, INK: colors.onSurface, MUTED: colors.muted, GOLD: colors.accent4, GOLD_INK: readableAccent(colors.accent4, scheme), GOLD_SOFT: colors.border,
+    EDGE: colors.border, OBSIDIAN: colors.surface,
+    LUX: { obsidian: contrastInk(colors.accent4), gold: colors.accent4, muted: colors.muted, pearl: colors.onSurface },
+  };
+}
+
 function ActionChip({ label, active, onPress, testID, icon }: { label: string; active?: boolean; onPress: () => void; testID?: string; icon?: any }) {
+  const { st, INK, LUX } = useStudioTheme();
   return (
     <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ selected: !!active }} onPress={onPress}
       style={({ pressed }) => [st.chip, active && st.chipOn, pressed && { opacity: 0.7 }]}>
@@ -180,13 +188,14 @@ function ActionChip({ label, active, onPress, testID, icon }: { label: string; a
 }
 
 function ToggleRow({ label, hint, value, onChange, testID }: { label: string; hint?: string; value: boolean; onChange: (v: boolean) => void; testID?: string }) {
+  const { st, colors } = useStudioTheme();
   return (
     <Pressable testID={testID} accessibilityRole="switch" accessibilityState={{ checked: value }} onPress={() => onChange(!value)} style={st.toggleRow}>
       <View style={{ flex: 1 }}>
         <Text style={st.toggleLabel}>{label}</Text>
         {!!hint && <Text style={st.toggleHint}>{hint}</Text>}
       </View>
-      <Switch value={value} onValueChange={onChange} trackColor={{ true: GOLD, false: "#3A3A46" }} thumbColor="#FFFFFF" />
+      <Switch value={value} onValueChange={onChange} trackColor={{ true: colors.accent4, false: colors.borderStrong }} thumbColor={colors.surface} />
     </Pressable>
   );
 }
@@ -194,6 +203,7 @@ function ToggleRow({ label, hint, value, onChange, testID }: { label: string; hi
 function SliderRow({ label, value, min = 0, max = 1, step = 0.05, onChange, format }: {
   label: string; value: number; min?: number; max?: number; step?: number; onChange: (v: number) => void; format?: (v: number) => string;
 }) {
+  const { st, colors } = useStudioTheme();
   return (
     <View style={{ gap: 2 }}>
       <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
@@ -201,7 +211,7 @@ function SliderRow({ label, value, min = 0, max = 1, step = 0.05, onChange, form
         <Text style={st.fieldValue}>{format ? format(value) : `${Math.round(value * 100)}%`}</Text>
       </View>
       <Slider minimumValue={min} maximumValue={max} step={step} value={value} onSlidingComplete={onChange}
-        minimumTrackTintColor={GOLD} maximumTrackTintColor="rgba(255,255,255,0.18)" thumbTintColor={GOLD} style={{ height: 32 }} />
+        minimumTrackTintColor={colors.accent4} maximumTrackTintColor={colors.borderStrong} thumbTintColor={colors.accent4} style={{ height: 32 }} />
     </View>
   );
 }
@@ -209,10 +219,11 @@ function SliderRow({ label, value, min = 0, max = 1, step = 0.05, onChange, form
 function Field({ label, value, onChangeText, placeholder, multiline, testID }: {
   label?: string; value: string; onChangeText: (t: string) => void; placeholder?: string; multiline?: boolean; testID?: string;
 }) {
+  const { st, colors } = useStudioTheme();
   return (
     <View style={{ gap: 4, flex: 1 }}>
       {!!label && <Text style={st.fieldLabel}>{label}</Text>}
-      <TextInput testID={testID} value={value} onChangeText={onChangeText} placeholder={placeholder} placeholderTextColor="#7C7888" multiline={multiline}
+      <TextInput testID={testID} value={value} onChangeText={onChangeText} placeholder={placeholder} placeholderTextColor={colors.muted} multiline={multiline}
         style={[st.input, multiline && { minHeight: 76, textAlignVertical: "top", paddingTop: 10 }]} />
     </View>
   );
@@ -231,6 +242,7 @@ export default function CreativeStudio() {
   const insets = useSafeAreaInsets();
   const qc = useQueryClient();
   const { user } = useAuth();
+  const { st, colors, th, INK, MUTED, GOLD, GOLD_INK, LUX } = useStudioTheme();
   const params = useLocalSearchParams<{ format?: string }>();
   const { width: winW, height: winH } = useWindowDimensions();
   const appActive = useAppActive();
@@ -1335,7 +1347,7 @@ export default function CreativeStudio() {
             )}
             <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap", justifyContent: "center" }}>
               <Pressable testID="studio-fallback-gallery" onPress={gallery} style={st.goldBtn}><Icon name="images-outline" size={16} color={LUX.obsidian} /><Text style={st.goldBtnText}>Import media</Text></Pressable>
-              <Pressable testID="studio-fallback-device-camera" onPress={deviceCamera} style={st.softBtn}><Icon name="camera-outline" size={16} color={GOLD} /><Text style={st.softBtnText}>Use device camera</Text></Pressable>
+              <Pressable testID="studio-fallback-device-camera" onPress={deviceCamera} style={st.softBtn}><Icon name="camera-outline" size={16} color={GOLD_INK} /><Text style={st.softBtnText}>Use device camera</Text></Pressable>
             </View>
           </View>
         </LinearGradient>
@@ -1360,7 +1372,7 @@ export default function CreativeStudio() {
           <Text numberOfLines={1} style={st.camTitle}>Creative Studio</Text>
           <Text numberOfLines={1} style={st.camSub}>{FORMATS[formatIndex]?.label} · {captureMode === "video" ? `${handsFree ? "Hands-free" : "Hold"} video` : "Photo"} · {quality === "2160p" ? "4K" : quality}</Text>
         </View>
-        <Pressable testID="studio-text-card" accessibilityLabel="Create text card" onPress={() => { if (clipsRef.current.length) return toast("Edit or publish your clips first, then start a text card"); setStage("edit"); switchFormat("glimpse"); setTool("text"); setPaused(true); }} style={st.glassRound}><Icon name="text" size={20} color={GOLD} /></Pressable>
+        <Pressable testID="studio-text-card" accessibilityLabel="Create text card" onPress={() => { if (clipsRef.current.length) return toast("Edit or publish your clips first, then start a text card"); setStage("edit"); switchFormat("glimpse"); setTool("text"); setPaused(true); }} style={st.glassRound}><Icon name="text" size={20} color={GOLD_INK} /></Pressable>
       </View>
 
       <View style={[st.camRail, { top: Math.max(insets.top, 10) + 64, bottom: (clips.length ? 322 : 268) + Math.max(insets.bottom, 8) }]}>
@@ -1413,7 +1425,7 @@ export default function CreativeStudio() {
                 <Pressable key={f.id} testID={`studio-cam-filter-${f.id}`} accessibilityLabel={`${f.name} filter`} accessibilityState={{ selected: on }} onPress={() => commitEdit((e) => ({ ...e, filter: f.id }))} style={{ alignItems: "center", width: 54, gap: 3 }}>
                   <View style={[st.filterTile, on && st.filterTileOn]}>
                     <LinearGradient colors={f.swatch as any} style={StyleSheet.absoluteFill} />
-                    <Icon name={f.icon} size={17} color="#FFFFFF" />
+                    <Icon name={f.icon} size={17} color={contrastInk(f.swatch[0])} />
                   </View>
                   <Text numberOfLines={1} style={[st.filterName, on && { color: GOLD }]}>{f.name}</Text>
                 </Pressable>
@@ -1489,7 +1501,7 @@ export default function CreativeStudio() {
           <View style={st.wrapRow}>{GLIMPSE_OVERLAY_ANIMATIONS.map((a) => <ActionChip key={a} label={ANIM_LABELS[a] || a} active={textAnim === a} onPress={() => setTextAnim(a)} testID={`studio-text-anim-${a}`} />)}</View>
           <View style={st.wrapRow}>
             <Pressable testID="studio-add-text" onPress={applyTextOverlay} style={st.goldBtn}><Icon name={selectedOverlayObj?.kind === "text" ? "checkmark" : "add"} size={16} color={LUX.obsidian} /><Text style={st.goldBtnText}>{selectedOverlayObj?.kind === "text" ? "Update text" : "Add text"}</Text></Pressable>
-            {!!selectedOverlayObj && <Pressable onPress={() => removeOverlay(selectedOverlayObj.id)} style={st.softBtn}><Icon name="trash-outline" size={15} color={GOLD} /><Text style={st.softBtnText}>Delete selected</Text></Pressable>}
+            {!!selectedOverlayObj && <Pressable onPress={() => removeOverlay(selectedOverlayObj.id)} style={st.softBtn}><Icon name="trash-outline" size={15} color={GOLD_INK} /><Text style={st.softBtnText}>Delete selected</Text></Pressable>}
           </View>
           {selectedTextControls()}
         </>
@@ -1499,7 +1511,7 @@ export default function CreativeStudio() {
         <>
           <View style={st.wrapRow}>
             <Pressable testID="studio-open-gif" onPress={() => setGifOpen(true)} style={st.goldBtn}><Icon name="film-outline" size={16} color={LUX.obsidian} /><Text style={st.goldBtnText}>Add GIF</Text></Pressable>
-            {!!selectedOverlayObj && <Pressable onPress={() => removeOverlay(selectedOverlayObj.id)} style={st.softBtn}><Icon name="trash-outline" size={15} color={GOLD} /><Text style={st.softBtnText}>Delete selected</Text></Pressable>}
+            {!!selectedOverlayObj && <Pressable onPress={() => removeOverlay(selectedOverlayObj.id)} style={st.softBtn}><Icon name="trash-outline" size={15} color={GOLD_INK} /><Text style={st.softBtnText}>Delete selected</Text></Pressable>}
           </View>
           <Text style={st.fieldLabel}>Emojis</Text>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
@@ -1519,8 +1531,8 @@ export default function CreativeStudio() {
               <Text style={st.hint}>{music.artist || "VlBΞ music library"} · {fmtDuration(music.start_sec)}–{fmtDuration(music.end_sec)} · {music.license || "licensed"}</Text>
               <View style={st.wrapRow}>
                 <Pressable testID="studio-music-change" onPress={() => setLibOpen(true)} style={st.goldBtn}><Icon name="musical-notes" size={16} color={LUX.obsidian} /><Text style={st.goldBtnText}>Change track</Text></Pressable>
-                <Pressable testID="studio-music-trim" onPress={() => setMusicEditOpen(true)} style={st.softBtn}><Icon name="cut-outline" size={15} color={GOLD} /><Text style={st.softBtnText}>Trim clip</Text></Pressable>
-                <Pressable onPress={() => setMusic(null)} style={st.softBtn}><Icon name="trash-outline" size={15} color={GOLD} /><Text style={st.softBtnText}>Remove</Text></Pressable>
+                <Pressable testID="studio-music-trim" onPress={() => setMusicEditOpen(true)} style={st.softBtn}><Icon name="cut-outline" size={15} color={GOLD_INK} /><Text style={st.softBtnText}>Trim clip</Text></Pressable>
+                <Pressable onPress={() => setMusic(null)} style={st.softBtn}><Icon name="trash-outline" size={15} color={GOLD_INK} /><Text style={st.softBtnText}>Remove</Text></Pressable>
               </View>
             </View>
           ) : (
@@ -1539,8 +1551,8 @@ export default function CreativeStudio() {
             <View style={{ gap: 8 }}>
               <VoiceBubble src={voiceover.uri} ms={voiceover.ms} testID="studio-voice-preview" />
               <View style={st.wrapRow}>
-                <Pressable onPress={() => setRecordingVoice(true)} style={st.softBtn}><Icon name="refresh" size={15} color={GOLD} /><Text style={st.softBtnText}>Re-record</Text></Pressable>
-                <Pressable onPress={() => setVoiceover(null)} style={st.softBtn}><Icon name="trash-outline" size={15} color={GOLD} /><Text style={st.softBtnText}>Remove voiceover</Text></Pressable>
+                <Pressable onPress={() => setRecordingVoice(true)} style={st.softBtn}><Icon name="refresh" size={15} color={GOLD_INK} /><Text style={st.softBtnText}>Re-record</Text></Pressable>
+                <Pressable onPress={() => setVoiceover(null)} style={st.softBtn}><Icon name="trash-outline" size={15} color={GOLD_INK} /><Text style={st.softBtnText}>Remove voiceover</Text></Pressable>
               </View>
             </View>
           ) : recordingVoice ? (
@@ -1597,7 +1609,7 @@ export default function CreativeStudio() {
             <Field testID="studio-caption-line" label={`Caption at ${fmtDuration(videoTime)}`} value={captionDraft} onChangeText={setCaptionDraft} placeholder="Type a caption line…" />
             <Pressable testID="studio-add-caption" onPress={addCaption} style={[st.goldBtn, { marginBottom: 2 }]}><Text style={st.goldBtnText}>Add</Text></Pressable>
           </View>
-          <Pressable testID="studio-auto-captions" onPress={autoCaptions} style={st.softBtn}><Icon name="sparkles-outline" size={15} color={GOLD} /><Text style={st.softBtnText}>{voiceover ? "Auto captions from voiceover" : "Auto captions (record a voiceover first)"}</Text></Pressable>
+          <Pressable testID="studio-auto-captions" onPress={autoCaptions} style={st.softBtn}><Icon name="sparkles-outline" size={15} color={GOLD_INK} /><Text style={st.softBtnText}>{voiceover ? "Auto captions from voiceover" : "Auto captions (record a voiceover first)"}</Text></Pressable>
           <Text style={st.fieldLabel}>Add mention or hashtag to caption</Text>
           <View style={st.wrapRow}>{hashtags.split(/[\s,]+/).filter(Boolean).map((h) => <ActionChip key={h} label={h.startsWith("#") ? h : `#${h}`} onPress={() => { const tag = h.replace(/^#+/, ""); setHashtags((x) => x.replace(new RegExp(`#?${tag}`, "i"), "").trim()); }} icon="close" />)}</View>
           <View style={{ flexDirection: "row", gap: 8 }}>
@@ -1612,7 +1624,7 @@ export default function CreativeStudio() {
             <View key={`${i}-${c.t}`} style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
               <Text style={st.captionTime}>{fmtDuration(c.t)}</Text>
               <TextInput value={c.text} onChangeText={(t) => setCaptions((list) => list.map((x, idx) => (idx === i ? { ...x, text: t } : x)))} style={[st.input, { flex: 1, minHeight: 40 }]} />
-              <Pressable testID={`studio-caption-remove-${i}`} onPress={() => setCaptions((list) => list.filter((_, idx) => idx !== i))} hitSlop={8}><Icon name="trash-outline" size={16} color="#FF8A8A" /></Pressable>
+              <Pressable testID={`studio-caption-remove-${i}`} onPress={() => setCaptions((list) => list.filter((_, idx) => idx !== i))} hitSlop={8}><Icon name="trash-outline" size={16} color={colors.error} /></Pressable>
             </View>
           ))}
           {!captions.length && <Text style={st.hint}>Add lines at the playhead or auto-caption your voiceover. Captions save to LOOPZ and become timed text layers on Glimpses.</Text>}
@@ -1743,7 +1755,7 @@ export default function CreativeStudio() {
             <Pressable key={o.id} onPress={() => selectOverlay(o.id)} style={[st.overlayRow, selectedOverlay === o.id && { borderColor: GOLD }]}>
               <Icon name={o.kind === "drawing" ? "brush-outline" : o.kind === "gif" ? "film-outline" : o.kind === "text" ? "text-outline" : "happy-outline"} size={15} color={GOLD} />
               <Text numberOfLines={1} style={[st.bodyText, { flex: 1 }]}>{o.kind === "gif" ? "GIF layer" : o.kind === "drawing" ? "Drawing layer" : o.text || "Layer"} {i + 1}</Text>
-              <Pressable onPress={() => removeOverlay(o.id)} hitSlop={8}><Icon name="trash-outline" size={15} color="#FF8A8A" /></Pressable>
+              <Pressable onPress={() => removeOverlay(o.id)} hitSlop={8}><Icon name="trash-outline" size={15} color={colors.error} /></Pressable>
             </Pressable>
           )) : <Text style={st.hint}>Add text, stickers or a drawing to create visual layers.</Text>}
           <Text style={st.hint}>Audio layers: music {music ? `on (${Math.round((music.volume ?? 0.7) * 100)}%)` : "off"} · original {Math.round((edit.video.originalVolume ?? 1) * 100)}% · voiceover {voiceover ? "saved" : "off"}. SFX play in preview only. Open the mixer to edit each layer.</Text>
@@ -1856,7 +1868,7 @@ export default function CreativeStudio() {
               <Text style={st.fieldLabel}>Cover image · LOOPZ only</Text>
               <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
                 {!!coverAsset && <Image source={{ uri: coverAsset.uri }} style={st.coverThumb} contentFit="cover" />}
-                <Pressable testID="studio-pick-cover" onPress={pickCover} style={st.softBtn}><Icon name="image-outline" size={15} color={GOLD} /><Text style={st.softBtnText}>{coverAsset ? "Change cover" : "Choose cover"}</Text></Pressable>
+                <Pressable testID="studio-pick-cover" onPress={pickCover} style={st.softBtn}><Icon name="image-outline" size={15} color={GOLD_INK} /><Text style={st.softBtnText}>{coverAsset ? "Change cover" : "Choose cover"}</Text></Pressable>
                 {!!coverAsset && <Pressable onPress={() => setCoverAsset(null)} style={st.softBtn}><Text style={st.softBtnText}>Remove</Text></Pressable>}
               </View>
             </>
@@ -1878,8 +1890,8 @@ export default function CreativeStudio() {
           )}
           <Text style={st.hint}>Each destination uses only the fields listed above. Save original clip downloads only the active source file without studio edits.</Text>
           <View style={st.wrapRow}>
-            <Pressable testID="studio-save-draft" disabled={busy === "publish"} onPress={() => saveDraft(false)} style={st.softBtn}><Icon name="save-outline" size={16} color={GOLD} /><Text style={st.softBtnText}>Save as draft</Text></Pressable>
-            <Pressable testID="studio-save-device" onPress={saveToDevice} style={st.softBtn}><Icon name="download-outline" size={16} color={GOLD} /><Text style={st.softBtnText}>Save original clip</Text></Pressable>
+            <Pressable testID="studio-save-draft" disabled={busy === "publish"} onPress={() => saveDraft(false)} style={st.softBtn}><Icon name="save-outline" size={16} color={GOLD_INK} /><Text style={st.softBtnText}>Save as draft</Text></Pressable>
+            <Pressable testID="studio-save-device" onPress={saveToDevice} style={st.softBtn}><Icon name="download-outline" size={16} color={GOLD_INK} /><Text style={st.softBtnText}>Save original clip</Text></Pressable>
             <Pressable testID="studio-publish-button" disabled={!!busy} onPress={publish} style={[st.goldBtn, !!busy && { opacity: 0.6 }]}>
               {busy === "publish" ? <ActivityIndicator color={LUX.obsidian} size="small" /> : <Icon name="arrow-up" size={16} color={LUX.obsidian} />}
               <Text style={st.goldBtnText}>{publishError ? "Retry publish" : publishedTargetNames.length ? "Publish remaining" : "Publish"}</Text>
@@ -1939,8 +1951,8 @@ export default function CreativeStudio() {
           <Text numberOfLines={1} style={st.editTitle}>{clips.length > 1 ? `${clips.length} clips · Edit` : hasMedia ? "Edit preview" : "Text card"}</Text>
           <Text numberOfLines={1} style={st.editSub}>{FORMATS[formatIndex]?.label} · {fmtDuration(videoDur || activeSourceDur)} · {clips.length ? `${clips.length} clip${clips.length === 1 ? "" : "s"}` : "custom background"}</Text>
         </View>
-        <Pressable testID="studio-undo" accessibilityLabel="Undo" disabled={!undoStack.length} onPress={undo} style={[st.glassRound, !undoStack.length && { opacity: 0.35 }]}><Icon name="arrow-undo" size={19} color={GOLD} /></Pressable>
-        <Pressable testID="studio-redo" accessibilityLabel="Redo" disabled={!redoStack.length} onPress={redo} style={[st.glassRound, !redoStack.length && { opacity: 0.35 }]}><Icon name="arrow-redo" size={19} color={GOLD} /></Pressable>
+        <Pressable testID="studio-undo" accessibilityLabel="Undo" disabled={!undoStack.length} onPress={undo} style={[st.glassRound, !undoStack.length && { opacity: 0.35 }]}><Icon name="arrow-undo" size={19} color={GOLD_INK} /></Pressable>
+        <Pressable testID="studio-redo" accessibilityLabel="Redo" disabled={!redoStack.length} onPress={redo} style={[st.glassRound, !redoStack.length && { opacity: 0.35 }]}><Icon name="arrow-redo" size={19} color={GOLD_INK} /></Pressable>
         <Pressable testID="studio-save-device-top" accessibilityLabel="Save original clip to device" onPress={saveToDevice} style={st.glassRound}><Icon name="download-outline" size={19} color={INK} /></Pressable>
       </View>
 
@@ -1980,7 +1992,7 @@ export default function CreativeStudio() {
             />
           ) : (
             <LinearGradient colors={GLIMPSE_BGS[bg] || GLIMPSE_BGS.obsidian} style={StyleSheet.absoluteFill}>
-              <View style={st.emptyCard}><Icon name="text-outline" size={34} color={GOLD} /><Text style={st.emptyCardText}>Open the Text tool to write your card</Text></View>
+              <View style={st.emptyCard}><Icon name="text-outline" size={34} color={GOLD_INK} /><Text style={st.emptyCardText}>Open the Text tool to write your card</Text></View>
             </LinearGradient>
           )}
           {!hasMedia && !!caption.trim() && (
@@ -2059,51 +2071,59 @@ export default function CreativeStudio() {
     <View style={st.root}>
       {stage === "camera" ? renderCamera() : renderEditor()}
       {(busy === "draft" || (draftStatus === "saved" && !tool)) && stage === "edit" && (
-        <View pointerEvents="none" style={[st.draftBadge, { top: Math.max(insets.top, 10) + 58 }]}>{busy === "draft" ? <ActivityIndicator color={GOLD} size="small" /> : <Icon name="cloud-done-outline" size={13} color={GOLD} />}<Text style={st.draftBadgeText}>{busy === "draft" ? "Saving" : "Draft saved"}</Text></View>
+        <View pointerEvents="none" style={[st.draftBadge, { top: Math.max(insets.top, 10) + 58 }]}>{busy === "draft" ? <ActivityIndicator color={INK} size="small" /> : <Icon name="cloud-done-outline" size={13} color={INK} />}<Text style={st.draftBadgeText}>{busy === "draft" ? "Saving" : "Draft saved"}</Text></View>
       )}
     </View>
   );
 }
 
-const st = StyleSheet.create({
+const useStyles = makeStyles((th) => {
+  const GOLD = th.accent4;
+  const GOLD_SOFT = th.border;
+  const EDGE = th.border;
+  const INK = th.onSurface;
+  const MUTED = th.muted;
+  const OBSIDIAN = th.surface;
+  const LUX = { obsidian: contrastInk(th.accent4), gold: th.accent4, muted: th.muted, pearl: th.onSurface };
+  return {
   root: { flex: 1, backgroundColor: OBSIDIAN },
   camRoot: { flex: 1, backgroundColor: "#000000", overflow: "hidden" },
   camFallback: { flex: 1, alignItems: "center", justifyContent: "center", gap: 10, paddingLeft: 18, paddingRight: 62, paddingTop: 70, paddingBottom: 300 },
-  fallbackTitle: { color: INK, fontFamily: font, fontWeight: "900", fontSize: 20, textAlign: "center" },
-  fallbackSub: { color: MUTED, fontFamily: font, fontWeight: "600", fontSize: 13, lineHeight: 19, textAlign: "center", maxWidth: 340 },
+  fallbackTitle: { color: CAMERA_INK, fontFamily: font, fontWeight: "900", fontSize: 20, textAlign: "center" },
+  fallbackSub: { color: CAMERA_MUTED, fontFamily: font, fontWeight: "600", fontSize: 13, lineHeight: 19, textAlign: "center", maxWidth: 340 },
   focusRing: { position: "absolute", width: 52, height: 52, borderRadius: 26, borderWidth: 2, borderColor: GOLD, backgroundColor: "rgba(212,175,55,0.1)" },
   camTop: { position: "absolute", top: 0, left: 0, right: 0, flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 12, zIndex: 20 },
-  camTitle: { color: INK, fontFamily: font, fontWeight: "900", fontSize: 17 },
-  camSub: { color: "rgba(255,255,255,0.66)", fontFamily: font, fontWeight: "600", fontSize: 10, marginTop: 1 },
-  glassRound: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(12,12,18,0.56)", borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(255,255,255,0.22)" },
+  camTitle: { color: CAMERA_INK, fontFamily: font, fontWeight: "900", fontSize: 17 },
+  camSub: { color: CAMERA_MUTED, fontFamily: font, fontWeight: "600", fontSize: 10, marginTop: 1 },
+  glassRound: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: th.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: th.borderStrong },
   camRail: { position: "absolute", right: 8, width: 44, alignItems: "center", zIndex: 25, gap: 6 },
-  camRailToggle: { width: 38, height: 38, borderRadius: 19, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(10,10,16,0.72)", borderWidth: StyleSheet.hairlineWidth, borderColor: GOLD_SOFT },
-  camRailBtn: { width: 38, height: 38, borderRadius: 19, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(10,10,16,0.6)", borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(255,255,255,0.16)" },
+  camRailToggle: { width: 38, height: 38, borderRadius: 19, alignItems: "center", justifyContent: "center", backgroundColor: th.surfaceSecondary, borderWidth: StyleSheet.hairlineWidth, borderColor: GOLD_SOFT },
+  camRailBtn: { width: 38, height: 38, borderRadius: 19, alignItems: "center", justifyContent: "center", backgroundColor: th.surfaceSecondary, borderWidth: StyleSheet.hairlineWidth, borderColor: th.border },
   camRailBtnOn: { backgroundColor: GOLD, borderColor: GOLD },
-  camPanel: { position: "absolute", right: 60, top: "38%", width: Math.min(210, 180), padding: 12, borderRadius: radius.lg, backgroundColor: "rgba(9,9,14,0.94)", borderWidth: StyleSheet.hairlineWidth, borderColor: EDGE, gap: 8, zIndex: 35 },
+  camPanel: { position: "absolute", right: 60, top: "38%", width: Math.min(210, 180), padding: 12, borderRadius: radius.lg, backgroundColor: th.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: EDGE, gap: 8, zIndex: 35 },
   panelMiniTitle: { color: INK, fontFamily: font, fontWeight: "900", fontSize: 12 },
   camBottom: { position: "absolute", left: 0, right: 0, bottom: 0, paddingHorizontal: 10, zIndex: 30 },
-  camClipThumb: { width: 38, height: 46, borderRadius: 9, overflow: "hidden", borderWidth: 2, borderColor: "rgba(255,255,255,0.25)", backgroundColor: "#100F16" },
+  camClipThumb: { width: 38, height: 46, borderRadius: 9, overflow: "hidden", borderWidth: 2, borderColor: th.border, backgroundColor: th.surfaceTertiary },
   camClipOn: { borderColor: GOLD },
-  camClipNum: { position: "absolute", bottom: 2, right: 3, color: "#FFFFFF", fontFamily: font, fontWeight: "900", fontSize: 9, textShadowColor: "#000", textShadowRadius: 3 },
+  camClipNum: { position: "absolute", bottom: 2, right: 3, color: th.onSurface, backgroundColor: th.surface, borderRadius: 4, paddingHorizontal: 2, fontFamily: font, fontWeight: "900", fontSize: 9 },
   camEditBtn: { flexDirection: "row", alignItems: "center", gap: 4, height: 38, paddingHorizontal: 12, borderRadius: radius.pill, backgroundColor: GOLD },
   camEditBtnText: { color: LUX.obsidian, fontFamily: font, fontWeight: "900", fontSize: 12 },
-  formatRow: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 4, alignSelf: "center", padding: 4, borderRadius: radius.pill, backgroundColor: "rgba(8,8,12,0.68)", borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(255,255,255,0.16)" },
+  formatRow: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 4, alignSelf: "center", padding: 4, borderRadius: radius.pill, backgroundColor: th.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: th.border },
   formatBtn: { flexDirection: "row", alignItems: "center", gap: 5, minHeight: 34, paddingHorizontal: 13, borderRadius: radius.pill },
   formatBtnOn: { backgroundColor: GOLD },
   formatText: { color: INK, fontFamily: font, fontWeight: "800", fontSize: 12 },
   filterTile: { width: 44, height: 44, borderRadius: 13, overflow: "hidden", alignItems: "center", justifyContent: "center", borderWidth: 2, borderColor: "transparent" },
   filterTileOn: { borderColor: GOLD },
-  filterName: { color: "rgba(255,255,255,0.72)", fontFamily: font, fontWeight: "700", fontSize: 8.5, textAlign: "center" },
-  recordBanner: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 10, minHeight: 34, borderRadius: radius.pill, backgroundColor: "rgba(9,9,14,0.8)", borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(229,72,77,0.55)" },
+  filterName: { color: CAMERA_MUTED, fontFamily: font, fontWeight: "700", fontSize: 8.5, textAlign: "center" },
+  recordBanner: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 10, minHeight: 34, borderRadius: radius.pill, backgroundColor: th.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(229,72,77,0.55)" },
   recDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: REC_RED },
   recTime: { color: INK, fontFamily: font, fontWeight: "800", fontSize: 11, minWidth: 76 },
-  recTrack: { flex: 1, height: 4, borderRadius: 2, backgroundColor: "rgba(255,255,255,0.16)", overflow: "hidden" },
+  recTrack: { flex: 1, height: 4, borderRadius: 2, backgroundColor: th.border, overflow: "hidden" },
   recFill: { height: 4, backgroundColor: REC_RED },
   recStop: { paddingHorizontal: 9, minHeight: 26, justifyContent: "center", borderRadius: radius.pill, backgroundColor: REC_RED },
-  recStopText: { color: "#FFFFFF", fontFamily: font, fontWeight: "900", fontSize: 10 },
+  recStopText: { color: REC_INK, fontFamily: font, fontWeight: "900", fontSize: 10 },
   captureRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 6 },
-  sideCaptureBtn: { width: 74, minHeight: 56, borderRadius: 18, alignItems: "center", justifyContent: "center", gap: 3, backgroundColor: "rgba(10,10,16,0.66)", borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(255,255,255,0.18)", paddingHorizontal: 4 },
+  sideCaptureBtn: { width: 74, minHeight: 56, borderRadius: 18, alignItems: "center", justifyContent: "center", gap: 3, backgroundColor: th.surfaceSecondary, borderWidth: StyleSheet.hairlineWidth, borderColor: th.borderStrong, paddingHorizontal: 4 },
   sideCaptureOn: { backgroundColor: GOLD, borderColor: GOLD },
   sideCaptureText: { color: INK, fontFamily: font, fontWeight: "800", fontSize: 9.5, textAlign: "center" },
   shutterOuter: { width: 78, height: 78, borderRadius: 39, borderWidth: 3, borderColor: GOLD, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(9,9,14,0.42)" },
@@ -2111,92 +2131,93 @@ const st = StyleSheet.create({
   shutterVideo: { width: 28, height: 28, borderRadius: 14, backgroundColor: REC_RED, borderWidth: 2, borderColor: "#FFF" },
   shutterPhoto: { width: 32, height: 32, borderRadius: 16, backgroundColor: "#FFFFFF" },
   shutterStop: { width: 24, height: 24, borderRadius: 6, backgroundColor: "#FFFFFF" },
-  shutterHint: { color: "rgba(255,255,255,0.72)", fontFamily: font, fontWeight: "700", fontSize: 9 },
+  shutterHint: { color: CAMERA_MUTED, fontFamily: font, fontWeight: "700", fontSize: 9 },
   camMetaRow: { flexDirection: "row", justifyContent: "center", gap: 14, paddingBottom: 2 },
-  camMetaText: { color: "rgba(255,255,255,0.56)", fontFamily: font, fontWeight: "700", fontSize: 9.5 },
+  camMetaText: { color: CAMERA_MUTED, fontFamily: font, fontWeight: "700", fontSize: 9.5 },
   countOverlay: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(0,0,0,0.36)", zIndex: 40 },
   countNumber: { color: GOLD, fontFamily: font, fontWeight: "900", fontSize: 84 },
-  countLabel: { color: INK, fontFamily: font, fontWeight: "800", fontSize: 14 },
+  countLabel: { color: th.onSurface, backgroundColor: th.surface, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 4, overflow: "hidden", fontFamily: font, fontWeight: "800", fontSize: 14 },
   editRoot: { flex: 1, backgroundColor: OBSIDIAN },
-  editHeader: { flexDirection: "row", alignItems: "center", gap: 5, paddingHorizontal: 10, paddingBottom: 6, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: EDGE, backgroundColor: "rgba(9,9,14,0.86)", zIndex: 10 },
+  editHeader: { flexDirection: "row", alignItems: "center", gap: 5, paddingHorizontal: 10, paddingBottom: 6, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: EDGE, backgroundColor: th.surface, zIndex: 10 },
   editTitle: { color: INK, fontFamily: font, fontWeight: "900", fontSize: 15 },
   editSub: { color: MUTED, fontFamily: font, fontWeight: "600", fontSize: 10, marginTop: 1 },
   previewArea: { flex: 1, alignItems: "center", justifyContent: "center", overflow: "hidden" },
-  canvas: { borderRadius: 14, overflow: "hidden", backgroundColor: "#000000", borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(255,255,255,0.14)" },
+  canvas: { borderRadius: 14, overflow: "hidden", backgroundColor: "#000000", borderWidth: StyleSheet.hairlineWidth, borderColor: th.border },
   emptyCard: { flex: 1, alignItems: "center", justifyContent: "center", gap: 8, padding: 20 },
   emptyCardText: { color: INK, fontFamily: font, fontWeight: "800", fontSize: 13, textAlign: "center" },
   cardTextWrap: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0, alignItems: "center", justifyContent: "center", paddingHorizontal: 28 },
-  cardText: { color: "#FFFFFF", fontFamily: font, fontWeight: "900", fontSize: 26, textAlign: "center", lineHeight: 33, textShadowColor: "rgba(0,0,0,0.6)", textShadowRadius: 8 },
+  cardText: { color: th.onSurface, fontFamily: font, fontWeight: "900", fontSize: 26, textAlign: "center", lineHeight: 33, textShadowColor: th.surface, textShadowRadius: 8 },
   captionOverlay: { position: "absolute", left: 12, right: 12, bottom: 18, alignItems: "center" },
-  captionOverlayText: { color: "#FFFFFF", fontFamily: font, fontWeight: "800", fontSize: 15, lineHeight: 20, textAlign: "center", backgroundColor: "rgba(0,0,0,0.55)", paddingHorizontal: 10, paddingVertical: 4, borderRadius: 8, overflow: "hidden" },
-  layoutBadge: { position: "absolute", top: 10, left: 10, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8, backgroundColor: "rgba(0,0,0,0.58)", borderWidth: StyleSheet.hairlineWidth, borderColor: GOLD_SOFT },
-  layoutBadgeText: { color: GOLD, fontFamily: font, fontWeight: "900", fontSize: 9, letterSpacing: 0.6 },
-  dragHint: { position: "absolute", left: 8, bottom: 8, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 10, backgroundColor: "rgba(0,0,0,0.58)" },
-  dragHintText: { color: "rgba(255,255,255,0.8)", fontFamily: font, fontWeight: "700", fontSize: 9 },
-  preloadBadge: { position: "absolute", top: 10, right: 10, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 10, backgroundColor: "rgba(0,0,0,0.55)" },
+  captionOverlayText: { color: th.onSurface, fontFamily: font, fontWeight: "800", fontSize: 15, lineHeight: 20, textAlign: "center", backgroundColor: th.surface, paddingHorizontal: 10, paddingVertical: 4, borderRadius: 8, overflow: "hidden" },
+  layoutBadge: { position: "absolute", top: 10, left: 10, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8, backgroundColor: th.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: GOLD_SOFT },
+  layoutBadgeText: { color: th.onSurface, fontFamily: font, fontWeight: "900", fontSize: 9, letterSpacing: 0.6 },
+  dragHint: { position: "absolute", left: 8, bottom: 8, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 10, backgroundColor: th.surface },
+  dragHintText: { color: th.onSurface, fontFamily: font, fontWeight: "700", fontSize: 9 },
+  preloadBadge: { position: "absolute", top: 10, right: 10, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 10, backgroundColor: th.surface },
   preloadText: { color: INK, fontFamily: font, fontWeight: "700", fontSize: 9 },
   editRailWrap: { position: "absolute", right: 6, width: 56, alignItems: "center", zIndex: 18, gap: 4 },
-  railToggle: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(10,10,16,0.72)", borderWidth: StyleSheet.hairlineWidth, borderColor: GOLD_SOFT },
-  railBtn: { width: 50, minHeight: 44, borderRadius: 14, alignItems: "center", justifyContent: "center", gap: 1, backgroundColor: "rgba(10,10,16,0.68)", borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(255,255,255,0.15)", paddingHorizontal: 2, paddingVertical: 2 },
+  railToggle: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: th.surfaceSecondary, borderWidth: StyleSheet.hairlineWidth, borderColor: GOLD_SOFT },
+  railBtn: { width: 50, minHeight: 44, borderRadius: 14, alignItems: "center", justifyContent: "center", gap: 1, backgroundColor: th.surfaceSecondary, borderWidth: StyleSheet.hairlineWidth, borderColor: th.border, paddingHorizontal: 2, paddingVertical: 2 },
   railBtnOn: { backgroundColor: GOLD, borderColor: GOLD },
   railLabel: { color: INK, fontFamily: font, fontWeight: "700", fontSize: 7.5, textAlign: "center" },
-  editBar: { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 10, paddingTop: 8, backgroundColor: "rgba(9,9,14,0.96)", borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: EDGE, zIndex: 30 },
+  editBar: { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 10, paddingTop: 8, backgroundColor: th.surface, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: EDGE, zIndex: 30 },
   playBtn: { width: 36, height: 36, borderRadius: 18, backgroundColor: GOLD, alignItems: "center", justifyContent: "center" },
   timeText: { color: INK, fontFamily: font, fontWeight: "700", fontSize: 10, minWidth: 62 },
-  barIcon: { width: 34, height: 34, borderRadius: 17, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(255,255,255,0.07)", borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(255,255,255,0.16)" },
+  barIcon: { width: 34, height: 34, borderRadius: 17, alignItems: "center", justifyContent: "center", backgroundColor: th.surfaceSecondary, borderWidth: StyleSheet.hairlineWidth, borderColor: th.border },
   publishBtn: { flexDirection: "row", alignItems: "center", gap: 4, minHeight: 38, paddingHorizontal: 12, borderRadius: radius.pill, backgroundColor: GOLD },
   publishBtnText: { color: LUX.obsidian, fontFamily: font, fontWeight: "900", fontSize: 12 },
-  sheet: { position: "absolute", left: 0, right: 0, bottom: 0, borderTopLeftRadius: 24, borderTopRightRadius: 24, paddingHorizontal: 14, paddingTop: 10, backgroundColor: "rgba(9,9,14,0.975)", borderTopWidth: StyleSheet.hairlineWidth, borderColor: EDGE, zIndex: 60 },
+  sheet: { position: "absolute", left: 0, right: 0, bottom: 0, borderTopLeftRadius: 24, borderTopRightRadius: 24, paddingHorizontal: 14, paddingTop: 10, backgroundColor: th.surface, borderTopWidth: StyleSheet.hairlineWidth, borderColor: EDGE, zIndex: 60 },
   sheetHead: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, paddingBottom: 8 },
   sheetTitle: { flex: 1, color: INK, fontFamily: font, fontWeight: "900", fontSize: 16 },
-  timeline: { position: "absolute", left: 8, right: 8, padding: 8, borderRadius: radius.md, backgroundColor: "rgba(9,9,14,0.95)", borderWidth: StyleSheet.hairlineWidth, borderColor: EDGE, zIndex: 25, gap: 3 },
-  trackLabel: { color: "rgba(255,255,255,0.55)", fontFamily: font, fontWeight: "800", fontSize: 8, letterSpacing: 0.5 },
-  trackLane: { flexDirection: "row", alignItems: "center", gap: 4, minHeight: 24, borderRadius: 7, backgroundColor: "rgba(255,255,255,0.04)", paddingHorizontal: 4, overflow: "hidden" },
+  timeline: { position: "absolute", left: 8, right: 8, padding: 8, borderRadius: radius.md, backgroundColor: th.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: EDGE, zIndex: 25, gap: 3 },
+  trackLabel: { color: th.muted, fontFamily: font, fontWeight: "800", fontSize: 8, letterSpacing: 0.5 },
+  trackLane: { flexDirection: "row", alignItems: "center", gap: 4, minHeight: 24, borderRadius: 7, backgroundColor: th.surfaceTertiary, paddingHorizontal: 4, overflow: "hidden" },
   trackBar: { height: 20, borderRadius: 5, justifyContent: "center", paddingHorizontal: 6 },
-  trackBarText: { color: "#FFFFFF", fontFamily: font, fontWeight: "800", fontSize: 8.5 },
-  trackEmpty: { color: "rgba(255,255,255,0.45)", fontFamily: font, fontWeight: "600", fontSize: 9.5, paddingHorizontal: 4 },
-  tlClip: { height: 34, borderRadius: 7, overflow: "hidden", borderWidth: 2, borderColor: "transparent", alignItems: "center", justifyContent: "center", backgroundColor: "#12101A" },
+  trackBarText: { color: th.onSurface, fontFamily: font, fontWeight: "800", fontSize: 8.5 },
+  trackEmpty: { color: th.muted, fontFamily: font, fontWeight: "600", fontSize: 9.5, paddingHorizontal: 4 },
+  tlClip: { height: 34, borderRadius: 7, overflow: "hidden", borderWidth: 2, borderColor: "transparent", alignItems: "center", justifyContent: "center", backgroundColor: th.surfaceTertiary },
   tlClipOn: { borderColor: GOLD },
-  tlIndex: { color: "#FFFFFF", fontFamily: font, fontWeight: "900", fontSize: 10, textShadowColor: "#000", textShadowRadius: 3 },
+  tlIndex: { color: th.onSurface, backgroundColor: th.surface, borderRadius: 6, paddingHorizontal: 4, overflow: "hidden", fontFamily: font, fontWeight: "900", fontSize: 10 },
   tlBadge: { position: "absolute", top: 2, right: 2, color: GOLD, fontFamily: font, fontWeight: "900", fontSize: 7 },
   overlayLaneItem: { height: 20, borderRadius: 5, justifyContent: "center", paddingHorizontal: 6, backgroundColor: "rgba(212,175,55,0.35)", maxWidth: 80 },
-  draftBadge: { position: "absolute", left: "50%", flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 10, minHeight: 26, borderRadius: 13, backgroundColor: "rgba(9,9,14,0.86)", borderWidth: StyleSheet.hairlineWidth, borderColor: GOLD_SOFT, zIndex: 50, transform: [{ translateX: -46 }] },
+  draftBadge: { position: "absolute", left: "50%", flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 10, minHeight: 26, borderRadius: 13, backgroundColor: th.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: GOLD_SOFT, zIndex: 50, transform: [{ translateX: -46 }] },
   draftBadgeText: { color: GOLD, fontFamily: font, fontWeight: "800", fontSize: 9.5 },
   // shared controls
-  chip: { flexDirection: "row", alignItems: "center", gap: 4, minHeight: 34, paddingHorizontal: 11, borderRadius: radius.pill, backgroundColor: "rgba(255,255,255,0.075)", borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(255,255,255,0.17)" },
+  chip: { flexDirection: "row", alignItems: "center", gap: 4, minHeight: 34, paddingHorizontal: 11, borderRadius: radius.pill, backgroundColor: th.surfaceSecondary, borderWidth: StyleSheet.hairlineWidth, borderColor: th.border },
   chipOn: { backgroundColor: GOLD, borderColor: GOLD },
   chipText: { color: INK, fontFamily: font, fontWeight: "800", fontSize: 11.5 },
-  fieldLabel: { color: "rgba(255,255,255,0.62)", fontFamily: font, fontWeight: "800", fontSize: 10.5, letterSpacing: 0.3 },
+  fieldLabel: { color: th.muted, fontFamily: font, fontWeight: "800", fontSize: 10.5, letterSpacing: 0.3 },
   fieldValue: { color: GOLD, fontFamily: font, fontWeight: "800", fontSize: 10.5 },
-  input: { minHeight: 42, borderRadius: 12, borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(255,255,255,0.18)", backgroundColor: "rgba(255,255,255,0.055)", paddingHorizontal: 12, color: INK, fontFamily: font, fontSize: 13 },
+  input: { minHeight: 42, borderRadius: 12, borderWidth: StyleSheet.hairlineWidth, borderColor: th.borderStrong, backgroundColor: th.surfaceTertiary, paddingHorizontal: 12, color: INK, fontFamily: font, fontSize: 13 },
   wrapRow: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 6 },
   rowBetween: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
   bodyText: { color: INK, fontFamily: font, fontSize: 12.5, fontWeight: "600" },
-  hint: { color: "rgba(255,255,255,0.55)", fontFamily: font, fontWeight: "600", fontSize: 11, lineHeight: 16 },
-  warn: { color: "#FFB4A8", fontFamily: font, fontWeight: "700", fontSize: 11.5, lineHeight: 16, backgroundColor: "rgba(229,72,77,0.16)", borderRadius: 10, padding: 8 },
+  hint: { color: th.muted, fontFamily: font, fontWeight: "600", fontSize: 11, lineHeight: 16 },
+  warn: { color: th.error, fontFamily: font, fontWeight: "700", fontSize: 11.5, lineHeight: 16, backgroundColor: "rgba(229,72,77,0.16)", borderRadius: 10, padding: 8 },
   sectionTitle: { color: GOLD, fontFamily: font, fontWeight: "900", fontSize: 12, marginTop: 2, letterSpacing: 0.3 },
   toggleRow: { flexDirection: "row", alignItems: "center", gap: 10, minHeight: 42 },
   toggleLabel: { color: INK, fontFamily: font, fontWeight: "800", fontSize: 12.5 },
   toggleHint: { color: MUTED, fontFamily: font, fontWeight: "600", fontSize: 10.5, marginTop: 1 },
   goldBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 5, minHeight: 40, paddingHorizontal: 14, borderRadius: radius.pill, backgroundColor: GOLD },
   goldBtnText: { color: LUX.obsidian, fontFamily: font, fontWeight: "900", fontSize: 12.5 },
-  softBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 5, minHeight: 40, paddingHorizontal: 12, borderRadius: radius.pill, backgroundColor: "rgba(255,255,255,0.07)", borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(255,255,255,0.2)" },
+  softBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 5, minHeight: 40, paddingHorizontal: 12, borderRadius: radius.pill, backgroundColor: th.surfaceSecondary, borderWidth: StyleSheet.hairlineWidth, borderColor: th.borderStrong },
   softBtnText: { color: INK, fontFamily: font, fontWeight: "800", fontSize: 12 },
-  swatch: { width: 30, height: 30, borderRadius: 15, borderWidth: 2, borderColor: "rgba(255,255,255,0.2)" },
-  bgSwatch: { width: 40, height: 40, borderRadius: 12, overflow: "hidden", borderWidth: 2, borderColor: "rgba(255,255,255,0.18)" },
-  emojiBtn: { width: 46, height: 46, borderRadius: 14, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(255,255,255,0.06)", borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(255,255,255,0.15)" },
-  audioCard: { gap: 6, padding: 10, borderRadius: 14, backgroundColor: "rgba(255,255,255,0.05)", borderWidth: StyleSheet.hairlineWidth, borderColor: GOLD_SOFT },
+  swatch: { width: 30, height: 30, borderRadius: 15, borderWidth: 2, borderColor: th.borderStrong },
+  bgSwatch: { width: 40, height: 40, borderRadius: 12, overflow: "hidden", borderWidth: 2, borderColor: th.borderStrong },
+  emojiBtn: { width: 46, height: 46, borderRadius: 14, alignItems: "center", justifyContent: "center", backgroundColor: th.surfaceSecondary, borderWidth: StyleSheet.hairlineWidth, borderColor: th.border },
+  audioCard: { gap: 6, padding: 10, borderRadius: 14, backgroundColor: th.surfaceSecondary, borderWidth: StyleSheet.hairlineWidth, borderColor: GOLD_SOFT },
   audioTitle: { color: INK, fontFamily: font, fontWeight: "900", fontSize: 13 },
-  overlayCtl: { gap: 6, padding: 10, borderRadius: 14, backgroundColor: "rgba(255,255,255,0.04)", borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(255,255,255,0.12)" },
-  overlayRow: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 40, paddingHorizontal: 10, borderRadius: 12, backgroundColor: "rgba(255,255,255,0.05)", borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(255,255,255,0.14)" },
+  overlayCtl: { gap: 6, padding: 10, borderRadius: 14, backgroundColor: th.surfaceTertiary, borderWidth: StyleSheet.hairlineWidth, borderColor: th.border },
+  overlayRow: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 40, paddingHorizontal: 10, borderRadius: 12, backgroundColor: th.surfaceSecondary, borderWidth: StyleSheet.hairlineWidth, borderColor: th.border },
   clipCard: { width: 64, gap: 3, alignItems: "center" },
   clipCardOn: { opacity: 1 },
   clipThumb: { width: 60, height: 72, borderRadius: 10, overflow: "hidden", borderWidth: 2, borderColor: "transparent" },
   clipDur: { color: GOLD, fontFamily: font, fontWeight: "800", fontSize: 9, marginTop: 2 },
   clipName: { color: MUTED, fontFamily: font, fontWeight: "700", fontSize: 9 },
-  recordBox: { gap: 8, padding: 10, borderRadius: 14, backgroundColor: "rgba(255,255,255,0.05)", borderWidth: StyleSheet.hairlineWidth, borderColor: GOLD_SOFT },
+  recordBox: { gap: 8, padding: 10, borderRadius: 14, backgroundColor: th.surfaceSecondary, borderWidth: StyleSheet.hairlineWidth, borderColor: GOLD_SOFT },
   captionTime: { color: GOLD, fontFamily: font, fontWeight: "800", fontSize: 10, minWidth: 34 },
-  progressTrack: { height: 7, borderRadius: 4, backgroundColor: "rgba(255,255,255,0.12)", overflow: "hidden" },
+  progressTrack: { height: 7, borderRadius: 4, backgroundColor: th.border, overflow: "hidden" },
   progressFill: { height: 7, borderRadius: 4, backgroundColor: GOLD },
   coverThumb: { width: 42, height: 52, borderRadius: 8 },
+  };
 });

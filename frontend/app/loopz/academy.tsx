@@ -7,7 +7,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { LoopzBottomNav } from "@/src/components/LoopzBottomNav";
 import { Icon, toast } from "@/src/components/ui";
 import { floatingTabBarSpace } from "@/src/navigation";
-import { BRAND, font, makeStyles, radius, spacing } from "@/src/theme";
+import { contrastInk, font, makeStyles, radius, readableAccent, spacing, useTheme } from "@/src/theme";
 
 const STORAGE_KEY = "loopz_academy_v1";
 const VERSION = "Creative Studio 2.0";
@@ -122,6 +122,8 @@ const LESSONS: Lesson[] = [
 
 export default function LoopzAcademy() {
   const s = useStyles();
+  const { colors, scheme } = useTheme();
+  const BRAND = { gold: colors.accent4, goldInk: readableAccent(colors.accent4, scheme), pearl: colors.onSurface, obsidian: contrastInk(colors.accent4) };
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
@@ -207,8 +209,8 @@ export default function LoopzAcademy() {
             const on = i === idx, fin = done.includes(l.id);
             return (
               <Pressable key={l.id} testID={`academy-lesson-${l.id}`} onPress={() => setIdx(i)} style={[s.lessonChip, on && { backgroundColor: "rgba(212,175,55,0.2)", borderColor: BRAND.gold }]}>
-                <Icon name={fin ? "checkmark-circle" : l.icon as any} size={15} color={fin ? BRAND.gold : on ? BRAND.gold : "rgba(248,248,255,0.65)"} />
-                <Text style={[s.lessonChipText, on && { color: BRAND.gold }]}>{i + 1}. {l.title}</Text>
+                <Icon name={fin ? "checkmark-circle" : l.icon as any} size={15} color={fin || on ? BRAND.goldInk : colors.muted} />
+                <Text style={[s.lessonChipText, on && { color: BRAND.pearl }]}>{i + 1}. {l.title}</Text>
               </Pressable>
             );
           })}
@@ -216,16 +218,16 @@ export default function LoopzAcademy() {
 
         <View style={s.card}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: spacing.sm }}>
-            <View style={s.lessonIcon}><Icon name={lesson.icon as any} size={24} color={BRAND.gold} /></View>
+            <View style={s.lessonIcon}><Icon name={lesson.icon as any} size={24} color={BRAND.goldInk} /></View>
             <View style={{ flex: 1 }}>
               <Text style={s.cardTitle}>{lesson.title}</Text>
               <Text style={s.mutedSmall}>Lesson {idx + 1} of {LESSONS.length} · {lesson.minutes} min · {isDone ? "Completed" : "Not completed"}</Text>
             </View>
-            {isDone && <Icon name="checkmark-circle" size={24} color={BRAND.gold} />}
+            {isDone && <Icon name="checkmark-circle" size={24} color={BRAND.goldInk} />}
           </View>
           <Text style={s.summary}>{lesson.summary}</Text>
           {lesson.tips.map((t) => (
-            <View key={t} style={s.tipRow}><Icon name="sparkles-outline" size={14} color={BRAND.gold} /><Text style={s.tipText}>{t}</Text></View>
+            <View key={t} style={s.tipRow}><Icon name="sparkles-outline" size={14} color={BRAND.goldInk} /><Text style={s.tipText}>{t}</Text></View>
           ))}
         </View>
 
@@ -250,32 +252,32 @@ export default function LoopzAcademy() {
             const picked = answer === i;
             const showRight = answer !== undefined && i === lesson.quiz.answer;
             return (
-              <Pressable key={o} testID={`academy-quiz-${lesson.id}-${i}`} onPress={() => choose(i)} style={[s.option, picked && { borderColor: showRight ? "#5CD68B" : "#FF7A7A", backgroundColor: showRight ? "rgba(92,214,139,0.12)" : "rgba(255,122,122,0.1)" }]}>
-                <Icon name={picked ? (showRight ? "checkmark-circle" : "close-circle") : "ellipse-outline"} size={18} color={picked ? (showRight ? "#5CD68B" : "#FF7A7A") : "rgba(248,248,255,0.5)"} />
+              <Pressable key={o} testID={`academy-quiz-${lesson.id}-${i}`} onPress={() => choose(i)} style={[s.option, picked && { borderColor: showRight ? colors.success : colors.error, backgroundColor: showRight ? colors.success + "1F" : colors.error + "1F" }]}>
+                <Icon name={picked ? (showRight ? "checkmark-circle" : "close-circle") : "ellipse-outline"} size={18} color={picked ? (showRight ? colors.success : colors.error) : colors.muted} />
                 <Text style={s.optionText}>{o}</Text>
               </Pressable>
             );
           })}
-          {answer !== undefined && !correct && <Text style={[s.mutedSmall, { color: "#FFB4B4" }]}>Not quite — try again. Review the lesson summary above.</Text>}
+          {answer !== undefined && !correct && <Text style={[s.mutedSmall, { color: colors.error }]}>Not quite — try again. Review the lesson summary above.</Text>}
         </View>
 
         {lesson.links?.map((l) => (
           <Pressable key={l.to} testID={`academy-link-${l.to}`} onPress={() => router.push(l.to as any)} style={s.linkBtn}>
-            <Icon name="open-outline" size={16} color={BRAND.gold} /><Text style={s.linkText}>{l.label}</Text>
+            <Icon name="open-outline" size={16} color={BRAND.goldInk} /><Text style={s.linkText}>{l.label}</Text>
           </Pressable>
         ))}
 
         <View style={s.navRow}>
           <Pressable testID="academy-prev" disabled={idx === 0} onPress={() => setIdx(Math.max(0, idx - 1))} style={[s.navBtn, idx === 0 && { opacity: 0.4 }]}><Icon name="chevron-back" size={18} color={BRAND.pearl} /><Text style={s.navText}>Back</Text></Pressable>
           <Pressable testID="academy-complete" onPress={finish} style={[s.finishBtn, isDone && { backgroundColor: "rgba(212,175,55,0.22)" }]}>
-            <Icon name={isDone ? "checkmark-circle" : "school-outline"} size={17} color={isDone ? BRAND.gold : BRAND.obsidian} />
-            <Text style={[s.finishText, isDone && { color: BRAND.gold }]}>{isDone ? "Completed · Next lesson" : "Complete lesson"}</Text>
+            <Icon name={isDone ? "checkmark-circle" : "school-outline"} size={17} color={isDone ? BRAND.goldInk : BRAND.obsidian} />
+            <Text style={[s.finishText, isDone && { color: BRAND.pearl }]}>{isDone ? "Completed · Next lesson" : "Complete lesson"}</Text>
           </Pressable>
           <Pressable testID="academy-next" disabled={idx === LESSONS.length - 1} onPress={() => setIdx(Math.min(LESSONS.length - 1, idx + 1))} style={[s.navBtn, idx === LESSONS.length - 1 && { opacity: 0.4 }]}><Text style={s.navText}>Next</Text><Icon name="chevron-forward" size={18} color={BRAND.pearl} /></Pressable>
         </View>
         {done.length === LESSONS.length && (
           <View style={[s.card, { alignItems: "center", borderColor: BRAND.gold }]}>
-            <Icon name="trophy" size={36} color={BRAND.gold} />
+            <Icon name="trophy" size={36} color={BRAND.goldInk} />
             <Text style={s.cardTitle}>Academy complete!</Text>
             <Text style={[s.muted, { textAlign: "center" }]}>You know how to record, edit, publish, discover, remix, collaborate, monetize, manage and ScreenCast on VlBΞ. New lessons appear automatically when features change.</Text>
           </View>
@@ -286,40 +288,43 @@ export default function LoopzAcademy() {
   );
 }
 
-const useStyles = makeStyles(() => ({
-  root: { flex: 1, backgroundColor: BRAND.obsidian },
+const useStyles = makeStyles((c) => {
+  const BRAND = { gold: c.accent4, pearl: c.onSurface, obsidian: contrastInk(c.accent4) };
+  return {
+  root: { flex: 1, backgroundColor: c.surface },
   header: { flexDirection: "row", alignItems: "center", gap: spacing.sm, paddingHorizontal: spacing.md, paddingTop: spacing.xs, paddingBottom: spacing.sm },
-  iconBtn: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(255,255,255,0.07)" },
+  iconBtn: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: c.surfaceSecondary },
   title: { fontFamily: font, fontWeight: "900", fontSize: 24, color: BRAND.pearl },
-  subtitle: { fontFamily: font, fontSize: 12, color: "rgba(248,248,255,0.6)" },
+  subtitle: { fontFamily: font, fontSize: 12, color: c.muted },
   version: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: radius.pill, backgroundColor: "rgba(212,175,55,0.16)", borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(212,175,55,0.5)" },
-  versionText: { fontFamily: font, fontWeight: "700", fontSize: 9, color: BRAND.gold },
-  progressCard: { borderRadius: radius.lg, backgroundColor: "rgba(255,255,255,0.055)", borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(212,175,55,0.28)", padding: spacing.lg, gap: spacing.sm },
+  versionText: { fontFamily: font, fontWeight: "700", fontSize: 9, color: BRAND.pearl },
+  progressCard: { borderRadius: radius.lg, backgroundColor: c.surfaceSecondary, borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(212,175,55,0.28)", padding: spacing.lg, gap: spacing.sm },
   progressTitle: { fontFamily: font, fontWeight: "800", fontSize: 14, color: BRAND.pearl },
-  progressPct: { fontFamily: font, fontWeight: "800", fontSize: 13, color: BRAND.gold },
-  progressTrack: { height: 8, borderRadius: 4, backgroundColor: "rgba(255,255,255,0.1)", overflow: "hidden" },
+  progressPct: { fontFamily: font, fontWeight: "800", fontSize: 13, color: BRAND.pearl },
+  progressTrack: { height: 8, borderRadius: 4, backgroundColor: c.border, overflow: "hidden" },
   progressFill: { height: 8, borderRadius: 4, backgroundColor: BRAND.gold },
-  muted: { fontFamily: font, fontSize: 12, color: "rgba(248,248,255,0.6)", lineHeight: 18 },
-  mutedSmall: { fontFamily: font, fontSize: 11, color: "rgba(248,248,255,0.58)", lineHeight: 16 },
-  lessonChip: { flexDirection: "row", alignItems: "center", gap: 6, height: 36, paddingHorizontal: 12, borderRadius: radius.pill, backgroundColor: "rgba(255,255,255,0.06)", borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(255,255,255,0.16)" },
-  lessonChipText: { fontFamily: font, fontWeight: "700", fontSize: 12, color: "rgba(248,248,255,0.78)" },
-  card: { borderRadius: radius.lg, backgroundColor: "rgba(255,255,255,0.055)", borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(212,175,55,0.26)", padding: spacing.lg, gap: spacing.sm },
+  muted: { fontFamily: font, fontSize: 12, color: c.muted, lineHeight: 18 },
+  mutedSmall: { fontFamily: font, fontSize: 11, color: c.muted, lineHeight: 16 },
+  lessonChip: { flexDirection: "row", alignItems: "center", gap: 6, height: 36, paddingHorizontal: 12, borderRadius: radius.pill, backgroundColor: c.surfaceSecondary, borderWidth: StyleSheet.hairlineWidth, borderColor: c.border },
+  lessonChipText: { fontFamily: font, fontWeight: "700", fontSize: 12, color: c.onSurface },
+  card: { borderRadius: radius.lg, backgroundColor: c.surfaceSecondary, borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(212,175,55,0.26)", padding: spacing.lg, gap: spacing.sm },
   lessonIcon: { width: 46, height: 46, borderRadius: 23, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(212,175,55,0.15)" },
   cardTitle: { fontFamily: font, fontWeight: "900", fontSize: 18, color: BRAND.pearl },
-  summary: { fontFamily: font, fontSize: 13.5, lineHeight: 20, color: "rgba(248,248,255,0.84)", marginTop: 2 },
+  summary: { fontFamily: font, fontSize: 13.5, lineHeight: 20, color: c.onSurface, marginTop: 2 },
   tipRow: { flexDirection: "row", gap: spacing.sm, alignItems: "flex-start", marginTop: 2 },
-  tipText: { flex: 1, fontFamily: font, fontSize: 12, color: "rgba(248,248,255,0.68)", lineHeight: 17 },
-  practiceRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm, minHeight: 46, paddingHorizontal: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: "rgba(255,255,255,0.13)", backgroundColor: "rgba(255,255,255,0.035)", marginTop: spacing.xs },
-  check: { width: 24, height: 24, borderRadius: 12, borderWidth: 1.5, borderColor: "rgba(255,255,255,0.35)", alignItems: "center", justifyContent: "center" },
-  practiceText: { flex: 1, fontFamily: font, fontWeight: "600", fontSize: 13, color: "rgba(248,248,255,0.68)" },
+  tipText: { flex: 1, fontFamily: font, fontSize: 12, color: c.muted, lineHeight: 17 },
+  practiceRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm, minHeight: 46, paddingHorizontal: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: c.border, backgroundColor: c.surfaceTertiary, marginTop: spacing.xs },
+  check: { width: 24, height: 24, borderRadius: 12, borderWidth: 1.5, borderColor: c.borderStrong, alignItems: "center", justifyContent: "center" },
+  practiceText: { flex: 1, fontFamily: font, fontWeight: "600", fontSize: 13, color: c.muted },
   question: { fontFamily: font, fontWeight: "700", fontSize: 14, color: BRAND.pearl, marginTop: 2 },
-  option: { flexDirection: "row", alignItems: "center", gap: spacing.sm, minHeight: 46, paddingHorizontal: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: "rgba(255,255,255,0.13)", backgroundColor: "rgba(255,255,255,0.035)", marginTop: spacing.xs },
+  option: { flexDirection: "row", alignItems: "center", gap: spacing.sm, minHeight: 46, paddingHorizontal: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: c.border, backgroundColor: c.surfaceTertiary, marginTop: spacing.xs },
   optionText: { flex: 1, fontFamily: font, fontWeight: "600", fontSize: 13, color: BRAND.pearl },
   linkBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: spacing.sm, minHeight: 46, borderRadius: radius.pill, backgroundColor: "rgba(212,175,55,0.12)", borderWidth: 1, borderColor: "rgba(212,175,55,0.4)" },
-  linkText: { fontFamily: font, fontWeight: "800", fontSize: 13, color: BRAND.gold },
+  linkText: { fontFamily: font, fontWeight: "800", fontSize: 13, color: BRAND.pearl },
   navRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
-  navBtn: { flexDirection: "row", alignItems: "center", gap: 2, height: 48, paddingHorizontal: spacing.md, borderRadius: radius.pill, backgroundColor: "rgba(255,255,255,0.07)", borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(255,255,255,0.18)" },
+  navBtn: { flexDirection: "row", alignItems: "center", gap: 2, height: 48, paddingHorizontal: spacing.md, borderRadius: radius.pill, backgroundColor: c.surfaceSecondary, borderWidth: StyleSheet.hairlineWidth, borderColor: c.border },
   navText: { fontFamily: font, fontWeight: "700", fontSize: 13, color: BRAND.pearl },
   finishBtn: { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, height: 48, borderRadius: radius.pill, backgroundColor: BRAND.gold, paddingHorizontal: spacing.sm },
   finishText: { fontFamily: font, fontWeight: "800", fontSize: 13, color: BRAND.obsidian },
-}));
+  };
+});

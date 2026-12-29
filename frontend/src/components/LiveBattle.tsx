@@ -9,7 +9,7 @@ import { api, User } from "@/src/api";
 import { LiveTileSpot } from "@/src/components/LiveCrew";
 import { LiveRoom } from "@/src/components/LiveRoom";
 import { Avatar, Icon, toast } from "@/src/components/ui";
-import { font, radius, spacing } from "@/src/theme";
+import { contrastInk, font, radius, spacing, useTheme } from "@/src/theme";
 
 // Battle overlay sits on top of live video, so its colors stay the same in light and dark mode.
 const WHITE = "#FFFFFF";
@@ -44,6 +44,7 @@ const handle = (u?: User | null) => `@${u?.username || u?.name || "streamer"}`;
 
 // Two lives side by side: my live on the left, the other team's live on the right, a shared vote bar viewers fill with taps (+ gifts).
 export function BattleOverlay({ battle, top, isHost, mediaReady, streamHostId, onChange, onHeight }: { battle: Battle; top: number; isHost: boolean; mediaReady: boolean; streamHostId?: string; onChange: () => void; onHeight?: (h: number) => void }) {
+  const { colors } = useTheme();
   const left = battle.sides[battle.my_side];
   const right = battle.sides[1 - battle.my_side];
   const secs = useSecondsLeft(battle.status === "live" ? battle.ends_at : battle.expires_at);
@@ -92,21 +93,21 @@ export function BattleOverlay({ battle, top, isHost, mediaReady, streamHostId, o
   if (battle.status === "pending") {
     if (battle.i_am_invited) {
       return (
-        <View testID="battle-invite" style={[s.card, { top }]}>
-          <Text style={s.cardTitle}>{battle.rematch_of ? `🔁 ${handle(right.host)} wants a rematch!` : `⚔️ ${handle(right.host)} wants a ${battle.minutes}-minute team battle`}</Text>
-          <Text style={s.cardSub}>Your guests join your team. Viewers on both lives tap the bar and send gifts to vote. {secs}s to answer.</Text>
+        <View testID="battle-invite" style={[s.card, { top, backgroundColor: colors.surface, borderColor: colors.accent4 }]}>
+          <Text style={[s.cardTitle, { color: colors.onSurface }]}>{battle.rematch_of ? `🔁 ${handle(right.host)} wants a rematch!` : `⚔️ ${handle(right.host)} wants a ${battle.minutes}-minute team battle`}</Text>
+          <Text style={[s.cardSub, { color: colors.muted }]}>Your guests join your team. Viewers on both lives tap the bar and send gifts to vote. {secs}s to answer.</Text>
           <View style={s.row}>
-            <Pressable testID="battle-decline" disabled={busy} style={[s.btn, { backgroundColor: "rgba(255,255,255,0.18)" }]} onPress={() => act("decline")}><Text style={s.btnText}>Decline</Text></Pressable>
-            <Pressable testID="battle-accept" disabled={busy} style={[s.btn, { backgroundColor: PINK }]} onPress={() => act("accept")}><Text style={s.btnText}>Accept battle</Text></Pressable>
+            <Pressable testID="battle-decline" disabled={busy} style={[s.btn, { backgroundColor: colors.surfaceTertiary, borderWidth: 1, borderColor: colors.borderStrong }]} onPress={() => act("decline")}><Text style={[s.btnText, { color: colors.onSurface }]}>Decline</Text></Pressable>
+            <Pressable testID="battle-accept" disabled={busy} style={[s.btn, { backgroundColor: colors.accent4 }]} onPress={() => act("accept")}><Text style={[s.btnText, { color: colors.onGold }]}>Accept battle</Text></Pressable>
           </View>
         </View>
       );
     }
     if (battle.i_challenged) {
       return (
-        <View testID="battle-waiting" style={[s.card, { top }]}>
-          <View style={s.row}><ActivityIndicator color={WHITE} /><Text style={s.cardTitle}>Waiting for {handle(right.host)} to accept… {secs}s</Text></View>
-          <Pressable testID="battle-cancel" disabled={busy} style={[s.btn, { backgroundColor: "rgba(255,255,255,0.18)" }]} onPress={() => act("cancel")}><Text style={s.btnText}>Cancel challenge</Text></Pressable>
+        <View testID="battle-waiting" style={[s.card, { top, backgroundColor: colors.surface, borderColor: colors.accent4 }]}>
+          <View style={s.row}><ActivityIndicator color={colors.onSurface} /><Text style={[s.cardTitle, { color: colors.onSurface }]}>Waiting for {handle(right.host)} to accept… {secs}s</Text></View>
+          <Pressable testID="battle-cancel" disabled={busy} style={[s.btn, { backgroundColor: colors.surfaceTertiary, borderWidth: 1, borderColor: colors.borderStrong }]} onPress={() => act("cancel")}><Text style={[s.btnText, { color: colors.onSurface }]}>Cancel challenge</Text></Pressable>
         </View>
       );
     }
@@ -340,12 +341,13 @@ function OpponentVideo({ side, mediaReady }: { side: Side; mediaReady: boolean }
 function TapButton({ label, color, onPress, testID }: { label: string; color: string; onPress: () => void; testID: string }) {
   const sc = useSharedValue(1);
   const st = useAnimatedStyle(() => ({ transform: [{ scale: sc.value }] }));
+  const ink = contrastInk(color);
   return (
     <Animated.View style={[{ flex: 1 }, st]}>
-      <Pressable testID={testID} style={[s.tapBtn, { backgroundColor: color }]}
+      <Pressable testID={testID} style={[s.tapBtn, { backgroundColor: color, borderColor: ink }]}
         onPress={() => { sc.value = withSequence(withTiming(0.9, { duration: 60 }), withSpring(1)); onPress(); }}>
-        <Icon name="flash" size={16} color={WHITE} />
-        <Text numberOfLines={1} style={s.btnText}>{label}</Text>
+        <Icon name="flash" size={16} color={ink} />
+        <Text numberOfLines={1} style={[s.btnText, { color: ink }]}>{label}</Text>
       </Pressable>
     </Animated.View>
   );
@@ -360,6 +362,7 @@ function ResultBanner({ text }: { text: string }) {
 
 // Streamer: pick another live streamer and a length, then send the challenge.
 export function BattleSheet({ sid, visible, onClose, onSent }: { sid: string; visible: boolean; onClose: () => void; onSent: () => void }) {
+  const { colors } = useTheme();
   const insets = useSafeAreaInsets();
   const [minutes, setMinutes] = useState(5);
   const [busy, setBusy] = useState<string | null>(null);
@@ -376,29 +379,29 @@ export function BattleSheet({ sid, visible, onClose, onSent }: { sid: string; vi
   };
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <Pressable style={s.dim} onPress={onClose} />
-      <View testID="battle-sheet" style={[s.sheet, { paddingBottom: insets.bottom + spacing.lg }]}>
-        <Text style={s.sheetTitle}>⚔️ Start a team battle</Text>
-        <Text style={s.cardSub}>Your guests are your teammates. Viewers on both lives fill the bar by tapping, and gifts add points.</Text>
+      <Pressable style={[s.dim, { backgroundColor: colors.scrim }]} onPress={onClose} />
+      <View testID="battle-sheet" style={[s.sheet, { paddingBottom: insets.bottom + spacing.lg, backgroundColor: colors.surface, borderTopWidth: 1, borderColor: colors.border }]}>
+        <Text style={[s.sheetTitle, { color: colors.onSurface }]}>⚔️ Start a team battle</Text>
+        <Text style={[s.cardSub, { color: colors.muted }]}>Your guests are your teammates. Viewers on both lives fill the bar by tapping, and gifts add points.</Text>
         <View style={s.row}>
           {[3, 5, 10].map((m) => (
-            <Pressable key={m} testID={`battle-minutes-${m}`} style={[s.chip, minutes === m && { backgroundColor: PINK, borderColor: PINK }]} onPress={() => setMinutes(m)}>
-              <Text style={s.btnText}>{m} min</Text>
+            <Pressable key={m} testID={`battle-minutes-${m}`} style={[s.chip, { borderColor: colors.borderStrong }, minutes === m && { backgroundColor: colors.accent4, borderColor: colors.accent4 }]} onPress={() => setMinutes(m)}>
+              <Text style={[s.btnText, { color: minutes === m ? colors.onGold : colors.onSurface }]}>{m} min</Text>
             </Pressable>
           ))}
         </View>
-        {q.isLoading ? <ActivityIndicator color={WHITE} /> : (
+        {q.isLoading ? <ActivityIndicator color={colors.onSurface} /> : (
           <FlatList data={q.data ?? []} keyExtractor={(o) => o.stream_id} style={{ maxHeight: 380 }}
-            ListEmptyComponent={<Text style={s.empty}>{q.error ? (q.error as Error).message : "No one else is live and free to battle right now."}</Text>}
+            ListEmptyComponent={<Text style={[s.empty, { color: colors.muted }]}>{q.error ? (q.error as Error).message : "No one else is live and free to battle right now."}</Text>}
             renderItem={({ item }) => (
               <View testID={`battle-opp-${item.host.user_id}`} style={s.oppRow}>
                 <Avatar uri={item.host.avatar} name={item.host.name} size={40} />
                 <View style={{ flex: 1 }}>
-                  <Text numberOfLines={1} style={s.chipText}>{item.host.name}</Text>
-                  <Text numberOfLines={1} style={s.hint}>{item.title}{item.guests ? ` · team of ${item.guests + 1}` : ""}{item.battle_wins ? ` · ${item.battle_wins} win${item.battle_wins === 1 ? "" : "s"}` : ""}</Text>
+                  <Text numberOfLines={1} style={[s.chipText, { color: colors.onSurface }]}>{item.host.name}</Text>
+                  <Text numberOfLines={1} style={[s.hint, { color: colors.muted }]}>{item.title}{item.guests ? ` · team of ${item.guests + 1}` : ""}{item.battle_wins ? ` · ${item.battle_wins} win${item.battle_wins === 1 ? "" : "s"}` : ""}</Text>
                 </View>
-                <Pressable testID={`battle-challenge-${item.host.user_id}`} disabled={!!busy} style={[s.smallBtn, { backgroundColor: PINK }]} onPress={() => send(item)}>
-                  {busy === item.stream_id ? <ActivityIndicator color={WHITE} /> : <Text style={s.btnText}>Challenge</Text>}
+                <Pressable testID={`battle-challenge-${item.host.user_id}`} disabled={!!busy} style={[s.smallBtn, { backgroundColor: colors.accent4 }]} onPress={() => send(item)}>
+                  {busy === item.stream_id ? <ActivityIndicator color={colors.onGold} /> : <Text style={[s.btnText, { color: colors.onGold }]}>Challenge</Text>}
                 </Pressable>
               </View>
             )} />

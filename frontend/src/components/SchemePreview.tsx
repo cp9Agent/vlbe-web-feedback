@@ -28,7 +28,7 @@ export function SchemeSample({ accents }: { accents: Accents }) {
       </View>
       <View style={{ padding: spacing.md, gap: spacing.md }}>
         <View style={{ height: 90, borderRadius: radius.md, backgroundColor: c.accent5, borderWidth: 2, borderColor: c.onSurface, justifyContent: "flex-end", padding: spacing.sm }}>
-          <View style={{ alignSelf: "flex-start", backgroundColor: c.live, borderRadius: radius.sm, paddingHorizontal: 6 }}><Text style={{ color: "#FFFFFF", fontWeight: "900", fontSize: 11 }}>LIVE</Text></View>
+          <View style={{ alignSelf: "flex-start", backgroundColor: c.live, borderRadius: radius.sm, paddingHorizontal: 6 }}><Text style={{ color: c.onLive, fontWeight: "900", fontSize: 11 }}>LIVE</Text></View>
           <Text style={{ fontFamily: font, fontWeight: "800", color: c.onAccent, marginTop: 4 }}>Ranked grind tonight 🎮</Text>
         </View>
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: spacing.sm }}>

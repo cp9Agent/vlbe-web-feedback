@@ -9,7 +9,7 @@ import { api } from "@/src/api";
 import { useAuth } from "@/src/auth";
 import { Pop } from "@/src/components/Pop";
 import { Button, Icon } from "@/src/components/ui";
-import { font, graffiti, makeStyles, spacing, useTheme } from "@/src/theme";
+import { contrastInk, font, graffiti, makeStyles, spacing, useTheme } from "@/src/theme";
 
 const STEPS = [
   { icon: "home", key: "accent1", title: "Your home", body: "Scroll posts, LOOPZ and saved lives from people you follow. The LOOPZ for you strip opens the full-screen loop feed; hold a live card for a 10-second preview." },
@@ -28,13 +28,16 @@ const STEPS = [
 
 export default function Tutorial() {
   const s = useStyles();
-  const { colors } = useTheme();
+  const { colors, scheme } = useTheme();
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { refresh } = useAuth();
   const { next } = useLocalSearchParams<{ next?: string }>();
   const [i, setI] = useState(0);
   const step = STEPS[i];
+  const accent = colors[step.key];
+  const darkCard = scheme === "dark";
+  const cardInk = darkCard ? colors.onSurface : contrastInk(accent);
 
   const finish = async (state: "done" | "skipped") => {
     await api("/me", { method: "PATCH", body: { tutorial: state } }).catch(() => {});
@@ -54,11 +57,11 @@ export default function Tutorial() {
         {STEPS.map((_, k) => <View key={k} style={[s.dot, k <= i && { backgroundColor: colors.onSurface, width: 22 }]} />)}
       </View>
       <Animated.View key={i} entering={FadeInRight.duration(250)} style={{ flex: 1, justifyContent: "center" }}>
-        <Pop radius={28} depth={7} style={[s.card, { backgroundColor: (colors as any)[step.key] }]}>
+        <Pop radius={28} depth={7} style={[s.card, { backgroundColor: darkCard ? colors.surfaceSecondary : accent, borderColor: accent, borderWidth: darkCard ? 1 : 0 }]}>
           <View style={s.iconWrap}><Icon name={step.icon} size={44} color={colors.onSurface} /></View>
-          <Text testID="tutorial-step-title" style={s.title}>{step.title}</Text>
-          <Text style={s.body}>{step.body}</Text>
-          <Text style={s.count}>{i + 1} / {STEPS.length}</Text>
+          <Text testID="tutorial-step-title" style={[s.title, { color: cardInk }]}>{step.title}</Text>
+          <Text style={[s.body, { color: cardInk }]}>{step.body}</Text>
+          <Text style={[s.count, { color: cardInk }]}>{i + 1} / {STEPS.length}</Text>
         </Pop>
       </Animated.View>
       <View style={{ flexDirection: "row", gap: spacing.sm }}>
@@ -80,7 +83,7 @@ const useStyles = makeStyles((c) => ({
   dot: { height: 8, width: 8, borderRadius: 4, backgroundColor: c.borderStrong },
   card: { padding: spacing.xl, gap: spacing.md, minHeight: 360, justifyContent: "center" },
   iconWrap: { width: 84, height: 84, borderRadius: 24, borderWidth: 3, borderColor: c.onSurface, backgroundColor: c.surface, alignItems: "center", justifyContent: "center" },
-  title: { fontFamily: font, fontWeight: "900", fontSize: 28, color: c.onAccent },
-  body: { fontFamily: font, fontSize: 16, lineHeight: 23, fontWeight: "600", color: c.onAccent },
-  count: { fontFamily: font, fontWeight: "900", fontSize: 13, color: c.onAccent },
+  title: { fontFamily: font, fontWeight: "900", fontSize: 28, color: c.onSurface },
+  body: { fontFamily: font, fontSize: 16, lineHeight: 23, fontWeight: "600", color: c.onSurface },
+  count: { fontFamily: font, fontWeight: "900", fontSize: 13, color: c.onSurface },
 }));

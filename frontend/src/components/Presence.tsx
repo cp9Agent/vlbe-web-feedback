@@ -9,7 +9,7 @@ import { Icon, toast } from "@/src/components/ui";
 import { glassHaptic, LiquidGlassBottomSheet } from "@/src/glass";
 import { useMaterial } from "@/src/glass/Surface";
 import { AWAY_EXPIRY, PRESENCE, presenceOf, PRIVACY } from "@/src/presence";
-import { font, spacing } from "@/src/theme";
+import { font, spacing, useTheme } from "@/src/theme";
 
 // Keeps you "online" while the app is open and syncs your status/away message from other devices.
 export function usePresenceHeartbeat() {
@@ -49,6 +49,7 @@ function useSave() {
 // Create / edit / delete your away message (150 characters, optional expiry).
 export function AwayMessageSheet({ visible, onClose }: { visible: boolean; onClose: () => void }) {
   const m = useMaterial();
+  const { colors } = useTheme();
   const { user } = useAuth();
   const save = useSave();
   const [text, setText] = useState("");
@@ -75,8 +76,8 @@ export function AwayMessageSheet({ visible, onClose }: { visible: boolean; onClo
       </View>
       <View style={st.row}>
         {!!user?.away_message && (
-          <Pressable testID="away-delete" onPress={async () => { if (await save({ away_message: "" }, "Away message removed")) onClose(); }} style={[st.btn, { borderColor: "#E5484D", borderWidth: 1 }]}>
-            <Text style={[st.btnText, { color: "#E5484D" }]}>Delete</Text>
+          <Pressable testID="away-delete" onPress={async () => { if (await save({ away_message: "" }, "Away message removed")) onClose(); }} style={[st.btn, { borderColor: colors.error, borderWidth: 1 }]}>
+            <Text style={[st.btnText, { color: colors.error }]}>Delete</Text>
           </Pressable>
         )}
         <Pressable testID="away-save" onPress={async () => { if (!text.trim()) return toast("Write a message, or tap Delete"); if (await save({ away_message: text.trim(), away_hours: hours }, "Away message saved")) onClose(); }}

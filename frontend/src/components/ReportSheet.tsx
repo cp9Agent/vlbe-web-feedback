@@ -68,5 +68,5 @@ const useStyles = makeStyles((c) => ({
   label: { fontFamily: font, fontWeight: "800", fontSize: 14, color: c.onSurface },
   input: { minHeight: 48, borderRadius: radius.md, borderWidth: 2, borderColor: c.onSurface, paddingHorizontal: spacing.md, fontFamily: font, color: c.onSurface },
   submit: { minHeight: 52, borderRadius: radius.pill, backgroundColor: c.error, alignItems: "center", justifyContent: "center" },
-  submitText: { fontFamily: font, fontWeight: "900", fontSize: 15, color: "#FFFFFF" },
+  submitText: { fontFamily: font, fontWeight: "900", fontSize: 15, color: c.onError },
 }));

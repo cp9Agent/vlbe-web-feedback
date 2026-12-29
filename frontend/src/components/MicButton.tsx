@@ -83,7 +83,7 @@ export function MicButton({ onText, testID = "mic-dictate-button", size = 44, wh
     <>
       <Pressable testID={testID} onPress={tap} hitSlop={6} accessibilityLabel={on ? "Stop and type what I said" : "Talk to type"}
         style={[s.mic, { width: size, height: size, borderRadius: size / 2 }, on && { backgroundColor: colors.live }]}>
-        {phase === "thinking" ? <ActivityIndicator color={colors.onSurface} /> : <Icon name={on ? "stop" : "mic"} size={on ? 16 : 20} color={on ? colors.onLive : colors.onSurface} />}
+        {phase === "thinking" ? <ActivityIndicator color={colors.onGold} /> : <Icon name={on ? "stop" : "mic"} size={on ? 16 : 20} color={on ? colors.onLive : colors.onGold} />}
       </Pressable>
       <Modal visible={!!ask} transparent animationType="fade" onRequestClose={() => setAsk(null)}>
         <View style={s.backdrop}>

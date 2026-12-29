@@ -21,9 +21,15 @@ import { useMaterial } from "@/src/glass/Surface";
 import { Glimpse, GLIMPSE_BGS, GLIMPSE_REACTIONS } from "@/src/glimpses";
 import { LUX } from "@/src/liveUI";
 import { useMediaSource } from "@/src/media/FeedPlayback";
-import { font, spacing } from "@/src/theme";
+import { font, makeStyles, spacing, useTheme } from "@/src/theme";
 
 const PHOTO_MS = 6000;
+
+function useGlimpseViewerTheme() {
+  const st = useStyles();
+  const { colors } = useTheme();
+  return { st, colors, LUX: { obsidian: colors.onAccent, gold: colors.accent4, muted: colors.muted, pearl: colors.onSurface, glass: colors.surfaceSecondary, glassStrong: colors.surfaceSecondary, glassOn: colors.surfaceTertiary, line: colors.border, lineSoft: colors.border } };
+}
 
 // Full-screen Glimpse player: tap right/left to skip, hold to pause, auto-advances to the next person.
 export default function GlimpseViewer() {
@@ -32,6 +38,7 @@ export default function GlimpseViewer() {
   const insets = useSafeAreaInsets();
   const qc = useQueryClient();
   const { reduceMotion } = useGlass();
+  const { st, colors, LUX } = useGlimpseViewerTheme();
   const feed = useGlimpseFeed();
   const order = useMemo(() => (feed.data ?? []).filter((r) => r.glimpses.length).map((r) => r.user.user_id), [feed.data]);
   const [who, setWho] = useState(uid);
@@ -185,8 +192,8 @@ export default function GlimpseViewer() {
         style={StyleSheet.absoluteFill}
       />
       {!!cur.text && <View pointerEvents="none" style={st.textWrap}><Text testID="glimpse-text" style={[st.text, cur.media_type !== "text" && st.textOver]}>{cur.text}</Text></View>}
-      <LinearGradient pointerEvents="none" colors={["rgba(0,0,0,0.55)", "transparent"]} style={[st.grad, { top: 0 }]} />
-      <LinearGradient pointerEvents="none" colors={["transparent", "rgba(0,0,0,0.6)"]} style={[st.grad, { bottom: 0 }]} />
+      <LinearGradient pointerEvents="none" colors={[colors.surface + "CC", colors.surface + "00"]} style={[st.grad, { top: 0 }]} />
+      <LinearGradient pointerEvents="none" colors={[colors.surface + "00", colors.surface + "D9"]} style={[st.grad, { bottom: 0 }]} />
 
       <View style={st.taps}>
         <Pressable testID="glimpse-prev" accessibilityLabel="Previous" style={{ flex: 1 }} onPress={prev} onLongPress={() => setPaused(true)} onPressOut={() => setPaused(false)} />
@@ -206,7 +213,7 @@ export default function GlimpseViewer() {
             <Avatar uri={owner?.avatar} name={owner?.name} size={34} />
             <Text style={st.ownerName} numberOfLines={1}>{group?.is_me ? "Your Glimpse" : owner?.username || owner?.name}</Text>
             <Text style={st.time}>{timeAgo(cur.created_at)}</Text>
-            {cur.audience === "close" && <View style={st.cfTag}><Icon name="star" size={10} color="#0A0A0A" /><Text style={st.cfText}>Close Friends</Text></View>}
+            {cur.audience === "close" && <View style={st.cfTag}><Icon name="star" size={10} color={colors.onSuccess} /><Text style={st.cfText}>Close Friends</Text></View>}
           </Pressable>
           {(cur.media_type === "video" || !!music) && <Pressable testID="glimpse-sound-toggle" accessibilityLabel={muted ? "Sound on" : "Sound off"} onPress={() => media.toggleMuted()} style={st.iconBtn}><Icon name={muted ? "volume-mute" : "volume-high"} color={LUX.pearl} /></Pressable>}
           <Pressable testID="glimpse-pause-toggle" accessibilityLabel={paused ? "Play" : "Pause"} onPress={() => setPaused(!paused)} style={st.iconBtn}><Icon name={paused ? "play" : "pause"} color={LUX.pearl} /></Pressable>
@@ -219,8 +226,8 @@ export default function GlimpseViewer() {
           </Pressable>
         )}
         {!!group?.live_stream_id && (
-          <Pressable testID="glimpse-watch-live" onPress={() => router.replace(`/stream/${group.live_stream_id}` as any)} style={[st.revibe, { backgroundColor: "#E5484D" }]}>
-            <Icon name="radio" size={14} color="#FFFFFF" /><Text style={[st.pillText, { color: "#FFFFFF" }]}>LIVE now · Watch</Text>
+          <Pressable testID="glimpse-watch-live" onPress={() => router.replace(`/stream/${group.live_stream_id}` as any)} style={[st.revibe, { backgroundColor: colors.live, borderColor: colors.live }]}>
+            <Icon name="radio" size={14} color={colors.onLive} /><Text style={[st.pillText, { color: colors.onLive }]}>LIVE now · Watch</Text>
           </Pressable>
         )}
       </View>
@@ -255,7 +262,7 @@ export default function GlimpseViewer() {
               ) : (
                 <>
                   {!me?.is_minor && <Pressable testID="glimpse-gift" accessibilityLabel="Send a gift" onPress={() => setSheet("gift")} style={st.iconBtn}><Icon name="gift" size={26} color={LUX.gold} /></Pressable>}
-                  <Pressable testID="glimpse-like" accessibilityLabel={cur.liked ? "Unlike" : "Like"} onPress={like} style={st.iconBtn}><Icon name={cur.liked ? "heart" : "heart-outline"} size={28} color={cur.liked ? "#E5484D" : LUX.pearl} /></Pressable>
+                  <Pressable testID="glimpse-like" accessibilityLabel={cur.liked ? "Unlike" : "Like"} onPress={like} style={st.iconBtn}><Icon name={cur.liked ? "heart" : "heart-outline"} size={28} color={cur.liked ? colors.error : LUX.pearl} /></Pressable>
                 </>
               )}
             </View>
@@ -267,7 +274,7 @@ export default function GlimpseViewer() {
       <LiquidGlassBottomSheet testID="glimpse-more-sheet" visible={sheet === "more"} onClose={() => setSheet("")} title="Glimpse options">
         <Pressable testID="glimpse-mute" style={st.opt} onPress={mute}><Icon name="eye-off-outline" color={m.text} /><Text style={[st.optText, { color: m.text }]}>Mute {owner?.username}&apos;s Glimpses</Text></Pressable>
         <Pressable testID="glimpse-report" style={st.opt} onPress={() => { setSheet(""); setReport({ kind: "glimpse", id: cur.glimpse_id, label: "this Glimpse" }); }}><Icon name="flag-outline" color={m.text} /><Text style={[st.optText, { color: m.text }]}>Report</Text></Pressable>
-        <Pressable testID="glimpse-block" style={st.opt} onPress={block}><Icon name="ban-outline" color="#E5484D" /><Text style={[st.optText, { color: "#E5484D" }]}>Block {owner?.username}</Text></Pressable>
+        <Pressable testID="glimpse-block" style={st.opt} onPress={block}><Icon name="ban-outline" color={colors.error} /><Text style={[st.optText, { color: colors.error }]}>Block {owner?.username}</Text></Pressable>
       </LiquidGlassBottomSheet>
       <ReportSheet target={report} onClose={() => setReport(null)} />
       {!group?.is_me && (
@@ -295,6 +302,7 @@ function ViewersSheet({ gid, onClose, onDelete }: { gid: string | null; onClose:
   const d = q.data;
   const answers = useQuery({ queryKey: ["glimpse-answers", gid], queryFn: () => api<{ answer_id: string; text: string; at: string; user: { name: string } }[]>(`/glimpses/${gid}/answers`), enabled: !!gid });
   const m = useMaterial();
+  const { st, colors, LUX } = useGlimpseViewerTheme();
   const tx = { color: m.text };
   return (
     <LiquidGlassBottomSheet testID="glimpse-viewers-sheet" visible={!!gid} onClose={onClose} title="Viewers & stats">
@@ -340,30 +348,32 @@ function ViewersSheet({ gid, onClose, onDelete }: { gid: string | null; onClose:
           </ScrollView>
         </>
       )}
-      <Pressable testID="glimpse-delete" style={st.opt} onPress={onDelete}><Icon name="trash-outline" color="#E5484D" /><Text style={[st.optText, { color: "#E5484D" }]}>Delete Glimpse</Text></Pressable>
+      <Pressable testID="glimpse-delete" style={st.opt} onPress={onDelete}><Icon name="trash-outline" color={colors.error} /><Text style={[st.optText, { color: colors.error }]}>Delete Glimpse</Text></Pressable>
     </LiquidGlassBottomSheet>
   );
 }
 
-const st = StyleSheet.create({
-  root: { flex: 1, backgroundColor: "#000" },
+const useStyles = makeStyles((c) => {
+  const LUX = { obsidian: c.onAccent, gold: c.accent4, muted: c.muted, pearl: c.onSurface, glass: c.surfaceSecondary, glassStrong: c.surfaceSecondary, glassOn: c.surfaceTertiary, line: c.border, lineSoft: c.border };
+  return {
+  root: { flex: 1, backgroundColor: c.surface },
   center: { alignItems: "center", justifyContent: "center", gap: spacing.lg },
   empty: { color: LUX.pearl, fontFamily: font, fontSize: 15 },
   textWrap: { ...StyleSheet.absoluteFill, alignItems: "center", justifyContent: "center", padding: spacing.xl },
   text: { color: LUX.pearl, fontFamily: font, fontWeight: "900", fontSize: 28, textAlign: "center" },
-  textOver: { fontSize: 18, backgroundColor: "rgba(0,0,0,0.45)", paddingHorizontal: 12, paddingVertical: 6, borderRadius: 12, overflow: "hidden" },
+  textOver: { fontSize: 18, backgroundColor: c.surface, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 12, overflow: "hidden" },
   grad: { position: "absolute", left: 0, right: 0, height: 160 },
   taps: { ...StyleSheet.absoluteFill, flexDirection: "row" },
   top: { position: "absolute", top: 0, left: 0, right: 0, paddingHorizontal: spacing.sm, gap: spacing.sm },
   bars: { flexDirection: "row", gap: 4, paddingHorizontal: 4 },
-  barBg: { flex: 1, height: 3, borderRadius: 2, backgroundColor: "rgba(255,255,255,0.3)", overflow: "hidden" },
+  barBg: { flex: 1, height: 3, borderRadius: 2, backgroundColor: c.border, overflow: "hidden" },
   barFill: { height: 3, backgroundColor: LUX.gold },
   headRow: { flexDirection: "row", alignItems: "center" },
   owner: { flex: 1, flexDirection: "row", alignItems: "center", gap: spacing.sm, minHeight: 44 },
   ownerName: { color: LUX.pearl, fontFamily: font, fontWeight: "800", fontSize: 14, flexShrink: 1 },
   time: { color: LUX.muted, fontFamily: font, fontSize: 12 },
-  cfTag: { flexDirection: "row", alignItems: "center", gap: 3, backgroundColor: "#22C55E", borderRadius: 8, paddingHorizontal: 6, paddingVertical: 2 },
-  cfText: { color: "#0A0A0A", fontFamily: font, fontWeight: "800", fontSize: 10 },
+  cfTag: { flexDirection: "row", alignItems: "center", gap: 3, backgroundColor: c.success, borderRadius: 8, paddingHorizontal: 6, paddingVertical: 2 },
+  cfText: { color: c.onSuccess, fontFamily: font, fontWeight: "800", fontSize: 10 },
   iconBtn: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
   revibe: { alignSelf: "flex-start", flexDirection: "row", alignItems: "center", gap: 6, minHeight: 36, paddingHorizontal: 12, borderRadius: 18, backgroundColor: LUX.glassStrong, borderWidth: StyleSheet.hairlineWidth, borderColor: LUX.line },
   burst: { position: "absolute", alignSelf: "center", top: "40%", fontSize: 96 },
@@ -379,4 +389,5 @@ const st = StyleSheet.create({
   optText: { fontFamily: font, fontWeight: "700", fontSize: 15 },
   stats: { flexDirection: "row", flexWrap: "wrap", gap: spacing.md },
   stat: { fontFamily: font, fontSize: 13 },
+  };
 });

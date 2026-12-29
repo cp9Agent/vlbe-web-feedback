@@ -11,7 +11,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Gift, GiftEvent, Goal, TopGifter } from "@/src/api";
 import { playGiftSound } from "@/src/giftSound";
 import { Avatar } from "@/src/components/ui";
-import { BRAND, font, makeStyles, radius, spacing } from "@/src/theme";
+import { BRAND, font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 import { CinematicOverlay } from "@/src/components/CinematicOverlay";
 import { effectiveGiftQuality, getMixer, QUALITY_PARTICLES } from "@/src/liveMixer";
 import { FOCUS_RARITIES, LUX, setLiveUI } from "@/src/liveUI";
@@ -28,10 +28,11 @@ export const RANK = ["#F5B301", "#C0C7D1", "#CD7F32"];
 
 // (1) gold, (2) silver, (3) bronze trophy for the stream's top 3 gifters.
 export function RankTrophy({ rank, testID }: { rank: number; testID?: string }) {
+  const { colors } = useTheme();
   return (
     <View testID={testID} style={{ flexDirection: "row", alignItems: "center", gap: 1, backgroundColor: RANK[rank - 1], borderRadius: 8, paddingHorizontal: 4, paddingVertical: 1 }}>
-      <Ionicons name="trophy" size={10} color="#000000" />
-      <Text style={{ color: "#000000", fontFamily: font, fontWeight: "900", fontSize: 10 }}>{rank}</Text>
+      <Ionicons name="trophy" size={10} color={colors.onGold} />
+      <Text style={{ color: colors.onGold, fontFamily: font, fontWeight: "900", fontSize: 10 }}>{rank}</Text>
     </View>
   );
 }
@@ -49,6 +50,7 @@ export function GiftSheet({ visible, onClose, gifts, balance, onSend, onGetCoins
   onSend: (g: Gift, note: string) => Promise<boolean>; onGetCoins: () => void;
 }) {
   const s = useStyles();
+  const { colors } = useTheme();
   const insets = useSafeAreaInsets();
   const [sel, setSel] = useState<Gift | null>(null);
   const [note, setNote] = useState("");
@@ -76,23 +78,23 @@ export function GiftSheet({ visible, onClose, gifts, balance, onSend, onGetCoins
             <Pressable testID="gift-get-coins" style={s.balance} onPress={onGetCoins}>
               <Coin size={16} />
               <Text testID="gift-balance" style={s.balanceText}>{balance.toLocaleString("en-US")}</Text>
-              <Ionicons name="add-circle" size={18} color={LUX.gold} />
+              <Ionicons name="add-circle" size={18} color={colors.onSurface} />
             </Pressable>
           </View>
           {/* Showroom stage: the picked gift on a glass pedestal, in motion */}
-          <GlassSurface dark radius={24} noBlur style={{ height: 132 }}>
+          <GlassSurface radius={24} noBlur style={{ height: 132 }}>
             <View testID="gift-showroom-stage" style={s.stage}>
               {sel ? (
                 <>
                   <Animated.View key={sel.id} entering={ZoomIn.springify().damping(14)}><GiftArt gift={sel} size={92} live glow /></Animated.View>
                   <View style={{ flex: 1, gap: 4 }}>
                     <Text numberOfLines={1} style={s.title}>{sel.name}</Text>
-                    <Text style={[s.tier, { fontSize: 10, color: RARITY_COLOR[sel.rarity ?? ""] ?? LUX.gold }]}>{(sel.rarity ?? "common").toUpperCase()}{sel.video_path ? " · CINEMATIC" : ""}</Text>
-                    <View style={s.cost}><Coin size={14} /><Text style={[s.costText, { fontSize: 15, color: LUX.pearl }]}>{sel.coins.toLocaleString("en-US")}</Text></View>
+                    <Text style={[s.tier, { fontSize: 10, color: colors.onSurface }]}>{(sel.rarity ?? "common").toUpperCase()}{sel.video_path ? " · CINEMATIC" : ""}</Text>
+                    <View style={s.cost}><Coin size={14} /><Text style={[s.costText, { fontSize: 15, color: colors.onSurface }]}>{sel.coins.toLocaleString("en-US")}</Text></View>
                   </View>
                   {!!sel.video_path && (
-                    <Pressable testID="gift-preview-button" accessibilityRole="button" accessibilityLabel={`Watch ${sel.name}`} onPress={() => setPreview(true)} style={s.watch}>
-                      <Ionicons name="play" size={16} color={LUX.obsidian} /><Text style={s.watchText}>Watch</Text>
+                    <Pressable testID="gift-preview-button" accessibilityRole="button" accessibilityLabel={`Watch ${sel.name}`} onPress={() => setPreview(true)} style={[s.watch, { backgroundColor: colors.brandPrimary }]}>
+                      <Ionicons name="play" size={16} color={colors.onBrandPrimary} /><Text style={[s.watchText, { color: colors.onBrandPrimary }]}>Watch</Text>
                     </Pressable>
                   )}
                 </>
@@ -106,7 +108,7 @@ export function GiftSheet({ visible, onClose, gifts, balance, onSend, onGetCoins
             ))}
           </ScrollView>
           <TextInput testID="gift-note-input" style={s.note} value={note} onChangeText={setNote} maxLength={60}
-            placeholder="Add a personal note (pinned on screen)" placeholderTextColor={LUX.muted} />
+            placeholder="Add a personal note (pinned on screen)" placeholderTextColor={colors.muted} />
           <Pressable testID="gift-send-button" accessibilityRole="button" disabled={!sel} onPress={send} style={[s.sendBtn, !sel && { opacity: 0.45 }]}>
             <Text style={s.sendText}>{!sel ? "Pick a gift" : combo > 0 ? `Send again · x${combo + 1} combo` : `Send ${sel.name}`}</Text>
           </Pressable>
@@ -490,28 +492,28 @@ const useStyles = makeStyles((c) => ({
   glow: { position: "absolute", width: 260, height: 260, borderRadius: 130 },
   backdrop: { flex: 1, backgroundColor: c.scrim },
   wrap: { position: "absolute", left: 0, right: 0, bottom: 0 },
-  sheet: { backgroundColor: "rgba(12,12,12,0.97)", borderTopLeftRadius: 24, borderTopRightRadius: 24, borderTopWidth: StyleSheet.hairlineWidth, borderColor: LUX.line, padding: spacing.lg, gap: spacing.md },
-  watch: { flexDirection: "row", alignItems: "center", gap: 4, height: 44, paddingHorizontal: 14, borderRadius: 20, backgroundColor: LUX.gold },
-  watchText: { color: LUX.obsidian, fontFamily: font, fontWeight: "800", fontSize: 13 },
-  previewStage: { flex: 1, backgroundColor: "#08080C" },
-  previewHint: { position: "absolute", top: 60, alignSelf: "center", color: LUX.muted, fontFamily: font, fontSize: 12 },
+  sheet: { backgroundColor: c.surface, borderTopLeftRadius: 24, borderTopRightRadius: 24, borderTopWidth: StyleSheet.hairlineWidth, borderColor: c.border, padding: spacing.lg, gap: spacing.md },
+  watch: { flexDirection: "row", alignItems: "center", gap: 4, height: 44, paddingHorizontal: 14, borderRadius: 20 },
+  watchText: { fontFamily: font, fontWeight: "800", fontSize: 13 },
+  previewStage: { flex: 1, backgroundColor: c.surface },
+  previewHint: { position: "absolute", top: 60, alignSelf: "center", color: c.onSurface, fontFamily: font, fontSize: 12 },
   stage: { flex: 1, flexDirection: "row", alignItems: "center", gap: spacing.lg, paddingHorizontal: spacing.lg },
-  sendBtn: { height: 48, borderRadius: 24, backgroundColor: LUX.gold, alignItems: "center", justifyContent: "center" },
-  sendText: { color: LUX.obsidian, fontFamily: font, fontWeight: "800", fontSize: 15 },
+  sendBtn: { height: 48, borderRadius: 24, backgroundColor: c.brandPrimary, alignItems: "center", justifyContent: "center" },
+  sendText: { color: c.onBrandPrimary, fontFamily: font, fontWeight: "800", fontSize: 15 },
   head: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
-  title: { fontFamily: font, fontWeight: "800", fontSize: 18, color: LUX.pearl },
-  balance: { flexDirection: "row", alignItems: "center", gap: 6, backgroundColor: LUX.glass, borderWidth: StyleSheet.hairlineWidth, borderColor: LUX.line, borderRadius: radius.pill, paddingHorizontal: spacing.md, height: 36 },
-  balanceText: { fontFamily: font, fontWeight: "800", fontSize: 14, color: LUX.pearl },
+  title: { fontFamily: font, fontWeight: "800", fontSize: 18, color: c.onSurface },
+  balance: { flexDirection: "row", alignItems: "center", gap: 6, backgroundColor: c.surfaceTertiary, borderWidth: StyleSheet.hairlineWidth, borderColor: c.border, borderRadius: radius.pill, paddingHorizontal: spacing.md, height: 36 },
+  balanceText: { fontFamily: font, fontWeight: "800", fontSize: 14, color: c.onSurface },
   grid: { flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-start", columnGap: "2%", rowGap: spacing.sm },
   cell: { width: "23.5%", alignItems: "center", paddingVertical: spacing.sm, borderRadius: radius.md, borderWidth: 1.5, borderColor: "transparent", gap: 3 },
-  cellOn: { borderColor: LUX.gold, backgroundColor: LUX.glassOn },
+  cellOn: { borderColor: c.brandPrimary, backgroundColor: c.surfaceTertiary },
   giftIcon: { width: 48, height: 48, borderRadius: 24, alignItems: "center", justifyContent: "center" },
-  giftName: { fontFamily: font, fontWeight: "700", fontSize: 11, color: LUX.pearl },
+  giftName: { fontFamily: font, fontWeight: "700", fontSize: 11, color: c.onSurface },
   cost: { flexDirection: "row", alignItems: "center", gap: 3 },
-  costText: { fontFamily: font, fontSize: 11, color: LUX.muted, fontWeight: "600" },
-  tier: { fontFamily: font, fontSize: 7, fontWeight: "900", color: LUX.gold, letterSpacing: 0.5 },
-  note: { height: 44, borderRadius: 22, backgroundColor: "rgba(245,245,245,0.06)", borderWidth: StyleSheet.hairlineWidth, borderColor: LUX.lineSoft, paddingHorizontal: spacing.lg, fontFamily: font, fontSize: 14, color: LUX.pearl },
-  final: { fontFamily: font, fontSize: 11, color: LUX.muted, textAlign: "center" },
+  costText: { fontFamily: font, fontSize: 11, color: c.muted, fontWeight: "600" },
+  tier: { fontFamily: font, fontSize: 7, fontWeight: "900", color: c.onSurface, letterSpacing: 0.5 },
+  note: { height: 44, borderRadius: 22, backgroundColor: c.surfaceTertiary, borderWidth: StyleSheet.hairlineWidth, borderColor: c.border, paddingHorizontal: spacing.lg, fontFamily: font, fontSize: 14, color: c.onSurface },
+  final: { fontFamily: font, fontSize: 11, color: c.muted, textAlign: "center" },
   big: { alignItems: "center", justifyContent: "center", zIndex: 50 },
   bigCore: { alignItems: "center", gap: spacing.md },
   bigCircle: { width: 150, height: 150, borderRadius: 75, alignItems: "center", justifyContent: "center", shadowOpacity: 0.8, shadowRadius: 30, shadowOffset: { width: 0, height: 0 }, elevation: 20 },
@@ -519,25 +521,25 @@ const useStyles = makeStyles((c) => ({
   tierTitle: { color: WHITE, fontFamily: font, fontWeight: "900", fontSize: 44, fontStyle: "italic", letterSpacing: 2, textShadowRadius: 18, textShadowOffset: { width: 0, height: 0 } },
   bigText: { color: WHITE, fontFamily: font, fontWeight: "900", fontSize: 20, textShadowColor: "rgba(0,0,0,0.7)", textShadowRadius: 8, textAlign: "center", paddingHorizontal: spacing.xl },
   banners: { gap: spacing.sm, paddingHorizontal: spacing.md, marginBottom: spacing.sm },
-  banner: { flexDirection: "row", alignItems: "center", gap: spacing.sm, alignSelf: "flex-start", backgroundColor: "rgba(0,0,0,0.5)", borderRadius: radius.pill, paddingLeft: 4, paddingRight: spacing.md, paddingVertical: 4, maxWidth: "80%" },
-  bName: { color: WHITE, fontFamily: font, fontWeight: "800", fontSize: 12 },
-  bSub: { color: "rgba(255,255,255,0.8)", fontFamily: font, fontSize: 11 },
+  banner: { flexDirection: "row", alignItems: "center", gap: spacing.sm, alignSelf: "flex-start", backgroundColor: c.surface, borderRadius: radius.pill, paddingLeft: 4, paddingRight: spacing.md, paddingVertical: 4, maxWidth: "80%" },
+  bName: { color: c.onSurface, fontFamily: font, fontWeight: "800", fontSize: 12 },
+  bSub: { color: c.onSurfaceSecondary, fontFamily: font, fontSize: 11 },
   bIcon: { width: 30, height: 30, borderRadius: 15, alignItems: "center", justifyContent: "center" },
   combo: { color: COIN, fontFamily: font, fontWeight: "900", fontSize: 24, fontStyle: "italic", textShadowColor: "rgba(0,0,0,0.6)", textShadowRadius: 4 },
-  notePin: { flexDirection: "row", alignItems: "center", gap: spacing.sm, marginHorizontal: spacing.lg, marginTop: spacing.sm, backgroundColor: "rgba(0,0,0,0.55)", borderRadius: radius.md, padding: spacing.md, borderWidth: 1, borderColor: "rgba(245,179,1,0.6)" },
-  noteText: { flex: 1, color: WHITE, fontFamily: font, fontSize: 13, fontWeight: "600" },
-  noteBy: { color: COIN, fontWeight: "800" },
+  notePin: { flexDirection: "row", alignItems: "center", gap: spacing.sm, marginHorizontal: spacing.lg, marginTop: spacing.sm, backgroundColor: c.surface, borderRadius: radius.md, padding: spacing.md, borderWidth: 1, borderColor: c.brandPrimary },
+  noteText: { flex: 1, color: c.onSurface, fontFamily: font, fontSize: 13, fontWeight: "600" },
+  noteBy: { color: c.onSurface, fontWeight: "800" },
   top: { flexDirection: "row", gap: spacing.md, paddingHorizontal: spacing.lg, marginTop: spacing.sm },
   topItem: { alignItems: "center", gap: 2 },
   topRing: { borderWidth: 2, borderRadius: 16, padding: 1 },
   crown: { position: "absolute", top: -4, right: -4, width: 14, height: 14, borderRadius: 7, alignItems: "center", justifyContent: "center" },
   topName: { flexDirection: "row", alignItems: "center", gap: 3, maxWidth: 96 },
-  topNameText: { color: WHITE, fontFamily: font, fontSize: 10, fontWeight: "800", flexShrink: 1 },
-  topCoins: { color: WHITE, fontFamily: font, fontSize: 10, fontWeight: "700" },
-  goal: { marginHorizontal: spacing.lg, marginTop: spacing.sm, backgroundColor: "rgba(0,0,0,0.45)", borderRadius: radius.md, padding: spacing.sm, gap: 6 },
+  topNameText: { color: c.onSurface, fontFamily: font, fontSize: 10, fontWeight: "800", flexShrink: 1 },
+  topCoins: { color: c.onSurface, fontFamily: font, fontSize: 10, fontWeight: "700" },
+  goal: { marginHorizontal: spacing.lg, marginTop: spacing.sm, backgroundColor: c.surface, borderRadius: radius.md, padding: spacing.sm, gap: 6 },
   goalRow: { flexDirection: "row", justifyContent: "space-between", gap: spacing.sm },
-  goalTitle: { flex: 1, color: WHITE, fontFamily: font, fontWeight: "700", fontSize: 12 },
-  goalNum: { color: COIN, fontFamily: font, fontWeight: "800", fontSize: 12 },
-  track: { height: 6, borderRadius: 3, backgroundColor: "rgba(255,255,255,0.2)", overflow: "hidden" },
-  fill: { height: 6, borderRadius: 3, backgroundColor: COIN },
+  goalTitle: { flex: 1, color: c.onSurface, fontFamily: font, fontWeight: "700", fontSize: 12 },
+  goalNum: { color: c.onSurface, fontFamily: font, fontWeight: "800", fontSize: 12 },
+  track: { height: 6, borderRadius: 3, backgroundColor: c.border, overflow: "hidden" },
+  fill: { height: 6, borderRadius: 3, backgroundColor: c.brandPrimary },
 }));

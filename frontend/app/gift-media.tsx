@@ -198,5 +198,5 @@ const useStyles = makeStyles((c) => ({
   cue: { gap: spacing.sm, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: c.surfaceTertiary },
   task: { padding: spacing.md, borderRadius: radius.md, backgroundColor: c.surfaceTertiary },
   taskText: { fontFamily: font, fontWeight: "700", fontSize: 13, color: c.onSurface },
-  stage: { position: "absolute", left: 0, right: 0, top: 0, bottom: 0, backgroundColor: "#08080C" },
+  stage: { position: "absolute", left: 0, right: 0, top: 0, bottom: 0, backgroundColor: c.surface },
 }));

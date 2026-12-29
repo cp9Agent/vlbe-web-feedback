@@ -16,7 +16,7 @@ import { Avatar, Button, Empty, Header, Icon, Loading, timeAgo, toast } from "@/
 import { StyledName } from "@/src/components/NameText";
 import { tabBarSpace } from "@/src/navigation";
 import { useGlassCard } from "@/src/glass/Surface";
-import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
+import { contrastInk, font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 
 type Conv = { user: User; last_message: Message; request?: boolean; spam?: boolean };
 type Row = { user: User; sub: string; time?: string; spam?: boolean };
@@ -74,12 +74,12 @@ export default function Buddies() {
           <TextInput testID="buddies-search-input" style={s.searchInput} placeholder="Search people" placeholderTextColor={colors.muted} value={q} onChangeText={setQ} />
         </View>
         <Pressable testID="ai-buddy-row" style={s.aiRow} onPress={() => router.push("/ai-buddy" as any)}>
-          <View style={s.aiIcon}><Icon name="sparkles" size={22} color={colors.onAccent} /></View>
+          <View style={s.aiIcon}><Icon name="sparkles" size={22} color={contrastInk(colors.accent4)} /></View>
           <View style={{ flex: 1 }}>
             <Text style={s.aiName}>VlBΞ Buddy</Text>
             <Text numberOfLines={1} style={s.aiSub}>AI pal · Claude, ChatGPT, Gemini or Perplexity</Text>
           </View>
-          <Icon name="chevron-forward" size={18} color={colors.onAccent} />
+          <Icon name="chevron-forward" size={18} color={contrastInk(colors.accent5)} />
         </Pressable>
       </View>
       {users.isLoading ? <Loading /> : (
@@ -139,9 +139,9 @@ const useStyles = makeStyles((c) => ({
   time: { fontFamily: font, fontSize: 12, color: c.muted },
   spam: { fontFamily: font, fontWeight: "800", fontSize: 11, color: c.live, marginTop: 2 },
   aiRow: { flexDirection: "row", alignItems: "center", gap: spacing.md, minHeight: 60, paddingHorizontal: spacing.md, borderWidth: 2, borderColor: c.onSurface, backgroundColor: c.accent5, borderRadius: radius.md },
-  aiIcon: { width: 40, height: 40, borderRadius: 20, borderWidth: 2, borderColor: c.onAccent, alignItems: "center", justifyContent: "center", backgroundColor: c.accent4 },
-  aiName: { fontFamily: font, fontWeight: "900", fontSize: 15, color: c.onAccent },
-  aiSub: { fontFamily: font, fontSize: 12, color: c.onAccent },
+  aiIcon: { width: 40, height: 40, borderRadius: 20, borderWidth: 2, borderColor: contrastInk(c.accent4), alignItems: "center", justifyContent: "center", backgroundColor: c.accent4 },
+  aiName: { fontFamily: font, fontWeight: "900", fontSize: 15, color: contrastInk(c.accent5) },
+  aiSub: { fontFamily: font, fontSize: 12, color: contrastInk(c.accent5) },
   backdrop: { flex: 1, backgroundColor: c.scrim },
   sheetWrap: { position: "absolute", left: 0, right: 0, bottom: 0 },
   sheet: { backgroundColor: c.surface, borderTopLeftRadius: radius.lg, borderTopRightRadius: radius.lg, padding: spacing.xl, gap: spacing.md },

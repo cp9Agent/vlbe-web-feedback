@@ -39,13 +39,13 @@ const rgba = (hex: string, a: number) => {
 
 export function material(mode: GlassMode, scheme: ColorScheme): Material {
   const m = rawMaterial(mode, scheme);
-  return { ...m, accentInk: scheme === "dark" ? m.accent : mode === "holo" ? "#5B3FD0" : mode === "crystal" ? "#4A4D54" : "#7A5F10" };
+  return { ...m, accentInk: m.text };
 }
 
 function rawMaterial(mode: GlassMode, scheme: ColorScheme): Material {
   const dark = scheme === "dark";
-  const text = dark ? BRAND.pearl : BRAND.obsidian;
-  const textMuted = dark ? rgba(BRAND.platinum, 0.68) : rgba(BRAND.obsidian, 0.72);
+  const text = dark ? "#FFFFFF" : "#000000";
+  const textMuted = text;
   const base = {
     text, textMuted, accentInk: "", shadow: dark ? "rgba(0,0,0,0.45)" : "rgba(8,8,12,0.16)",
     blurTint: (dark ? "systemThinMaterialDark" : "systemThinMaterialLight") as Material["blurTint"],
@@ -54,20 +54,20 @@ function rawMaterial(mode: GlassMode, scheme: ColorScheme): Material {
     case "gold":
       return { ...base, fill: dark ? rgba(BRAND.obsidian, 0.5) : rgba(BRAND.pearl, 0.74), fillSolid: dark ? "#121016" : "#FBFAF5",
         edge: rgba(BRAND.gold, dark ? 0.42 : 0.55), edgeHi: rgba(BRAND.liquidGold, dark ? 0.55 : 0.7), sheen: [rgba("#FFFFFF", dark ? 0.14 : 0.5), rgba("#FFFFFF", 0)],
-        iris: null, accent: BRAND.gold, accentText: BRAND.obsidian, blur: 40, glassTint: rgba(BRAND.gold, dark ? 0.12 : 0.1) };
+        iris: null, accent: BRAND.gold, accentText: "#000000", blur: 40, glassTint: rgba(BRAND.gold, dark ? 0.12 : 0.1) };
     case "crystal":
       return { ...base, fill: dark ? rgba("#1A1B20", 0.42) : rgba("#FFFFFF", 0.7), fillSolid: dark ? "#17181C" : "#F4F4F6",
         edge: rgba(BRAND.platinum, dark ? 0.38 : 0.85), edgeHi: rgba("#FFFFFF", dark ? 0.6 : 1), sheen: [rgba("#FFFFFF", dark ? 0.2 : 0.65), rgba("#FFFFFF", 0)],
-        iris: null, accent: dark ? BRAND.platinum : "#5C5F66", accentText: dark ? BRAND.obsidian : BRAND.pearl, blur: 50, glassTint: rgba(BRAND.platinum, 0.08) };
+        iris: null, accent: dark ? BRAND.platinum : "#D6D8DE", accentText: "#000000", blur: 50, glassTint: rgba(BRAND.platinum, 0.08) };
     case "holo":
       return { ...base, fill: dark ? rgba("#0E0B1A", 0.5) : rgba("#F6F3FF", 0.74), fillSolid: dark ? "#120F1E" : "#F4F1FF",
         edge: rgba(BRAND.violet, 0.5), edgeHi: rgba(BRAND.ice, 0.8), sheen: [rgba("#FFFFFF", dark ? 0.16 : 0.55), rgba("#FFFFFF", 0)],
         iris: [rgba(BRAND.violet, 0.85), rgba(BRAND.ice, 0.85), rgba(BRAND.liquidGold, 0.7), rgba(BRAND.violet, 0.85)],
-        accent: dark ? BRAND.ice : "#6A4FE0", accentText: dark ? BRAND.obsidian : BRAND.pearl, blur: 44, glassTint: rgba(BRAND.violet, 0.12) };
+        accent: dark ? BRAND.ice : "#6A4FE0", accentText: dark ? "#000000" : "#FFFFFF", blur: 44, glassTint: rgba(BRAND.violet, 0.12) };
     default: // obsidian: smoked, minimal reflections
       return { ...base, fill: dark ? rgba(BRAND.obsidian, 0.68) : rgba("#F2F2F5", 0.82), fillSolid: dark ? "#0E0E13" : "#ECECEF",
         edge: dark ? rgba(BRAND.platinum, 0.14) : rgba(BRAND.obsidian, 0.12), edgeHi: dark ? rgba(BRAND.platinum, 0.22) : rgba("#FFFFFF", 0.8),
-        sheen: [rgba("#FFFFFF", dark ? 0.06 : 0.35), rgba("#FFFFFF", 0)], iris: null, accent: BRAND.gold, accentText: BRAND.obsidian,
+        sheen: [rgba("#FFFFFF", dark ? 0.06 : 0.35), rgba("#FFFFFF", 0)], iris: null, accent: BRAND.gold, accentText: "#000000",
         blur: 30, glassTint: rgba(BRAND.obsidian, 0.25) };
   }
 }

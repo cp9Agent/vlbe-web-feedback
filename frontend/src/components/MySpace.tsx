@@ -53,7 +53,7 @@ export function ThemeSong({ song, autoPlay = true }: { song: NonNullable<MySpace
   const s = useStyles();
   const { colors } = useTheme();
   // Same selection player as posts and Glimpses: plays only the chosen range, with fades, loop and volume.
-  const { player, status: st, toggle, start, end } = useSelectionPlayer(song, { autoPlay });
+  const { player, status: st, playing, toggle, start, end } = useSelectionPlayer(song, { autoPlay });
   // stop the song when leaving this profile (screen blurs but stays mounted in the stack)
   useFocusEffect(useCallback(() => () => { try { player.pause(); } catch {} }, [player]));
   useEffect(() => () => { try { player.pause(); } catch {} }, [player]);
@@ -64,7 +64,7 @@ export function ThemeSong({ song, autoPlay = true }: { song: NonNullable<MySpace
   return (
     <View testID="profile-song-player" style={s.player}>
       <Pressable testID="profile-song-toggle" style={s.playBtn} onPress={toggle}>
-        <Icon name={st.playing ? "pause" : "play"} size={22} color={colors.onAccent} />
+        <Icon name={playing ? "pause" : "play"} size={22} color={colors.onAccent} />
       </Pressable>
       <View style={{ flex: 1 }}>
         <Text numberOfLines={1} style={s.songTitle}>♫ {song.title}</Text>

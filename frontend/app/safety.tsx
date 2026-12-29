@@ -72,5 +72,5 @@ const useStyles = makeStyles((c) => ({
   card: { backgroundColor: c.surfaceSecondary, borderRadius: radius.lg, borderWidth: 1, borderColor: c.border, padding: spacing.lg, gap: spacing.md },
   row: { flexDirection: "row", gap: spacing.md, alignItems: "flex-start" },
   text: { flex: 1, fontFamily: font, fontSize: 14, color: c.onSurface, lineHeight: 20 },
-  num: { width: 24, height: 24, borderRadius: 12, textAlign: "center", lineHeight: 24, fontFamily: font, fontWeight: "900", fontSize: 13, color: c.surface, backgroundColor: c.onSurface, overflow: "hidden" },
+  num: { width: 24, height: 24, borderRadius: 12, textAlign: "center", lineHeight: 24, fontFamily: font, fontWeight: "900", fontSize: 13, color: c.onBrandPrimary, backgroundColor: c.brandPrimary, overflow: "hidden" },
 }));

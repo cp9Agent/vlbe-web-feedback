@@ -23,6 +23,7 @@ export function MenuRow({ icon, label, sub, badge, iconColor, textColor, subColo
   icon: IoniconsIconName; label: string; sub?: string; badge?: number; iconColor: string; textColor: string; subColor: string;
   borderTopColor?: string; trailing?: React.ReactNode; onPress: () => void; testID?: string; accessibilityState?: { expanded?: boolean; selected?: boolean }; strong?: boolean;
 }) {
+  const { colors } = useTheme();
   return (
     <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={label} accessibilityState={accessibilityState} onPress={onPress}
       style={({ pressed }) => [st.row, borderTopColor ? { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor } : null, pressed && { opacity: 0.65 }]}>
@@ -33,7 +34,7 @@ export function MenuRow({ icon, label, sub, badge, iconColor, textColor, subColo
       </View>
       <View style={st.trail}>
         {!!badge && badge > 0 && (
-          <View style={[st.badge, { backgroundColor: "#E5484D" }]}><Text style={st.dotText}>{badge > 9 ? "9+" : badge}</Text></View>
+          <View style={[st.badge, { backgroundColor: colors.live }]}><Text style={[st.dotText, { color: colors.onLive }]}>{badge > 9 ? "9+" : badge}</Text></View>
         )}
         {trailing}
       </View>
@@ -203,7 +204,7 @@ const st = StyleSheet.create({
   menuBtn: { flexDirection: "row", alignItems: "center", gap: 6, height: 44, paddingHorizontal: 14, borderRadius: 22, borderWidth: StyleSheet.hairlineWidth, marginRight: spacing.xs },
   menuText: { fontFamily: font, fontWeight: "800", fontSize: 14 },
   dot: { position: "absolute", top: -2, right: -2, minWidth: 18, height: 18, borderRadius: 9, alignItems: "center", justifyContent: "center", paddingHorizontal: 4 },
-  dotText: { fontFamily: font, fontWeight: "900", fontSize: 10, color: "#FFFFFF" },
+  dotText: { fontFamily: font, fontWeight: "900", fontSize: 10 },
   cat: { borderRadius: 18, borderWidth: StyleSheet.hairlineWidth, overflow: "hidden" },
   row: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", minHeight: 52, paddingHorizontal: 16, paddingVertical: 12, columnGap: 12 },
   iconBox: { width: 24, height: 24, alignItems: "center", justifyContent: "center" },

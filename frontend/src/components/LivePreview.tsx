@@ -70,18 +70,16 @@ export function LivePreview({ stream, onClose }: { stream: Stream | null; onClos
   );
 }
 
-// Overlay on live video: these stay the same in light and dark mode.
-const INK = "#FFFFFF";
 const useStyles = makeStyles((c) => ({
   backdrop: { flex: 1, backgroundColor: c.scrim, alignItems: "center", justifyContent: "center", padding: spacing.xl },
-  card: { width: "100%", maxWidth: 380, aspectRatio: 9 / 14, borderRadius: 24, borderWidth: 3, borderColor: c.onSurface, overflow: "hidden", backgroundColor: "#000000" },
+  card: { width: "100%", maxWidth: 380, aspectRatio: 9 / 14, borderRadius: 24, borderWidth: 1, borderColor: c.border, overflow: "hidden", backgroundColor: c.surface },
   video: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0 },
   top: { flexDirection: "row", justifyContent: "space-between", padding: spacing.md },
   pill: { backgroundColor: c.live, color: c.onLive, fontFamily: font, fontWeight: "900", fontSize: 12, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8, overflow: "hidden" },
-  timer: { color: INK, fontFamily: font, fontWeight: "900", fontSize: 14, textShadowColor: "#000000", textShadowRadius: 4 },
-  bottom: { position: "absolute", left: 0, right: 0, bottom: 0, padding: spacing.md, gap: 6, backgroundColor: "rgba(0,0,0,0.45)" },
-  title: { color: INK, fontFamily: font, fontWeight: "900", fontSize: 16 },
-  chat: { color: INK, fontFamily: font, fontSize: 13 },
-  bar: { height: 4, backgroundColor: "rgba(255,255,255,0.3)", borderRadius: 2, marginVertical: 4 },
+  timer: { color: c.onSurface, fontFamily: font, fontWeight: "900", fontSize: 14, backgroundColor: c.surface, paddingHorizontal: 6, borderRadius: 6, overflow: "hidden" },
+  bottom: { position: "absolute", left: 0, right: 0, bottom: 0, padding: spacing.md, gap: 6, backgroundColor: c.surface + "E6" },
+  title: { color: c.onSurface, fontFamily: font, fontWeight: "900", fontSize: 16 },
+  chat: { color: c.onSurface, fontFamily: font, fontSize: 13 },
+  bar: { height: 4, backgroundColor: c.borderStrong, borderRadius: 2, marginVertical: 4 },
   fill: { height: 4, backgroundColor: c.accent1, borderRadius: 2 },
 }));

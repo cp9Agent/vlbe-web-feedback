@@ -5,19 +5,20 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { api, imgSrc } from "@/src/api";
 import { toast } from "@/src/components/ui";
-import { font, radius, spacing } from "@/src/theme";
+import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 
-// Dark sheet over the live video: fixed colors.
-const WHITE = "#FFFFFF";
-const SHEET = "#17151C";
-const GOLD = "#E2B04A";
-const DIM = "rgba(255,255,255,0.7)";
+function useClipTheme() {
+  const s = useStyles();
+  const { colors } = useTheme();
+  return { s, colors, WHITE: colors.onSurface, GOLD: colors.accent4, DIM: colors.muted };
+}
 
 type Draft = { status: string; frames: string[]; highlights: { start: number; end: number; label: string }[]; posted: boolean };
 
 // After a viewer stops their clip: pick which part to post, or use VlBΞ's highlights.
 export function ClipEditor({ sid, job, onClose }: { sid: string; job: string | null; onClose: () => void }) {
   const insets = useSafeAreaInsets();
+  const { s, colors, WHITE, GOLD, DIM } = useClipTheme();
   const [d, setD] = useState<Draft | null>(null);
   const [range, setRange] = useState<[number, number] | null>(null);
   const [tapStart, setTapStart] = useState(true);
@@ -66,10 +67,10 @@ export function ClipEditor({ sid, job, onClose }: { sid: string; job: string | n
   const frames = d?.frames ?? [];
   return (
     <Modal visible={!!job} transparent animationType="slide" onRequestClose={onClose}>
-      <View style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.5)" }} />
+      <View style={{ flex: 1, backgroundColor: colors.scrim }} />
       <View testID="clip-editor" style={[s.sheet, { paddingBottom: insets.bottom + spacing.lg }]}>
         <Text style={s.title}>Post your clip</Text>
-        {!d ? <View style={{ alignItems: "center", gap: spacing.sm, padding: spacing.xl }}><ActivityIndicator color={WHITE} /><Text style={s.note}>Finishing your clip…</Text></View>
+        {!d ? <View style={{ alignItems: "center", gap: spacing.sm, padding: spacing.xl }}><ActivityIndicator color={colors.onSurface} /><Text style={s.note}>Finishing your clip…</Text></View>
           : !frames.length ? <Text style={s.note}>Nothing was captured — the live may have been paused.</Text> : (
           <>
             <Image testID="clip-editor-preview" source={imgSrc(frames[preview])} style={s.preview} contentFit="cover" transition={0} />
@@ -97,7 +98,7 @@ export function ClipEditor({ sid, job, onClose }: { sid: string; job: string | n
               })}
             </ScrollView>
             <Pressable testID="clip-post-button" disabled={busy} style={[s.btn, busy && { opacity: 0.6 }]} onPress={post}>
-              {busy ? <ActivityIndicator color="#000000" /> : <Text style={s.btnText}>Post to Saved Lives</Text>}
+              {busy ? <ActivityIndicator color={colors.onAccent} /> : <Text style={s.btnText}>Post to Saved Lives</Text>}
             </Pressable>
           </>
         )}
@@ -107,18 +108,24 @@ export function ClipEditor({ sid, job, onClose }: { sid: string; job: string | n
   );
 }
 
-const s = StyleSheet.create({
+const useStyles = makeStyles((c) => {
+  const WHITE = c.onSurface;
+  const GOLD = c.accent4;
+  const SHEET = c.surface;
+  const DIM = c.muted;
+  return {
   sheet: { backgroundColor: SHEET, borderTopLeftRadius: radius.lg, borderTopRightRadius: radius.lg, padding: spacing.xl, gap: spacing.md },
   title: { fontFamily: font, fontWeight: "900", fontSize: 18, color: WHITE },
   h: { fontFamily: font, fontWeight: "800", fontSize: 14, color: WHITE },
   note: { fontFamily: font, fontSize: 12, color: DIM },
   preview: { width: "100%", aspectRatio: 16 / 10, borderRadius: radius.md, backgroundColor: "#000000" },
-  chip: { minHeight: 40, paddingHorizontal: spacing.md, borderRadius: radius.pill, borderWidth: 1, borderColor: "rgba(255,255,255,0.35)", justifyContent: "center" },
-  chipOn: { backgroundColor: "rgba(226,176,74,0.25)", borderColor: GOLD },
-  chipText: { fontFamily: font, fontWeight: "700", fontSize: 13, color: WHITE },
+  chip: { minHeight: 40, paddingHorizontal: spacing.md, borderRadius: radius.pill, borderWidth: 1, borderColor: c.border, justifyContent: "center", backgroundColor: c.surfaceSecondary },
+  chipOn: { backgroundColor: c.brandPrimary, borderColor: c.brandPrimary },
+  chipText: { fontFamily: font, fontWeight: "700", fontSize: 13, color: c.onBrandPrimary },
   thumb: { width: 48, height: 64, borderRadius: 6, overflow: "hidden", borderWidth: 2, borderColor: "transparent" },
   btn: { minHeight: 48, borderRadius: radius.pill, backgroundColor: GOLD, alignItems: "center", justifyContent: "center" },
-  btnText: { fontFamily: font, fontWeight: "800", fontSize: 15, color: "#000000" },
+  btnText: { fontFamily: font, fontWeight: "800", fontSize: 15, color: c.onAccent },
   ghost: { minHeight: 44, alignItems: "center", justifyContent: "center" },
   ghostText: { fontFamily: font, fontWeight: "700", color: DIM },
+  };
 });

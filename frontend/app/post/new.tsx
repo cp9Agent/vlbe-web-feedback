@@ -114,8 +114,8 @@ export default function NewPost() {
           {TYPES.map((t) => (
             <Pressable key={t.id} testID={`post-type-${t.id}`} onPress={() => { setPtype(t.id); setAnswer(null); if (t.id === "this_or_that") setOptions((o) => [o[0] ?? "", o[1] ?? ""]); }}
               style={[s.chip, ptype === t.id && s.chipOn]}>
-              <Icon name={t.icon} size={16} color={ptype === t.id ? colors.surface : colors.onSurface} />
-              <Text style={[s.chipText, ptype === t.id && { color: colors.surface }]}>{t.label}</Text>
+              <Icon name={t.icon} size={16} color={ptype === t.id ? colors.onBrandPrimary : colors.onSurface} />
+              <Text style={[s.chipText, ptype === t.id && { color: colors.onBrandPrimary }]}>{t.label}</Text>
             </Pressable>
           ))}
         </ScrollView>
@@ -194,8 +194,8 @@ export default function NewPost() {
           <View style={s.chips}>
             {SOURCES.map((o) => (
               <Pressable key={o.id || "tapin"} testID={`source-${o.id || "tapin"}`} onPress={() => setSource(o.id)} style={[s.chip, source === o.id && s.chipOn]}>
-                <Icon name={o.icon} size={16} color={source === o.id ? colors.surface : colors.onSurface} />
-                <Text style={[s.chipText, source === o.id && { color: colors.surface }]}>{o.label}</Text>
+                <Icon name={o.icon} size={16} color={source === o.id ? colors.onBrandPrimary : colors.onSurface} />
+                <Text style={[s.chipText, source === o.id && { color: colors.onBrandPrimary }]}>{o.label}</Text>
               </Pressable>
             ))}
           </View>
@@ -241,7 +241,7 @@ const useStyles = makeStyles((c) => ({
   chips: { flexDirection: "row", gap: spacing.sm, flexWrap: "wrap" },
   aiRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: -spacing.sm },
   chip: { flexDirection: "row", alignItems: "center", gap: 6, height: 44, paddingHorizontal: spacing.md, borderRadius: radius.pill, borderWidth: 1, borderColor: c.border },
-  chipOn: { backgroundColor: c.onSurface, borderColor: c.onSurface },
+  chipOn: { backgroundColor: c.brandPrimary, borderColor: c.brandPrimary },
   chipText: { fontFamily: font, fontWeight: "700", fontSize: 13, color: c.onSurface },
   input: { minHeight: 48, borderRadius: radius.md, backgroundColor: c.surfaceTertiary, paddingHorizontal: spacing.md, fontFamily: font, fontSize: 15, color: c.onSurface },
   radio: { width: 24, height: 24, borderRadius: 12, borderWidth: 2, borderColor: c.borderStrong },

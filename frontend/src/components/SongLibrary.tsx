@@ -9,8 +9,7 @@ import { fmtTime, MusicContext, MusicEditor, MusicSelection, selectionAudioSourc
 import { Icon, toast } from "@/src/components/ui";
 import { LiquidGlassBottomSheet } from "@/src/glass";
 import { useMaterial } from "@/src/glass/Surface";
-import { LUX } from "@/src/liveUI";
-import { font, spacing } from "@/src/theme";
+import { font, readableAccent, spacing, useTheme } from "@/src/theme";
 
 export type LibrarySong = MusicSelection & { ext_id: string; preview_url?: string | null; cover?: string | null };
 
@@ -42,6 +41,8 @@ export function SongLibrary({ visible, onClose, onPick, context = "profile", ini
   context?: MusicContext; initial?: Partial<MusicSelection> | null;
 }) {
   const m = useMaterial();
+  const { scheme } = useTheme();
+  const goldInk = readableAccent(m.accent, scheme);
   const qc = useQueryClient();
   const [q, setQ] = useState("");
   const [artist, setArtist] = useState("");
@@ -145,15 +146,15 @@ export function SongLibrary({ visible, onClose, onPick, context = "profile", ini
             const on = !searching && tab === t.id;
             return (
               <Pressable key={t.id} testID={`song-tab-${t.id}`} accessibilityState={{ selected: on }} onPress={() => { setQ(""); setArtist(""); setAlbum(""); setGenre(""); setMood(""); setTab(t.id); }}
-                style={[st.tabChip, on && st.tabChipOn]}>
-                <Icon name={t.icon as any} size={14} color={on ? LUX.obsidian : m.textMuted} />
-                <Text style={[st.tabText, { color: on ? LUX.obsidian : m.text }]}>{t.label}</Text>
+                style={[st.tabChip, { borderColor: m.edge, backgroundColor: m.fillSolid }, on && { backgroundColor: m.accent, borderColor: m.accent }]}>
+                <Icon name={t.icon as any} size={14} color={on ? m.accentText : m.textMuted} />
+                <Text style={[st.tabText, { color: on ? m.accentText : m.text }]}>{t.label}</Text>
               </Pressable>
             );
           })}
         </ScrollView>
         <Pressable testID="song-filters-toggle" onPress={() => setShowFilters((v) => !v)} style={[st.filterToggle, { borderColor: m.edge }]}>
-          <Icon name="options-outline" size={15} color={LUX.gold} />
+          <Icon name="options-outline" size={15} color={goldInk} />
           <Text style={[st.filterToggleText, { color: m.text }]}>Search by artist, album, genre or mood</Text>
           <Icon name={showFilters ? "chevron-up" : "chevron-down"} size={16} color={m.textMuted} />
         </Pressable>
@@ -171,8 +172,8 @@ export function SongLibrary({ visible, onClose, onPick, context = "profile", ini
               <Text style={[st.hint, { color: m.textMuted, flex: 1 }]}>Sort results</Text>
               {([["popularity", "Popular"], ["title", "Title"], ["duration", "Duration"]] as const).map(([id, label]) => (
                 <Pressable key={id} testID={`song-sort-${id}`} accessibilityState={{ selected: sort === id }} onPress={() => setSort(id)}
-                  style={[st.sortChip, sort === id && st.sortChipOn]}>
-                  <Text style={[st.sortText, { color: sort === id ? LUX.gold : m.textMuted }]}>{label}</Text>
+                  style={[st.sortChip, { borderColor: m.edge }, sort === id && { borderColor: m.accent }]}>
+                  <Text style={[st.sortText, { color: sort === id ? m.text : m.textMuted }]}>{label}</Text>
                 </Pressable>
               ))}
             </View>
@@ -218,16 +219,16 @@ export function SongLibrary({ visible, onClose, onPick, context = "profile", ini
                     <View style={st.iconRow}>
                       {canFav && (
                         <Pressable testID={`song-fav-${item.ext_id}`} accessibilityLabel={item.favorite ? "Remove from favorites" : "Save to favorites"} hitSlop={5} disabled={busyKey === `fav:${item.ext_id}`} onPress={() => toggleFavorite(item)} style={st.iconBtn}>
-                          {busyKey === `fav:${item.ext_id}` ? <ActivityIndicator size="small" color={LUX.gold} /> : <Icon name={item.favorite ? "heart" : "heart-outline"} size={18} color={item.favorite ? "#FF6B8A" : m.textMuted} />}
+                          {busyKey === `fav:${item.ext_id}` ? <ActivityIndicator size="small" color={goldInk} /> : <Icon name={item.favorite ? "heart" : "heart-outline"} size={18} color={item.favorite ? goldInk : m.textMuted} />}
                         </Pressable>
                       )}
                       <Pressable testID={`song-report-${item.ext_id}`} accessibilityLabel={rep ? "Copyright report sent" : "Report copyright issue"} hitSlop={5} disabled={rep || busyKey === `rep:${item.ext_id}`} onPress={() => reportTrack(item)} style={st.iconBtn}>
-                        <Icon name={rep ? "flag" : "flag-outline"} size={17} color={rep ? LUX.gold : m.textMuted} />
+                        <Icon name={rep ? "flag" : "flag-outline"} size={17} color={rep ? goldInk : m.textMuted} />
                       </Pressable>
                     </View>
                     <Pressable testID={`song-use-${item.ext_id}`} onPress={() => openEditor(item)}
-                      style={({ pressed }) => [st.use, { backgroundColor: LUX.gold, opacity: pressed ? 0.75 : 1 }]}>
-                      <Text style={[st.useText, { color: LUX.obsidian }]}>Edit</Text>
+                      style={({ pressed }) => [st.use, { backgroundColor: m.accent, opacity: pressed ? 0.75 : 1 }]}>
+                      <Text style={[st.useText, { color: m.accentText }]}>Edit</Text>
                     </Pressable>
                   </View>
                 </View>
@@ -257,7 +258,7 @@ const st = StyleSheet.create({
   input: { flex: 1, fontFamily: font, fontSize: 15, height: 46 },
   tabsRow: { gap: spacing.xs, paddingVertical: 2 },
   tabChip: { flexDirection: "row", alignItems: "center", gap: 5, minHeight: 36, paddingHorizontal: spacing.md, borderRadius: 18, borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(245,245,245,0.18)", backgroundColor: "rgba(245,245,245,0.06)" },
-  tabChipOn: { backgroundColor: LUX.gold, borderColor: LUX.gold },
+  tabChipOn: {},
   tabText: { fontFamily: font, fontWeight: "800", fontSize: 12 },
   filterToggle: { flexDirection: "row", alignItems: "center", gap: spacing.sm, minHeight: 40, borderRadius: 14, borderWidth: StyleSheet.hairlineWidth, paddingHorizontal: spacing.md, backgroundColor: "rgba(212,175,55,0.08)" },
   filterToggleText: { flex: 1, fontFamily: font, fontSize: 12, fontWeight: "700" },
@@ -266,7 +267,7 @@ const st = StyleSheet.create({
   filterInput: { flex: 1, height: 40, borderRadius: 12, borderWidth: StyleSheet.hairlineWidth, paddingHorizontal: spacing.sm, fontFamily: font, fontSize: 13 },
   sortRow: { flexDirection: "row", alignItems: "center", gap: spacing.xs, flexWrap: "wrap" },
   sortChip: { minHeight: 32, paddingHorizontal: spacing.sm, borderRadius: 16, alignItems: "center", justifyContent: "center", borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(245,245,245,0.16)" },
-  sortChipOn: { borderColor: LUX.gold, backgroundColor: "rgba(212,175,55,0.16)" },
+  sortChipOn: {},
   sortText: { fontFamily: font, fontWeight: "700", fontSize: 11 },
   hint: { fontFamily: font, fontSize: 12 },
   row: { flexDirection: "row", alignItems: "center", gap: spacing.sm, paddingVertical: spacing.sm, borderBottomWidth: StyleSheet.hairlineWidth },

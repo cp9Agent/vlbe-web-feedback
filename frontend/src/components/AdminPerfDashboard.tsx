@@ -18,13 +18,6 @@ const MODE_LABEL: Record<string, string> = {
   constrained: "Scaling / priority",
   protect: "Protect active sessions",
 };
-const MODE_COLOR: Record<string, string> = {
-  normal: "#22C55E",
-  optimize: "#D4AF37",
-  constrained: "#F5A524",
-  protect: "#EF4444",
-};
-
 function fmtMs(v: any) {
   return typeof v === "number" ? `${Math.round(v * 10) / 10} ms` : "not available";
 }
@@ -100,7 +93,7 @@ export function AdminPerfDashboard() {
   const comp = data.compression ?? {};
   const leak = data.leak_indicator ?? {};
   const mode = String(data.mode ?? "normal");
-  const modeColor = MODE_COLOR[mode] ?? "#D4AF37";
+  const modeColor = mode === "normal" ? colors.success : mode === "optimize" ? colors.info : mode === "constrained" ? colors.warning : mode === "protect" ? colors.error : colors.onSurface;
   const history: any[] = Array.isArray(data.history) ? data.history.slice(-42) : [];
   const saved = Math.max(0, (comp.bytes_in ?? 0) - (comp.bytes_out ?? 0));
   const savedPct = comp.bytes_in ? Math.round((saved / comp.bytes_in) * 100) : null;
@@ -134,8 +127,8 @@ export function AdminPerfDashboard() {
       <View style={s.card}>
         <Text style={s.h}>Alerts and diagnostics</Text>
         {diagnostics.map((item, i) => (
-          <View key={`${item.code}-${i}`} testID={`admin-perf-diagnostic-${item.code}`} style={[s.diag, { borderLeftColor: item.severity === "critical" ? "#EF4444" : item.severity === "warning" ? "#F5A524" : "#D4AF37" }]}>
-            <Text style={[s.k, { color: item.severity === "critical" ? "#EF4444" : item.severity === "warning" ? "#F5A524" : colors.onSurface }]}>{item.severity.toUpperCase()} · {item.message}</Text>
+          <View key={`${item.code}-${i}`} testID={`admin-perf-diagnostic-${item.code}`} style={[s.diag, { borderLeftColor: item.severity === "critical" ? colors.error : item.severity === "warning" ? colors.warning : colors.borderStrong }]}>
+            <Text style={[s.k, { color: item.severity === "critical" ? colors.error : item.severity === "warning" ? colors.warning : colors.onSurface }]}>{item.severity.toUpperCase()} · {item.message}</Text>
             <Text style={s.p}>{item.action}</Text>
           </View>
         ))}
@@ -184,7 +177,7 @@ export function AdminPerfDashboard() {
             <View style={s.chart} accessibilityLabel="Memory usage history graph">
               {history.map((h, i) => (
                 <View key={`m${i}`} style={[s.barWrap, { height: 38 }]}>
-                  <View style={[s.bar, { height: Math.max(2, Math.round(Math.min(100, Number(h.memory_pct) || 0) / 100 * 36)), backgroundColor: (Number(h.memory_pct) || 0) >= 85 ? "#EF4444" : colors.accent1 }]} />
+                  <View style={[s.bar, { height: Math.max(2, Math.round(Math.min(100, Number(h.memory_pct) || 0) / 100 * 36)), backgroundColor: (Number(h.memory_pct) || 0) >= 85 ? colors.error : colors.accent1 }]} />
                 </View>
               ))}
             </View>
@@ -192,7 +185,7 @@ export function AdminPerfDashboard() {
             <View style={s.chart} accessibilityLabel="CPU usage history graph">
               {history.map((h, i) => (
                 <View key={`c${i}`} style={[s.barWrap, { height: 38 }]}>
-                  <View style={[s.bar, { height: Math.max(2, Math.round(Math.max(Number(h.cpu_pct) || 0, Number(h.container_cpu_pct) || 0) / maxCpu * 36)), backgroundColor: MAX_CPU_COLOR }]} />
+                  <View style={[s.bar, { height: Math.max(2, Math.round(Math.max(Number(h.cpu_pct) || 0, Number(h.container_cpu_pct) || 0) / maxCpu * 36)), backgroundColor: colors.accent5 }]} />
                 </View>
               ))}
             </View>
@@ -200,7 +193,7 @@ export function AdminPerfDashboard() {
             <View style={s.chart} accessibilityLabel="P95 latency history graph">
               {history.map((h, i) => (
                 <View key={`p${i}`} style={[s.barWrap, { height: 38 }]}>
-                  <View style={[s.bar, { height: Math.max(2, Math.round((Number(h.p95_ms) || 0) / maxP95 * 36)), backgroundColor: "#D4AF37" }]} />
+                  <View style={[s.bar, { height: Math.max(2, Math.round((Number(h.p95_ms) || 0) / maxP95 * 36)), backgroundColor: colors.brandPrimary }]} />
                 </View>
               ))}
             </View>
@@ -294,8 +287,6 @@ export function AdminPerfDashboard() {
   );
 }
 
-const MAX_CPU_COLOR = "#60A5FA";
-
 const useStyles = makeStyles((c) => ({
   root: { flex: 1, backgroundColor: c.surface, padding: spacing.lg },
   scroll: { flex: 1 },
@@ -313,6 +304,6 @@ const useStyles = makeStyles((c) => ({
   barWrap: { flex: 1, justifyContent: "flex-end", alignItems: "stretch", maxWidth: 10 },
   bar: { width: "100%", borderRadius: 2, minHeight: 2 },
   routeRow: { gap: 2, paddingVertical: 3, borderBottomWidth: 1, borderBottomColor: c.border },
-  retry: { marginTop: spacing.md, minHeight: 44, justifyContent: "center", alignItems: "center", borderRadius: 12, backgroundColor: "#D4AF37" },
-  retryText: { fontFamily: font, fontWeight: "800", color: "#15120A" },
+  retry: { marginTop: spacing.md, minHeight: 44, justifyContent: "center", alignItems: "center", borderRadius: 12, backgroundColor: c.brandPrimary },
+  retryText: { fontFamily: font, fontWeight: "800", color: c.onBrandPrimary },
 }));

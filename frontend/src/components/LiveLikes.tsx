@@ -4,13 +4,13 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 import Animated, { Easing, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 
 import { api } from "@/src/api";
-import { font } from "@/src/theme";
+import { font, makeStyles } from "@/src/theme";
 
 // Heart colors are live-overlay artwork: identical in light and dark themes.
 const HEARTS = ["#D95C6A", "#D98AA2", "#D9804F", "#9C7BC4", "#E2B957", "#C8322F"];
-const WHITE = "#FFFFFF";
 
 function FloatHeart({ seed, onDone }: { seed: number; onDone: () => void }) {
+  const styles = useLikesStyles();
   const p = useSharedValue(0);
   const r = (k: number) => ((Math.sin(seed * 9.17 + k * 3.7) * 1000) % 1 + 1) % 1;
   const drift = (r(1) - 0.5) * 120;
@@ -31,6 +31,7 @@ function FloatHeart({ seed, onDone }: { seed: number; onDone: () => void }) {
 
 // Tap or press-and-hold to shower hearts on the live. Everyone sees new likes float up.
 export function LiveLikes({ sid, likes, canLike, inline }: { sid: string; likes: number; canLike: boolean; inline?: boolean }) {
+  const styles = useLikesStyles();
   const [hearts, setHearts] = useState<number[]>([]);
   const seq = useRef(0);
   const pending = useRef(0);
@@ -84,13 +85,13 @@ export function LiveLikes({ sid, likes, canLike, inline }: { sid: string; likes:
   );
 }
 
-const styles = StyleSheet.create({
+const useLikesStyles = makeStyles((c) => ({
   wrap: { position: "absolute", right: 12, bottom: 150, alignItems: "center", zIndex: 20 },
   field: { position: "absolute", bottom: 40, width: 120, height: 420, alignItems: "center", justifyContent: "flex-end" },
   heart: { position: "absolute", bottom: 0 },
   btn: { width: 52, height: 52, borderRadius: 26, backgroundColor: "rgba(0,0,0,0.45)", borderWidth: 1, borderColor: "rgba(255,255,255,0.35)", alignItems: "center", justifyContent: "center" },
   inline: { alignItems: "center", justifyContent: "center" },
   btnSm: { width: 44, height: 44, borderRadius: 22, backgroundColor: "rgba(10,10,10,0.46)", borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(212,175,55,0.42)", alignItems: "center", justifyContent: "center" },
-  countSm: { position: "absolute", top: -6, right: -8, color: "#F5F5F5", fontFamily: font, fontWeight: "800", fontSize: 9, backgroundColor: "rgba(10,10,10,0.7)", borderRadius: 7, paddingHorizontal: 4, overflow: "hidden" },
-  count: { color: WHITE, fontFamily: font, fontWeight: "800", fontSize: 12, marginTop: 4, textShadowColor: "rgba(0,0,0,0.7)", textShadowRadius: 4 },
-});
+  countSm: { position: "absolute", top: -6, right: -8, color: c.onSurface, fontFamily: font, fontWeight: "800", fontSize: 9, backgroundColor: c.surface, borderRadius: 7, paddingHorizontal: 4, overflow: "hidden" },
+  count: { color: c.onSurface, fontFamily: font, fontWeight: "800", fontSize: 12, marginTop: 4, backgroundColor: c.surface, borderRadius: 8, paddingHorizontal: 6, overflow: "hidden" },
+}));

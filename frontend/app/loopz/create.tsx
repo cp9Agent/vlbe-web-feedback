@@ -30,7 +30,7 @@ import {
   type LoopzData, type LoopzDraft, type LoopzMode, type LoopzPost, type LoopzSound, type LoopzStudio,
 } from "@/src/loopz";
 import { floatingTabBarSpace } from "@/src/navigation";
-import { font, radius, spacing } from "@/src/theme";
+import { contrastInk, font, makeStyles, radius, readableAccent, spacing, useTheme } from "@/src/theme";
 import { storage } from "@/src/utils/storage";
 
 type ClipAsset = {
@@ -39,14 +39,6 @@ type ClipAsset = {
 };
 type Snap = { edit: GlimpseEdit; clips: ClipAsset[]; studio: LoopzStudio };
 type SecKey = "capture" | "timeline" | "adjust" | "effects" | "text" | "layout" | "audio" | "captions" | "publish" | "publishAdvanced";
-
-const GOLD = "#D4AF37";
-const GOLD_SOFT = "rgba(212,175,55,0.22)";
-const CARD = "rgba(255,255,255,0.055)";
-const CARD_EDGE = "rgba(212,175,55,0.28)";
-const MUTED = "#A7A3B3";
-const INK = "#F6F3EA";
-const OBSIDIAN = "#09090E";
 
 const ADJUST_KEYS: { key: keyof GlimpseEdit["adjustments"]; label: string }[] = [
   { key: "brightness", label: "Brightness" }, { key: "contrast", label: "Contrast" }, { key: "saturation", label: "Saturation" },
@@ -103,7 +95,18 @@ const toClip = (uri: string, type: "video" | "image", extra: Partial<ClipAsset> 
   fileName: nameFor({ uri, type, fileName: extra.fileName }), mimeType: extra.mimeType ?? mimeFor({ uri, type, fileName: extra.fileName }), ...extra,
 });
 
+function useCreateTheme() {
+  const st = useStyles();
+  const { colors, scheme } = useTheme();
+  return {
+    st, colors, INK: colors.onSurface, MUTED: colors.muted, GOLD: readableAccent(colors.accent4, scheme), GOLD_SOFT: colors.border,
+    CARD: colors.surfaceSecondary, CARD_EDGE: colors.border, OBSIDIAN: colors.surface,
+    LUX: { obsidian: contrastInk(colors.accent4), gold: readableAccent(colors.accent4, scheme), muted: colors.muted, pearl: colors.onSurface },
+  };
+}
+
 function Chip({ label, active, onPress, testID, icon }: { label: string; active?: boolean; onPress: () => void; testID?: string; icon?: any }) {
+  const { st, INK, LUX } = useCreateTheme();
   return (
     <Pressable testID={testID} accessibilityRole="button" accessibilityState={{ selected: !!active }} onPress={onPress}
       style={({ pressed }) => [st.chip, active && st.chipOn, pressed && { opacity: 0.7 }]}>
@@ -114,6 +117,7 @@ function Chip({ label, active, onPress, testID, icon }: { label: string; active?
 }
 
 function ToggleRow({ label, hint, value, onChange, testID }: { label: string; hint?: string; value: boolean; onChange: (v: boolean) => void; testID?: string }) {
+  const { st } = useCreateTheme();
   return (
     <Pressable testID={testID} accessibilityRole="switch" accessibilityState={{ checked: value }} onPress={() => onChange(!value)} style={st.toggleRow}>
       <View style={{ flex: 1 }}>
@@ -126,6 +130,7 @@ function ToggleRow({ label, hint, value, onChange, testID }: { label: string; hi
 }
 
 function Section({ id, title, icon, open, onToggle, badge, children }: { id: string; title: string; icon: any; open: boolean; onToggle: () => void; badge?: string; children: React.ReactNode }) {
+  const { st, GOLD, MUTED } = useCreateTheme();
   return (
     <View style={st.card}>
       <Pressable testID={`section-${id}`} accessibilityRole="button" accessibilityState={{ expanded: open }} onPress={onToggle} style={st.secHead}>
@@ -140,22 +145,24 @@ function Section({ id, title, icon, open, onToggle, badge, children }: { id: str
 }
 
 function SliderRow({ label, value, min = 0, max = 1, step = 0.05, onChange, format }: { label: string; value: number; min?: number; max?: number; step?: number; onChange: (v: number) => void; format?: (v: number) => string }) {
+  const { st, colors } = useCreateTheme();
   return (
     <View style={{ gap: 2 }}>
       <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
         <Text style={st.fieldLabel}>{label}</Text>
         <Text style={st.fieldValue}>{format ? format(value) : Math.round(value * 100) + "%"}</Text>
       </View>
-      <Slider minimumValue={min} maximumValue={max} step={step} value={value} onSlidingComplete={onChange} minimumTrackTintColor={GOLD} maximumTrackTintColor="rgba(255,255,255,0.18)" thumbTintColor={GOLD} style={{ height: 32 }} />
+      <Slider minimumValue={min} maximumValue={max} step={step} value={value} onSlidingComplete={onChange} minimumTrackTintColor={colors.accent4} maximumTrackTintColor={colors.borderStrong} thumbTintColor={colors.accent4} style={{ height: 32 }} />
     </View>
   );
 }
 
 function Field({ label, value, onChangeText, placeholder, multiline, keyboardType, testID }: { label?: string; value: string; onChangeText: (t: string) => void; placeholder?: string; multiline?: boolean; keyboardType?: any; testID?: string }) {
+  const { st, colors } = useCreateTheme();
   return (
     <View style={{ gap: 4, flex: 1 }}>
       {!!label && <Text style={st.fieldLabel}>{label}</Text>}
-      <TextInput testID={testID} value={value} onChangeText={onChangeText} placeholder={placeholder} placeholderTextColor="#7C7888" multiline={multiline} keyboardType={keyboardType}
+      <TextInput testID={testID} value={value} onChangeText={onChangeText} placeholder={placeholder} placeholderTextColor={colors.muted} multiline={multiline} keyboardType={keyboardType}
         style={[st.input, multiline && { minHeight: 76, textAlignVertical: "top", paddingTop: spacing.sm }]} />
     </View>
   );
@@ -175,6 +182,7 @@ export default function LoopzCreateScreen() {
   const insets = useSafeAreaInsets();
   const qc = useQueryClient();
   const { user } = useAuth();
+  const { st, colors, INK, MUTED, GOLD, LUX } = useCreateTheme();
   const params = useLocalSearchParams<{ mode?: string; source?: string; layout?: string; comment_id?: string; chain_id?: string; together_id?: string; sound?: string }>();
   const rawMode = one(params.mode) || "standard";
   const mode: LoopzMode = (["standard", "quick", "remix", "continue", "chain", "together", "vibe_back"].includes(rawMode) ? rawMode : "standard") as LoopzMode;
@@ -889,7 +897,7 @@ export default function LoopzCreateScreen() {
   const sourceThumb = source?.image ? imgSrc(source.image) : undefined;
 
   return (
-    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: OBSIDIAN }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
+    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: colors.surface }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
       <LinearGradient pointerEvents="none" colors={["rgba(212,175,55,0.13)", "transparent", "rgba(80,60,160,0.08)"]} style={StyleSheet.absoluteFill} />
       <View style={[st.header, { paddingTop: insets.top + spacing.xs }]}>
         <Pressable testID="loopz-create-close" accessibilityLabel="Go back" onPress={() => (router.canGoBack() ? router.back() : router.replace("/create" as any))} style={st.hIcon}><Icon name="chevron-down" size={22} color={INK} /></Pressable>
@@ -905,7 +913,7 @@ export default function LoopzCreateScreen() {
       <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: floatingTabBarSpace(insets.bottom) + spacing.xl + 72 }}>
         {/* ---------- Source / mode context ---------- */}
         {(mode === "remix" || mode === "continue" || mode === "vibe_back" || chainId || togetherId) && (
-          <View style={[st.card, { borderColor: GOLD_SOFT }]}>
+          <View style={[st.card, { borderColor: colors.border }]}>
             <View style={{ flexDirection: "row", alignItems: "center", gap: spacing.sm }}>
               <View style={st.secIcon}><Icon name={mode === "remix" ? "git-compare-outline" : mode === "continue" ? "play-forward-outline" : mode === "vibe_back" ? "chatbubble-ellipses-outline" : "people-outline"} size={18} color={GOLD} /></View>
               <Text style={st.secTitle}>{mode === "remix" ? "Remixing" : mode === "continue" ? "Continuing" : mode === "vibe_back" ? "Vibe Back" : chainId ? "Joining Loop Chain" : "Loop Together"}</Text>
@@ -998,7 +1006,7 @@ export default function LoopzCreateScreen() {
               {!camPerm?.granted ? (
                 <View style={st.cameraPerm}>
                   <Icon name="camera-outline" size={30} color={GOLD} />
-                  <Text style={st.bodyText}>Allow camera and microphone access to record LOOPZ videos.</Text>
+                  <Text style={[st.bodyText, { color: "#FFFFFF" }]}>Allow camera and microphone access to record LOOPZ videos.</Text>
                   <Pressable testID="allow-loopz-camera" onPress={openCamera} style={st.goldBtn}><Text style={st.goldBtnText}>Allow camera</Text></Pressable>
                 </View>
               ) : (
@@ -1018,12 +1026,12 @@ export default function LoopzCreateScreen() {
                   <View style={st.camBottom}>
                     {!recording ? (
                       <Pressable testID="loopz-record-button" onPress={startRecordingFlow} style={st.recordBtn}>
-                        <View style={[st.recordDot, { backgroundColor: "#E5484D" }]} />
+                        <View style={[st.recordDot, { backgroundColor: colors.error }]} />
                       </Pressable>
                     ) : (
                       <View style={{ flexDirection: "row", gap: spacing.md, alignItems: "center" }}>
                         <Pressable testID="loopz-record-pause" onPress={pauseResumeRecording} style={st.camRound}><Icon name={pausedRec ? "play" : "pause"} size={20} color={INK} /></Pressable>
-                        <Pressable testID="loopz-record-stop" onPress={stopRecording} style={[st.recordBtn, { borderColor: "#E5484D" }]}><View style={{ width: 24, height: 24, borderRadius: 6, backgroundColor: "#E5484D" }} /></Pressable>
+                        <Pressable testID="loopz-record-stop" onPress={stopRecording} style={[st.recordBtn, { borderColor: colors.error }]}><View style={{ width: 24, height: 24, borderRadius: 6, backgroundColor: colors.error }} /></Pressable>
                       </View>
                     )}
                     <Text style={st.camHint}>{recording ? "Tap square to finish this clip" : handsFree ? "Tap once — records and stops for you" : "Tap to record this clip"}</Text>
@@ -1076,7 +1084,7 @@ export default function LoopzCreateScreen() {
               </View>
               <View style={{ width: "100%", paddingHorizontal: spacing.xs }}>
                 <Slider minimumValue={0} maximumValue={Math.max(0.1, videoDur || (activeSourceDur / Math.max(0.25, activeSpeed)) || 1)} value={Math.min(videoTime, Math.max(0.1, videoDur || activeSourceDur || 1))}
-                  onSlidingComplete={(v) => { previewSeekRef.current?.(v); }} minimumTrackTintColor={GOLD} maximumTrackTintColor="rgba(255,255,255,0.18)" thumbTintColor={GOLD} style={{ height: 30 }} />
+                  onSlidingComplete={(v) => { previewSeekRef.current?.(v); }} minimumTrackTintColor={GOLD} maximumTrackTintColor={colors.border} thumbTintColor={GOLD} style={{ height: 30 }} />
               </View>
               <Text style={st.hint}>Clip {Math.min(activeIdx, clips.length - 1) + 1} of {clips.length} · tap the preview to pause or play</Text>
             </View>
@@ -1205,7 +1213,7 @@ export default function LoopzCreateScreen() {
                     <Pressable key={o.id} onPress={() => { setSelectedOverlay(o.id); setSelectedOverlayText(o.text || ""); }} style={[st.overlayRow, selectedOverlay === o.id && { borderColor: GOLD }]}>
                       <Icon name={o.kind === "gif" ? "film-outline" : o.kind === "text" ? "text-outline" : "happy-outline"} size={16} color={GOLD} />
                       <Text numberOfLines={1} style={{ flex: 1, color: INK, fontFamily: font, fontSize: 13 }}>{o.kind === "gif" ? "GIF overlay" : o.text || "Overlay"}</Text>
-                      <Pressable testID={`overlay-remove-${o.id}`} onPress={() => removeOverlay(o.id)} hitSlop={8}><Icon name="trash-outline" size={16} color="#FF8A8A" /></Pressable>
+                      <Pressable testID={`overlay-remove-${o.id}`} onPress={() => removeOverlay(o.id)} hitSlop={8}><Icon name="trash-outline" size={16} color={colors.error} /></Pressable>
                     </Pressable>
                   ))}
                   {!!selectedOverlayObj && (
@@ -1240,13 +1248,13 @@ export default function LoopzCreateScreen() {
             <Section id="audio" title="Music, sound & voiceover" icon="musical-notes-outline" open={sec.audio} onToggle={() => toggleSec("audio")} badge={music?.title || (originalSoundAsset ? "Original sound" : presetSound?.title || "Add sound")}>
               <View style={{ flexDirection: "row", gap: spacing.sm }}>
                 <Pressable testID="open-loopz-music-library" onPress={() => setLibOpen(true)} style={[st.goldBtn, { flex: 1 }]}><Icon name="musical-notes" size={16} color={LUX.obsidian} /><Text style={st.goldBtnText}>{music ? "Change music" : "Licensed sound library"}</Text></Pressable>
-                {!!music && <Pressable testID="remove-loopz-music" onPress={() => setMusic(null)} style={st.secondaryAction}><Icon name="trash-outline" size={16} color="#FF8A8A" /></Pressable>}
+                {!!music && <Pressable testID="remove-loopz-music" onPress={() => setMusic(null)} style={st.secondaryAction}><Icon name="trash-outline" size={16} color={colors.error} /></Pressable>}
               </View>
               {!!music && (
                 <View style={st.musicBox}>
                   <Text style={st.bodyStrong}>♫ {music.title}</Text>
                   <Text style={st.hint}>{music.artist || "VlBΞ licensed library"} · {fmtTime(music.start_sec)}–{fmtTime(music.end_sec)} · {music.license || "licensed"}</Text>
-                  <RealWaveform testID="loopz-music-waveform" src={music.url} path={music.path} bars={56} height={40} color={GOLD} dim="rgba(255,255,255,0.22)" showLabel />
+                  <RealWaveform testID="loopz-music-waveform" src={music.url} path={music.path} bars={56} height={40} color={GOLD} dim={colors.border} showLabel />
                   {!!music.lyrics?.length && <Text numberOfLines={2} style={st.lyricText}>{music.lyrics.slice(0, 4).map((l) => l.text).join(" · ")}</Text>}
                 </View>
               )}
@@ -1265,7 +1273,7 @@ export default function LoopzCreateScreen() {
                     <Field label="Mood" value={soundMood} onChangeText={setSoundMood} placeholder="gold" />
                   </View>
                   <ToggleRow label="Allow others to reuse this sound" value={allowSoundReuse} onChange={setAllowSoundReuse} testID="toggle-sound-reuse" />
-                  <Pressable onPress={() => setOriginalSoundAsset(null)} style={st.secondaryAction}><Icon name="trash-outline" size={15} color="#FF8A8A" /><Text style={st.secondaryActionText}>Remove original sound</Text></Pressable>
+                  <Pressable onPress={() => setOriginalSoundAsset(null)} style={st.secondaryAction}><Icon name="trash-outline" size={15} color={colors.error} /><Text style={st.secondaryActionText}>Remove original sound</Text></Pressable>
                 </View>
               ) : recordingSound ? (
                 <View style={st.recordBox}>
@@ -1285,7 +1293,7 @@ export default function LoopzCreateScreen() {
                   <RealWaveform testID="loopz-voiceover-waveform" src={voiceoverAsset.uri} bars={52} height={38} color="#60A5FA" showLabel />
                   <View style={{ flexDirection: "row", gap: spacing.sm }}>
                     <Pressable onPress={() => setRecordingVoiceover(true)} style={st.secondaryAction}><Icon name="refresh" size={15} color={GOLD} /><Text style={st.secondaryActionText}>Re-record</Text></Pressable>
-                    <Pressable onPress={() => setVoiceoverAsset(null)} style={st.secondaryAction}><Icon name="trash-outline" size={15} color="#FF8A8A" /><Text style={st.secondaryActionText}>Remove</Text></Pressable>
+                    <Pressable onPress={() => setVoiceoverAsset(null)} style={st.secondaryAction}><Icon name="trash-outline" size={15} color={colors.error} /><Text style={st.secondaryActionText}>Remove</Text></Pressable>
                   </View>
                 </View>
               ) : recordingVoiceover || recordingSound ? null : (
@@ -1319,7 +1327,7 @@ export default function LoopzCreateScreen() {
                 <View key={`${i}-${c.t}`} style={{ flexDirection: "row", alignItems: "center", gap: spacing.sm }}>
                   <Text style={st.captionTime}>{fmtTime(c.t)}</Text>
                   <TextInput value={c.text} onChangeText={(t) => editCaptionAt(i, t)} style={[st.input, { flex: 1, minHeight: 40 }]} />
-                  <Pressable testID={`caption-remove-${i}`} onPress={() => removeCaptionAt(i)} hitSlop={8}><Icon name="trash-outline" size={16} color="#FF8A8A" /></Pressable>
+                  <Pressable testID={`caption-remove-${i}`} onPress={() => removeCaptionAt(i)} hitSlop={8}><Icon name="trash-outline" size={16} color={colors.error} /></Pressable>
                 </View>
               ))}
               {!captions.length && <Text style={st.hint}>Add lines at the playhead, edit them any time, or record a voiceover and tap Auto captions to create timed lines.</Text>}
@@ -1412,7 +1420,7 @@ export default function LoopzCreateScreen() {
       <LoopzBottomNav />
 
       <SongLibrary visible={libOpen} context="loopz" initial={music} onClose={() => setLibOpen(false)} onPick={pickMusic} />
-      <GifPicker visible={gifOpen} onClose={() => setGifOpen(false)} onPick={(url) => { addOverlay({ kind: "gif", url, x: 0.25, y: 0.3, aspect: 1 }); setGifOpen(false); }} onPickLocal={(asset) => { if (asset?.uri) { addOverlay({ kind: "gif", url: asset.uri, x: 0.25, y: 0.3, aspect: 1 }); setGifOpen(false); } }} />
+      <GifPicker visible={gifOpen} onClose={() => setGifOpen(false)} onPick={(url) => { addOverlay({ kind: "gif", url, x: 0.25, y: 0.3, aspect: 1 }); setGifOpen(false); }} onPickLocal={async (asset) => { if (!asset?.uri) return; try { const path = await uploadLoopzAsset({ uri: asset.uri, fileName: asset.fileName || "loopz.gif", mimeType: asset.mimeType || "image/gif" }); addOverlay({ kind: "gif", url: path, x: 0.25, y: 0.3, aspect: 1 }); setGifOpen(false); toast("GIF added"); } catch (e: any) { toast(e?.message || "Couldn't add that GIF"); } }} />
 
       <Modal visible={draftOpen} transparent animationType="slide" onRequestClose={() => setDraftOpen(false)}>
         <Pressable style={st.backdrop} onPress={() => setDraftOpen(false)} />
@@ -1430,7 +1438,7 @@ export default function LoopzCreateScreen() {
                   <Text numberOfLines={1} style={st.bodyStrong}>{d.caption || "Untitled LOOPZ"}</Text>
                   <Text style={st.hint}>{(d.clips?.length || 0)} clip{(d.clips?.length || 0) === 1 ? "" : "s"} · {new Date(d.updated_at).toLocaleString()}</Text>
                 </Pressable>
-                <Pressable testID={`draft-delete-${d.id}`} onPress={() => deleteDraft(d.id)} hitSlop={8}><Icon name="trash-outline" size={18} color="#FF8A8A" /></Pressable>
+                <Pressable testID={`draft-delete-${d.id}`} onPress={() => deleteDraft(d.id)} hitSlop={8}><Icon name="trash-outline" size={18} color={colors.error} /></Pressable>
               </View>
             ))}
           </ScrollView>
@@ -1441,9 +1449,18 @@ export default function LoopzCreateScreen() {
 }
 
 
-const st = StyleSheet.create({
-  header: { flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: spacing.sm, paddingBottom: spacing.sm, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: CARD_EDGE, backgroundColor: "rgba(9,9,14,0.86)", zIndex: 5 },
-  hIcon: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(255,255,255,0.05)" },
+const useStyles = makeStyles((c) => {
+  const GOLD = c.accent4;
+  const GOLD_SOFT = c.border;
+  const CARD = c.surfaceSecondary;
+  const CARD_EDGE = c.border;
+  const MUTED = c.muted;
+  const INK = c.onSurface;
+  const OBSIDIAN = c.surface;
+  const LUX = { obsidian: contrastInk(c.accent4), gold: c.accent4, muted: c.muted, pearl: c.onSurface };
+  return {
+  header: { flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: spacing.sm, paddingBottom: spacing.sm, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: CARD_EDGE, backgroundColor: c.surface, zIndex: 5 },
+  hIcon: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: c.surfaceSecondary },
   headerTitle: { color: INK, fontFamily: font, fontWeight: "900", fontSize: 18, letterSpacing: 0.2 },
   headerSub: { color: MUTED, fontFamily: font, fontSize: 11, marginTop: 1 },
   card: { backgroundColor: CARD, borderRadius: radius.lg, borderWidth: StyleSheet.hairlineWidth, borderColor: CARD_EDGE, padding: spacing.md, gap: spacing.sm },
@@ -1451,28 +1468,28 @@ const st = StyleSheet.create({
   secIcon: { width: 34, height: 34, borderRadius: 17, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(212,175,55,0.12)", borderWidth: StyleSheet.hairlineWidth, borderColor: GOLD_SOFT },
   secTitle: { flex: 1, color: INK, fontFamily: font, fontWeight: "800", fontSize: 15 },
   secBadge: { color: GOLD, fontFamily: font, fontWeight: "700", fontSize: 11, maxWidth: 120 },
-  chip: { flexDirection: "row", alignItems: "center", gap: 5, minHeight: 36, paddingHorizontal: 12, borderRadius: 18, borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(255,255,255,0.2)", backgroundColor: "rgba(255,255,255,0.05)" },
+  chip: { flexDirection: "row", alignItems: "center", gap: 5, minHeight: 36, paddingHorizontal: 12, borderRadius: 18, borderWidth: StyleSheet.hairlineWidth, borderColor: c.border, backgroundColor: c.surfaceSecondary },
   chipOn: { backgroundColor: GOLD, borderColor: GOLD },
   chipText: { color: INK, fontFamily: font, fontWeight: "700", fontSize: 12 },
   wrapRow: { flexDirection: "row", flexWrap: "wrap", gap: spacing.xs, alignItems: "center" },
   hint: { color: MUTED, fontFamily: font, fontSize: 12, lineHeight: 17 },
   bodyText: { color: INK, fontFamily: font, fontSize: 13, lineHeight: 19 },
   bodyStrong: { color: INK, fontFamily: font, fontWeight: "800", fontSize: 14 },
-  warn: { color: "#FFB4A8", fontFamily: font, fontSize: 12, lineHeight: 17 },
-  fieldLabel: { color: "#D8D2C0", fontFamily: font, fontWeight: "800", fontSize: 11, letterSpacing: 0.5, textTransform: "uppercase" },
+  warn: { color: c.error, fontFamily: font, fontSize: 12, lineHeight: 17 },
+  fieldLabel: { color: c.muted, fontFamily: font, fontWeight: "800", fontSize: 11, letterSpacing: 0.5, textTransform: "uppercase" },
   fieldValue: { color: GOLD, fontFamily: font, fontWeight: "800", fontSize: 11 },
-  input: { minHeight: 46, borderRadius: 14, borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(212,175,55,0.35)", backgroundColor: "rgba(255,255,255,0.055)", paddingHorizontal: spacing.md, color: INK, fontFamily: font, fontSize: 14 },
+  input: { minHeight: 46, borderRadius: 14, borderWidth: StyleSheet.hairlineWidth, borderColor: c.border, backgroundColor: c.surfaceTertiary, paddingHorizontal: spacing.md, color: INK, fontFamily: font, fontSize: 14 },
   toggleRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm, minHeight: 42, paddingVertical: 4 },
   toggleLabel: { color: INK, fontFamily: font, fontWeight: "700", fontSize: 13 },
   toggleHint: { color: MUTED, fontFamily: font, fontSize: 11, marginTop: 1 },
-  switchTrack: { width: 48, height: 28, borderRadius: 14, backgroundColor: "rgba(255,255,255,0.14)", padding: 3, justifyContent: "center" },
+  switchTrack: { width: 48, height: 28, borderRadius: 14, backgroundColor: c.borderStrong, padding: 3, justifyContent: "center" },
   switchTrackOn: { backgroundColor: GOLD },
-  switchKnob: { width: 22, height: 22, borderRadius: 11, backgroundColor: "#F6F3EA" },
-  switchKnobOn: { alignSelf: "flex-end", backgroundColor: LUX.obsidian },
+  switchKnob: { width: 22, height: 22, borderRadius: 11, backgroundColor: c.onSurface },
+  switchKnobOn: { alignSelf: "flex-end", backgroundColor: c.onGold },
   primaryAction: { minHeight: 48, borderRadius: 24, overflow: "hidden", flexDirection: "row", alignItems: "center", justifyContent: "center", gap: spacing.xs, paddingHorizontal: spacing.sm },
   primaryActionBg: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0 },
   primaryActionText: { color: LUX.obsidian, fontFamily: font, fontWeight: "900", fontSize: 13 },
-  secondaryAction: { minHeight: 44, borderRadius: 22, paddingHorizontal: spacing.md, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, backgroundColor: "rgba(255,255,255,0.06)", borderWidth: StyleSheet.hairlineWidth, borderColor: GOLD_SOFT },
+  secondaryAction: { minHeight: 44, borderRadius: 22, paddingHorizontal: spacing.md, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, backgroundColor: c.surfaceSecondary, borderWidth: StyleSheet.hairlineWidth, borderColor: GOLD_SOFT },
   secondaryActionText: { color: INK, fontFamily: font, fontWeight: "800", fontSize: 12 },
   goldBtn: { minHeight: 44, borderRadius: 22, paddingHorizontal: spacing.lg, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, backgroundColor: GOLD },
   goldBtnText: { color: LUX.obsidian, fontFamily: font, fontWeight: "900", fontSize: 13 },
@@ -1480,41 +1497,41 @@ const st = StyleSheet.create({
   cameraBox: { height: 330, backgroundColor: "#000" },
   cameraPerm: { height: 220, alignItems: "center", justifyContent: "center", gap: spacing.sm, padding: spacing.lg },
   camTop: { position: "absolute", top: spacing.sm, left: spacing.sm, right: spacing.sm, flexDirection: "row", alignItems: "center", gap: 6 },
-  camRound: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(0,0,0,0.55)", borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(255,255,255,0.22)" },
-  camTime: { flex: 1, textAlign: "center", color: INK, fontFamily: font, fontWeight: "800", fontSize: 12, backgroundColor: "rgba(0,0,0,0.45)", paddingVertical: 5, paddingHorizontal: 8, borderRadius: 12, alignSelf: "center" },
+  camRound: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: c.surfaceSecondary, borderWidth: StyleSheet.hairlineWidth, borderColor: c.borderStrong },
+  camTime: { flex: 1, textAlign: "center", color: c.onSurface, fontFamily: font, fontWeight: "800", fontSize: 12, backgroundColor: c.surface, paddingVertical: 5, paddingHorizontal: 8, borderRadius: 12, alignSelf: "center" },
   camBottom: { position: "absolute", bottom: spacing.md, left: 0, right: 0, alignItems: "center", gap: 6 },
-  recordBtn: { width: 70, height: 70, borderRadius: 35, borderWidth: 4, borderColor: "#FFFFFF", alignItems: "center", justifyContent: "center", backgroundColor: "rgba(0,0,0,0.25)" },
+  recordBtn: { width: 70, height: 70, borderRadius: 35, borderWidth: 4, borderColor: c.onSurface, alignItems: "center", justifyContent: "center", backgroundColor: c.surfaceTertiary },
   recordDot: { width: 50, height: 50, borderRadius: 25 },
-  camHint: { color: INK, fontFamily: font, fontSize: 11, fontWeight: "700", textShadowColor: "#000", textShadowRadius: 4 },
+  camHint: { color: c.onSurface, backgroundColor: c.surface, borderRadius: 8, paddingHorizontal: 8, paddingVertical: 4, overflow: "hidden", fontFamily: font, fontSize: 11, fontWeight: "700" },
   countOverlay: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(0,0,0,0.38)" },
   countNumber: { color: GOLD, fontFamily: font, fontWeight: "900", fontSize: 84 },
-  countLabel: { color: INK, fontFamily: font, fontWeight: "700", fontSize: 12 },
-  clipCard: { width: 86, height: 108, borderRadius: 14, borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(255,255,255,0.2)", backgroundColor: "rgba(255,255,255,0.05)", overflow: "hidden", padding: 4, gap: 3 },
+  countLabel: { color: c.onSurface, backgroundColor: c.surface, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 4, overflow: "hidden", textAlign: "center", fontFamily: font, fontWeight: "700", fontSize: 12 },
+  clipCard: { width: 86, height: 108, borderRadius: 14, borderWidth: StyleSheet.hairlineWidth, borderColor: c.border, backgroundColor: c.surfaceSecondary, overflow: "hidden", padding: 4, gap: 3 },
   clipCardOn: { borderColor: GOLD, borderWidth: 2 },
   clipThumb: { width: "100%", height: 70, borderRadius: 10 },
   clipVideoThumb: { backgroundColor: "rgba(212,175,55,0.12)", alignItems: "center", justifyContent: "center" },
   clipDur: { color: GOLD, fontFamily: font, fontWeight: "800", fontSize: 10, marginTop: 2 },
   clipName: { color: INK, fontFamily: font, fontWeight: "700", fontSize: 10, textAlign: "center" },
-  clipX: { position: "absolute", top: 6, right: 6, width: 20, height: 20, borderRadius: 10, backgroundColor: "rgba(0,0,0,0.65)", alignItems: "center", justifyContent: "center" },
+  clipX: { position: "absolute", top: 6, right: 6, width: 20, height: 20, borderRadius: 10, backgroundColor: c.surface, alignItems: "center", justifyContent: "center" },
   previewShell: { borderRadius: 18, overflow: "hidden", backgroundColor: "#000", maxHeight: 430 },
   previewTap: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0, alignItems: "center", justifyContent: "center" },
   bigPlay: { width: 58, height: 58, borderRadius: 29, backgroundColor: GOLD, alignItems: "center", justifyContent: "center" },
   captionOverlay: { position: "absolute", left: 10, right: 10, bottom: 16, alignItems: "center" },
-  captionOverlayText: { color: "#FFFFFF", fontFamily: font, fontWeight: "800", fontSize: 13, textAlign: "center", backgroundColor: "rgba(0,0,0,0.6)", paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8, overflow: "hidden" },
-  aspectBadge: { position: "absolute", top: 8, right: 8, backgroundColor: "rgba(0,0,0,0.6)", borderRadius: 8, paddingHorizontal: 6, paddingVertical: 2, borderWidth: StyleSheet.hairlineWidth, borderColor: GOLD_SOFT },
-  layoutBadge: { position: "absolute", top: 8, left: 8, backgroundColor: "rgba(0,0,0,0.6)", borderRadius: 8, paddingHorizontal: 6, paddingVertical: 2, borderWidth: StyleSheet.hairlineWidth, borderColor: GOLD_SOFT },
-  aspectBadgeText: { color: GOLD, fontFamily: font, fontWeight: "800", fontSize: 10 },
+  captionOverlayText: { color: c.onSurface, fontFamily: font, fontWeight: "800", fontSize: 13, textAlign: "center", backgroundColor: c.surface, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8, overflow: "hidden" },
+  aspectBadge: { position: "absolute", top: 8, right: 8, backgroundColor: c.surface, borderRadius: 8, paddingHorizontal: 6, paddingVertical: 2, borderWidth: StyleSheet.hairlineWidth, borderColor: c.border },
+  layoutBadge: { position: "absolute", top: 8, left: 8, backgroundColor: c.surface, borderRadius: 8, paddingHorizontal: 6, paddingVertical: 2, borderWidth: StyleSheet.hairlineWidth, borderColor: c.border },
+  aspectBadgeText: { color: c.onSurface, fontFamily: font, fontWeight: "800", fontSize: 10 },
   previewBtn: { width: 32, height: 32, borderRadius: 16, backgroundColor: GOLD, alignItems: "center", justifyContent: "center" },
-  previewBtnGhost: { width: 32, height: 32, borderRadius: 16, backgroundColor: "rgba(255,255,255,0.08)", alignItems: "center", justifyContent: "center" },
+  previewBtnGhost: { width: 32, height: 32, borderRadius: 16, backgroundColor: c.surfaceSecondary, alignItems: "center", justifyContent: "center" },
   timeText: { flex: 1, color: INK, fontFamily: font, fontWeight: "700", fontSize: 12 },
-  trackBox: { borderRadius: 14, borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(255,255,255,0.16)", backgroundColor: "rgba(0,0,0,0.35)", padding: spacing.sm, gap: 5 },
+  trackBox: { borderRadius: 14, borderWidth: StyleSheet.hairlineWidth, borderColor: c.border, backgroundColor: c.surfaceTertiary, padding: spacing.sm, gap: 5 },
   trackLabel: { color: MUTED, fontFamily: font, fontWeight: "800", fontSize: 9, letterSpacing: 1 },
-  tlClip: { height: 54, borderRadius: 8, overflow: "hidden", borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(255,255,255,0.25)", alignItems: "center", justifyContent: "center" },
+  tlClip: { height: 54, borderRadius: 8, overflow: "hidden", borderWidth: StyleSheet.hairlineWidth, borderColor: c.border, alignItems: "center", justifyContent: "center" },
   tlClipOn: { borderColor: GOLD, borderWidth: 2 },
-  tlBadge: { position: "absolute", top: 2, left: 3, right: 3, color: "#FFF", fontFamily: font, fontWeight: "800", fontSize: 8, textAlign: "center", backgroundColor: "rgba(0,0,0,0.5)" },
-  tlIndex: { color: "#FFF", fontFamily: font, fontWeight: "900", fontSize: 13, textShadowColor: "#000", textShadowRadius: 3 },
+  tlBadge: { position: "absolute", top: 2, left: 3, right: 3, color: c.onSurface, fontFamily: font, fontWeight: "800", fontSize: 8, textAlign: "center", backgroundColor: c.surface },
+  tlIndex: { color: c.onSurface, backgroundColor: c.surface, borderRadius: 6, paddingHorizontal: 4, overflow: "hidden", fontFamily: font, fontWeight: "900", fontSize: 13 },
   tlPlayhead: { position: "absolute", top: 0, bottom: 0, left: 150, width: 2, backgroundColor: GOLD, borderRadius: 1 },
-  trackLane: { minHeight: 30, borderRadius: 8, backgroundColor: "rgba(255,255,255,0.04)", justifyContent: "center", paddingHorizontal: 3, overflow: "hidden" },
+  trackLane: { minHeight: 30, borderRadius: 8, backgroundColor: c.surfaceTertiary, justifyContent: "center", paddingHorizontal: 3, overflow: "hidden" },
   trackBar: { height: 24, borderRadius: 7, justifyContent: "center", paddingHorizontal: 6, minWidth: 46 },
   trackBarText: { color: INK, fontFamily: font, fontWeight: "700", fontSize: 10 },
   trackEmpty: { color: MUTED, fontFamily: font, fontSize: 10, paddingHorizontal: 6 },
@@ -1523,27 +1540,28 @@ const st = StyleSheet.create({
   sourceAuthor: { color: GOLD, fontFamily: font, fontWeight: "800", fontSize: 12 },
   sourceMeta: { color: MUTED, fontFamily: font, fontSize: 11 },
   swatch: { width: 24, height: 24, borderRadius: 12 },
-  emojiBtn: { width: 42, height: 42, borderRadius: 21, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(255,255,255,0.06)", borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(255,255,255,0.16)" },
-  overlayRow: { flexDirection: "row", alignItems: "center", gap: spacing.xs, minHeight: 40, paddingHorizontal: spacing.sm, borderRadius: 12, borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(255,255,255,0.16)", backgroundColor: "rgba(255,255,255,0.04)" },
+  emojiBtn: { width: 42, height: 42, borderRadius: 21, alignItems: "center", justifyContent: "center", backgroundColor: c.surfaceSecondary, borderWidth: StyleSheet.hairlineWidth, borderColor: c.border },
+  overlayRow: { flexDirection: "row", alignItems: "center", gap: spacing.xs, minHeight: 40, paddingHorizontal: spacing.sm, borderRadius: 12, borderWidth: StyleSheet.hairlineWidth, borderColor: c.border, backgroundColor: c.surfaceTertiary },
   musicBox: { borderRadius: 14, backgroundColor: "rgba(212,175,55,0.09)", borderWidth: StyleSheet.hairlineWidth, borderColor: GOLD_SOFT, padding: spacing.sm, gap: 3 },
   lyricText: { color: GOLD, fontFamily: font, fontSize: 11, fontStyle: "italic" },
-  recordBox: { borderRadius: 14, borderWidth: StyleSheet.hairlineWidth, borderColor: GOLD_SOFT, padding: spacing.sm, gap: spacing.sm, backgroundColor: "rgba(0,0,0,0.25)" },
-  divider: { height: StyleSheet.hairlineWidth, backgroundColor: "rgba(255,255,255,0.12)", marginVertical: 2 },
+  recordBox: { borderRadius: 14, borderWidth: StyleSheet.hairlineWidth, borderColor: GOLD_SOFT, padding: spacing.sm, gap: spacing.sm, backgroundColor: c.surfaceTertiary },
+  divider: { height: StyleSheet.hairlineWidth, backgroundColor: c.border, marginVertical: 2 },
   captionTime: { color: GOLD, fontFamily: font, fontWeight: "800", fontSize: 11, width: 40 },
   coverThumb: { width: 48, height: 64, borderRadius: 10 },
   advToggle: { flexDirection: "row", alignItems: "center", gap: spacing.sm, minHeight: 44, paddingHorizontal: spacing.sm, borderRadius: 14, backgroundColor: "rgba(212,175,55,0.08)", borderWidth: StyleSheet.hairlineWidth, borderColor: GOLD_SOFT },
   advToggleText: { flex: 1, color: INK, fontFamily: font, fontWeight: "800", fontSize: 12 },
-  progressTrack: { height: 8, borderRadius: 4, backgroundColor: "rgba(255,255,255,0.12)", overflow: "hidden" },
+  progressTrack: { height: 8, borderRadius: 4, backgroundColor: c.border, overflow: "hidden" },
   progressFill: { height: 8, borderRadius: 4, backgroundColor: GOLD },
   publishBtn: { flex: 1.5, minHeight: 52, borderRadius: 26, overflow: "hidden", flexDirection: "row", alignItems: "center", justifyContent: "center", gap: spacing.xs, paddingHorizontal: spacing.md },
   publishBtnText: { color: LUX.obsidian, fontFamily: font, fontWeight: "900", fontSize: 14 },
-  bottomBar: { position: "absolute", left: 0, right: 0, bottom: 0, flexDirection: "row", alignItems: "center", gap: spacing.sm, paddingHorizontal: 16, paddingTop: spacing.sm, backgroundColor: "rgba(9,9,14,0.94)", borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: CARD_EDGE },
+  bottomBar: { position: "absolute", left: 0, right: 0, bottom: 0, flexDirection: "row", alignItems: "center", gap: spacing.sm, paddingHorizontal: 16, paddingTop: spacing.sm, backgroundColor: c.surface, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: CARD_EDGE },
   bottomTitle: { color: INK, fontFamily: font, fontWeight: "900", fontSize: 14 },
   bottomSub: { color: MUTED, fontFamily: font, fontSize: 11, marginTop: 1 },
   bottomPublish: { minHeight: 44, borderRadius: 22, paddingHorizontal: spacing.lg, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, backgroundColor: GOLD },
   bottomPublishText: { color: LUX.obsidian, fontFamily: font, fontWeight: "900", fontSize: 13 },
   backdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.6)" },
-  draftSheet: { backgroundColor: "#15131C", borderTopLeftRadius: radius.lg, borderTopRightRadius: radius.lg, padding: spacing.lg, gap: spacing.sm, maxHeight: "82%" },
+  draftSheet: { backgroundColor: c.surface, borderTopLeftRadius: radius.lg, borderTopRightRadius: radius.lg, padding: spacing.lg, gap: spacing.sm, maxHeight: "82%" },
   sheetTitle: { color: INK, fontFamily: font, fontWeight: "900", fontSize: 18 },
-  draftRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm, padding: spacing.sm, borderRadius: 14, backgroundColor: "rgba(255,255,255,0.05)", borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(255,255,255,0.12)" },
+  draftRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm, padding: spacing.sm, borderRadius: 14, backgroundColor: c.surfaceSecondary, borderWidth: StyleSheet.hairlineWidth, borderColor: c.border },
+  };
 });

@@ -15,7 +15,7 @@ import { GlassSurface } from "@/src/glass";
 import { Icon, toast } from "@/src/components/ui";
 import { LUX } from "@/src/liveUI";
 import { LOOPZ_CATEGORIES, LOOPZ_TABS, type LoopzPost } from "@/src/loopz";
-import { font, radius, spacing } from "@/src/theme";
+import { contrastInk, font, makeStyles, radius, readableAccent, spacing, useTheme } from "@/src/theme";
 
 type LoopzFeedResponse = { items: LoopzPost[] };
 type VisibleToken = { item: LoopzPost; index?: number | null; key: string; isViewable: boolean };
@@ -26,9 +26,16 @@ type LoopzPrefs = {
 
 const tabs = LOOPZ_TABS as readonly { id: string; label: string }[];
 
+function useLoopzFeedTheme() {
+  const s = useStyles();
+  const { colors, scheme } = useTheme();
+  return { s, colors, LUX: { obsidian: contrastInk(colors.accent4), gold: colors.accent4, goldInk: readableAccent(colors.accent4, scheme), muted: colors.muted, pearl: colors.onSurface } };
+}
+
 export default function LoopzScreen() {
   const router = useRouter();
   const qc = useQueryClient();
+  const { s, colors, LUX } = useLoopzFeedTheme();
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
   const compact = width < 430;
@@ -43,7 +50,7 @@ export default function LoopzScreen() {
   const [activeIndex, setActiveIndex] = useState(0);
   const [focused, setFocused] = useState(true);
   const playback = useFeedPlayback();
-  const budget = getPlaybackBudget(playback.dataSaver);
+  const budget = getPlaybackBudget(playback.dataSaver, playback.pressure);
   const [prefsOpen, setPrefsOpen] = useState(false);
   const [prefInterests, setPrefInterests] = useState<string[]>([]);
   const [prefAutoplay, setPrefAutoplay] = useState(true);
@@ -156,8 +163,8 @@ export default function LoopzScreen() {
 
   const topButton = (icon: any, label: string, onPress: () => void, testID: string, gold = false) => (
     <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={({ pressed }) => [{ opacity: pressed ? 0.65 : 1 }]}>
-      <GlassSurface dark radius={compact ? 17 : 19} noBlur style={[s.topBtn, compact && s.topBtnCompact, gold && { backgroundColor: LUX.gold, borderColor: LUX.gold }]}>
-        <Icon name={icon} size={19} color={gold ? LUX.obsidian : "#FFFFFF"} />
+      <GlassSurface radius={compact ? 17 : 19} noBlur style={[s.topBtn, compact && s.topBtnCompact, gold && { backgroundColor: colors.accent4, borderColor: colors.accent4 }]}>
+        <Icon name={icon} size={19} color={gold ? contrastInk(colors.accent4) : colors.onSurface} />
       </GlassSurface>
     </Pressable>
   );
@@ -166,7 +173,7 @@ export default function LoopzScreen() {
     <View testID="loopz-screen" style={s.root}>
       {waitingStart || (feed.isLoading && !items.length) ? (
         <View style={[s.center, { paddingTop: insets.top + 140 }]}>
-          <ActivityIndicator color={LUX.gold} size="large" />
+          <ActivityIndicator color={LUX.goldInk} size="large" />
           <Text style={s.loadingText}>Loading your LOOPZ feed…</Text>
         </View>
       ) : (
@@ -180,7 +187,7 @@ export default function LoopzScreen() {
               {Math.abs(index - activeIndex) <= budget.preloadNeighbors ? (
                 <LoopzPlayer post={item} active={index === activeIndex && focused} topInset={headerH} onRemove={removeFromFeed} />
               ) : (
-                <View style={s.placeholder}><Icon name="play-circle-outline" size={44} color="rgba(226,176,74,0.4)" /></View>
+                <View style={s.placeholder}><Icon name="play-circle-outline" size={44} color={colors.borderStrong} /></View>
               )}
             </View>
           )}
@@ -201,7 +208,7 @@ export default function LoopzScreen() {
           onRefresh={() => { feed.refetch(); if (startId) startPost.refetch(); }}
           ListEmptyComponent={(
             <View style={[s.center, { height, paddingTop: insets.top + 120, paddingHorizontal: spacing.xl }]}>
-              <View style={s.emptyIcon}><Icon name="film-outline" size={38} color={LUX.gold} /></View>
+              <View style={s.emptyIcon}><Icon name="film-outline" size={38} color={LUX.goldInk} /></View>
               <Text style={s.emptyTitle}>{feed.isError ? "Couldn't load LOOPZ" : debouncedQ ? "No LOOPZ matches that search" : "No LOOPZ here yet"}</Text>
               <Text style={s.emptySub}>
                 {feed.isError ? (feed.error as any)?.message || "Check your connection and try again."
@@ -225,7 +232,7 @@ export default function LoopzScreen() {
 
       {/* Top liquid-glass header: LOOPZ brand, tools, discovery tabs and search */}
       <View pointerEvents="box-none" style={[s.header, { paddingTop: insets.top + 2 }]}>
-        <LinearGradient pointerEvents="none" colors={["rgba(6,6,10,0.88)", "rgba(6,6,10,0.55)", "transparent"]} style={[StyleSheet.absoluteFill, { height: headerH + 44 }]} />
+        <LinearGradient pointerEvents="none" colors={[colors.surface + "E6", colors.surface + "8C", colors.surface + "00"]} style={[StyleSheet.absoluteFill, { height: headerH + 44 }]} />
         <View style={[s.topRow, compact && s.topRowCompact]}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: compact ? 5 : 7 }}>
             <View style={[s.logoMark, compact && { width: 25, height: 25, borderRadius: 8 }]}><Icon name="infinite" size={15} color={LUX.obsidian} /></View>
@@ -245,8 +252,8 @@ export default function LoopzScreen() {
 
         <View style={s.tabsLine}>
           <Pressable testID="loopz-back" accessibilityRole="button" accessibilityLabel="Back to Create" onPress={() => (router.canGoBack() ? router.back() : router.replace("/create" as any))} style={({ pressed }) => [s.backBtn, pressed && { opacity: 0.65 }]}>
-            <GlassSurface dark radius={17} noBlur style={s.backBtnGlass}>
-              <Icon name="chevron-back" size={20} color="#FFFFFF" />
+            <GlassSurface radius={17} noBlur style={s.backBtnGlass}>
+              <Icon name="chevron-back" size={20} color={colors.onSurface} />
             </GlassSurface>
           </Pressable>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.tabsRow} style={s.tabsScroll}>
@@ -265,13 +272,13 @@ export default function LoopzScreen() {
 
         {searchOpen && (
           <View style={s.searchWrap}>
-            <Icon name="search-outline" size={16} color="rgba(255,255,255,0.7)" />
+            <Icon name="search-outline" size={16} color={colors.muted} />
             <TextInput
               testID="loopz-search-input" style={s.searchInput} value={q} onChangeText={setQ} autoFocus
-              placeholder="Search LOOPZ, creators, sounds…" placeholderTextColor="rgba(255,255,255,0.5)" returnKeyType="search"
+              placeholder="Search LOOPZ, creators, sounds…" placeholderTextColor={colors.muted} returnKeyType="search"
             />
             {!!q && (
-              <Pressable testID="loopz-search-clear" onPress={() => setQ("")} hitSlop={10}><Icon name="close-circle" size={17} color="rgba(255,255,255,0.7)" /></Pressable>
+              <Pressable testID="loopz-search-clear" onPress={() => setQ("")} hitSlop={10}><Icon name="close-circle" size={17} color={colors.muted} /></Pressable>
             )}
           </View>
         )}
@@ -279,9 +286,9 @@ export default function LoopzScreen() {
         {!!soundKey && (
           <View style={s.filterPillWrap}>
             <View style={s.filterPill}>
-              <Icon name="musical-notes" size={12} color={LUX.gold} />
+              <Icon name="musical-notes" size={12} color={LUX.goldInk} />
               <Text testID="loopz-sound-filter" style={s.filterPillText} numberOfLines={1}>Videos using this sound</Text>
-              <Pressable testID="loopz-sound-filter-clear" onPress={clearSound} hitSlop={8} style={{ marginLeft: 4 }}><Icon name="close" size={14} color="#FFFFFF" /></Pressable>
+              <Pressable testID="loopz-sound-filter-clear" onPress={clearSound} hitSlop={8} style={{ marginLeft: 4 }}><Icon name="close" size={14} color={colors.onSurface} /></Pressable>
             </View>
           </View>
         )}
@@ -295,7 +302,7 @@ export default function LoopzScreen() {
           <Text style={s.sheetTitle}>Your LOOPZ recommendations</Text>
           <Text style={s.sheetHint}>You are in control. Pick the topics you enjoy, tune playback, or reset what the feed has learned. Ranking considers relevance, follows, saves and your feedback — not watch time alone.</Text>
           <ScrollView style={{ maxHeight: 470 }} contentContainerStyle={{ gap: spacing.sm }}>
-            {prefs.isLoading && <ActivityIndicator color={LUX.gold} style={{ marginVertical: spacing.lg }} />}
+            {prefs.isLoading && <ActivityIndicator color={LUX.goldInk} style={{ marginVertical: spacing.lg }} />}
             <Text style={s.sectionLabel}>Interests</Text>
             <View style={s.chipsWrap}>
               {LOOPZ_CATEGORIES.map((c) => {
@@ -310,11 +317,11 @@ export default function LoopzScreen() {
             </View>
             <View style={s.toggleRow}>
               <View style={{ flex: 1 }}><Text style={s.toggleLabel}>Autoplay next LOOPZ</Text><Text style={s.toggleHint}>Start the next loop when one finishes</Text></View>
-              <Switch testID="loopz-pref-autoplay" value={prefAutoplay} onValueChange={setPrefAutoplay} trackColor={{ true: LUX.gold, false: "#3A3A3A" }} thumbColor="#FFFFFF" />
+              <Switch testID="loopz-pref-autoplay" value={prefAutoplay} onValueChange={setPrefAutoplay} trackColor={{ true: colors.accent4, false: colors.borderStrong }} thumbColor={colors.surface} />
             </View>
             <View style={s.toggleRow}>
               <View style={{ flex: 1 }}><Text style={s.toggleLabel}>Data Saver</Text><Text style={s.toggleHint}>Prefer lighter streams and fewer preloaded videos</Text></View>
-              <Switch testID="loopz-pref-datasaver" value={prefDataSaver} onValueChange={setPrefDataSaver} trackColor={{ true: LUX.gold, false: "#3A3A3A" }} thumbColor="#FFFFFF" />
+              <Switch testID="loopz-pref-datasaver" value={prefDataSaver} onValueChange={setPrefDataSaver} trackColor={{ true: colors.accent4, false: colors.borderStrong }} thumbColor={colors.surface} />
             </View>
             {!!prefs.data?.hidden_creators?.length && (
               <Text style={s.prefMeta}>{prefs.data.hidden_creators.length} hidden creator{prefs.data.hidden_creators.length === 1 ? "" : "s"} · {prefs.data.not_interested_count ?? 0} “not interested” marks</Text>
@@ -323,7 +330,7 @@ export default function LoopzScreen() {
               {savingPrefs ? <ActivityIndicator color={LUX.obsidian} /> : <><Icon name="checkmark" size={17} color={LUX.obsidian} /><Text style={s.primaryBtnText}>Save preferences</Text></>}
             </Pressable>
             <Pressable testID="loopz-reset-recommendations" disabled={savingPrefs} onPress={() => savePrefs(true)} style={s.softBtn}>
-              <Icon name="refresh-outline" size={16} color={LUX.gold} /><Text style={s.softBtnText}>Reset recommendations</Text>
+              <Icon name="refresh-outline" size={16} color={LUX.goldInk} /><Text style={s.softBtnText}>Reset recommendations</Text>
             </Pressable>
           </ScrollView>
         </View>
@@ -333,18 +340,20 @@ export default function LoopzScreen() {
   );
 }
 
-const s = StyleSheet.create({
-  root: { flex: 1, backgroundColor: "#000000" },
+const useStyles = makeStyles((c) => {
+  const LUX = { obsidian: contrastInk(c.accent4), gold: c.accent4, muted: c.muted, pearl: c.onSurface };
+  return {
+  root: { flex: 1, backgroundColor: c.surface },
   center: { flex: 1, alignItems: "center", justifyContent: "center", gap: spacing.sm },
-  loadingText: { color: "rgba(255,255,255,0.72)", fontFamily: font, fontWeight: "700", fontSize: 13, marginTop: spacing.sm },
-  placeholder: { flex: 1, backgroundColor: "#07070B", alignItems: "center", justifyContent: "center" },
+  loadingText: { color: c.muted, fontFamily: font, fontWeight: "700", fontSize: 13, marginTop: spacing.sm },
+  placeholder: { flex: 1, backgroundColor: c.surfaceSecondary, alignItems: "center", justifyContent: "center" },
   header: { position: "absolute", top: 0, left: 0, right: 0, zIndex: 20 },
   topRow: { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: spacing.md, height: 42 },
   topRowCompact: { gap: 3, paddingHorizontal: spacing.sm },
   topBtnCompact: { width: 33, height: 33 },
   logoMark: { width: 28, height: 28, borderRadius: 9, backgroundColor: LUX.gold, alignItems: "center", justifyContent: "center" },
-  brand: { color: "#FFFFFF", fontFamily: font, fontWeight: "900", fontSize: 15, letterSpacing: 1.2 },
-  brandSub: { color: "rgba(255,255,255,0.6)", fontFamily: font, fontWeight: "600", fontSize: 9, marginTop: -1 },
+  brand: { color: c.onSurface, fontFamily: font, fontWeight: "900", fontSize: 15, letterSpacing: 1.2 },
+  brandSub: { color: c.muted, fontFamily: font, fontWeight: "600", fontSize: 9, marginTop: -1 },
   topBtn: { width: 38, height: 38, alignItems: "center", justifyContent: "center" },
   tabsLine: { flexDirection: "row", alignItems: "center", gap: 4, paddingLeft: spacing.md, paddingRight: spacing.sm, height: 38 },
   backBtn: { width: 34, height: 34 },
@@ -352,37 +361,38 @@ const s = StyleSheet.create({
   tabsScroll: { height: 38, flex: 1 },
   tabsRow: { alignItems: "center", gap: 4, paddingHorizontal: spacing.sm, paddingVertical: 3 },
   tab: { minHeight: 31, paddingHorizontal: 12, borderRadius: radius.pill, alignItems: "center", justifyContent: "center", borderWidth: StyleSheet.hairlineWidth, borderColor: "transparent" },
-  tabOn: { backgroundColor: "rgba(226,176,74,0.16)", borderColor: "rgba(226,176,74,0.55)" },
-  tabText: { color: "rgba(255,255,255,0.7)", fontFamily: font, fontWeight: "700", fontSize: 12.5 },
-  tabTextOn: { color: LUX.gold, fontWeight: "900" },
-  searchWrap: { flexDirection: "row", alignItems: "center", gap: spacing.sm, marginHorizontal: spacing.md, marginTop: 3, height: 38, borderRadius: radius.pill, paddingHorizontal: spacing.md, backgroundColor: "rgba(14,13,18,0.86)", borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(226,176,74,0.4)" },
-  searchInput: { flex: 1, color: "#FFFFFF", fontFamily: font, fontWeight: "600", fontSize: 13, paddingVertical: 0 },
+  tabOn: { backgroundColor: c.accent4, borderColor: c.accent4 },
+  tabText: { color: c.muted, fontFamily: font, fontWeight: "700", fontSize: 12.5 },
+  tabTextOn: { color: contrastInk(c.accent4), fontWeight: "900" },
+  searchWrap: { flexDirection: "row", alignItems: "center", gap: spacing.sm, marginHorizontal: spacing.md, marginTop: 3, height: 38, borderRadius: radius.pill, paddingHorizontal: spacing.md, backgroundColor: c.surfaceSecondary, borderWidth: StyleSheet.hairlineWidth, borderColor: c.border },
+  searchInput: { flex: 1, color: c.onSurface, fontFamily: font, fontWeight: "600", fontSize: 13, paddingVertical: 0 },
   filterPillWrap: { paddingHorizontal: spacing.md, paddingTop: 5, alignItems: "flex-start" },
-  filterPill: { flexDirection: "row", alignItems: "center", gap: 5, maxWidth: 280, minHeight: 28, paddingHorizontal: 10, borderRadius: radius.pill, backgroundColor: "rgba(14,13,18,0.86)", borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(226,176,74,0.4)" },
-  filterPillText: { color: "#FFFFFF", fontFamily: font, fontWeight: "700", fontSize: 11, flexShrink: 1 },
+  filterPill: { flexDirection: "row", alignItems: "center", gap: 5, maxWidth: 280, minHeight: 28, paddingHorizontal: 10, borderRadius: radius.pill, backgroundColor: c.surfaceSecondary, borderWidth: StyleSheet.hairlineWidth, borderColor: c.border },
+  filterPillText: { color: c.onSurface, fontFamily: font, fontWeight: "700", fontSize: 11, flexShrink: 1 },
   backdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.55)" },
-  sheet: { backgroundColor: "#15131A", borderTopLeftRadius: radius.lg, borderTopRightRadius: radius.lg, paddingHorizontal: spacing.lg, paddingTop: spacing.sm, gap: spacing.sm, borderTopWidth: StyleSheet.hairlineWidth, borderColor: "rgba(226,176,74,0.4)" },
-  sheetHandle: { alignSelf: "center", width: 42, height: 4, borderRadius: 2, backgroundColor: "rgba(255,255,255,0.28)", marginBottom: 4 },
-  sheetTitle: { color: "#FFFFFF", fontFamily: font, fontWeight: "900", fontSize: 18 },
-  sheetHint: { color: "rgba(255,255,255,0.68)", fontFamily: font, fontWeight: "600", fontSize: 12, lineHeight: 18 },
-  sectionLabel: { color: "rgba(255,255,255,0.6)", fontFamily: font, fontWeight: "800", fontSize: 11, textTransform: "uppercase", letterSpacing: 0.6, marginTop: 4 },
+  sheet: { backgroundColor: c.surface, borderTopLeftRadius: radius.lg, borderTopRightRadius: radius.lg, paddingHorizontal: spacing.lg, paddingTop: spacing.sm, gap: spacing.sm, borderTopWidth: StyleSheet.hairlineWidth, borderColor: c.border },
+  sheetHandle: { alignSelf: "center", width: 42, height: 4, borderRadius: 2, backgroundColor: c.border, marginBottom: 4 },
+  sheetTitle: { color: c.onSurface, fontFamily: font, fontWeight: "900", fontSize: 18 },
+  sheetHint: { color: c.muted, fontFamily: font, fontWeight: "600", fontSize: 12, lineHeight: 18 },
+  sectionLabel: { color: c.muted, fontFamily: font, fontWeight: "800", fontSize: 11, textTransform: "uppercase", letterSpacing: 0.6, marginTop: 4 },
   chipsWrap: { flexDirection: "row", flexWrap: "wrap", gap: spacing.xs },
-  chip: { minHeight: 36, paddingHorizontal: 13, borderRadius: radius.pill, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(255,255,255,0.08)", borderWidth: 1, borderColor: "rgba(255,255,255,0.16)" },
+  chip: { minHeight: 36, paddingHorizontal: 13, borderRadius: radius.pill, alignItems: "center", justifyContent: "center", backgroundColor: c.surfaceSecondary, borderWidth: 1, borderColor: c.border },
   chipOn: { backgroundColor: LUX.gold, borderColor: LUX.gold },
-  chipText: { color: "#FFFFFF", fontFamily: font, fontWeight: "800", fontSize: 12 },
+  chipText: { color: c.onSurface, fontFamily: font, fontWeight: "800", fontSize: 12 },
   toggleRow: { flexDirection: "row", alignItems: "center", gap: spacing.md, minHeight: 48 },
-  toggleLabel: { color: "#FFFFFF", fontFamily: font, fontWeight: "800", fontSize: 13 },
-  toggleHint: { color: "rgba(255,255,255,0.58)", fontFamily: font, fontWeight: "600", fontSize: 11, marginTop: 1 },
-  prefMeta: { color: "rgba(255,255,255,0.56)", fontFamily: font, fontWeight: "600", fontSize: 11, marginTop: 2 },
+  toggleLabel: { color: c.onSurface, fontFamily: font, fontWeight: "800", fontSize: 13 },
+  toggleHint: { color: c.muted, fontFamily: font, fontWeight: "600", fontSize: 11, marginTop: 1 },
+  prefMeta: { color: c.muted, fontFamily: font, fontWeight: "600", fontSize: 11, marginTop: 2 },
   primaryBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, minHeight: 48, borderRadius: radius.pill, backgroundColor: LUX.gold, marginTop: 4 },
   primaryBtnText: { color: LUX.obsidian, fontFamily: font, fontWeight: "900", fontSize: 14 },
-  softBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, minHeight: 46, borderRadius: radius.pill, backgroundColor: "rgba(255,255,255,0.07)", borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(255,255,255,0.2)" },
-  softBtnText: { color: "#FFFFFF", fontFamily: font, fontWeight: "800", fontSize: 13 },
-  emptyIcon: { width: 78, height: 78, borderRadius: 39, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(226,176,74,0.12)", borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(226,176,74,0.4)", marginBottom: spacing.sm },
-  emptyTitle: { color: "#FFFFFF", fontFamily: font, fontWeight: "900", fontSize: 20, textAlign: "center" },
-  emptySub: { color: "rgba(255,255,255,0.68)", fontFamily: font, fontWeight: "600", fontSize: 13, lineHeight: 19, textAlign: "center", maxWidth: 340, marginBottom: spacing.md },
+  softBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, minHeight: 46, borderRadius: radius.pill, backgroundColor: c.surfaceSecondary, borderWidth: StyleSheet.hairlineWidth, borderColor: c.border },
+  softBtnText: { color: c.onSurface, fontFamily: font, fontWeight: "800", fontSize: 13 },
+  emptyIcon: { width: 78, height: 78, borderRadius: 39, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(226,176,74,0.12)", borderWidth: StyleSheet.hairlineWidth, borderColor: c.border, marginBottom: spacing.sm },
+  emptyTitle: { color: c.onSurface, fontFamily: font, fontWeight: "900", fontSize: 20, textAlign: "center" },
+  emptySub: { color: c.muted, fontFamily: font, fontWeight: "600", fontSize: 13, lineHeight: 19, textAlign: "center", maxWidth: 340, marginBottom: spacing.md },
   emptyBtn: { flexDirection: "row", alignItems: "center", gap: 5, minHeight: 46, paddingHorizontal: 20, borderRadius: radius.pill, backgroundColor: LUX.gold },
   emptyBtnText: { color: LUX.obsidian, fontFamily: font, fontWeight: "900", fontSize: 13 },
-  emptyBtnGhost: { minHeight: 46, paddingHorizontal: 18, borderRadius: radius.pill, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(255,255,255,0.08)", borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(255,255,255,0.24)" },
-  emptyBtnGhostText: { color: "#FFFFFF", fontFamily: font, fontWeight: "800", fontSize: 13 },
+  emptyBtnGhost: { minHeight: 46, paddingHorizontal: 18, borderRadius: radius.pill, alignItems: "center", justifyContent: "center", backgroundColor: c.surfaceSecondary, borderWidth: StyleSheet.hairlineWidth, borderColor: c.border },
+  emptyBtnGhostText: { color: c.onSurface, fontFamily: font, fontWeight: "800", fontSize: 13 },
+  };
 });

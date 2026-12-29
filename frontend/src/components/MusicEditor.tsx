@@ -8,8 +8,7 @@ import { useRealWaveform } from "@/src/components/loopz/useRealWaveform";
 import { Icon } from "@/src/components/ui";
 import { BUILTIN } from "@/src/giftSound";
 import { LiquidGlassBottomSheet } from "@/src/glass";
-import { LUX } from "@/src/liveUI";
-import { font, radius, spacing } from "@/src/theme";
+import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 
 export type MusicLyricLine = { t: number; text: string };
 
@@ -167,6 +166,12 @@ type EditorProps = {
 
 // Universal liquid-glass music editor: waveform trim, gold markers, live preview, lyrics, beat sync,
 // fades/loop/volumes, frame nudges, advanced tools collapsed by default. Same component everywhere.
+function useMusicTheme() {
+  const es = useStyles();
+  const { colors } = useTheme();
+  return { es, colors, th: colors, LUX: { obsidian: colors.onAccent, gold: colors.accent4, muted: colors.muted, pearl: colors.onSurface } };
+}
+
 export function MusicEditor({ visible, track, context, initial, onClose, onConfirm }: EditorProps) {
   const duration = Math.max(0.5, Number(initial?.duration ?? track?.duration ?? 30));
   const ctxMax = Number(initial?.max_clip_sec ?? track?.max_clip_sec ?? MAX_DEFAULT_CTX[context] ?? 30);
@@ -180,6 +185,7 @@ export function MusicEditor({ visible, track, context, initial, onClose, onConfi
   const bars = useMemo(() => realWave.peaks ?? waveHeights(seed, 72), [seed, realWave.peaks]);
   const player = useAudioPlayer(audioSrc);
   const st = useAudioPlayerStatus(player);
+  const { es, colors, th, LUX } = useMusicTheme();
 
   const [start, setStart] = useState(Number(initial?.start_sec ?? track?.start_sec ?? 0));
   const [end, setEnd] = useState(Math.min(duration, Number(initial?.end_sec ?? track?.end_sec ?? Math.min(duration, maxClip))));
@@ -432,7 +438,7 @@ export function MusicEditor({ visible, track, context, initial, onClose, onConfi
   const trackLen = Number(track?.track_duration ?? initial?.track_duration ?? duration);
   const pctPlay = length > 0 ? Math.max(0, Math.min(1, (st.currentTime - start) / length)) : 0;
 
-  const chip = (on: boolean) => [es.chip, on && { backgroundColor: "rgba(212,175,55,0.28)", borderColor: LUX.gold }];
+  const chip = (on: boolean) => [es.chip, on && { backgroundColor: colors.surfaceSecondary, borderColor: colors.accent4 }];
 
   return (
     <LiquidGlassBottomSheet testID="music-editor" visible={visible} onClose={onClose} title="Music editor" maxHeight={0.96}>
@@ -466,7 +472,7 @@ export function MusicEditor({ visible, track, context, initial, onClose, onConfi
                 {bars.map((h, i) => {
                   const barT = ((i + 0.5) / bars.length) * duration;
                   const inside = barT >= start && barT <= end;
-                  return <View key={i} style={[es.bar, { height: Math.round(14 + h * 58), backgroundColor: inside ? LUX.gold : "rgba(245,245,245,0.24)" }]} />;
+                  return <View key={i} style={[es.bar, { height: Math.round(14 + h * 58), backgroundColor: inside ? LUX.gold : th.border }]} />;
                 })}
               </View>
               <View pointerEvents="none" style={[es.selShade, { left: xOf(start), width: Math.max(2, xOf(end) - xOf(start)) }]} />
@@ -560,7 +566,7 @@ export function MusicEditor({ visible, track, context, initial, onClose, onConfi
               {floatLyrics.map((line, i) => (
                 <Pressable key={i} testID={`music-lyric-${i}`} onPress={() => setStartAt(line.t)} style={[es.lyricRow, i === activeLyric && es.lyricRowOn]}>
                   <Text style={es.lyricTime}>{fmtTime(line.t)}</Text>
-                  <Text style={[es.lyricText, i === activeLyric && { color: LUX.gold }]}>{line.text}</Text>
+                  <Text style={[es.lyricText, i === activeLyric && { color: LUX.pearl }]}>{line.text}</Text>
                 </Pressable>
               ))}
             </ScrollView>
@@ -639,13 +645,15 @@ export function MusicEditor({ visible, track, context, initial, onClose, onConfi
   );
 }
 
-const es = StyleSheet.create({
+const useStyles = makeStyles((th) => {
+  const LUX = { obsidian: th.onAccent, gold: th.accent4, muted: th.muted, pearl: th.onSurface, line: th.border, lineSoft: th.border };
+  return {
   trackHead: { flexDirection: "row", alignItems: "center", gap: spacing.md },
   art: { width: 52, height: 52, borderRadius: 14, backgroundColor: "rgba(212,175,55,0.16)", alignItems: "center", justifyContent: "center", borderWidth: StyleSheet.hairlineWidth, borderColor: LUX.line, overflow: "hidden" },
   title: { color: LUX.pearl, fontFamily: font, fontWeight: "900", fontSize: 16 },
   artist: { color: LUX.muted, fontFamily: font, fontSize: 12 },
-  license: { color: LUX.gold, fontFamily: font, fontSize: 11, marginTop: 2 },
-  glass: { borderRadius: radius.lg, borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(212,175,55,0.35)", backgroundColor: "rgba(10,10,10,0.55)", padding: spacing.sm, gap: spacing.xs, overflow: "hidden" },
+  license: { color: LUX.pearl, fontFamily: font, fontSize: 11, marginTop: 2 },
+  glass: { borderRadius: radius.lg, borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(212,175,55,0.35)", backgroundColor: th.surfaceSecondary, padding: spacing.sm, gap: spacing.xs, overflow: "hidden" },
   timesRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 4 },
   time: { color: LUX.pearl, fontFamily: font, fontWeight: "800", fontSize: 13 },
   timeMuted: { color: LUX.muted, fontFamily: font, fontSize: 11 },
@@ -662,22 +670,22 @@ const es = StyleSheet.create({
   markerGrip: { position: "absolute", bottom: 0, width: 24, height: 24, borderRadius: 12, backgroundColor: LUX.gold, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: "rgba(255,255,255,0.5)" },
   gripText: { color: LUX.obsidian, fontFamily: font, fontWeight: "900", fontSize: 11 },
   hint: { color: LUX.muted, fontFamily: font, fontSize: 11, lineHeight: 15 },
-  progressTrack: { height: 3, borderRadius: 2, backgroundColor: "rgba(245,245,245,0.14)", marginHorizontal: 4, overflow: "hidden" },
+  progressTrack: { height: 3, borderRadius: 2, backgroundColor: th.border, marginHorizontal: 4, overflow: "hidden" },
   progressFill: { height: 3, backgroundColor: LUX.gold },
   controlsRow: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: spacing.sm },
   playBtn: { width: 48, height: 48, borderRadius: 24, backgroundColor: LUX.gold, alignItems: "center", justifyContent: "center" },
-  ctrlBtn: { minHeight: 40, borderRadius: 20, paddingHorizontal: spacing.md, flexDirection: "row", alignItems: "center", gap: 5, backgroundColor: "rgba(245,245,245,0.08)", borderWidth: StyleSheet.hairlineWidth, borderColor: LUX.lineSoft },
+  ctrlBtn: { minHeight: 40, borderRadius: 20, paddingHorizontal: spacing.md, flexDirection: "row", alignItems: "center", gap: 5, backgroundColor: th.surfaceSecondary, borderWidth: StyleSheet.hairlineWidth, borderColor: LUX.lineSoft },
   ctrlText: { color: LUX.pearl, fontFamily: font, fontWeight: "700", fontSize: 12 },
   rowWrap: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
-  chip: { minHeight: 36, paddingHorizontal: spacing.md, borderRadius: 18, alignItems: "center", justifyContent: "center", borderWidth: StyleSheet.hairlineWidth, borderColor: LUX.lineSoft, backgroundColor: "rgba(245,245,245,0.06)" },
+  chip: { minHeight: 36, paddingHorizontal: spacing.md, borderRadius: 18, alignItems: "center", justifyContent: "center", borderWidth: StyleSheet.hairlineWidth, borderColor: LUX.lineSoft, backgroundColor: th.surfaceSecondary },
   chipText: { color: LUX.muted, fontFamily: font, fontWeight: "700", fontSize: 12 },
   timeGrid: { flexDirection: "row", gap: spacing.sm },
-  fieldLabel: { color: LUX.gold, fontFamily: font, fontWeight: "800", fontSize: 10, letterSpacing: 1.1 },
+  fieldLabel: { color: LUX.pearl, fontFamily: font, fontWeight: "800", fontSize: 10, letterSpacing: 1.1 },
   timeInputRow: { flexDirection: "row", alignItems: "center", gap: 4, marginTop: 4 },
-  timeInput: { flex: 1, height: 42, borderRadius: 12, borderWidth: StyleSheet.hairlineWidth, borderColor: LUX.line, backgroundColor: "rgba(10,10,10,0.5)", color: LUX.pearl, fontFamily: font, fontWeight: "700", fontSize: 14, paddingHorizontal: spacing.sm },
-  frameBtn: { minWidth: 36, height: 42, paddingHorizontal: 6, borderRadius: 12, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(245,245,245,0.08)", borderWidth: StyleSheet.hairlineWidth, borderColor: LUX.lineSoft },
+  timeInput: { flex: 1, height: 42, borderRadius: 12, borderWidth: StyleSheet.hairlineWidth, borderColor: LUX.line, backgroundColor: th.surfaceTertiary, color: LUX.pearl, fontFamily: font, fontWeight: "700", fontSize: 14, paddingHorizontal: spacing.sm },
+  frameBtn: { minWidth: 36, height: 42, paddingHorizontal: 6, borderRadius: 12, alignItems: "center", justifyContent: "center", backgroundColor: th.surfaceSecondary, borderWidth: StyleSheet.hairlineWidth, borderColor: LUX.lineSoft },
   frameText: { color: LUX.pearl, fontFamily: font, fontWeight: "700", fontSize: 10 },
-  lyricsBox: { borderRadius: radius.lg, borderWidth: StyleSheet.hairlineWidth, borderColor: LUX.lineSoft, backgroundColor: "rgba(10,10,10,0.38)", padding: spacing.md, gap: 6 },
+  lyricsBox: { borderRadius: radius.lg, borderWidth: StyleSheet.hairlineWidth, borderColor: LUX.lineSoft, backgroundColor: th.surfaceSecondary, padding: spacing.md, gap: 6 },
   lyricsEmpty: { color: LUX.muted, fontFamily: font, fontSize: 12, lineHeight: 17 },
   lyricRow: { flexDirection: "row", gap: spacing.sm, paddingVertical: 4, borderRadius: 8, paddingHorizontal: 6 },
   lyricRowOn: { backgroundColor: "rgba(212,175,55,0.14)" },
@@ -686,19 +694,20 @@ const es = StyleSheet.create({
   advToggle: { minHeight: 48, borderRadius: 16, borderWidth: StyleSheet.hairlineWidth, borderColor: LUX.line, backgroundColor: "rgba(212,175,55,0.08)", paddingHorizontal: spacing.md, flexDirection: "row", alignItems: "center", gap: spacing.sm },
   advTitle: { color: LUX.pearl, fontFamily: font, fontWeight: "800", fontSize: 13 },
   advMeta: { flex: 1, color: LUX.muted, fontFamily: font, fontSize: 10 },
-  advBox: { borderRadius: radius.lg, borderWidth: StyleSheet.hairlineWidth, borderColor: LUX.lineSoft, backgroundColor: "rgba(10,10,10,0.45)", padding: spacing.md, gap: spacing.sm },
+  advBox: { borderRadius: radius.lg, borderWidth: StyleSheet.hairlineWidth, borderColor: LUX.lineSoft, backgroundColor: th.surfaceSecondary, padding: spacing.md, gap: spacing.sm },
   switchRow: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
-  switchBtn: { minHeight: 40, borderRadius: 14, paddingHorizontal: spacing.md, flexDirection: "row", alignItems: "center", gap: 6, borderWidth: StyleSheet.hairlineWidth, borderColor: LUX.lineSoft, backgroundColor: "rgba(245,245,245,0.06)" },
+  switchBtn: { minHeight: 40, borderRadius: 14, paddingHorizontal: spacing.md, flexDirection: "row", alignItems: "center", gap: 6, borderWidth: StyleSheet.hairlineWidth, borderColor: LUX.lineSoft, backgroundColor: th.surfaceSecondary },
   switchOn: { borderColor: LUX.gold, backgroundColor: "rgba(212,175,55,0.16)" },
   switchText: { color: LUX.muted, fontFamily: font, fontWeight: "700", fontSize: 12 },
   bpmRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: spacing.sm },
   bpmLabel: { flex: 1, color: LUX.muted, fontFamily: font, fontSize: 11 },
-  bpmInput: { width: 54, height: 40, borderRadius: 12, borderWidth: StyleSheet.hairlineWidth, borderColor: LUX.line, backgroundColor: "rgba(10,10,10,0.5)", color: LUX.pearl, fontFamily: font, fontWeight: "800", fontSize: 13, textAlign: "center" },
-  warn: { color: "#FFB4A8", fontFamily: font, fontSize: 12, lineHeight: 17 },
-  saved: { color: "#B8F5C0", fontFamily: font, fontSize: 12 },
+  bpmInput: { width: 54, height: 40, borderRadius: 12, borderWidth: StyleSheet.hairlineWidth, borderColor: LUX.line, backgroundColor: th.surfaceTertiary, color: LUX.pearl, fontFamily: font, fontWeight: "800", fontSize: 13, textAlign: "center" },
+  warn: { color: th.error, fontFamily: font, fontSize: 12, lineHeight: 17 },
+  saved: { color: th.success, fontFamily: font, fontSize: 12 },
   footerRow: { flexDirection: "row", gap: spacing.sm },
-  secondaryBtn: { flex: 1, minHeight: 50, borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth, borderColor: LUX.line, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, backgroundColor: "rgba(245,245,245,0.08)" },
+  secondaryBtn: { flex: 1, minHeight: 50, borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth, borderColor: LUX.line, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, backgroundColor: th.surfaceSecondary },
   secondaryText: { color: LUX.pearl, fontFamily: font, fontWeight: "800", fontSize: 13 },
   confirmBtn: { flex: 1.4, minHeight: 50, borderRadius: radius.md, backgroundColor: LUX.gold, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6 },
   confirmText: { color: LUX.obsidian, fontFamily: font, fontWeight: "900", fontSize: 14 },
+  };
 });

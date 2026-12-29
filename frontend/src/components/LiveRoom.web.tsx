@@ -2,7 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 
 import { api } from "@/src/api";
+import { useTheme } from "@/src/theme";
 import type { LiveRoomProps } from "@/src/components/LiveRoom";
+import { setLiveAudio } from "@/src/giftSound";
 import { autoGuard, qualityName } from "@/src/smartStream";
 import { getMixer, useMixer } from "@/src/liveMixer";
 import { getTiles, setMediaConnected, setQuality, setSpeaking, someoneSpeaking, subscribeTiles } from "@/src/liveTiles";
@@ -13,6 +15,7 @@ import { loadVideoQuality, qualityOptions, readSenderStats, readViewerStats, Str
 
 // Web / desktop browser (Mac or PC): real-time video + voice with LiveKit, including screen sharing.
 export function LiveRoom({ roomType, id, video, muted, cameraOff, screenShare, hostId, screenShareAudio = true, screenLayout, screenSpotlight, keepCamera = true, style, onStatus, onStats, secondary, noMain }: LiveRoomProps) {
+  const { colors } = useTheme();
   const [audioBlocked, setAudioBlocked] = useState(false);
   const optsRef = useRef({ layout: screenLayout, spotlight: screenSpotlight ?? null, keepCamera, screenAudio: screenShareAudio });
   optsRef.current = { layout: screenLayout, spotlight: screenSpotlight ?? null, keepCamera, screenAudio: screenShareAudio };
@@ -31,6 +34,8 @@ export function LiveRoom({ roomType, id, video, muted, cameraOff, screenShare, h
     let timer: any = null;
     const cleanups: (() => void)[] = [];
     onStatus?.("connecting");
+    // While a live or call room is open, effect sounds stay softer and duck under active speakers.
+    if (!secondary) setLiveAudio(true);
     (async () => {
       try {
         const lk = await import("livekit-client");
@@ -106,7 +111,7 @@ export function LiveRoom({ roomType, id, video, muted, cameraOff, screenShare, h
         if (alive) onStatus?.("unavailable");
       }
     })();
-    return () => { alive = false; clearInterval(timer); cleanups.forEach((f) => f()); if (!secondary) { setMediaConnected(false); setSpeaking([]); detachVision(); setCamTrack(null); } room?.disconnect(); roomRef.current = null; };
+    return () => { alive = false; clearInterval(timer); cleanups.forEach((f) => f()); if (!secondary) { setLiveAudio(false); setMediaConnected(false); setSpeaking([]); detachVision(); setCamTrack(null); } room?.disconnect(); roomRef.current = null; };
   }, [roomType, id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => { if (publishRef.current) roomRef.current?.localParticipant.setMicrophoneEnabled(!muted).catch(() => {}); }, [muted]);
@@ -140,8 +145,8 @@ export function LiveRoom({ roomType, id, video, muted, cameraOff, screenShare, h
       <View ref={holder} style={style} pointerEvents="none" />
       {audioBlocked && (
         <Pressable testID="live-tap-for-sound" onPress={() => roomRef.current?.startAudio?.().then(() => setAudioBlocked(false)).catch(() => {})}
-          style={{ position: "absolute", alignSelf: "center", bottom: "32%", backgroundColor: "rgba(12,10,6,0.8)", borderColor: "#F5C24A", borderWidth: 1, borderRadius: 22, paddingHorizontal: 18, minHeight: 44, justifyContent: "center", zIndex: 40 }}>
-          <Text style={{ color: "#FFFFFF", fontWeight: "800" }}>🔊 Tap for sound</Text>
+          style={{ position: "absolute", alignSelf: "center", bottom: "32%", backgroundColor: colors.surface, borderColor: colors.accent4, borderWidth: 1, borderRadius: 22, paddingHorizontal: 18, minHeight: 44, justifyContent: "center", zIndex: 40 }}>
+          <Text style={{ color: colors.onSurface, fontWeight: "800" }}>🔊 Tap for sound</Text>
         </Pressable>
       )}
     </>

@@ -50,7 +50,7 @@ import { clearCameraError, focusAt, getLiveCamera, previewZoomProp, resetLiveCam
 import { CameraAssist, CameraPickerSheet } from "@/src/components/live/CameraAssist";
 import { enqueueSpeak, stopSpeaking } from "@/src/speech";
 import { SoundBoard, useSoundSetup } from "@/src/components/SoundBoard";
-import { PAD_MAX_MS, playSound, setGiftSoundOverrides, SoundRef, stopSound } from "@/src/giftSound";
+import { PAD_MAX_MS, playSound, setGiftSoundOverrides, SoundRef, stopSound, stopSounds } from "@/src/giftSound";
 import { GoldRibbon } from "@/src/components/GoldRibbon";
 import { ViewersSheet } from "@/src/components/ViewersSheet";
 import { FollowersSheet } from "@/src/components/FollowersSheet";
@@ -309,7 +309,7 @@ export default function StreamScreen() {
   }, [lv?.sounds]);
   const giftSoundsKey = JSON.stringify(lv?.gift_sounds ?? {});
   useEffect(() => { setGiftSoundOverrides(lv?.gift_sounds); }, [giftSoundsKey]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => () => setGiftSoundOverrides({}), []);
+  useEffect(() => () => { stopSounds(); setGiftSoundOverrides({}); }, []);
 
   // Host (no real-time video server): send small camera snapshots back-to-back (2-3 a second)
   // instead of on a fixed 1s timer, so viewers see the streamer with much less delay.
@@ -660,8 +660,8 @@ export default function StreamScreen() {
           return (
             <Pressable key={m.id ?? "auto"} testID={`mode-${m.id ?? "auto"}`} accessibilityState={{ selected: on }} onPress={() => { setSheet(null); pickMode(m.id as LiveMode | null); }}
               style={[s.modeChip, on && s.modeChipOn]}>
-              <Icon name={m.icon as any} size={14} color={on ? LUX.gold : LUX.pearl} />
-              <Text style={[s.modeText, on && { color: LUX.gold }]}>{m.label}</Text>
+              <Icon name={m.icon as any} size={14} color={on ? colors.onGold : colors.onSurface} />
+              <Text style={[s.modeText, on && { color: colors.onGold }]}>{m.label}</Text>
             </Pressable>
           );
         })}
@@ -748,27 +748,27 @@ export default function StreamScreen() {
       {/* Visible ScreenCast indicator: stays on screen throughout the broadcast; viewers can expand locally. */}
       {scActive && mode !== "clean" && (
         <View testID="screencast-indicator" style={[s.scPill, { top: full ? insets.top + 64 : headerH + spacing.xs }]}>
-          <ScreenCastIcon size={20} color={LUX.gold} />
+          <ScreenCastIcon size={20} color={colors.onSurface} />
           <Text testID="screencast-indicator-text" numberOfLines={1} style={s.scPillText}>
             ScreenCast{scActiveShares.length > 1 ? ` · ${scActiveShares.length}` : (scActiveShares[0]?.user_id !== st?.host.user_id ? ` · @${scActiveShares[0]?.username || scActiveShares[0]?.name || "guest"}` : "")}{expandedScreen ? " · Expanded" : ""}
           </Text>
           {!myScActive && (
             <Pressable testID="screencast-expand-button" accessibilityRole="button" accessibilityLabel={expandedScreen ? "Exit full-screen ScreenCast" : "Expand ScreenCast to full screen"} onPress={() => setExpandedScreen((v) => !v)} style={s.scPillBtn}>
-              <Icon name={expandedScreen ? "contract-outline" : "expand-outline"} size={14} color={LUX.obsidian} />
+              <Icon name={expandedScreen ? "contract-outline" : "expand-outline"} size={14} color={colors.onGold} />
               <Text style={s.scPillBtnText}>{expandedScreen ? "Exit" : "Expand"}</Text>
             </Pressable>
           )}
           {myScActive && (
-            <Pressable testID="screencast-quick-stop" accessibilityRole="button" accessibilityLabel="Stop ScreenCast" onPress={quickStopScreenCast} style={[s.scPillBtn, { backgroundColor: "#B4475B" }]}>
-              <Icon name="stop-circle-outline" size={14} color="#FFFFFF" />
-              <Text style={[s.scPillBtnText, { color: "#FFFFFF" }]}>Stop</Text>
+            <Pressable testID="screencast-quick-stop" accessibilityRole="button" accessibilityLabel="Stop ScreenCast" onPress={quickStopScreenCast} style={[s.scPillBtn, { backgroundColor: colors.error }]}>
+              <Icon name="stop-circle-outline" size={14} color={colors.onError} />
+              <Text style={[s.scPillBtnText, { color: colors.onError }]}>Stop</Text>
             </Pressable>
           )}
         </View>
       )}
       {expandedScreen && scActive && mode !== "clean" && (
         <Pressable testID="screencast-exit-local-full" accessibilityRole="button" accessibilityLabel="Exit expanded ScreenCast" onPress={() => setExpandedScreen(false)} hitSlop={12} style={[s.scExitFull, { bottom: insets.bottom + 86 }]}>
-          <Icon name="contract-outline" size={16} color={LUX.pearl} />
+          <Icon name="contract-outline" size={16} color={colors.onSurface} />
           <Text style={s.scExitFullText}>Exit expanded view</Text>
         </Pressable>
       )}
@@ -801,9 +801,9 @@ export default function StreamScreen() {
             ended={<View style={{ flexDirection: "row", gap: spacing.sm, alignItems: "center" }}>
               <Text testID="stream-ended" style={s.ended}>Stream ended</Text>
               {isHost && (
-                <Pressable testID="stream-save-to-page" style={[s.ended, { backgroundColor: LUX.gold }]} onPress={async () => {
+                <Pressable testID="stream-save-to-page" style={[s.ended, { backgroundColor: colors.accent4 }]} onPress={async () => {
                   try { await api(`/streams/${id}/save`, { method: "POST", body: {} }); toast("Your live is on your page"); qc.invalidateQueries({ queryKey: ["user-posts"] }); } catch (e: any) { toast(e.message); }
-                }}><Text style={{ color: LUX.obsidian, fontFamily: font, fontWeight: "800" }}>Post to my page</Text></Pressable>
+                }}><Text style={{ color: colors.onGold, fontFamily: font, fontWeight: "800" }}>Post to my page</Text></Pressable>
               )}
             </View>} />
         </View>
@@ -865,7 +865,7 @@ export default function StreamScreen() {
       {isHost && <FollowersSheet sid={id} visible={followersOpen} onClose={() => setFollowersOpen(false)} />}
       {!!lv?.offstream_call && (
         <View testID="offstream-call-banner" style={[s.shout, { top: headerH + 56 }]}>
-          <Icon name="call" size={18} color={LUX.pearl} />
+          <Icon name="call" size={18} color={colors.onSurface} />
           <Text style={s.shoutText}>{isHost ? "On an off-stream call · viewers only hear you" : "Streamer is on a private call · you only hear the streamer"}</Text>
           {isHost && !!lv.host_call_id && (
             <Pressable testID="host-end-call" hitSlop={12} style={{ minHeight: 44, minWidth: 44, justifyContent: "center", alignItems: "center" }} onPress={() => api(`/calls/${lv.host_call_id}/end`, { method: "POST" }).then(() => lv && toast("Call ended")).catch((e) => toast(e.message))}>
@@ -886,10 +886,10 @@ export default function StreamScreen() {
       {mode === "clean" ? null : full ? (isLive ? (
         <View testID="full-screen-chat-bar" style={[s.bar, { paddingBottom: insets.bottom + spacing.sm }]}>
           <View style={s.inputWrap}>
-            <TextInput testID="stream-chat-input" style={s.input} placeholder={lv?.subs_only_chat && !isHost ? "★ Subscribers-only chat" : "Say something…"} placeholderTextColor={LUX.muted}
+            <TextInput testID="stream-chat-input" style={s.input} placeholder={lv?.subs_only_chat && !isHost ? "★ Subscribers-only chat" : "Say something…"} placeholderTextColor={colors.muted}
               value={text} onChangeText={setText} onSubmitEditing={send} editable={!!isLive} returnKeyType="send" />
             {!!text.trim() && (
-              <Pressable testID="stream-chat-send" accessibilityLabel="Send message" onPress={send} hitSlop={6} style={s.sendIn}><Icon name="arrow-up" size={16} color={LUX.obsidian} /></Pressable>
+              <Pressable testID="stream-chat-send" accessibilityLabel="Send message" onPress={send} hitSlop={6} style={s.sendIn}><Icon name="arrow-up" size={16} color={colors.onGold} /></Pressable>
             )}
           </View>
         </View>
@@ -900,10 +900,10 @@ export default function StreamScreen() {
       ) : F.bar ? (
         <View testID="live-bottom-bar" style={[s.bar, { paddingBottom: insets.bottom + spacing.sm }]}>
           <View style={s.inputWrap}>
-            <TextInput testID="stream-chat-input" style={s.input} placeholder={lv?.subs_only_chat && !isHost ? "★ Subscribers-only chat" : "Say something…"} placeholderTextColor={LUX.muted}
+            <TextInput testID="stream-chat-input" style={s.input} placeholder={lv?.subs_only_chat && !isHost ? "★ Subscribers-only chat" : "Say something…"} placeholderTextColor={colors.muted}
               value={text} onChangeText={setText} onSubmitEditing={send} editable={!!isLive} returnKeyType="send" />
             {!!text.trim() && (
-              <Pressable testID="stream-chat-send" accessibilityLabel="Send message" onPress={send} hitSlop={6} style={s.sendIn}><Icon name="arrow-up" size={16} color={LUX.obsidian} /></Pressable>
+              <Pressable testID="stream-chat-send" accessibilityLabel="Send message" onPress={send} hitSlop={6} style={s.sendIn}><Icon name="arrow-up" size={16} color={colors.onGold} /></Pressable>
             )}
           </View>
           {!!myGuest && !myGuest.audio_only && (
@@ -918,13 +918,13 @@ export default function StreamScreen() {
           )}
           {!isHost && isLive && quick && (
             <Pressable testID="quick-combo-button" accessibilityLabel={`Send ${quick.g.name} again`} onPress={() => sendGift(quick.g, "")} style={s.quick}>
-              <Icon name={quick.g.icon as any} size={14} color={LUX.obsidian} />
+              <Icon name={quick.g.icon as any} size={14} color={colors.onGold} />
               <Text style={s.quickText}>x{quick.n + 1}</Text>
             </Pressable>
           )}
           {isLive && mode !== "cinematic" && <LiveLikes sid={id} likes={lv?.likes ?? 0} canLike={!isHost} inline />}
           {!isHost && isLive && !user?.is_minor && (
-            <GlassButton testID="open-gift-sheet" icon="gift" label="Send a gift" size={44} tint={LUX.obsidian} onPress={() => { setGiftTo(null); setGiftOpen(true); }} style={{ backgroundColor: LUX.gold, borderColor: LUX.gold }} />
+            <GlassButton testID="open-gift-sheet" icon="gift" label="Send a gift" size={44} tint={colors.onGold} onPress={() => { setGiftTo(null); setGiftOpen(true); }} style={{ backgroundColor: colors.accent4, borderColor: colors.accent4 }} />
           )}
           {isLive && !isHost && <GlassButton testID="viewer-full-screen-button" icon="expand-outline" label="Full screen: hide everything except chat" size={44} onPress={() => setFullView(true)} />}
           <GlassButton testID="stream-share-button" icon="share-outline" label="Share live" size={44} onPress={shareLive} />
@@ -933,7 +933,7 @@ export default function StreamScreen() {
         // Cinematic Mode keeps gifting and likes one tap away; chat stays hidden.
         <View testID="cinematic-bar" style={[s.bar, { paddingBottom: insets.bottom + spacing.sm, justifyContent: "flex-end" }]}>
           <LiveLikes sid={id} likes={lv?.likes ?? 0} canLike inline />
-          {!user?.is_minor && <GlassButton testID="open-gift-sheet" icon="gift" label="Send a gift" size={44} tint={LUX.obsidian} onPress={() => { setGiftTo(null); setGiftOpen(true); }} style={{ backgroundColor: LUX.gold, borderColor: LUX.gold }} />}
+          {!user?.is_minor && <GlassButton testID="open-gift-sheet" icon="gift" label="Send a gift" size={44} tint={colors.onGold} onPress={() => { setGiftTo(null); setGiftOpen(true); }} style={{ backgroundColor: colors.accent4, borderColor: colors.accent4 }} />}
         </View>
       ) : null}
 
@@ -947,17 +947,21 @@ export default function StreamScreen() {
       {isHost && <PollSheet sid={id} visible={pollOpen} onClose={() => setPollOpen(false)} onStarted={() => live.refetch()} />}
       <MixerSheet visible={mixerOpen} onClose={() => setMixerOpen(false)} role={isHost ? "host" : "viewer"} />
       {isLive && !isHost && !lv?.paused && ((lv as any)?.host_reconnecting ?? (st as any)?.host_reconnecting) && (
-        <View testID="host-reconnecting-banner" style={[s.video, s.paused]} pointerEvents="none">
-          <ActivityIndicator color={LUX.pearl} size="large" />
-          <Text style={s.pausedTitle}>Reconnecting…</Text>
-          <Text style={s.pausedSub}>The streamer&apos;s connection dropped for a moment. Hang tight, the live will pick up right where it left off.</Text>
+        <View testID="host-reconnecting-banner" style={[s.video, s.notice]} pointerEvents="none">
+          <View style={s.noticeCard}>
+            <ActivityIndicator color={LUX.pearl} size="large" />
+            <Text style={s.noticeTitle}>Reconnecting…</Text>
+            <Text style={s.noticeSub}>The streamer&apos;s connection dropped for a moment. Hang tight, the live will pick up right where it left off.</Text>
+          </View>
         </View>
       )}
       {isLive && !isHost && !lv?.paused && !currentFrame && ((st as any)?.media_trouble || ((st as any)?.media_ready && viewerMedia === "unavailable")) && (
-        <View testID="live-trouble-banner" style={[s.video, s.paused]} pointerEvents="none">
-          <Icon name="videocam-off" size={48} color={LUX.pearl} />
-          <Text style={s.pausedTitle}>Live video is having trouble</Text>
-          <Text style={s.pausedSub}>We&apos;re working on it. Chat and gifts still work, and the video will come back on its own.</Text>
+        <View testID="live-trouble-banner" style={[s.video, s.notice]} pointerEvents="none">
+          <View style={s.noticeCard}>
+            <Icon name="videocam-off" size={48} color={LUX.pearl} />
+            <Text style={s.noticeTitle}>Live video is having trouble</Text>
+            <Text style={s.noticeSub}>We&apos;re working on it. Chat and gifts still work, and the video will come back on its own.</Text>
+          </View>
         </View>
       )}
       {isLive && lv?.paused && !isHost && (
@@ -965,7 +969,7 @@ export default function StreamScreen() {
           <View style={{ position: "absolute", top: insets.top + spacing.sm, left: spacing.md }}>
             <GlassButton testID="stream-paused-close" icon="close" label="Close" size={44} onPress={close} />
           </View>
-          <Icon name={lv.paused_reason === "background" || lv.paused_reason === "away" ? "pause-circle" : "shield-checkmark"} size={56} color={LUX.pearl} />
+          <Icon name={lv.paused_reason === "background" || lv.paused_reason === "away" ? "pause-circle" : "shield-checkmark"} size={56} color={colors.onSurface} />
           <Text style={s.pausedTitle}>{lv.paused_reason === "background" || lv.paused_reason === "away" ? "Stream paused" : "Paused for safety"}</Text>
           <Text style={s.pausedSub}>{lv.paused_reason === "background" || lv.paused_reason === "away" ? `${st?.host.name} stepped away. Hang tight, they will be right back.` : "This live is paused for a moment."}</Text>
         </View>
@@ -977,11 +981,11 @@ export default function StreamScreen() {
             <GlassButton testID="host-paused-close" icon="close" label="Minimize livestream" size={44} onPress={close} />
             <Pressable testID="host-paused-end-top" accessibilityRole="button" accessibilityLabel="End Live" onPress={() => openSheet("end")}
               style={({ pressed }) => [s.endLivePill, pressed && { opacity: 0.75 }]}>
-              <Icon name="power" size={16} color={LUX.pearl} />
+              <Icon name="power" size={16} color={colors.onLive} />
               <Text style={s.endLivePillText}>End Live</Text>
             </Pressable>
           </View>
-          <Icon name={pausedIsNudity ? "warning" : pausedIsMinor ? "shield-checkmark" : "pause-circle"} size={56} color={pausedIsNudity ? LUX.gold : LUX.pearl} />
+          <Icon name={pausedIsNudity ? "warning" : pausedIsMinor ? "shield-checkmark" : "pause-circle"} size={56} color={colors.onSurface} />
           <Text style={s.pausedTitle}>{pausedIsNudity ? "Warning: nudity detected" : pausedIsMinor ? "Live paused for child safety" : "Stream paused"}</Text>
           <Text style={s.pausedSub}>
             {pausedIsNudity ? "Nudity is not allowed on VlBΞ. Your live is paused and your account will be banned for 24 hours. A second strike means a permanent ban."
@@ -1010,7 +1014,7 @@ export default function StreamScreen() {
       {isLive && isHost && lv?.paused && keepPaused && !full && mode !== "clean" && (
         <Pressable testID="host-paused-reopen" accessibilityRole="button" accessibilityLabel="Paused. Open pause options" onPress={() => setKeepPaused(false)}
           style={[s.pausedPill, { top: headerH + spacing.sm }]}>
-          <Icon name="pause-circle" size={16} color={LUX.gold} />
+          <Icon name="pause-circle" size={16} color={colors.onSurface} />
           <Text style={s.pausedPillText}>Paused · Resume options</Text>
         </Pressable>
       )}
@@ -1058,57 +1062,61 @@ export default function StreamScreen() {
   );
 }
 
-const useStyles = makeStyles(() => ({
-  root: { flex: 1, backgroundColor: LUX.obsidian },
+const useStyles = makeStyles((c) => ({
+  root: { flex: 1, backgroundColor: c.surface },
   video: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0 },
-  tileCamera: { position: "absolute", overflow: "hidden", backgroundColor: "#0A0A0A" },
+  tileCamera: { position: "absolute", overflow: "hidden", backgroundColor: c.surface },
   glassSheen: { backgroundColor: "rgba(212,175,55,0.05)" },
   grad: { position: "absolute", left: 0, right: 0 },
   middle: { flex: 1, flexDirection: "row", paddingHorizontal: spacing.md, paddingTop: spacing.sm, gap: spacing.sm },
   left: { flex: 1, minWidth: 0, justifyContent: "space-between", paddingBottom: spacing.xs },
-  paused: { backgroundColor: "rgba(10,10,10,0.72)", alignItems: "center", justifyContent: "center", gap: spacing.sm, padding: spacing.xl },
-  pausedTitle: { color: LUX.pearl, fontFamily: font, fontWeight: "800", fontSize: 20 },
-  pausedSub: { color: LUX.muted, fontFamily: font, fontSize: 14, textAlign: "center" },
-  resumeBtn: { marginTop: spacing.md, backgroundColor: LUX.pearl, borderRadius: radius.pill, paddingHorizontal: spacing.xl, height: 48, justifyContent: "center" },
-  resumeText: { color: LUX.obsidian, fontFamily: font, fontWeight: "800", fontSize: 15 },
+  paused: { backgroundColor: c.surface, alignItems: "center", justifyContent: "center", gap: spacing.sm, padding: spacing.xl },
+  notice: { alignItems: "center", justifyContent: "center", padding: spacing.xl },
+  noticeCard: { maxWidth: 420, alignItems: "center", gap: spacing.sm, paddingHorizontal: spacing.xl, paddingVertical: spacing.lg, borderRadius: radius.lg, backgroundColor: LUX.glassStrong, borderWidth: StyleSheet.hairlineWidth, borderColor: LUX.line },
+  noticeTitle: { color: LUX.pearl, fontFamily: font, fontWeight: "800", fontSize: 20, textAlign: "center" },
+  noticeSub: { color: LUX.muted, fontFamily: font, fontSize: 14, textAlign: "center" },
+  pausedTitle: { color: c.onSurface, fontFamily: font, fontWeight: "800", fontSize: 20 },
+  pausedSub: { color: c.muted, fontFamily: font, fontSize: 14, textAlign: "center" },
+  resumeBtn: { marginTop: spacing.md, backgroundColor: c.accent4, borderRadius: radius.pill, paddingHorizontal: spacing.xl, height: 48, justifyContent: "center" },
+  resumeText: { color: c.onGold, fontFamily: font, fontWeight: "800", fontSize: 15 },
   pausedTop: { position: "absolute", left: spacing.md, right: spacing.md, flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
-  endLivePill: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 44, paddingHorizontal: 16, borderRadius: 22, backgroundColor: LUX.live, borderWidth: 1, borderColor: "rgba(255,200,200,0.45)" },
-  endLivePillText: { color: LUX.pearl, fontFamily: font, fontWeight: "800", fontSize: 14 },
-  pausedNote: { color: LUX.gold, fontFamily: font, fontSize: 12, fontWeight: "700", textAlign: "center" },
+  endLivePill: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 44, paddingHorizontal: 16, borderRadius: 22, backgroundColor: c.live, borderWidth: 1, borderColor: c.live },
+  endLivePillText: { color: c.onLive, fontFamily: font, fontWeight: "800", fontSize: 14 },
+  pausedNote: { color: c.onSurface, fontFamily: font, fontSize: 12, fontWeight: "700", textAlign: "center" },
   pausedActions: { width: "100%", maxWidth: 340, gap: spacing.sm, marginTop: spacing.md },
-  pausedPrimary: { minHeight: 50, borderRadius: 25, backgroundColor: LUX.gold, alignItems: "center", justifyContent: "center" },
-  pausedPrimaryText: { color: LUX.obsidian, fontFamily: font, fontWeight: "900", fontSize: 15 },
-  pausedEnd: { minHeight: 50, borderRadius: 25, backgroundColor: LUX.live, alignItems: "center", justifyContent: "center" },
-  pausedEndText: { color: LUX.pearl, fontFamily: font, fontWeight: "800", fontSize: 15 },
-  pausedPill: { position: "absolute", alignSelf: "center", flexDirection: "row", alignItems: "center", gap: 6, minHeight: 36, paddingHorizontal: 14, borderRadius: 18, backgroundColor: LUX.glassStrong, borderWidth: 1, borderColor: LUX.line, zIndex: 25 },
-  pausedPillText: { color: LUX.gold, fontFamily: font, fontWeight: "800", fontSize: 12 },
-  scPill: { position: "absolute", alignSelf: "center", flexDirection: "row", alignItems: "center", gap: 6, minHeight: 36, maxWidth: "88%", paddingLeft: 10, paddingRight: 6, borderRadius: 18, backgroundColor: LUX.glassStrong, borderWidth: 1, borderColor: "rgba(245,194,74,0.6)", zIndex: 35 },
-  scPillText: { color: LUX.gold, fontFamily: font, fontWeight: "800", fontSize: 12, flexShrink: 1 },
-  scPillBtn: { flexDirection: "row", alignItems: "center", gap: 4, minHeight: 28, paddingHorizontal: 10, borderRadius: 14, backgroundColor: LUX.gold },
-  scPillBtnText: { color: LUX.obsidian, fontFamily: font, fontWeight: "900", fontSize: 11 },
-  scExitFull: { position: "absolute", alignSelf: "center", flexDirection: "row", alignItems: "center", gap: 6, minHeight: 40, paddingHorizontal: 16, borderRadius: 20, backgroundColor: LUX.glassStrong, borderWidth: 1, borderColor: LUX.line, zIndex: 36 },
-  scExitFullText: { color: LUX.pearl, fontFamily: font, fontWeight: "800", fontSize: 12 },
-  quick: { flexDirection: "row", alignItems: "center", gap: 3, height: 44, paddingHorizontal: spacing.sm, borderRadius: 22, backgroundColor: LUX.gold },
-  quickText: { color: LUX.obsidian, fontFamily: font, fontWeight: "900", fontSize: 13 },
-  ended: { color: LUX.pearl, fontFamily: font, fontWeight: "700", backgroundColor: LUX.glass, paddingHorizontal: spacing.sm, paddingVertical: 3, borderRadius: radius.sm, overflow: "hidden" },
-  gsPreview: { position: "absolute", width: 90, height: 140, borderRadius: 14, overflow: "hidden", borderWidth: 1, borderColor: LUX.line },
-  gsLabel: { position: "absolute", bottom: 0, left: 0, right: 0, textAlign: "center", color: LUX.pearl, fontSize: 10, fontWeight: "800", backgroundColor: "rgba(10,10,10,0.6)", paddingVertical: 2 },
+  pausedPrimary: { minHeight: 50, borderRadius: 25, backgroundColor: c.accent4, alignItems: "center", justifyContent: "center" },
+  pausedPrimaryText: { color: c.onGold, fontFamily: font, fontWeight: "900", fontSize: 15 },
+  pausedEnd: { minHeight: 50, borderRadius: 25, backgroundColor: c.live, alignItems: "center", justifyContent: "center" },
+  pausedEndText: { color: c.onLive, fontFamily: font, fontWeight: "800", fontSize: 15 },
+  pausedPill: { position: "absolute", alignSelf: "center", flexDirection: "row", alignItems: "center", gap: 6, minHeight: 36, paddingHorizontal: 14, borderRadius: 18, backgroundColor: c.surface, borderWidth: 1, borderColor: c.accent4, zIndex: 25 },
+  pausedPillText: { color: c.onSurface, fontFamily: font, fontWeight: "800", fontSize: 12 },
+  scPill: { position: "absolute", alignSelf: "center", flexDirection: "row", alignItems: "center", gap: 6, minHeight: 36, maxWidth: "88%", paddingLeft: 10, paddingRight: 6, borderRadius: 18, backgroundColor: c.surface, borderWidth: 1, borderColor: c.accent4, zIndex: 35 },
+  scPillText: { color: c.onSurface, fontFamily: font, fontWeight: "800", fontSize: 12, flexShrink: 1 },
+  scPillBtn: { flexDirection: "row", alignItems: "center", gap: 4, minHeight: 28, paddingHorizontal: 10, borderRadius: 14, backgroundColor: c.accent4 },
+  scPillBtnText: { color: c.onGold, fontFamily: font, fontWeight: "900", fontSize: 11 },
+  scExitFull: { position: "absolute", alignSelf: "center", flexDirection: "row", alignItems: "center", gap: 6, minHeight: 40, paddingHorizontal: 16, borderRadius: 20, backgroundColor: c.surface, borderWidth: 1, borderColor: c.accent4, zIndex: 36 },
+  scExitFullText: { color: c.onSurface, fontFamily: font, fontWeight: "800", fontSize: 12 },
+  quick: { flexDirection: "row", alignItems: "center", gap: 3, height: 44, paddingHorizontal: spacing.sm, borderRadius: 22, backgroundColor: c.accent4 },
+  quickText: { color: c.onGold, fontFamily: font, fontWeight: "900", fontSize: 13 },
+  ended: { color: c.onSurface, fontFamily: font, fontWeight: "700", backgroundColor: c.surface, paddingHorizontal: spacing.sm, paddingVertical: 3, borderRadius: radius.sm, overflow: "hidden" },
+  gsPreview: { position: "absolute", width: 90, height: 140, borderRadius: 14, overflow: "hidden", borderWidth: 1, borderColor: c.accent4 },
+  gsLabel: { position: "absolute", bottom: 0, left: 0, right: 0, textAlign: "center", color: c.onSurface, fontSize: 10, fontWeight: "800", backgroundColor: c.surface, paddingVertical: 2 },
   shout: { position: "absolute", alignSelf: "center", flexDirection: "row", alignItems: "center", gap: spacing.sm, paddingHorizontal: spacing.lg, minHeight: 40, borderRadius: 20,
-    backgroundColor: LUX.glassStrong, borderWidth: StyleSheet.hairlineWidth, borderColor: LUX.gold, zIndex: 40 },
-  shoutText: { color: LUX.pearl, fontFamily: font, fontWeight: "800", fontSize: 13 },
-  hint: { color: LUX.pearl, fontFamily: font, fontSize: 14, textShadowColor: "rgba(0,0,0,0.6)", textShadowRadius: 4 },
+    backgroundColor: c.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: c.accent4, zIndex: 40 },
+  shoutText: { color: c.onSurface, fontFamily: font, fontWeight: "800", fontSize: 13 },
+  hint: { color: c.onSurface, fontFamily: font, fontSize: 14, textShadowColor: "rgba(0,0,0,0.6)", textShadowRadius: 4 },
   bar: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: spacing.md, paddingTop: spacing.sm },
   fullCtl: { position: "absolute", right: spacing.md, alignItems: "center", gap: spacing.md, zIndex: 20 },
-  inputWrap: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", height: 44, borderRadius: 22, backgroundColor: LUX.glass, borderWidth: StyleSheet.hairlineWidth, borderColor: LUX.lineSoft, paddingRight: 4 },
-  input: { flex: 1, minWidth: 0, height: 44, paddingHorizontal: spacing.md, color: LUX.pearl, fontFamily: font, fontSize: 14 },
-  sendIn: { width: 34, height: 34, borderRadius: 17, backgroundColor: LUX.gold, alignItems: "center", justifyContent: "center" },
-  modeChip: { flexDirection: "row", alignItems: "center", gap: 5, minHeight: 44, paddingHorizontal: 12, borderRadius: 22, borderWidth: StyleSheet.hairlineWidth, borderColor: LUX.lineSoft, backgroundColor: "rgba(245,245,245,0.06)" },
-  modeChipOn: { borderColor: LUX.gold, backgroundColor: LUX.glassOn },
-  modeText: { color: LUX.pearl, fontFamily: font, fontWeight: "700", fontSize: 12 },
-  modeFlash: { position: "absolute", alignSelf: "center", paddingHorizontal: 14, paddingVertical: 6, borderRadius: 16, backgroundColor: LUX.glassStrong, borderWidth: StyleSheet.hairlineWidth, borderColor: LUX.line },
-  modeFlashText: { color: LUX.gold, fontFamily: font, fontWeight: "800", fontSize: 13, letterSpacing: 0.4 },
-  endConfirm: { height: 48, borderRadius: 24, backgroundColor: LUX.live, alignItems: "center", justifyContent: "center" },
-  endConfirmText: { color: LUX.pearl, fontFamily: font, fontWeight: "800", fontSize: 15 },
-  keepBtn: { height: 48, borderRadius: 24, borderWidth: StyleSheet.hairlineWidth, borderColor: LUX.line, alignItems: "center", justifyContent: "center" },
-  keepText: { color: LUX.pearl, fontFamily: font, fontWeight: "700", fontSize: 15 },
+  inputWrap: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", height: 44, borderRadius: 22, backgroundColor: c.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: c.border, paddingRight: 4 },
+  input: { flex: 1, minWidth: 0, height: 44, paddingHorizontal: spacing.md, color: c.onSurface, fontFamily: font, fontSize: 14 },
+  sendIn: { width: 34, height: 34, borderRadius: 17, backgroundColor: c.accent4, alignItems: "center", justifyContent: "center" },
+  modeChip: { flexDirection: "row", alignItems: "center", gap: 5, minHeight: 44, paddingHorizontal: 12, borderRadius: 22, borderWidth: StyleSheet.hairlineWidth, borderColor: c.border, backgroundColor: c.surfaceTertiary },
+  modeChipOn: { borderColor: c.accent4, backgroundColor: c.accent4 },
+  modeText: { color: c.onSurface, fontFamily: font, fontWeight: "700", fontSize: 12 },
+  modeFlash: { position: "absolute", alignSelf: "center", paddingHorizontal: 14, paddingVertical: 6, borderRadius: 16, backgroundColor: c.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: c.accent4 },
+  modeFlashText: { color: c.onSurface, fontFamily: font, fontWeight: "800", fontSize: 13, letterSpacing: 0.4 },
+  endConfirm: { height: 48, borderRadius: 24, backgroundColor: c.live, alignItems: "center", justifyContent: "center" },
+  endConfirmText: { color: c.onLive, fontFamily: font, fontWeight: "800", fontSize: 15 },
+  keepBtn: { height: 48, borderRadius: 24, borderWidth: StyleSheet.hairlineWidth, borderColor: c.borderStrong, alignItems: "center", justifyContent: "center" },
+  keepText: { color: c.onSurface, fontFamily: font, fontWeight: "700", fontSize: 15 },
 }));

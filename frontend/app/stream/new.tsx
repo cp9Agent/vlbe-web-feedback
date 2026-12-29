@@ -113,7 +113,7 @@ export default function GoLive() {
             <CameraView style={{ flex: 1 }} facing={facing} />
             <FilterOverlay id={startFilter} />
             <Pressable testID="flip-camera-button" style={s.flip} onPress={() => setFacing(facing === "front" ? "back" : "front")}>
-              <Icon name="camera-reverse-outline" size={22} color="#FFFFFF" />
+              <Icon name="camera-reverse-outline" size={22} color={colors.onSurface} />
             </Pressable>
           </View>
         ) : (

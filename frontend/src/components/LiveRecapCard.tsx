@@ -7,20 +7,16 @@ import { Icon } from "@/src/components/ui";
 import { shareLink } from "@/src/share";
 import { shareImage } from "@/src/shareImage";
 import { ShoutoutButton } from "@/src/components/ShoutoutButton";
-import { font, radius, spacing } from "@/src/theme";
+import { font, makeStyles, radius, spacing } from "@/src/theme";
 
 type Recap = { minutes: number; peak_viewers: number; total_viewers: number; gifts: number; diamonds_earned: number; gifters: number;
   top_gifter: User | null; new_followers: number; chat_messages: number; likes: number };
-
-// Fixed dark colors: shown over the ended live video.
-const WHITE = "#FFFFFF";
-const BG = "#17151C";
-const GOLD = "#F5B301";
 
 const n = (v: number, w: string) => `${v.toLocaleString("en-US")} ${w}${v === 1 ? "" : "s"}`;
 
 // Streamer-only summary shown once a live ends.
 export function LiveRecapCard({ sid }: { sid: string }) {
+  const s = useStyles();
   const { user } = useAuth();
   const q = useQuery({ queryKey: ["stream-recap", sid], queryFn: () => api<Recap>(`/streams/${sid}/recap`) });
   const r = q.data;
@@ -64,14 +60,14 @@ export function LiveRecapCard({ sid }: { sid: string }) {
   );
 }
 
-const s = StyleSheet.create({
-  box: { backgroundColor: BG, borderRadius: radius.lg, padding: spacing.md, gap: spacing.sm, borderWidth: 2, borderColor: GOLD },
-  title: { color: WHITE, fontFamily: font, fontWeight: "900", fontSize: 16 },
+const useStyles = makeStyles((c) => ({
+  box: { backgroundColor: c.surface, borderRadius: radius.lg, padding: spacing.md, gap: spacing.sm, borderWidth: 1, borderColor: c.accent4 },
+  title: { color: c.onSurface, fontFamily: font, fontWeight: "900", fontSize: 16 },
   grid: { flexDirection: "row", flexWrap: "wrap", rowGap: spacing.sm },
   cell: { width: "33.33%", alignItems: "center" },
-  num: { color: WHITE, fontFamily: font, fontWeight: "900", fontSize: 20 },
-  lbl: { color: "rgba(255,255,255,0.65)", fontFamily: font, fontSize: 11 },
-  share: { flexDirection: "row", alignItems: "center", gap: 4, backgroundColor: GOLD, borderRadius: radius.pill, minHeight: 44, paddingHorizontal: spacing.md },
-  shareText: { color: "#000000", fontFamily: font, fontWeight: "800", fontSize: 13 },
-  top: { color: GOLD, fontFamily: font, fontWeight: "800", fontSize: 13 },
-});
+  num: { color: c.onSurface, fontFamily: font, fontWeight: "900", fontSize: 20 },
+  lbl: { color: c.muted, fontFamily: font, fontSize: 11 },
+  share: { flexDirection: "row", alignItems: "center", gap: 4, backgroundColor: c.accent4, borderRadius: radius.pill, minHeight: 44, paddingHorizontal: spacing.md },
+  shareText: { color: c.onGold, fontFamily: font, fontWeight: "800", fontSize: 13 },
+  top: { color: c.onSurface, fontFamily: font, fontWeight: "800", fontSize: 13 },
+}));

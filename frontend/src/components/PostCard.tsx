@@ -20,19 +20,20 @@ import { StyledHandle, StyledName } from "@/src/components/NameText";
 import { ReportSheet, ReportTarget } from "@/src/components/ReportSheet";
 import { speak } from "@/src/speech";
 import { TranslatableText } from "@/src/components/Translatable";
-import { font, makeStyles, spacing, useTheme } from "@/src/theme";
+import { contrastInk, font, makeStyles, readableAccent, spacing, useTheme } from "@/src/theme";
 import { useGlassCard } from "@/src/glass/Surface";
 import { useMediaSource } from "@/src/media/FeedPlayback";
+import { mediaPlaybackManager } from "@/src/media/MediaPlaybackManager";
 
 const etaText = (h?: number | null) => (!h ? "a day" : h < 2 ? "an hour" : h < 24 ? `${h} hours` : h < 48 ? "a day" : `${Math.round(h / 24)} days`);
 
 
-export function PostCard({ post, onDeleted, active = true, preload = true, priority = 1, detail = false }: {
-  post: Post; onDeleted?: () => void; active?: boolean; preload?: boolean; priority?: number; detail?: boolean;
+export function PostCard({ post, onDeleted, active = true, preload = true, priority = 1, detail = false, mediaRef }: {
+  post: Post; onDeleted?: () => void; active?: boolean; preload?: boolean; priority?: number; detail?: boolean; mediaRef?: (node: any) => void;
 }) {
   const s = useStyles();
   const gc = useGlassCard(24);
-  const { colors } = useTheme();
+  const { colors, scheme } = useTheme();
   const router = useRouter();
   const { user } = useAuth();
   const qc = useQueryClient();
@@ -48,17 +49,47 @@ export function PostCard({ post, onDeleted, active = true, preload = true, prior
   const [videoGain, setVideoGain] = useState<number>(() => Math.max(0, Math.min(1, Number(post.music?.original_volume ?? 1))));
   const [musicEdit, setMusicEdit] = useState(false);
   const [musicLib, setMusicLib] = useState(false);
-  const [userPaused, setUserPaused] = useState(false);
+  const mediaId = `post:${post.post_id}`;
+  const wasActiveRef = useRef(active);
+  const [userPaused, setUserPaused] = useState(() => mediaPlaybackManager.isManualPaused(mediaId));
   const [userStarted, setUserStarted] = useState(false);
-  const feedMedia = useMediaSource(`post:${post.post_id}${detail ? ":detail" : ""}`, active, detail ? 5_000_000 : priority);
+  const [videoTime, setVideoTime] = useState(0);
+  const [videoActualPlaying, setVideoActualPlaying] = useState(false);
+  // A manual Play tap works even when the post is below the 60% auto-play threshold;
+  // any card that meets the threshold has higher priority and takes over.
+  const sourceActive = active || (userStarted && !userPaused);
+  const feedMedia = useMediaSource(mediaId, sourceActive, detail ? 5_000_000 : active ? priority : Math.max(0, priority - 0.5));
   const mediaMuted = feedMedia.muted || feedMedia.autoplayBlocked;
-  const isPlaying = active && feedMedia.ownsAudio && (feedMedia.autoplay || userStarted) && !userPaused;
+  const isPlaying = sourceActive && feedMedia.ownsAudio && (feedMedia.autoplay || userStarted) && !userPaused;
   const playMusic = useMemo(() => (music ? { ...music, loop: true } : null), [music]);
   const togglePlayback = () => {
-    if (isPlaying) setUserPaused(true);
-    else { setUserPaused(false); setUserStarted(true); }
+    if (isPlaying) {
+      setUserPaused(true);
+      mediaPlaybackManager.manualPause(mediaId);
+    } else {
+      setUserPaused(false);
+      setUserStarted(true);
+      mediaPlaybackManager.clearManualPause(mediaId);
+    }
   };
   const toggleMute = () => feedMedia.toggleMuted();
+  // Respect a manual pause made on the detail/comments card when returning to the feed (and vice versa).
+  // Leaving an active card (opening comments, switching tabs) always stops its own playback so only
+  // the detail card continues the same media without duplicate audio.
+  useEffect(() => {
+    if (active) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- sync with the shared manual-pause state when this post becomes active
+      setUserPaused(mediaPlaybackManager.isManualPaused(mediaId));
+      setUserStarted(false);
+    } else if (wasActiveRef.current) {
+      setUserStarted(false);
+    }
+    wasActiveRef.current = active;
+  }, [active, mediaId]);
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- drop manual start once the card leaves the preload window
+  useEffect(() => { if (!preload) setUserStarted(false); }, [preload]);
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- reset sync clock when attached music is removed
+  useEffect(() => { if (!music) { setVideoTime(0); setVideoActualPlaying(false); } }, [music]);
   useEffect(() => () => { if (playTimer.current) clearTimeout(playTimer.current); }, []);
 
   const toggle = async (forceLike = false) => {
@@ -179,11 +210,11 @@ export function PostCard({ post, onDeleted, active = true, preload = true, prior
           </View>
           <View style={[s.timeChip, s.timeGlass]}><Text style={[s.time, { color: colors.onSurface }]}>{timeAgo(post.created_at)}</Text></View>
         </Pressable>
-        {!!post.image && <View style={s.frame}>
+        {!!post.image && <View ref={mediaRef} collapsable={false} style={s.frame}>
           {video ? (preload ? (
             <Pressable testID={`post-media-tap-${post.post_id}`} accessibilityRole="button" accessibilityLabel={isPlaying ? "Pause video" : "Play video"} onPress={togglePlayback} style={s.mediaTap}>
-              <PostVideo testID={`post-video-${post.post_id}`} path={post.image} style={s.image} volume={music ? videoGain : 1} muted={mediaMuted} active={isPlaying} dataSaver={feedMedia.dataSaver} />
-              {!isPlaying && <View pointerEvents="none" style={s.playBadge}><View style={s.playCircle}><Icon name="play" size={26} color="#FFFFFF" /></View></View>}
+              <PostVideo testID={`post-video-${post.post_id}`} path={post.image} style={s.image} volume={music ? videoGain : 1} muted={mediaMuted} active={isPlaying} dataSaver={feedMedia.dataSaver} positionKey={mediaId} onPlayingChange={setVideoActualPlaying} onTime={music ? setVideoTime : undefined} />
+              {!isPlaying && <View pointerEvents="none" style={s.playBadge}><View style={[s.playCircle, { backgroundColor: colors.surface + "E6", borderColor: colors.brandPrimary }]}><Icon name="play" size={26} color={colors.onSurface} /></View></View>}
             </Pressable>
           ) : (
             <View testID={`post-video-placeholder-${post.post_id}`} style={[s.image, s.mediaPlaceholder]} />
@@ -191,7 +222,7 @@ export function PostCard({ post, onDeleted, active = true, preload = true, prior
             <Pressable testID={`post-image-${post.post_id}`} onPress={onImagePress}>
               {post.live?.frames?.length ? <ClipFrames frames={post.live.frames} style={s.image} testID={`post-clip-${post.post_id}`} playing={isPlaying} />
                 : <Image source={imgSrc(post.image)} style={s.image} contentFit="cover" transition={200} />}
-              {!isPlaying && !!music && <View pointerEvents="none" style={s.playBadge}><View style={s.playCircle}><Icon name="play" size={26} color="#FFFFFF" /></View></View>}
+              {!isPlaying && !!music && <View pointerEvents="none" style={s.playBadge}><View style={[s.playCircle, { backgroundColor: colors.surface + "E6", borderColor: colors.brandPrimary }]}><Icon name="play" size={26} color={colors.onSurface} /></View></View>}
               <Animated.View pointerEvents="none" style={[s.bigHeart, heartStyle]}>
                 <Icon name="heart" size={96} color={colors.accent3} />
               </Animated.View>
@@ -199,8 +230,8 @@ export function PostCard({ post, onDeleted, active = true, preload = true, prior
           )}
           {showMute && (
             <Pressable testID={`post-mute-${post.post_id}`} accessibilityRole="button" accessibilityLabel={mediaMuted ? "Unmute media" : "Mute media"} hitSlop={8}
-              onPress={(e) => { (e as any)?.stopPropagation?.(); toggleMute(); }} style={s.muteBtn}>
-              <Icon name={mediaMuted ? "volume-mute" : "volume-high"} size={16} color="#FFFFFF" />
+              onPress={(e) => { (e as any)?.stopPropagation?.(); toggleMute(); }} style={[s.muteBtn, { backgroundColor: colors.surface + "E6", borderColor: colors.brandPrimary }]}>
+              <Icon name={mediaMuted ? "volume-mute" : "volume-high"} size={16} color={colors.onSurface} />
             </Pressable>
           )}
           {!!post.source && <View style={s.srcTag}><SourceBadge source={post.source} testID={`post-source-${post.post_id}`} /></View>}
@@ -209,11 +240,11 @@ export function PostCard({ post, onDeleted, active = true, preload = true, prior
         {post.live?.clip ? (
           <Pressable testID={`post-clipped-by-${post.post_id}`} style={[s.liveStrip, { backgroundColor: colors.accent5 }]}
             onPress={() => (post.live?.clipped_by?.auto || !post.live?.clipped_by ? router.push(`/replay/${post.post_id}` as any) : router.push(`/user/${post.live.clipped_by.user_id}` as any))}>
-            <Text style={s.liveStripText}>{post.live.clipped_by?.auto ? `⚡ AUTO-CLIP · ${post.live.clipped_by.reason ?? "big moment"} · clipped by: VlBΞ` : `🎬 CLIP · clipped by: @${post.live.clipped_by?.username ?? "a viewer"}`}</Text>
+            <Text style={[s.liveStripText, { color: contrastInk(colors.accent5) }]}>{post.live.clipped_by?.auto ? `⚡ AUTO-CLIP · ${post.live.clipped_by.reason ?? "big moment"} · clipped by: VlBΞ` : `🎬 CLIP · clipped by: @${post.live.clipped_by?.username ?? "a viewer"}`}</Text>
           </Pressable>
         ) : post.kind === "live" && post.live && (
           <Pressable testID={`post-live-replay-${post.post_id}`} style={[s.liveStrip, { backgroundColor: colors.live }]} onPress={() => router.push(`/replay/${post.post_id}` as any)}>
-            <Text style={s.liveStripText}>▶ LIVE RECAP · {post.live.minutes} min · 👀 {post.live.peak_viewers} · ❤ {post.live.likes} · 🪙 {post.live.gift_total}</Text>
+            <Text style={[s.liveStripText, { color: colors.onLive }]}>▶ LIVE RECAP · {post.live.minutes} min · 👀 {post.live.peak_viewers} · ❤ {post.live.likes} · 🪙 {post.live.gift_total}</Text>
           </Pressable>
         )}
         {!!(post as any).auto_hidden && (
@@ -231,10 +262,10 @@ export function PostCard({ post, onDeleted, active = true, preload = true, prior
             )}
           </View>
         )}
-        {!!playMusic && <MusicClipChip selection={playMusic} autoPlay paused={!isPlaying} muted={mediaMuted} mounted={preload} testID={`post-music-${post.post_id}`} onEdit={minePost ? () => setMusicEdit(true) : undefined} hasOriginalAudio={video} onOriginalGain={setVideoGain} />}
+        {!!playMusic && <MusicClipChip selection={playMusic} autoPlay paused={!isPlaying} muted={mediaMuted} mounted={preload} testID={`post-music-${post.post_id}`} onEdit={minePost ? () => setMusicEdit(true) : undefined} hasOriginalAudio={video} onOriginalGain={setVideoGain} sync={video ? { time: videoTime, playing: videoActualPlaying && isPlaying } : null} positionKey={video ? undefined : `music:${post.post_id}`} />}
         {minePost && !music && (
           <Pressable testID={`post-add-music-${post.post_id}`} onPress={() => setMusicLib(true)} style={{ minHeight: 40, justifyContent: "center", flexDirection: "row", alignItems: "center", gap: 6 }}>
-            <Icon name="musical-notes-outline" size={15} color={colors.accent1} />
+            <Icon name="musical-notes-outline" size={15} color={readableAccent(colors.accent1, scheme)} />
             <Text style={[s.caption, { fontWeight: "800" }]}>Add music to this post</Text>
           </Pressable>
         )}
@@ -270,10 +301,12 @@ export function PostCard({ post, onDeleted, active = true, preload = true, prior
 function Block({ id, label, onPress, on, icon, bg }: { id: string; label: string; onPress: () => void; on?: boolean; icon: any; bg?: string }) {
   const s = useStyles();
   const { colors } = useTheme();
+  const fill = on ? colors.accent3 : bg;
+  const fg = fill ? contrastInk(fill) : colors.onSurface;
   return (
-    <Pop testID={id} onPress={onPress} radius={14} depth={3} style={[s.block, { backgroundColor: on ? colors.accent3 : bg ?? colors.surface }]}>
-      <Icon name={icon} size={18} color={on || bg ? colors.onAccent : colors.onSurface} />
-      {!!label && <Text style={s.blockText}>{label}</Text>}
+    <Pop testID={id} onPress={onPress} radius={14} depth={3} style={[s.block, { backgroundColor: fill ?? colors.surface }]}>
+      <Icon name={icon} size={18} color={fg} />
+      {!!label && <Text style={[s.blockText, { color: fg }]}>{label}</Text>}
     </Pop>
   );
 }
@@ -298,24 +331,24 @@ const useStyles = makeStyles((c) => ({
   handle: { fontFamily: font, fontSize: 12, color: c.muted },
   timeGlass: { backgroundColor: "transparent", borderWidth: 1, borderColor: "rgba(212,175,55,0.5)" },
   timeChip: { borderRadius: 12, borderWidth: 2, borderColor: c.onSurface, paddingHorizontal: 8, paddingVertical: 2 },
-  time: { fontFamily: font, fontWeight: "800", fontSize: 11, color: c.onAccent },
+  time: { fontFamily: font, fontWeight: "800", fontSize: 11 },
   frame: { borderRadius: 18, borderWidth: 3, borderColor: c.onSurface, overflow: "hidden", backgroundColor: c.surfaceTertiary },
   image: { width: "100%", aspectRatio: 1 },
   mediaTap: { width: "100%" },
   mediaPlaceholder: { backgroundColor: c.surfaceTertiary },
-  mediaPlaceholderVideo: { backgroundColor: "#0A0A0A" },
+  mediaPlaceholderVideo: { backgroundColor: c.surfaceTertiary },
   playBadge: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0, alignItems: "center", justifyContent: "center" },
-  playCircle: { width: 54, height: 54, borderRadius: 27, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(10,10,10,0.6)", borderWidth: 1, borderColor: "rgba(226,176,74,0.8)" },
-  muteBtn: { position: "absolute", top: spacing.sm, right: spacing.sm, width: 34, height: 34, borderRadius: 17, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(10,10,10,0.62)", borderWidth: 1, borderColor: "rgba(226,176,74,0.7)" },
+  playCircle: { width: 54, height: 54, borderRadius: 27, alignItems: "center", justifyContent: "center", borderWidth: 1 },
+  muteBtn: { position: "absolute", top: spacing.sm, right: spacing.sm, width: 34, height: 34, borderRadius: 17, alignItems: "center", justifyContent: "center", borderWidth: 1 },
   srcTag: { position: "absolute", top: spacing.sm, left: spacing.sm },
   bigHeart: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0, alignItems: "center", justifyContent: "center" },
   caption: { fontFamily: font, fontSize: 15, color: c.onSurface, lineHeight: 21 },
   panel: { flexDirection: "row", alignItems: "center", gap: 4, flexWrap: "wrap" },
   block: { minWidth: 44, height: 44, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 4, paddingHorizontal: 8 },
-  blockText: { fontFamily: font, fontWeight: "900", fontSize: 13, color: c.onAccent },
+  blockText: { fontFamily: font, fontWeight: "900", fontSize: 13 },
   repostLabel: { fontFamily: font, fontWeight: "800", fontSize: 12, color: c.onSurfaceSecondary, marginBottom: -4 },
   liveStrip: { borderRadius: 12, borderWidth: 2, borderColor: c.onSurface, paddingHorizontal: 10, paddingVertical: 6 },
-  liveStripText: { fontFamily: font, fontWeight: "900", fontSize: 12, color: c.onLive },
+  liveStripText: { fontFamily: font, fontWeight: "900", fontSize: 12 },
   stats: { fontFamily: font, fontSize: 12, fontWeight: "600", color: c.muted },
   topic: { alignSelf: "flex-start", borderWidth: 2, borderColor: c.onSurface, borderRadius: 10, paddingHorizontal: 8, paddingVertical: 2, backgroundColor: c.surfaceSecondary, marginTop: -4 },
   topicText: { fontFamily: font, fontWeight: "800", fontSize: 11, color: c.onSurface },

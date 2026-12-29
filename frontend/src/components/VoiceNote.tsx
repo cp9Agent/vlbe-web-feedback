@@ -49,7 +49,7 @@ export function VoiceRecorder({ onDone }: { onDone: (r: Recording) => void }) {
   return (
     <>
       <Pressable testID="comment-voice-button" onPress={tap} hitSlop={8} style={[s.mic, st.isRecording && { backgroundColor: colors.live }]}>
-        <Icon name={st.isRecording ? "stop" : "mic-outline"} size={st.isRecording ? 16 : 24} color={st.isRecording ? colors.onBrandPrimary : colors.onSurface} />
+        <Icon name={st.isRecording ? "stop" : "mic-outline"} size={st.isRecording ? 16 : 24} color={st.isRecording ? colors.onLive : colors.onSurface} />
         {st.isRecording && <Text testID="voice-timer" style={s.timer}>{fmt(st.durationMillis)}</Text>}
       </Pressable>
       {ask && (
@@ -91,7 +91,7 @@ export function VoiceBubble({ src, ms, testID }: { src: string; ms?: number | nu
 
 const useStyles = makeStyles((c) => ({
   mic: { flexDirection: "row", alignItems: "center", gap: 4, minWidth: 36, height: 36, borderRadius: 18, justifyContent: "center", paddingHorizontal: 6 },
-  timer: { fontFamily: font, fontWeight: "800", fontSize: 12, color: c.onBrandPrimary },
+  timer: { fontFamily: font, fontWeight: "800", fontSize: 12, color: c.onLive },
   card: { position: "absolute", left: spacing.lg, right: spacing.lg, bottom: 70, backgroundColor: c.surfaceSecondary, borderRadius: radius.lg, borderWidth: 1, borderColor: c.border, padding: spacing.lg, gap: spacing.sm },
   cardTitle: { fontFamily: font, fontWeight: "800", fontSize: 16, color: c.onSurface },
   cardText: { fontFamily: font, fontSize: 13, color: c.onSurfaceSecondary, lineHeight: 18 },

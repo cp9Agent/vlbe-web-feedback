@@ -70,7 +70,7 @@ def _clean_clips(raw) -> list:
     return out
 
 
-async def clean_loopz_meta(user: dict, raw, base: Optional[dict] = None) -> dict:
+async def clean_loopz_meta(user: dict, raw, base: Optional[dict] = None, owner_ids: Optional[list] = None, inherited_urls: Optional[set] = None) -> dict:
     r = raw if isinstance(raw, dict) else {}
     b = base if isinstance(base, dict) else {}
     perms = {"comments": True, "remix": True, "continue": True, "download": True, "sound_reuse": True, "gifts": True}
@@ -134,7 +134,7 @@ async def clean_loopz_meta(user: dict, raw, base: Optional[dict] = None) -> dict
         "clips": _clean_clips(st.get("clips")), "edit": None,
     }
     if st.get("edit"):
-        studio["edit"] = await srv.clean_glimpse_edit(user, st["edit"])
+        studio["edit"] = await srv.clean_glimpse_edit(user, st["edit"], owner_ids=owner_ids, inherited_urls=inherited_urls)
     clips = _clean_clips(r.get("clips") if r.get("clips") is not None else b.get("clips"))
     if clips:
         studio["clips"] = clips
@@ -538,7 +538,9 @@ async def patch_loopz(pid: str, body: LoopzPatchIn, user=Depends(srv.current_use
         merged["permissions"] = {**(old_lz.get("permissions") or {}), **incoming["permissions"]}
     if isinstance(incoming.get("studio"), dict):
         merged["studio"] = {**(old_lz.get("studio") or {}), **incoming["studio"]}
-    meta = await clean_loopz_meta(user, merged, old_lz)
+    existing_urls = await srv._valid_loopz_overlay_urls(p)
+    owner_ids = [p["user_id"]] if p.get("user_id") else []
+    meta = await clean_loopz_meta(user, merged, old_lz, owner_ids=owner_ids, inherited_urls=existing_urls)
     upd = {"loopz": meta}
     if body.caption is not None:
         cap = body.caption.strip()[:2200]

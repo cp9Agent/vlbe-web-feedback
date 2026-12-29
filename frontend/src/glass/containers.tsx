@@ -8,7 +8,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { LiquidGlassButton } from "@/src/glass/controls";
 import { glassHaptic, SPRING_SOFT } from "@/src/glass/materials";
 import { GlassSurface, useMaterial } from "@/src/glass/Surface";
-import { font, spacing } from "@/src/theme";
+import { font, spacing, useTheme } from "@/src/theme";
 
 export function LiquidGlassCard({ children, style, onPress, testID, strong, padding = spacing.lg }: {
   children: ReactNode; style?: StyleProp<ViewStyle>; onPress?: () => void; testID?: string; strong?: boolean; padding?: number;
@@ -103,6 +103,7 @@ export type MenuItem = { label: string; icon?: string; onPress: () => void; dang
 // Floating menu that expands from its trigger.
 export function LiquidGlassMenu({ trigger, items, testID }: { trigger: (open: () => void) => ReactNode; items: MenuItem[]; testID?: string }) {
   const m = useMaterial();
+  const { colors } = useTheme();
   const [open, setOpen] = useState(false);
   const [at, setAt] = useState({ x: 0, y: 0 });
   const ref = useRef<any>(null);
@@ -118,8 +119,8 @@ export function LiquidGlassMenu({ trigger, items, testID }: { trigger: (open: ()
             {items.map((it, i) => (
               <Pressable key={it.label} testID={it.testID} accessibilityRole="menuitem" onPress={() => { setOpen(false); glassHaptic(); it.onPress(); }}
                 style={({ pressed }) => [c.menuItem, i > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: m.edge }, pressed && { opacity: 0.6 }]}>
-                {!!it.icon && <Ionicons name={it.icon as any} size={18} color={it.danger ? "#E5484D" : m.text} />}
-                <Text style={[c.menuText, { color: it.danger ? "#E5484D" : m.text }]}>{it.label}</Text>
+                {!!it.icon && <Ionicons name={it.icon as any} size={18} color={it.danger ? colors.error : m.text} />}
+                <Text style={[c.menuText, { color: it.danger ? colors.error : m.text }]}>{it.label}</Text>
               </Pressable>
             ))}
           </GlassSurface>

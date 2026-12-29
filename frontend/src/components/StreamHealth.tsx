@@ -2,13 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import { Platform, Pressable, StyleSheet, Text, View } from "react-native";
 
 import { Icon } from "@/src/components/ui";
-import { font, radius, spacing } from "@/src/theme";
+import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 import { AUTO_CATCHUP_MS, BEHIND_MS, StreamStats } from "@/src/videoQuality";
 
-// Over live video, so these colors stay fixed in light and dark mode.
-const WHITE = "#FFFFFF";
-const GOLD = "#F5C24A";
-const GLASS = "rgba(12,10,6,0.55)";
 const LEVEL = {
   excellent: { color: "#22C55E", label: "Excellent" },
   good: { color: "#EAB308", label: "Good" },
@@ -28,6 +24,8 @@ const ms = (n?: number) => (n != null ? `${n} ms` : "–");
 export function StreamHealth({ stats, role, startedAt, viewers, onCatchUp }: {
   stats: StreamStats | null; role: "host" | "viewer"; startedAt?: string; viewers?: number; onCatchUp?: () => void;
 }) {
+  const st = useStyles();
+  const { colors } = useTheme();
   const [open, setOpen] = useState(false);
   const [, tick] = useState(0);
   const [behindSince, setBehindSince] = useState(0);
@@ -57,12 +55,12 @@ export function StreamHealth({ stats, role, startedAt, viewers, onCatchUp }: {
         <Pressable testID="stream-health-pill" accessibilityLabel={`Connection ${lv.label}`} onPress={() => { tap(); setOpen((o) => !o); }} hitSlop={8} style={st.pill}>
           <View style={[st.dot, { backgroundColor: lv.color }]} />
           <Text numberOfLines={1} style={st.v}>{label}</Text>
-          <Icon name={open ? "chevron-up" : "chevron-down"} size={12} color={WHITE} />
+          <Icon name={open ? "chevron-up" : "chevron-down"} size={12} color={colors.onSurface} />
         </Pressable>
         {behind && (
           <Pressable testID="catch-up-live" onPress={() => { tap(); onCatchUp?.(); }} style={[st.pill, st.catch]}>
-            <Icon name="play-skip-forward" size={12} color="#000000" />
-            <Text style={[st.v, { color: "#000000" }]}>Catch up to Live</Text>
+            <Icon name="play-skip-forward" size={12} color={colors.onGold} />
+            <Text style={[st.v, { color: colors.onGold }]}>Catch up to Live</Text>
           </Pressable>
         )}
       </View>
@@ -98,16 +96,16 @@ export function StreamHealth({ stats, role, startedAt, viewers, onCatchUp }: {
   );
 }
 
-const st = StyleSheet.create({
+const useStyles = makeStyles((c) => ({
   wrap: { zIndex: 25 },
   line: { flexDirection: "row", alignItems: "center", gap: 6 },
-  pill: { flexDirection: "row", alignItems: "center", gap: 6, backgroundColor: GLASS, borderRadius: radius.pill, borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(245,194,74,0.55)", paddingHorizontal: 10, minHeight: 30, maxWidth: 220 },
-  catch: { backgroundColor: GOLD, borderColor: GOLD },
+  pill: { flexDirection: "row", alignItems: "center", gap: 6, backgroundColor: c.surface, borderRadius: radius.pill, borderWidth: StyleSheet.hairlineWidth, borderColor: c.accent4, paddingHorizontal: 10, minHeight: 30, maxWidth: 220 },
+  catch: { backgroundColor: c.accent4, borderColor: c.accent4 },
   dot: { width: 8, height: 8, borderRadius: 4 },
-  panel: { position: "absolute", top: 36, left: 0, backgroundColor: "rgba(12,10,6,0.86)", borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(245,194,74,0.55)", padding: spacing.md, gap: 4, minWidth: 230 },
-  h: { fontFamily: font, fontSize: 11, fontWeight: "800", color: GOLD, letterSpacing: 0.6, textTransform: "uppercase", marginBottom: 2 },
+  panel: { position: "absolute", top: 36, left: 0, backgroundColor: c.surface, borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth, borderColor: c.accent4, padding: spacing.md, gap: 4, minWidth: 230 },
+  h: { fontFamily: font, fontSize: 11, fontWeight: "800", color: c.onSurface, letterSpacing: 0.6, textTransform: "uppercase", marginBottom: 2 },
   row: { flexDirection: "row", justifyContent: "space-between", gap: spacing.md },
-  k: { fontFamily: font, fontSize: 12, color: "rgba(255,255,255,0.7)" },
-  v: { fontFamily: font, fontSize: 12, fontWeight: "700", color: WHITE, flexShrink: 1 },
-  note: { fontFamily: font, fontSize: 10, color: "rgba(255,255,255,0.55)", marginTop: 4, maxWidth: 230 },
-});
+  k: { fontFamily: font, fontSize: 12, color: c.muted },
+  v: { fontFamily: font, fontSize: 12, fontWeight: "700", color: c.onSurface, flexShrink: 1 },
+  note: { fontFamily: font, fontSize: 10, color: c.muted, marginTop: 4, maxWidth: 230 },
+}));
