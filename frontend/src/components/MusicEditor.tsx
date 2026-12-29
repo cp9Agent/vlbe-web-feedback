@@ -8,7 +8,7 @@ import { useRealWaveform } from "@/src/components/loopz/useRealWaveform";
 import { Icon } from "@/src/components/ui";
 import { BUILTIN } from "@/src/giftSound";
 import { LiquidGlassBottomSheet } from "@/src/glass";
-import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
+import { font, makeStyles, radius, readableAccent, spacing, useTheme } from "@/src/theme";
 
 export type MusicLyricLine = { t: number; text: string };
 
@@ -168,8 +168,9 @@ type EditorProps = {
 // fades/loop/volumes, frame nudges, advanced tools collapsed by default. Same component everywhere.
 function useMusicTheme() {
   const es = useStyles();
-  const { colors } = useTheme();
-  return { es, colors, th: colors, LUX: { obsidian: colors.onAccent, gold: colors.accent4, muted: colors.muted, pearl: colors.onSurface } };
+  const { colors, scheme } = useTheme();
+  const goldInk = readableAccent(colors.accent4, scheme);
+  return { es, colors, th: colors, LUX: { obsidian: colors.onAccent, gold: colors.accent4, goldInk, muted: colors.muted, pearl: colors.onSurface } };
 }
 
 export function MusicEditor({ visible, track, context, initial, onClose, onConfirm }: EditorProps) {
@@ -444,7 +445,7 @@ export function MusicEditor({ visible, track, context, initial, onClose, onConfi
     <LiquidGlassBottomSheet testID="music-editor" visible={visible} onClose={onClose} title="Music editor" maxHeight={0.96}>
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: spacing.md, paddingBottom: spacing.xl }}>
         <View style={es.trackHead}>
-          {cover ? <Image source={{ uri: cover }} style={es.art} contentFit="cover" /> : <View style={es.art}><Icon name="musical-notes-outline" size={22} color={LUX.gold} /></View>}
+          {cover ? <Image source={{ uri: cover }} style={es.art} contentFit="cover" /> : <View style={es.art}><Icon name="musical-notes-outline" size={22} color={LUX.goldInk} /></View>}
           <View style={{ flex: 1 }}>
             <Text numberOfLines={1} style={es.title}>{title}</Text>
             <Text numberOfLines={1} style={es.artist}>{artist || "VlBΞ library"}{track?.album ? ` · ${track.album}` : ""}</Text>
@@ -510,7 +511,7 @@ export function MusicEditor({ visible, track, context, initial, onClose, onConfi
             <Icon name="volume-high-outline" size={17} color={LUX.pearl} />
           </Pressable>
           <Pressable testID="music-mute-toggle" accessibilityLabel={muted ? "Unmute music preview" : "Mute music preview"} onPress={() => setMuted((v) => !v)} style={[es.ctrlBtn, muted && { borderColor: LUX.gold, backgroundColor: "rgba(212,175,55,0.2)" }]}>
-            <Icon name={muted ? "volume-mute-outline" : "volume-high-outline"} size={17} color={muted ? LUX.gold : LUX.pearl} /><Text style={es.ctrlText}>{muted ? "Muted" : "Mute"}</Text>
+            <Icon name={muted ? "volume-mute-outline" : "volume-high-outline"} size={17} color={muted ? LUX.goldInk : LUX.pearl} /><Text style={es.ctrlText}>{muted ? "Muted" : "Mute"}</Text>
           </Pressable>
         </View>
 
@@ -574,7 +575,7 @@ export function MusicEditor({ visible, track, context, initial, onClose, onConfi
         </View>
 
         <Pressable testID="music-advanced-toggle" onPress={() => setShowAdvanced((v) => !v)} style={es.advToggle}>
-          <Icon name="options-outline" size={17} color={LUX.gold} />
+          <Icon name="options-outline" size={17} color={LUX.goldInk} />
           <Text style={es.advTitle}>Advanced audio controls</Text>
           <Text style={es.advMeta}>{loop ? "Loop · " : ""}{beatSync ? "Beat sync · " : ""}{fadeIn || fadeOut ? "Fades" : "Volumes, fades, loop, beat sync"}</Text>
           <Icon name={showAdvanced ? "chevron-up" : "chevron-down"} size={18} color={LUX.muted} />
@@ -608,10 +609,10 @@ export function MusicEditor({ visible, track, context, initial, onClose, onConfi
             </View>
             <View style={es.switchRow}>
               <Pressable testID="music-loop-toggle" onPress={() => setLoop((v) => !v)} style={[es.switchBtn, loop && es.switchOn]}>
-                <Icon name="repeat" size={16} color={loop ? LUX.gold : LUX.muted} /><Text style={[es.switchText, loop && { color: LUX.pearl }]}>Seamless loop {loop ? "on" : "off"}</Text>
+                <Icon name="repeat" size={16} color={loop ? LUX.goldInk : LUX.muted} /><Text style={[es.switchText, loop && { color: LUX.pearl }]}>Seamless loop {loop ? "on" : "off"}</Text>
               </Pressable>
               <Pressable testID="music-beat-toggle" onPress={() => setBeatSync((v) => !v)} style={[es.switchBtn, beatSync && es.switchOn]}>
-                <Icon name="pulse-outline" size={16} color={beatSync ? LUX.gold : LUX.muted} /><Text style={[es.switchText, beatSync && { color: LUX.pearl }]}>Beat sync {beatSync ? "on" : "off"}</Text>
+                <Icon name="pulse-outline" size={16} color={beatSync ? LUX.goldInk : LUX.muted} /><Text style={[es.switchText, beatSync && { color: LUX.pearl }]}>Beat sync {beatSync ? "on" : "off"}</Text>
               </Pressable>
             </View>
             {beatSync && (

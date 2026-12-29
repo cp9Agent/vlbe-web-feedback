@@ -6,7 +6,7 @@ import { Icon } from "@/src/components/ui";
 import { fmtTime, MusicSelection, selectionAudioSource } from "@/src/components/MusicEditor";
 import { useFeedPlayback } from "@/src/media/FeedPlayback";
 import { mediaPlaybackManager } from "@/src/media/MediaPlaybackManager";
-import { font, makeStyles, spacing, useTheme } from "@/src/theme";
+import { font, makeStyles, readableAccent, spacing, useTheme } from "@/src/theme";
 
 // When a video offers this clock, the music clip follows the edited video timeline instead of its own timer.
 export type TimelineSync = { time: number; playing: boolean; windowStart?: number | null; windowEnd?: number | null };
@@ -380,7 +380,8 @@ function MusicClipPlayer(props: MusicClipChipProps) {
 function MusicClipPlayerInner({ selection, onEdit, autoPlay = false, testID, hasOriginalAudio = false, onOriginalGain, paused, muted, sync, positionKey, exhausted, onManualRetry, onMediaError }: MusicClipChipProps & { exhausted: boolean; onManualRetry: () => void; onMediaError: () => void }) {
   const feed = useFeedPlayback();
   const ps = useStyles();
-  const { colors } = useTheme();
+  const { colors, scheme } = useTheme();
+  const goldInk = readableAccent(colors.accent4, scheme);
   const { status, playing, toggle, hasAudio, start, end, originalGain, beatAligned, beatBpm, error } = useSelectionPlayer(selection, {
     autoPlay, paused, muted: Boolean(muted) || feed.autoplayBlocked, hasOriginalAudio,
     gestureNonce: feed.gestureNonce, onAutoplayBlocked: feed.reportAutoplayBlocked, sync, positionKey,
@@ -408,12 +409,12 @@ function MusicClipPlayerInner({ selection, onEdit, autoPlay = false, testID, has
       </View>
       {exhausted && (
         <Pressable testID="music-clip-retry" accessibilityRole="button" accessibilityLabel="Retry music" onPress={onManualRetry} style={ps.edit}>
-          <Icon name="refresh-outline" size={15} color={colors.accent4} />
+          <Icon name="refresh-outline" size={15} color={goldInk} />
         </Pressable>
       )}
       {!!onEdit && (
         <Pressable testID="music-clip-edit" accessibilityLabel="Edit music" onPress={onEdit} style={ps.edit}>
-          <Icon name="options-outline" size={15} color={colors.accent4} />
+          <Icon name="options-outline" size={15} color={goldInk} />
         </Pressable>
       )}
     </View>
