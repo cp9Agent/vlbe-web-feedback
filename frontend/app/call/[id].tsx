@@ -9,6 +9,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { api } from "@/src/api";
 import { Call } from "@/src/components/CallWatcher";
 import { PermissionCard } from "@/src/components/PermissionCard";
+import { LiquidGoldBorder } from "@/src/components/LiquidGoldBorder";
 import { LiveRoom } from "@/src/components/LiveRoom";
 import { clearCameraError, resetLiveCamera, toggleFacing, useLiveCamera } from "@/src/liveCamera";
 import { Avatar, Icon, toast } from "@/src/components/ui";
@@ -85,6 +86,7 @@ export default function CallScreen() {
       {showSelf && ( // preview mirrors the front lens by itself; undo it when the Mirror setting is off
         <View testID="call-self-view" style={[c.status === "accepted" ? s.pip : s.full, { overflow: "hidden", transform: [{ scaleX: front && !lens.mirrorPreview ? -1 : 1 }] }]}>
           <CameraView style={{ flex: 1 }} facing={front ? "front" : "back"} mute />
+          <LiquidGoldBorder radius={16} />
         </View>
       )}
       <View style={s.top}>
@@ -93,6 +95,7 @@ export default function CallScreen() {
         <Text testID="call-status" style={s.status}>{status}</Text>
         {c?.stream_id && c.status === "ringing" && c.incoming && (
           <View testID="call-live-note" style={s.note}>
+            <LiquidGoldBorder radius={14} />
             <Icon name="radio" size={18} color={colors.onSurface} />
             <Text style={s.noteText}>{c.live_title ? `"${c.live_title}" · ` : ""}Join on stream to appear in a guest box, or off stream for a private call (viewers only hear the streamer).</Text>
           </View>
@@ -100,6 +103,7 @@ export default function CallScreen() {
         {c?.status === "accepted" && c.mode === "off" && <Text testID="call-offstream-note" style={s.pending}>Off-stream call · viewers can only hear the streamer</Text>}
         {c?.status === "ringing" && c.incoming && c.first_time && (
           <View testID="call-first-time-note" style={s.note}>
+            <LiquidGoldBorder radius={14} />
             <Icon name="shield-checkmark-outline" size={18} color={colors.onSurface} />
             <Text style={s.noteText}>First call from {c.other?.name?.split(" ")[0]}. Answering allows them to call you from now on. You can block calls anytime.</Text>
           </View>
@@ -141,7 +145,7 @@ function CallBtn({ icon, label, bg, fg, onPress, testID }: { icon: any; label: s
   const s = useStyles();
   return (
     <Pressable testID={testID} onPress={onPress} style={s.btnWrap}>
-      <View style={[s.btn, { backgroundColor: bg }]}><Icon name={icon} size={28} color={fg} /></View>
+      <View style={[s.btn, { backgroundColor: bg }]}><LiquidGoldBorder radius={34} /><Icon name={icon} size={28} color={fg} /></View>
       <Text style={s.btnLabel}>{label}</Text>
     </Pressable>
   );

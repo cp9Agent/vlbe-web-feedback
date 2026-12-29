@@ -16,6 +16,7 @@ function FloatHeart({ seed, onDone }: { seed: number; onDone: () => void }) {
   const drift = (r(1) - 0.5) * 120;
   const size = 22 + r(2) * 20;
   const color = HEARTS[Math.floor(r(3) * HEARTS.length)];
+  const spin = (r(5) - 0.5) * 50; // plain JS value passed into the UI worklet (r() is not a worklet)
   useEffect(() => {
     p.value = withTiming(1, { duration: 1800 + r(4) * 800, easing: Easing.out(Easing.quad) });
     const t = setTimeout(onDone, 2700);
@@ -24,7 +25,7 @@ function FloatHeart({ seed, onDone }: { seed: number; onDone: () => void }) {
   const st = useAnimatedStyle(() => ({
     opacity: p.value < 0.1 ? p.value * 10 : 1 - Math.max(0, p.value - 0.6) / 0.4,
     transform: [{ translateY: -p.value * 380 }, { translateX: Math.sin(p.value * Math.PI * 3) * 18 + drift * p.value },
-      { scale: p.value < 0.15 ? 0.4 + p.value * 4 : 1 }, { rotate: `${(r(5) - 0.5) * 50 * p.value}deg` }],
+      { scale: p.value < 0.15 ? 0.4 + p.value * 4 : 1 }, { rotate: `${spin * p.value}deg` }],
   }));
   return <Animated.View pointerEvents="none" style={[styles.heart, st]}><Ionicons name="heart" size={size} color={color} /></Animated.View>;
 }

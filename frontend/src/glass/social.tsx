@@ -6,6 +6,7 @@ import Animated, { cancelAnimation, interpolate, LinearTransition, useAnimatedSt
 import { usePressSpring } from "@/src/glass/controls";
 import { glassHaptic } from "@/src/glass/materials";
 import { GlassSurface, useMaterial } from "@/src/glass/Surface";
+import { LiquidGoldBorder } from "@/src/components/LiquidGoldBorder";
 import { Avatar } from "@/src/components/ui";
 import { BRAND, font, useTheme } from "@/src/theme";
 
@@ -21,6 +22,7 @@ export function LiquidGlassChatBubble({ name, text, avatar, mine, badge, nameCol
       <View style={{ maxWidth: "82%" }}>
         {mine ? (
           <View style={[s.bubble, { backgroundColor: m.accent, borderBottomRightRadius: 6 }]}>
+            <LiquidGoldBorder radius={18} corners={{ borderBottomRightRadius: 6 }} />
             <Text style={[s.text, { color: m.accentText }]}>{text}</Text>
           </View>
         ) : (
@@ -53,9 +55,10 @@ export function LiquidGlassGuestBox({ name, muted, speaking, width, height, chil
     <Animated.View layout={m.reduceMotion ? undefined : LinearTransition.springify().damping(18)} style={{ width, height }}>
       <Pressable testID={testID} disabled={!onPress} onPress={onPress} style={[s.box, { borderColor: m.edge, backgroundColor: m.fillSolid }]} accessibilityLabel={`${name}${muted ? ", muted" : ""}${speaking ? ", speaking" : ""}`}>
         {children}
+        <LiquidGoldBorder radius={16} />
         <View pointerEvents="none" style={[StyleSheet.absoluteFill, s.boxRim, { borderTopColor: m.edgeHi }]} />
         <View pointerEvents="none" style={s.tag}>
-          <GlassSurface radius={10} noBlur>
+          <GlassSurface radius={10} noBlur gold={false}>
             <View style={s.tagRow}>
               <Ionicons name={muted ? "mic-off" : "mic"} size={10} color={muted ? colors.error : speaking ? BRAND.gold : m.text} />
               <Text numberOfLines={1} style={[s.tagText, { color: m.text }]}>{name}</Text>

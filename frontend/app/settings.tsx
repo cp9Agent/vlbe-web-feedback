@@ -11,6 +11,7 @@ import { useSupportWaiting } from "@/src/supportBadge";
 import { NotifySettings } from "@/src/components/Notify";
 import { PalettePicker, WallpaperPicker } from "@/src/components/Appearance";
 import { GlassAppearancePicker } from "@/src/glass/AppearancePicker";
+import { LiquidGoldBorder } from "@/src/components/LiquidGoldBorder";
 import { Avatar, Button, Header, Icon, IconButton, toast } from "@/src/components/ui";
 import { contrastInk, font, makeStyles, radius, setColorScheme, spacing, useTheme } from "@/src/theme";
 import { storage } from "@/src/utils/storage";
@@ -149,6 +150,7 @@ export default function Settings() {
       <ScrollView contentContainerStyle={{ padding: spacing.lg, gap: spacing.lg, paddingBottom: insets.bottom + spacing.xl }}>
         <Text style={s.section}>Language</Text>
         <Pressable testID="settings-language-button" style={[s.card, s.linkRow]} onPress={() => setLangOpen(true)}>
+          <LiquidGoldBorder radius={20} />
           <Icon name="language-outline" size={20} color={colors.onSurface} />
           <View style={{ flex: 1 }}>
             <Text style={[s.rowText, { color: colors.onSurface, fontWeight: "700" }]}>App language</Text>
@@ -175,10 +177,11 @@ export default function Settings() {
         <PalettePicker />
 
         <Text style={s.section}>App wallpaper</Text>
-        <View style={s.card}><WallpaperPicker /></View>
+        <View style={s.card}><LiquidGoldBorder radius={20} /><WallpaperPicker /></View>
 
         <Text style={s.section}>Feed playback</Text>
         <View style={s.card}>
+          <LiquidGoldBorder radius={20} />
           <View style={s.toggleRow}>
             <View style={{ flex: 1 }}>
               <Text style={[s.rowText, { flex: 0, color: colors.onSurface }]}>Autoplay videos and music</Text>
@@ -207,6 +210,7 @@ export default function Settings() {
 
         <Text style={s.section}>Comments on my posts</Text>
         <View style={s.card}>
+          <LiquidGoldBorder radius={20} />
           {([["comments_enabled", "Allow comments"], ["photo_comments", "Allow picture comments"], ["gif_comments", "Allow GIF comments"],
             ["voice_comments", "Allow voice note comments"]] as const).map(([k, label]) => (
             <View key={k} style={s.toggleRow}>
@@ -219,6 +223,7 @@ export default function Settings() {
 
         <Text style={s.section}>Comments I see</Text>
         <View style={s.card}>
+          <LiquidGoldBorder radius={20} />
           {([["hide_photo_comments", "Show pictures in comments"], ["hide_gif_comments", "Show GIFs in comments"],
             ["hide_voice_comments", "Show voice notes in comments"]] as const).map(([k, label]) => (
             <View key={k} style={s.toggleRow}>
@@ -231,6 +236,7 @@ export default function Settings() {
 
         <Text style={s.section}>Learn VlBΞ</Text>
         <Pressable testID="open-tutorial-button" style={[s.card, s.linkRow]} onPress={() => router.push("/tutorial" as any)}>
+          <LiquidGoldBorder radius={20} />
           <Icon name="school-outline" size={20} color={colors.onSurface} />
           <Text style={[s.rowText, { color: colors.onSurface, fontWeight: "700", flex: 1 }]}>App tutorial</Text>
           <Icon name="chevron-forward" size={18} color={colors.muted} />
@@ -238,6 +244,7 @@ export default function Settings() {
 
         {!user?.is_minor && (
           <Pressable testID="open-sounds-button" style={[s.card, s.linkRow]} onPress={() => router.push("/sounds" as any)}>
+            <LiquidGoldBorder radius={20} />
             <Icon name="musical-notes-outline" size={20} color={colors.onSurface} />
             <Text style={[s.rowText, { color: colors.onSurface, fontWeight: "700", flex: 1 }]}>Gift & sound board sounds</Text>
             <Icon name="chevron-forward" size={18} color={colors.muted} />
@@ -245,21 +252,22 @@ export default function Settings() {
         )}
 
         <Text style={s.section}>Live streaming quality</Text>
-        <View style={s.card}><VideoQualityPicker /></View>
+        <View style={s.card}><LiquidGoldBorder radius={20} /><VideoQualityPicker /></View>
 
         <Text style={s.section}>Data sharing</Text>
-        <View style={s.card}><PrivacyChoices /></View>
+        <View style={s.card}><LiquidGoldBorder radius={20} /><PrivacyChoices /></View>
 
         {!user?.is_minor && (<>
           <Text style={s.section}>Connect Discord</Text>
-          <View style={s.card}><DiscordConnect /></View>
+          <View style={s.card}><LiquidGoldBorder radius={20} /><DiscordConnect /></View>
         </>)}
 
         <Text style={s.section}>Email & text alerts</Text>
-        <View style={s.card}><NotifySettings /></View>
+        <View style={s.card}><LiquidGoldBorder radius={20} /><NotifySettings /></View>
 
         <Text style={s.section}>Connected apps</Text>
         <Pressable testID="open-import-button" style={[s.card, s.linkRow]} onPress={() => router.push("/import" as any)}>
+          <LiquidGoldBorder radius={20} />
           <Icon name="logo-instagram" size={20} color={colors.onSurface} />
           <Icon name="logo-facebook" size={20} color={colors.onSurface} />
           <Text style={[s.rowText, { color: colors.onSurface, fontWeight: "700" }]}>Bring over photos, videos & reels</Text>
@@ -268,6 +276,7 @@ export default function Settings() {
 
         <Text style={s.section}>Safety</Text>
         <Pressable testID="open-safety-center" style={[s.card, s.linkRow]} onPress={() => router.push("/safety" as any)}>
+          <LiquidGoldBorder radius={20} />
           <Icon name="shield-checkmark-outline" size={20} color={colors.onSurface} />
           <View style={{ flex: 1 }}>
             <Text style={[s.rowText, { color: colors.onSurface, fontWeight: "700" }]}>Safety center</Text>
@@ -276,6 +285,7 @@ export default function Settings() {
           <Icon name="chevron-forward" size={18} color={colors.muted} />
         </Pressable>
         <Pressable testID="open-my-reports" style={[s.card, s.linkRow]} onPress={() => router.push("/my-reports" as any)}>
+          <LiquidGoldBorder radius={20} />
           <Icon name="flag-outline" size={20} color={colors.onSurface} />
           <View style={{ flex: 1 }}>
             <Text style={[s.rowText, { color: colors.onSurface, fontWeight: "700" }]}>My reports</Text>
@@ -287,6 +297,7 @@ export default function Settings() {
 
         <Text style={s.section}>Blocked</Text>
         <View testID="blocked-list" style={s.card}>
+          <LiquidGoldBorder radius={20} />
           {(blocks.data ?? []).length === 0 && <Text style={s.rowText}>You haven&apos;t blocked anyone.</Text>}
           {(blocks.data ?? []).map((b) => (
             <View key={b.user.user_id} testID={`blocked-row-${b.user.user_id}`} style={s.linkRow}>
@@ -304,6 +315,7 @@ export default function Settings() {
 
         <Text style={s.section}>Privacy & data protection</Text>
         <View style={s.card}>
+          <LiquidGoldBorder radius={20} />
           {PROTECTIONS.map(([icon, text]) => (
             <View key={text} style={s.row}><Icon name={icon} size={18} color={colors.success} /><Text style={s.rowText}>{text}</Text></View>
           ))}
@@ -314,6 +326,7 @@ export default function Settings() {
 
         <Text style={s.section}>Account</Text>
         <View testID="linked-logins" style={[s.card, { gap: spacing.sm }]}>
+          <LiquidGoldBorder radius={20} />
           <Text style={[s.rowText, { color: colors.onSurface, fontWeight: "700" }]}>Sign-in methods</Text>
           {([["email", "Email & password", "mail-outline"], ["google", "Google", "logo-google"], ["apple", "Apple", "logo-apple"]] as const).map(([k, label, icon]) => {
             const on = !!(user as any)?.logins?.[k];

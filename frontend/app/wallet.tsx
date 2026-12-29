@@ -11,6 +11,7 @@ import { iapAvailable, iapBuy, iapPrices, iapRecentPurchases } from "@/src/iap";
 import { AdminWalletCard } from "@/src/components/AdminWalletCard";
 import { useAuth } from "@/src/auth";
 import { Coin } from "@/src/components/gifts";
+import { LiquidGoldBorder } from "@/src/components/LiquidGoldBorder";
 import { Header, Icon, IconButton, Loading, timeAgo, toast } from "@/src/components/ui";
 import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 import { GlassSurface, useGlassCard } from "@/src/glass/Surface";
@@ -169,6 +170,7 @@ export default function WalletScreen() {
         <View style={s.packs}>
           {(cat.data?.packs ?? []).map((p) => (
             <Pressable key={p.id} testID={`coin-pack-${p.id}`} disabled={!!buying} onPress={() => buy(p)} style={({ pressed }) => [s.pack, pressed && { opacity: 0.8 }]}>
+              <LiquidGoldBorder radius={20} />
               <Coin size={24} />
               <Text style={s.packCoins}>{(p.coins + p.bonus).toLocaleString("en-US")}</Text>
               {p.bonus > 0 ? <Text style={s.bonus}>+{p.bonus} bonus</Text> : <Text style={s.bonusNone}> </Text>}
@@ -191,6 +193,7 @@ export default function WalletScreen() {
         {user?.role === "admin" && <AdminWalletCard />}
         <Text style={s.section}>Streamer earnings</Text>
         <View style={[s.card, gc]}>
+          <LiquidGoldBorder radius={20} />
           <View style={s.row}><Icon name="diamond" size={20} color={colors.info} /><Text testID="wallet-diamonds" style={s.cardNum}>{(d?.diamonds_balance ?? 0).toLocaleString("en-US")} diamonds</Text></View>
           <Text style={s.cardSub}>Worth about ${d?.cash_value.toFixed(2)} before the 10% VlBΞ platform fee · Lifetime {d?.diamonds_earned.toLocaleString("en-US")} earned</Text>
           {(d?.admin_gift_coins ?? 0) > 0 && (
@@ -213,6 +216,7 @@ export default function WalletScreen() {
 
         <Text style={s.section}>Receipts</Text>
         <View testID="wallet-store-purchases" style={[s.card, gc]}>
+          <LiquidGoldBorder radius={20} />
           {!storeBuys.data?.length && <Text style={s.cardSub}>No coin packs bought yet.</Text>}
           {storeBuys.data?.map((p) => (
             <View key={p.id} testID={`store-purchase-${p.id}`} style={s.tx}>
@@ -228,6 +232,7 @@ export default function WalletScreen() {
 
         <Text style={s.section}>Activity</Text>
         <View testID="wallet-activity" style={[s.card, gc]}>
+          <LiquidGoldBorder radius={20} />
           {!d?.transactions.length && <Text style={s.cardSub}>No activity yet.</Text>}
           {d?.transactions.map((t) => (
             <View key={t.tx_id} style={s.tx}>

@@ -11,6 +11,7 @@ import { useAuth } from "@/src/auth";
 import { startCall } from "@/src/components/CallWatcher";
 import { useContact } from "@/src/components/Contacts";
 import { MicButton } from "@/src/components/MicButton";
+import { LiquidGoldBorder } from "@/src/components/LiquidGoldBorder";
 import { Avatar, Button, Empty, Icon, IconButton, Loading, toast } from "@/src/components/ui";
 import { TranslatableText } from "@/src/components/Translatable";
 import { ClipTile } from "@/src/components/GamerMatch";
@@ -128,6 +129,7 @@ export default function Chat() {
             return (
               <Pressable testID={`dm-bubble-${item.message_id}`} disabled={mine} delayLongPress={400}
                 onLongPress={() => setReport({ kind: "message", id: item.message_id, label: "this message" })} style={[s.bubble, mine ? s.mine : s.theirs]}>
+                <LiquidGoldBorder radius={20} corners={mine ? { borderBottomRightRadius: 6 } : { borderBottomLeftRadius: 6 }} />
                 {mine ? <Text style={[s.msg, { color: colors.onBrandPrimary }]}>{item.text}</Text>
                   : <TranslatableText testID={`dm-text-${item.message_id}`} text={item.text} style={s.msg} />}
                 {!!item.clip && (

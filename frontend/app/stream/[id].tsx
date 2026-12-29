@@ -31,6 +31,7 @@ import { LivePoll, PollSheet } from "@/src/components/LivePoll";
 import { StreamHealth, tap } from "@/src/components/StreamHealth";
 import type { StreamStats } from "@/src/videoQuality";
 import { SubscribeButton } from "@/src/components/Subscriptions";
+import { LiquidGoldBorder } from "@/src/components/LiquidGoldBorder";
 import { Icon, Loading, pickImage, toast } from "@/src/components/ui";
 import { g, GlassButton, GlassSheet, type ToolItem } from "@/src/components/live/Glass";
 import { VibeTitleModal } from "@/src/components/live/VibeTitleModal";
@@ -886,6 +887,7 @@ export default function StreamScreen() {
       {mode === "clean" ? null : full ? (isLive ? (
         <View testID="full-screen-chat-bar" style={[s.bar, { paddingBottom: insets.bottom + spacing.sm }]}>
           <View style={s.inputWrap}>
+            <LiquidGoldBorder radius={22} />
             <TextInput testID="stream-chat-input" style={s.input} placeholder={lv?.subs_only_chat && !isHost ? "★ Subscribers-only chat" : "Say something…"} placeholderTextColor={colors.muted}
               value={text} onChangeText={setText} onSubmitEditing={send} editable={!!isLive} returnKeyType="send" />
             {!!text.trim() && (
@@ -900,6 +902,7 @@ export default function StreamScreen() {
       ) : F.bar ? (
         <View testID="live-bottom-bar" style={[s.bar, { paddingBottom: insets.bottom + spacing.sm }]}>
           <View style={s.inputWrap}>
+            <LiquidGoldBorder radius={22} />
             <TextInput testID="stream-chat-input" style={s.input} placeholder={lv?.subs_only_chat && !isHost ? "★ Subscribers-only chat" : "Say something…"} placeholderTextColor={colors.muted}
               value={text} onChangeText={setText} onSubmitEditing={send} editable={!!isLive} returnKeyType="send" />
             {!!text.trim() && (

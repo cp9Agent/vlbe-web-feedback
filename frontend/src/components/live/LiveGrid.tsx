@@ -5,6 +5,7 @@ import Animated, { FadeIn, FadeOut, FadeOutUp, ZoomIn } from "react-native-reani
 import type { GridLayout, LiveState } from "@/src/api";
 import { LiveTileSpot } from "@/src/components/LiveCrew";
 import { Avatar, Icon } from "@/src/components/ui";
+import { LiquidGoldBorder } from "@/src/components/LiquidGoldBorder";
 import { LUX } from "@/src/liveUI";
 import { useTiles } from "@/src/liveTiles";
 import { font } from "@/src/theme";
@@ -122,6 +123,7 @@ function Tile({ p, me, lv, speaking, quality, spot, showLabels, onPress, onLongP
           {spot && <View style={st.spotTag} pointerEvents="none"><Icon name="expand-outline" size={11} color={LUX.gold} /></View>}
         </>
       )}
+      <LiquidGoldBorder radius={0} />
       {pop && (
         <Animated.View key={pop.key} entering={ZoomIn.springify().damping(12)} exiting={FadeOutUp.duration(500)} pointerEvents="none" style={st.pop}>
           <Text testID={`grid-gift-pop-${p.user_id}`} style={st.popText}>+{pop.n.toLocaleString("en-US")} 🎁</Text>

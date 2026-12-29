@@ -8,6 +8,7 @@ import { RankTrophy } from "@/src/components/gifts";
 import { GlassButton } from "@/src/components/live/Glass";
 import { GoldRibbon } from "@/src/components/GoldRibbon";
 import { nameTextStyle } from "@/src/components/NameText";
+import { LiquidGoldBorder } from "@/src/components/LiquidGoldBorder";
 import { Avatar, Icon } from "@/src/components/ui";
 import { UT } from "@/src/i18n/patch";
 import { setLiveUI } from "@/src/liveUI";
@@ -28,6 +29,7 @@ export const ChatRow = memo(function ChatRow({ m, me, rank, tr, palette, bubble,
   return (
     <Pressable testID={`stream-chat-msg-${m.id}`} disabled={!m.user_id || m.user_id === me} onPress={() => onUser(m)} onLongPress={() => onLong(m)}
       style={[st.bubble, special && st.bubbleGold, bubble ? { backgroundColor: bubble } : null, frame ? { borderWidth: 1, borderColor: frame } : null]}>
+      <LiquidGoldBorder radius={14} />
       {perk && m.kind !== "join" ? <FamilyFramedAvatar testID={`chat-family-avatar-${m.id}`} uri={(m as any).fav} name={m.name} fb={fb!} />
         : m.kind !== "join" && <Avatar uri={m.av} name={m.name} size={22} />}
       <Text style={st.text}>
@@ -59,6 +61,7 @@ export const GiftRow = memo(function GiftRow({ e, g }: { e: GiftEvent; g?: Gift 
   const { colors } = useTheme();
   return (
     <View testID={`chat-gift-${e.id}`} style={[st.bubble, st.bubbleGold]}>
+      <LiquidGoldBorder radius={14} />
       <Avatar uri={e.sender_avatar} name={e.sender_name} size={22} />
       <Text style={st.text}>
         <Text style={[st.name, { color: colors.onSurface }]}>{e.sender_name}</Text>

@@ -22,6 +22,7 @@ import { speak } from "@/src/speech";
 import { TranslatableText } from "@/src/components/Translatable";
 import { contrastInk, font, makeStyles, readableAccent, spacing, useTheme } from "@/src/theme";
 import { useGlassCard } from "@/src/glass/Surface";
+import { LiquidGoldBorder } from "@/src/components/LiquidGoldBorder";
 import { useMediaSource } from "@/src/media/FeedPlayback";
 import { mediaPlaybackManager } from "@/src/media/MediaPlaybackManager";
 
@@ -199,6 +200,7 @@ export function PostCard({ post, onDeleted, active = true, preload = true, prior
   return (
     <View testID={`post-card-${post.post_id}`} style={s.outer}>
       <View style={[s.card, gc]}>
+        <LiquidGoldBorder radius={24} />
         {!!post.repost_of && (
           <Text testID={`post-repost-label-${post.post_id}`} style={s.repostLabel}>🔁 Reposted from @{post.repost_of.author?.username ?? "someone"}</Text>
         )}

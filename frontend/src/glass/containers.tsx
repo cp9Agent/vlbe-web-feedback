@@ -79,7 +79,7 @@ export function LiquidGlassBottomSheet({ visible, onClose, title, children, test
         <Animated.View style={[c.sheetWrap, st]}>
           <GestureDetector gesture={pan}>
             <View>
-              <GlassSurface testID={testID} radius={30} strong style={{ borderBottomLeftRadius: 0, borderBottomRightRadius: 0 }}>
+              <GlassSurface testID={testID} radius={30} strong goldCorners={{ borderBottomLeftRadius: 0, borderBottomRightRadius: 0 }} style={{ borderBottomLeftRadius: 0, borderBottomRightRadius: 0 }}>
                 <View style={{ paddingHorizontal: spacing.lg, paddingTop: spacing.sm, paddingBottom: insets.bottom + spacing.lg, gap: spacing.md, maxHeight: height * maxHeight }}>
                   <View style={[c.grab, { backgroundColor: m.edge }]} />
                   {!!title && (

@@ -1,9 +1,10 @@
 import { BlurView } from "expo-blur";
 import { GlassView, isLiquidGlassAvailable } from "expo-glass-effect";
 import { LinearGradient } from "expo-linear-gradient";
-import { ReactNode, useMemo } from "react";
+import { ReactNode, useContext, useMemo } from "react";
 import { Platform, StyleProp, StyleSheet, View, ViewStyle } from "react-native";
 
+import { GoldNestContext, LiquidGoldBorder } from "@/src/components/LiquidGoldBorder";
 import { material, Material, useGlass } from "@/src/glass/materials";
 import { useTheme } from "@/src/theme";
 
@@ -34,11 +35,13 @@ export function useGlassCard(radius = 22): ViewStyle {
  * - Android, low-performance devices, Reduce Transparency, or `noBlur` (over live video):
  *   a non-blurred smoked tint with the same rim and sheen, so it looks consistent and costs almost nothing.
  */
-export function GlassSurface({ children, style, radius = 20, strong, noBlur, interactive, rim = true, testID, pointerEvents, dark }: {
+export function GlassSurface({ children, style, radius = 20, strong, noBlur, interactive, rim = true, testID, pointerEvents, dark, gold = true, goldCorners }: {
   children?: ReactNode; style?: StyleProp<ViewStyle>; radius?: number; strong?: boolean; noBlur?: boolean; interactive?: boolean; rim?: boolean; testID?: string;
   pointerEvents?: "auto" | "none" | "box-none" | "box-only"; dark?: boolean; // dark: always dark glass (over live video)
+  gold?: boolean; goldCorners?: ViewStyle; // Liquid Gold Lava Border (on by default; never on profile pages or nested boxes)
 }) {
   const m = useMaterial(dark ? "dark" : undefined);
+  const nest = useContext(GoldNestContext);
   const solid = m.lite;
   const useNative = m.native && !noBlur && !solid;
   const useBlur = !useNative && !noBlur && !solid && Platform.OS !== "android";
@@ -53,7 +56,8 @@ export function GlassSurface({ children, style, radius = 20, strong, noBlur, int
       {rim && (
         <View pointerEvents="none" style={[StyleSheet.absoluteFill, { borderRadius: radius, borderWidth: StyleSheet.hairlineWidth, borderColor: m.edge, borderTopColor: m.edgeHi }]} />
       )}
-      {children}
+      {gold !== false && <LiquidGoldBorder radius={radius} corners={goldCorners} />}
+      <GoldNestContext.Provider value={nest + 1}>{children}</GoldNestContext.Provider>
     </>
   );
   const shadow = solid ? null : { shadowColor: m.shadow, shadowOpacity: 1, shadowRadius: 14, shadowOffset: { width: 0, height: 6 }, elevation: 6 };
