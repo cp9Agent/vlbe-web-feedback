@@ -32,6 +32,7 @@ export function LiveRoom({ roomType, id, video, muted, cameraOff, screenShare, h
     let alive = true;
     let room: any = null;
     let timer: any = null;
+    let sampling = false;
     const cleanups: (() => void)[] = [];
     onStatus?.("connecting");
     // While a live or call room is open, effect sounds stay softer and duck under active speakers.
@@ -42,6 +43,7 @@ export function LiveRoom({ roomType, id, video, muted, cameraOff, screenShare, h
         const auth = await api<{ server_url: string; token: string; publish: boolean }>("/livekit/token", { method: "POST", body: { room_type: roomType, id } });
         if (!alive) return;
         const mode = await loadVideoQuality();
+        if (!alive) return;
         room = new lk.Room(qualityOptions(mode, lk.VideoPresets) as any);
         audioOnlyRef.current = mode === "audio";
         roomRef.current = room;
@@ -66,10 +68,12 @@ export function LiveRoom({ roomType, id, video, muted, cameraOff, screenShare, h
           if (!secondary) room.on(lk.RoomEvent.LocalTrackPublished, (pub: any) => { if (pub?.source === lk.Track.Source.Camera && pub.track) { attachVision(pub.track); setCamTrack(pub.track); } });
           room.on(lk.RoomEvent.LocalTrackPublished, (pub: any) => { if (pub?.source === lk.Track.Source.Camera && pub.track) { cameraPublished(pub.track); syncLens(pub.track); draw(); } });
           await room.localParticipant.setMicrophoneEnabled(!muted);
+          if (!alive) return room.disconnect();
           if (video) await room.localParticipant.setCameraEnabled(!cameraOff && !audioOnlyRef.current, captureOptions());
+          if (!alive) return room.disconnect();
           // SmartStream: connection quality, reconnects and sender stats for the streamer dashboard
           let st: StreamStats = { quality: "unknown", audioOnly: audioOnlyRef.current };
-          const push = (p: Partial<StreamStats>) => { st = { ...st, ...p }; onStats?.(st); if (!secondary) setLiveStats(st as any); };
+          const push = (p: Partial<StreamStats>) => { if (!alive) return; st = { ...st, ...p }; onStats?.(st); if (!secondary) setLiveStats(st as any); };
           const guard = autoGuard(mode, (ao) => {
             audioOnlyRef.current = ao;
             if (video) room.localParticipant.setCameraEnabled(!cameraOff && !ao, captureOptions()).catch(() => {});
@@ -78,12 +82,15 @@ export function LiveRoom({ roomType, id, video, muted, cameraOff, screenShare, h
             .on(lk.RoomEvent.Reconnecting, () => push({ reconnecting: true })).on(lk.RoomEvent.Reconnected, () => push({ reconnecting: false }));
           let mark: { bytes: number; at: number } | null = null;
           timer = setInterval(async () => {
+            if (!alive || sampling) return;
+            sampling = true;
             try {
               const r = await readSenderStats(room.localParticipant, lk, mark);
+              if (!alive) return;
               mark = r.mark;
               const q = qualityName(room.localParticipant?.connectionQuality);
               push({ ...r.out, quality: q, audioOnly: guard(q) });
-            } catch {}
+            } catch {} finally { sampling = false; }
           }, 2000);
         } else {
           // Viewer: what is actually arriving (delay estimate, playout buffer, A/V offset, jitter, loss)
@@ -94,25 +101,27 @@ export function LiveRoom({ roomType, id, video, muted, cameraOff, screenShare, h
             .on(lk.RoomEvent.TrackSubscribed, () => room.remoteParticipants.forEach((p: any) => { try { p.setVolume?.(p.identity === hostId ? getMixer().streamer : getMixer().guests); } catch {} }));
           let mark: any = null;
           timer = setInterval(async () => {
+            if (!alive || sampling) return;
+            sampling = true;
             try {
               const parts: any[] = Array.from(room.remoteParticipants.values());
               const host = parts.find((p) => !hostId || p.identity === hostId) ?? parts[0];
               const pubs: any[] = host ? Array.from(host.trackPublications.values()) : [];
               const r = await readViewerStats(pubs.find((x) => x.kind === "video" && x.track)?.track, pubs.find((x) => x.kind === "audio" && x.track)?.track, mark);
+              if (!alive) return;
               mark = r.mark;
               st = { ...st, ...r.out, quality: qualityName(room.localParticipant?.connectionQuality) };
               onStats?.(st);
-            } catch {}
+            } catch {} finally { sampling = false; }
           }, 2000);
         }
-        onStatus?.("connected");
-        draw();
+        if (alive) { onStatus?.("connected"); draw(); }
       } catch {
         if (alive) onStatus?.("unavailable");
       }
     })();
     return () => { alive = false; clearInterval(timer); cleanups.forEach((f) => f()); if (!secondary) { setLiveAudio(false); setMediaConnected(false); setSpeaking([]); detachVision(); setCamTrack(null); } room?.disconnect(); roomRef.current = null; };
-  }, [roomType, id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [roomType, id, secondary]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => { if (publishRef.current) roomRef.current?.localParticipant.setMicrophoneEnabled(!muted).catch(() => {}); }, [muted]);
   useEffect(() => {

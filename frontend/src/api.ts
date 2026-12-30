@@ -8,53 +8,87 @@ let token: string | null = null;
 // Media links (photos, videos, sounds, live frames) use a short-lived media-only token,
 // so the login session never appears in a URL that could be copied or logged.
 let mediaToken = "";
-let mediaTimer: any = null;
+let mediaTimer: ReturnType<typeof setTimeout> | null = null;
+let sessionGeneration = 0;
+let mediaRefresh: { generation: number; promise: Promise<void> } | null = null;
+
+function replaceSession(next: string | null) {
+  token = next;
+  sessionGeneration++;
+  mediaToken = "";
+  if (mediaTimer != null) clearTimeout(mediaTimer);
+  mediaTimer = null;
+  mediaRefresh = null;
+}
+
 export async function refreshMediaToken() {
-  if (!token) { mediaToken = ""; return; }
-  try {
-    const r = await fetch(`${BASE}/api/auth/media-token`, { headers: { Authorization: `Bearer ${token}` } });
-    if (r.ok) mediaToken = (await r.json()).token;
-  } catch {}
-  clearTimeout(mediaTimer);
-  mediaTimer = setTimeout(refreshMediaToken, 60 * 60 * 1000);
+  if (!token) return;
+  const currentToken = token;
+  const generation = sessionGeneration;
+  if (mediaRefresh?.generation === generation) return mediaRefresh.promise;
+  const promise = (async () => {
+    try {
+      const r = await fetch(`${BASE}/api/auth/media-token`, { headers: { Authorization: `Bearer ${currentToken}` } });
+      if (r.ok) {
+        const data = await r.json();
+        // A response from a logged-out account must never overwrite the new session.
+        if (sessionGeneration === generation && typeof data.token === "string") mediaToken = data.token;
+      }
+    } catch {}
+    if (sessionGeneration !== generation) return;
+    if (mediaTimer != null) clearTimeout(mediaTimer);
+    mediaTimer = setTimeout(() => { void refreshMediaToken(); }, 60 * 60 * 1000);
+  })();
+  mediaRefresh = { generation, promise };
+  try { await promise; } finally {
+    if (mediaRefresh?.promise === promise) mediaRefresh = null;
+  }
 }
 let onUnauthorized: () => void = () => {};
 
 export const setUnauthorizedHandler = (fn: () => void) => (onUnauthorized = fn);
 
 export async function loadToken() {
-  token = (await storage.secureGet(TOKEN_KEY, null)) as string | null;
+  const generation = sessionGeneration;
+  const stored = (await storage.secureGet(TOKEN_KEY, null)) as string | null;
+  if (generation !== sessionGeneration) return token;
+  replaceSession(stored);
   if (token) await refreshMediaToken();
   return token;
 }
 export async function saveToken(t: string) {
-  token = t;
+  replaceSession(t);
+  const generation = sessionGeneration;
   await storage.secureSet(TOKEN_KEY, t);
-  await refreshMediaToken();
+  if (generation === sessionGeneration) await refreshMediaToken();
 }
 export async function clearToken() {
-  token = null;
-  mediaToken = "";
-  clearTimeout(mediaTimer);
+  replaceSession(null);
   await storage.secureRemove(TOKEN_KEY);
 }
 
 export async function api<T = any>(path: string, opts: { method?: string; body?: any } = {}): Promise<T> {
+  const requestToken = token;
+  const generation = sessionGeneration;
   const res = await fetch(`${BASE}/api${path}`, {
     method: opts.method ?? "GET",
-    headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    headers: { "Content-Type": "application/json", ...(requestToken ? { Authorization: `Bearer ${requestToken}` } : {}) },
     body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
   });
-  if (res.status === 401 && token) {
+  const sameSession = () => !!requestToken && sessionGeneration === generation;
+  const invalidateSession = async () => {
+    if (!sameSession()) return;
     await clearToken();
-    onUnauthorized();
+    if (sessionGeneration === generation + 1) onUnauthorized();
+  };
+  if (res.status === 401 && sameSession()) {
+    await invalidateSession();
   }
-  if (res.status === 403 && token) {
+  if (res.status === 403 && sameSession()) {
     const j = await res.clone().json().catch(() => ({}));
     // Banned accounts stay signed in (view-only); only sign out for the old hard blocks.
     if (typeof j.detail === "string" && !j.detail.includes("Contact admin") && j.detail.startsWith("Your account") && (j.detail.includes("blocked") || j.detail.includes("banned"))) {
-      await clearToken();
-      onUnauthorized();
+      await invalidateSession();
     }
   }
   if (!res.ok) {

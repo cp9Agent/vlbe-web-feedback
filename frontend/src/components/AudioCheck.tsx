@@ -1,5 +1,6 @@
-import { AudioModule, createAudioPlayer, RecordingPresets, setAudioModeAsync, useAudioRecorder, useAudioRecorderState } from "expo-audio";
-import { useState } from "react";
+import { setRecordingAudio } from "@/src/media/AudioSession";
+import { AudioModule, createAudioPlayer, RecordingPresets, useAudioRecorder, useAudioRecorderState } from "expo-audio";
+import { useEffect, useState } from "react";
 import { Linking, Platform, Pressable, Text, View } from "react-native";
 
 import { Icon } from "@/src/components/ui";
@@ -16,7 +17,7 @@ export function AudioCheck() {
   const [testing, setTesting] = useState(false);
   // metering is dBFS (-160..0); map -60..0 to 0..100
   const level = st.isRecording && st.metering != null ? Math.max(0, Math.min(100, Math.round(((st.metering + 60) / 60) * 100))) : 0;
-  if (level > peak) setPeak(level);
+  useEffect(() => { if (level > peak) setPeak(level); }, [level, peak]);
 
   const micTest = async () => {
     if (testing) return;
@@ -27,15 +28,15 @@ export function AudioCheck() {
     setPeak(0);
     setTesting(true);
     try {
-      await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
+      await setRecordingAudio(true);
       await rec.prepareToRecordAsync();
       rec.record();
       setTimeout(async () => {
         try { await rec.stop(); } catch {}
-        await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => {});
+        await setRecordingAudio(false).catch(() => {});
         setTesting(false);
       }, 4000);
-    } catch { setTesting(false); }
+    } catch { await setRecordingAudio(false).catch(() => {}); setTesting(false); }
   };
   const speakerTest = () => {
     try {

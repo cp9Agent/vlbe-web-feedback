@@ -1,4 +1,5 @@
-import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioPlayer, useAudioPlayerStatus, useAudioRecorder, useAudioRecorderState } from "expo-audio";
+import { setRecordingAudio } from "@/src/media/AudioSession";
+import { AudioModule, RecordingPresets, useAudioPlayer, useAudioPlayerStatus, useAudioRecorder, useAudioRecorderState } from "expo-audio";
 import { useEffect, useState } from "react";
 import { Linking, Platform, Pressable, Text, View } from "react-native";
 
@@ -19,9 +20,14 @@ export function VoiceRecorder({ onDone }: { onDone: (r: Recording) => void }) {
   const [ask, setAsk] = useState<null | "explain" | "blocked">(null);
 
   const begin = async () => {
-    await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
-    await rec.prepareToRecordAsync();
-    rec.record();
+    try {
+      await setRecordingAudio(true);
+      await rec.prepareToRecordAsync();
+      rec.record();
+    } catch {
+      await setRecordingAudio(false).catch(() => {});
+      toast("Couldn't start the microphone");
+    }
   };
   const tap = async () => {
     if (st.isRecording) return stop();
@@ -36,8 +42,7 @@ export function VoiceRecorder({ onDone }: { onDone: (r: Recording) => void }) {
   };
   const stop = async () => {
     const ms = st.durationMillis;
-    await rec.stop();
-    await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true });
+    try { await rec.stop(); } finally { await setRecordingAudio(false).catch(() => {}); }
     if (!rec.uri || ms < 800) return toast("Hold on a little longer to record a voice note");
     onDone({ uri: rec.uri, ms, fileName: Platform.OS === "web" ? "voice.webm" : "voice.m4a", mimeType: Platform.OS === "web" ? "audio/webm" : "audio/mp4" });
   };

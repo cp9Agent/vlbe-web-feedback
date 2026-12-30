@@ -68,7 +68,7 @@ export default function Home() {
           windowSize={5}
           updateCellsBatchingPeriod={40}
           renderItem={({ item, index }) => (
-            <View ref={(node) => visibility.registerItem(item.post_id, node)} collapsable={false} onLayout={visibility.measure}>
+            <View ref={visibility.getItemRef(item.post_id)} collapsable={false} onLayout={visibility.measure}>
               <PostCard post={item} active={visibility.activeId === item.post_id} preload={visibility.isNear(index)} mediaRef={visibility.getMediaRef(item.post_id)} />
             </View>
           )}

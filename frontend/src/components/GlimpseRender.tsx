@@ -467,7 +467,7 @@ function GlimpseRenderInner({
     const sub = AppState.addEventListener("change", (s) => setAppActive(s === "active"));
     return () => sub.remove();
   }, []);
-  const player = useVideoPlayer(isVideo ? resolved : null, (p) => { p.loop = false; p.muted = true; });
+  const player = useVideoPlayer(isVideo ? resolved : null, (p) => { p.loop = false; p.muted = true; p.audioMixingMode = "mixWithOthers"; });
 
   const clipsKey = JSON.stringify(edit.video.clips);
   const clips = useMemo<GlimpseClip[]>(() => {
