@@ -3,6 +3,7 @@ import { useState } from "react";
 import { Text, View } from "react-native";
 
 import { api } from "@/src/api";
+import { useAuth } from "@/src/auth";
 import { Button, Icon, timeAgo, toast } from "@/src/components/ui";
 import { font, makeStyles, radius, spacing, useTheme } from "@/src/theme";
 
@@ -13,20 +14,22 @@ type AdminW = {
   mail_requests: { id: string; usd: number; status: string; created_at: string }[];
 };
 
-// Admin-only: the platform share (10%) collected when streamers cash out.
+// Only authorized platform wallet administrators see the platform share.
 export function AdminWalletCard() {
   const s = useStyles();
   const { colors } = useTheme();
-  const q = useQuery({ queryKey: ["admin-wallet"], queryFn: () => api<AdminW>("/admin/wallet") });
+  const { user } = useAuth();
+  const allowed = user?.can_access_admin_wallet === true;
+  const q = useQuery({ queryKey: ["admin-wallet", user?.user_id], queryFn: () => api<AdminW>("/admin/wallet"), enabled: allowed, retry: (count, error) => (error as { status?: number }).status !== 403 && count < 2 });
   const [busy, setBusy] = useState(false);
   const d = q.data;
-  if (!d) return null;
+  if (!allowed || !d) return null;
   return (
     <View testID="admin-wallet-card" style={s.card}>
       <View style={s.row}><Icon name="shield-half" size={20} color={colors.onSurfaceInverse} /><Text style={s.title}>Admin wallet</Text></View>
       <Text testID="admin-wallet-balance" style={s.num}>${d.balance_usd.toFixed(2)}</Text>
       <Text style={s.sub}>{d.fee_percent}% of every streamer cash-out · lifetime ${d.lifetime_usd.toFixed(2)} · {d.pending_payouts} cash-outs in review</Text>
-      {d.entries.slice(0, 8).map((e) => (
+      {d.entries.filter((e) => typeof e.gross_usd === "number" && typeof e.fee_usd === "number").slice(0, 8).map((e) => (
         <View key={e.entry_id} style={s.entry}>
           <Text style={s.entryText}>@{e.streamer ?? "deleted"} cashed out ${e.gross_usd.toFixed(2)} · {timeAgo(e.created_at)}</Text>
           <Text style={s.fee}>+${e.fee_usd.toFixed(2)}</Text>

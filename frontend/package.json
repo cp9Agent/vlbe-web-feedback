@@ -11,7 +11,8 @@
     "ios": "expo start --ios",
     "web": "expo start --web",
     "lint": "expo lint",
-    "test:performance-audio": "node --test tests/performance-audio.test.mjs"
+    "test:performance-audio": "node --test tests/performance-audio.test.mjs",
+    "test:audit": "node --test tests/performance-audio.test.mjs tests/auth-recovery.test.mjs"
   },
   "dependencies": {
     "@config-plugins/react-native-webrtc": "15.0.2",
