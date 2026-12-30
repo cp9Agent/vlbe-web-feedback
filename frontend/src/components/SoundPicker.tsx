@@ -1,5 +1,6 @@
+import { setRecordingAudio } from "@/src/media/AudioSession";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioRecorder, useAudioRecorderState } from "expo-audio";
+import { AudioModule, RecordingPresets, useAudioRecorder, useAudioRecorderState } from "expo-audio";
 import * as DocumentPicker from "expo-document-picker";
 import { Image } from "expo-image";
 import { useEffect, useState } from "react";
@@ -206,16 +207,16 @@ function AddOwnSound({ onAdded }: { onAdded: (soundId: string) => void }) {
   };
   const begin = async () => {
     try {
-      await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
+      await setRecordingAudio(true);
       await rec.prepareToRecordAsync();
       rec.record();
       setPhase("recording");
-    } catch { toast("Couldn't start the microphone"); }
+    } catch { await setRecordingAudio(false).catch(() => {}); toast("Couldn't start the microphone"); }
   };
   const stopRec = async () => {
     const ms = st.durationMillis;
     try { await rec.stop(); } catch {}
-    await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => {});
+    await setRecordingAudio(false).catch(() => {});
     if (!rec.uri || ms < 500) { setPhase("idle"); return toast("That recording was too short"); }
     send(rec.uri, Platform.OS === "web" ? "sound.webm" : "sound.m4a", Platform.OS === "web" ? "audio/webm" : "audio/mp4");
   };

@@ -3,6 +3,15 @@ import { Platform } from "react-native";
 // expo-video's web implementation calls HTMLVideoElement.play() without exposing or catching
 // the returned promise, and exposes the mounted <video> only through internal sets. These
 // helpers keep autoplay safe across web, iOS and Android without touching expo-video itself.
+// An interrupted async play or muted fallback must not resume a player after
+// ownership moved to a different feed item, or after an explicit pause.
+const playTokens = new WeakMap<object, number>();
+function nextPlayToken(player: object) {
+  const token = (playTokens.get(player) ?? 0) + 1;
+  playTokens.set(player, token);
+  return token;
+}
+
 export type PlayResult = "playing" | "blocked" | "pending" | "failed" | "cancelled";
 
 export function isAutoplayBlockedError(err: any): boolean {
@@ -58,6 +67,8 @@ export async function playPlayerSafely(
   opts: { muted?: boolean; loop?: boolean; onBlocked?: () => void } = {},
 ): Promise<PlayResult> {
   if (!player) return "failed";
+  const token = nextPlayToken(player);
+  const isCurrent = () => playTokens.get(player) === token;
   const wantMuted = Boolean(opts.muted);
   if (Platform.OS !== "web") {
     try {
@@ -68,12 +79,13 @@ export async function playPlayerSafely(
         try {
           await result;
         } catch (err: any) {
+          if (!isCurrent()) return "cancelled";
           if (isAutoplayBlockedError(err)) {
             if (!wantMuted) {
               try { player.muted = true; } catch {}
               opts.onBlocked?.();
-              try { await player.play(); } catch { return "blocked"; }
-              return "blocked";
+              try { await player.play(); } catch { return isCurrent() ? "blocked" : "cancelled"; }
+              return isCurrent() ? "blocked" : "cancelled";
             }
             opts.onBlocked?.();
             return "blocked";
@@ -82,8 +94,9 @@ export async function playPlayerSafely(
           return "failed";
         }
       }
-      return "playing";
+      return isCurrent() ? "playing" : "cancelled";
     } catch (err: any) {
+      if (!isCurrent()) return "cancelled";
       if (isAutoplayBlockedError(err)) {
         opts.onBlocked?.();
         return "blocked";
@@ -105,11 +118,13 @@ export async function playPlayerSafely(
   try { if (opts.loop != null) player.loop = opts.loop; } catch {}
 
   const playOne = async (video: HTMLVideoElement): Promise<PlayResult> => {
+    if (!isCurrent()) return "cancelled";
     try {
       const pr = video.play();
       if (pr && typeof (pr as any).then === "function") await pr;
-      return "playing";
+      return isCurrent() ? "playing" : "cancelled";
     } catch (err: any) {
+      if (!isCurrent()) return "cancelled";
       if (isInterruptedError(err)) return "cancelled";
       if (isAutoplayBlockedError(err)) {
         if (!video.muted || !wantMuted) {
@@ -119,10 +134,11 @@ export async function playPlayerSafely(
             try { player.muted = true; } catch {}
             const retry = video.play();
             if (retry && typeof (retry as any).then === "function") await retry;
+            if (!isCurrent()) return "cancelled";
             blocked = true;
             return "blocked";
           } catch (retryErr: any) {
-            if (isInterruptedError(retryErr)) return "cancelled";
+            if (!isCurrent() || isInterruptedError(retryErr)) return "cancelled";
             return "failed";
           }
         }
@@ -135,10 +151,12 @@ export async function playPlayerSafely(
 
   let result: PlayResult = "pending";
   for (const video of videos) {
+    if (!isCurrent()) return "cancelled";
     const r = await playOne(video);
     if (r === "playing" || r === "blocked") result = r;
     else if (result === "pending") result = r;
   }
+  if (!isCurrent()) return "cancelled";
   if (blocked) {
     opts.onBlocked?.();
     return "blocked";
@@ -148,6 +166,8 @@ export async function playPlayerSafely(
 
 export function pausePlayerSafely(player: any) {
   if (!player) return;
+  nextPlayToken(player);
+  seekTokens.set(player, (seekTokens.get(player) ?? 0) + 1);
   try { player.pause(); } catch {}
   if (Platform.OS === "web") {
     mountedVideos(player).forEach((video) => {

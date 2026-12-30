@@ -4,7 +4,7 @@ import { useFonts } from "expo-font";
 import { Stack } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { useEffect } from "react";
-import { LogBox, Modal, StyleSheet, Text, View } from "react-native";
+import { AppState, LogBox, Modal, StyleSheet, Text, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
 
@@ -26,6 +26,7 @@ import { installCrashHandlers, markFirstScreen } from "@/src/perf/monitor";
 import { Button, ToastHost } from "@/src/components/ui";
 import { LogoLoader } from "@/src/components/GoldLogo";
 import { LaunchIntro } from "@/src/components/LaunchIntro";
+import { ensurePlaybackAudio } from "@/src/media/AudioSession";
 import { FeedPlaybackProvider } from "@/src/media/FeedPlayback";
 import { initGlass } from "@/src/glass/materials";
 import { queryClient } from "@/src/query-client";
@@ -137,6 +138,13 @@ function Gate() {
 
 
 export default function RootLayout() {
+  useEffect(() => {
+    void ensurePlaybackAudio().catch(() => {});
+    const sub = AppState.addEventListener("change", (state) => {
+      if (state === "active") void ensurePlaybackAudio(true).catch(() => {});
+    });
+    return () => sub.remove();
+  }, []);
   const [loaded] = useFonts({
     PJS: require("../assets/fonts/PJS.ttf"), Graffiti: require("../assets/fonts/Graffiti.ttf"),
     Bungee: require("../assets/fonts/Bungee-Regular.ttf"), Pacifico: require("../assets/fonts/Pacifico-Regular.ttf"),

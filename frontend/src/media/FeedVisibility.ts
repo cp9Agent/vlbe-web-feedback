@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useWindowDimensions } from "react-native";
 
-type MeasureResult = { fraction: number; centerGap: number };
+import { measureVisibleRect, type MeasureResult } from "./FeedGeometry";
 
 const VISIBLE_THRESHOLD = 0.6;
 const SETTLE_MS = 140;
@@ -20,16 +20,8 @@ function measureNode(node: any, winW: number, winH: number): Promise<MeasureResu
     try {
       const rect = node?.getBoundingClientRect?.();
       if (rect && Number.isFinite(rect.top) && Number(rect.width) > 0 && Number(rect.height) > 0) {
-        const left = Math.max(0, rect.left);
-        const right = Math.min(winW, rect.right);
-        const top = Math.max(0, rect.top);
-        const bottom = Math.min(winH, rect.bottom);
-        const visW = Math.max(0, right - left);
-        const visH = Math.max(0, bottom - top);
-        const fraction = (visW * visH) / (rect.width * rect.height);
-        const cx = (left + right) / 2;
-        const cy = (top + bottom) / 2;
-        finish(fraction, Math.hypot(cx - winW / 2, cy - winH / 2));
+        const result = measureVisibleRect(rect.left, rect.top, rect.width, rect.height, winW, winH);
+        finish(result.fraction, result.centerGap);
         return;
       }
     } catch {}
@@ -38,19 +30,8 @@ function measureNode(node: any, winW: number, winH: number): Promise<MeasureResu
         const timer = setTimeout(() => finish(0), 100);
         node.measureInWindow((x: number, y: number, w: number, h: number) => {
           clearTimeout(timer);
-          const ww = Number(w) || 0;
-          const hh = Number(h) || 0;
-          if (ww <= 0 || hh <= 0) return finish(0);
-          const left = Math.max(0, Number(x) || 0);
-          const top = Math.max(0, Number(y) || 0);
-          const right = Math.min(winW, left + ww);
-          const bottom = Math.min(winH, top + hh);
-          const visW = Math.max(0, right - left);
-          const visH = Math.max(0, bottom - top);
-          const fraction = (visW * visH) / (ww * hh);
-          const cx = (left + right) / 2;
-          const cy = (top + bottom) / 2;
-          finish(fraction, Math.hypot(cx - winW / 2, cy - winH / 2));
+          const result = measureVisibleRect(x, y, w, h, winW, winH);
+          finish(result.fraction, result.centerGap);
           return undefined;
         });
         return;
@@ -69,6 +50,7 @@ export function useFeedVisibility(ids: string[], enabled = true, preloadRadius =
   const heightRef = useRef(height);
   const itemRefs = useRef(new Map<string, any>());
   const mediaRefs = useRef(new Map<string, any>());
+  const itemCallbacks = useRef(new Map<string, (node: any) => void>());
   const mediaCallbacks = useRef(new Map<string, (node: any) => void>());
   const [activeId, setActiveId] = useState<string | null>(null);
   const activeIdRef = useRef<string | null>(null);
@@ -96,6 +78,16 @@ export function useFeedVisibility(ids: string[], enabled = true, preloadRadius =
     try {
       const winW = widthRef.current || 1;
       const winH = heightRef.current || 1;
+      const current = activeIdRef.current;
+      if (!allowSwitch) {
+        // While scrolling, only measure the actively playing node. Measuring all
+        // mounted cells every 45ms crosses the native bridge for no benefit.
+        if (!current) return;
+        const node = mediaRefs.current.get(current) ?? itemRefs.current.get(current);
+        const result = await measureNode(node, winW, winH);
+        if (aliveRef.current && enabledRef.current && activeIdRef.current === current && result.fraction < VISIBLE_THRESHOLD) setActive(null);
+        return;
+      }
       const entries = Array.from(new Set([...itemRefs.current.keys(), ...mediaRefs.current.keys()]))
         .map((id) => [id, mediaRefs.current.get(id) ?? itemRefs.current.get(id)] as const)
         .filter(([, node]) => !!node);
@@ -103,16 +95,6 @@ export function useFeedVisibility(ids: string[], enabled = true, preloadRadius =
         entries.map(async ([id, node]) => [id, await measureNode(node, winW, winH)] as const),
       );
       if (!aliveRef.current || !enabledRef.current) return;
-      const current = activeIdRef.current;
-      if (!allowSwitch) {
-        // Rapid scrolling: keep the current post only while it still meets the visibility rule;
-        // never start a different post until the scroll settles.
-        if (current) {
-          const found = measured.find(([id]) => id === current);
-          if (!found || found[1].fraction < VISIBLE_THRESHOLD) setActive(null);
-        }
-        return;
-      }
       let best: string | null = null;
       let bestGap = Infinity;
       let bestFraction = 0;
@@ -179,8 +161,14 @@ export function useFeedVisibility(ids: string[], enabled = true, preloadRadius =
   }, [width, height, scheduleMeasure]);
 
   useEffect(() => {
+    const keep = new Set(ids);
+    for (const id of itemCallbacks.current.keys()) if (!keep.has(id)) itemCallbacks.current.delete(id);
+    for (const id of mediaCallbacks.current.keys()) if (!keep.has(id)) mediaCallbacks.current.delete(id);
+    for (const id of itemRefs.current.keys()) if (!keep.has(id)) itemRefs.current.delete(id);
+    for (const id of mediaRefs.current.keys()) if (!keep.has(id)) mediaRefs.current.delete(id);
+    if (activeIdRef.current && !keep.has(activeIdRef.current)) setActive(null);
     scheduleMeasure();
-  }, [idsKey, scheduleMeasure]);
+  }, [idsKey, scheduleMeasure, setActive]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const registerItem = useCallback((id: string, node: any) => {
     if (node) itemRefs.current.set(id, node);
@@ -193,6 +181,15 @@ export function useFeedVisibility(ids: string[], enabled = true, preloadRadius =
     else mediaRefs.current.delete(id);
     scheduleMeasure();
   }, [scheduleMeasure]);
+
+  const getItemRef = useCallback((id: string) => {
+    let cb = itemCallbacks.current.get(id);
+    if (!cb) {
+      cb = (node: any) => registerItem(id, node);
+      itemCallbacks.current.set(id, cb);
+    }
+    return cb;
+  }, [registerItem]);
 
   // Stable ref callback for each id so PostCard re-renders do not detach/reattach its media node.
   const getMediaRef = useCallback((id: string) => {
@@ -221,6 +218,7 @@ export function useFeedVisibility(ids: string[], enabled = true, preloadRadius =
     activeId: effectiveActiveId,
     activeIndex,
     registerItem,
+    getItemRef,
     registerMedia,
     getMediaRef,
     measure: scheduleMeasure,

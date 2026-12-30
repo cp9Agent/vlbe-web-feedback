@@ -1,3 +1,4 @@
+import { withPlaybackAudio } from "@/src/media/AudioSession";
 import { Asset } from "expo-asset";
 import { createAudioPlayer } from "expo-audio";
 import { useEffect, useMemo, useState } from "react";
@@ -60,13 +61,15 @@ function Intro({ onDone }: { onDone: () => void }) {
     const total = reduce ? 700 : 1500;
     t.value = withTiming(1, { duration: total, easing: Easing.linear });
     out.value = withDelay(total, withTiming(0, { duration: 320 }, (ok) => { if (ok) runOnJS(finish)(); }));
-    // Soft spatial chime (stereo sweep). It plays through the default audio mode, so the iPhone silent switch mutes it.
+    // Soft spatial chime follows the app-wide silent-mode playback policy.
     let pl: ReturnType<typeof createAudioPlayer> | null = null;
-    if (!reduce) {
+    let alive = true;
+    if (!reduce) withPlaybackAudio(() => {
+      if (!alive) return;
       try { pl = createAudioPlayer(require("../../assets/sounds/launch_shimmer.wav")); pl.volume = 0.55; pl.play(); } catch {}
-    }
+    });
     const stop = setTimeout(() => { try { pl?.remove(); } catch {} }, 2600);
-    return () => { clearTimeout(stop); try { pl?.remove(); } catch {} };
+    return () => { alive = false; clearTimeout(stop); try { pl?.remove(); } catch {} };
   }, [t, out, onDone, reduce]);
   const skip = () => { out.value = withTiming(0, { duration: 200 }, (ok) => { if (ok) runOnJS(onDone)(); }); };
 

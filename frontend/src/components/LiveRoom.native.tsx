@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { View } from "react-native";
 
 import { api } from "@/src/api";
+import { acquireLiveAudio } from "@/src/media/AudioSession";
 import { setLiveAudio } from "@/src/giftSound";
 import { autoGuard, qualityName } from "@/src/smartStream";
 import { getMixer, setMixer, useMixer } from "@/src/liveMixer";
@@ -28,9 +29,11 @@ function loadKit() {
 }
 
 export function LiveRoom({ roomType, id, video, muted, cameraOff, screenShare, hostId, screenShareAudio = true, screenLayout, screenSpotlight, keepCamera = true, style, onStatus, onStats, secondary, noMain }: LiveRoomProps) {
-  const [auth, setAuth] = useState<{ server_url: string; token: string; publish: boolean } | null>(null);
+  const sessionKey = `${roomType}:${id}`;
+  const [auth, setAuth] = useState<{ server_url: string; token: string; publish: boolean; key: string } | null>(null);
+  const [audioReady, setAudioReady] = useState<string | null>(null);
   const [quality, setQuality] = useState<VideoQuality | null>(null);
-  useEffect(() => { loadVideoQuality().then(setQuality); }, []);
+  useEffect(() => { let alive = true; loadVideoQuality().then((q) => { if (alive) setQuality(q); }).catch(() => {}); return () => { alive = false; }; }, []);
   const k = loadKit();
 
   useEffect(() => {
@@ -38,11 +41,11 @@ export function LiveRoom({ roomType, id, video, muted, cameraOff, screenShare, h
     let alive = true;
     onStatus?.("connecting");
     api<{ server_url: string; token: string; publish: boolean }>("/livekit/token", { method: "POST", body: { room_type: roomType, id } })
-      .then((a) => alive && setAuth(a))
+      .then((a) => alive && setAuth({ ...a, key: sessionKey }))
       .catch(() => alive && onStatus?.("unavailable"));
     if (secondary) return () => { alive = false; };
     setLiveAudio(true);
-    (async () => {
+    const lease = acquireLiveAudio({ start: async () => {
       // Voice-chat audio mode turns on the phone's echo cancellation + noise suppression,
       // which stops feedback/echo and the crackly, distorted sound on lives and calls.
       try {
@@ -54,12 +57,14 @@ export function LiveRoom({ roomType, id, video, muted, cameraOff, screenShare, h
           audioCategory: "playAndRecord", audioCategoryOptions: ["allowBluetooth", "defaultToSpeaker", "mixWithOthers"], audioMode: "videoChat",
         });
       } catch {}
-      k.AudioSession.startAudioSession().catch(() => {});
-    })();
-    return () => { alive = false; setLiveAudio(false); k.AudioSession.stopAudioSession().catch(() => {}); };
-  }, [roomType, id]); // eslint-disable-line react-hooks/exhaustive-deps
+      await k.AudioSession.startAudioSession();
+    }, stop: () => k.AudioSession.stopAudioSession() });
+    lease.ready.then(() => { if (alive) setAudioReady(sessionKey); })
+      .catch(() => { if (alive) onStatus?.("unavailable"); });
+    return () => { alive = false; setLiveAudio(false); void lease.release().catch(() => {}); };
+  }, [roomType, id, secondary]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  if (!k || !auth || !quality) return null;
+  if (!k || !auth || auth.key !== sessionKey || !quality || (!secondary && audioReady !== sessionKey)) return null;
   const { LiveKitRoom } = k;
   return (
     <LiveKitRoom serverUrl={auth.server_url} token={auth.token} connect audio={auth.publish && !muted} video={auth.publish && video && !cameraOff && quality !== "audio"}
@@ -78,11 +83,13 @@ function Tracks({ style, publish, video, muted, cameraOff, screenShare, hostId, 
   const statRef = useRef<StreamStats>({ quality: "unknown", audioOnly: mode === "audio" });
   useEffect(() => { // SmartStream: connection quality, reconnects and live stats (sender for the streamer, receiver for viewers)
     if (!room) return;
+    let alive = true;
+    let sampling = false;
     const guard = autoGuard(mode, setAudioOnly);
     let reconnects = 0;
     let cpuHits = 0;
     let okHits = 0;
-    const push = (p: Partial<StreamStats>) => { statRef.current = { ...statRef.current, ...p }; onStats?.(statRef.current); };
+    const push = (p: Partial<StreamStats>) => { if (!alive) return; statRef.current = { ...statRef.current, ...p }; onStats?.(statRef.current); };
     const E = lkClient.RoomEvent;
     const onQ = (q: any, p: any) => { if (!secondary && p?.identity) setQuality(p.identity, qualityName(q)); if (p?.isLocal) push({ quality: qualityName(q), audioOnly: publish ? guard(qualityName(q)) : false }); };
     const log = (m: string) => [...(statRef.current.log ?? []), `${new Date().toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", second: "2-digit" })} ${m}`].slice(-6);
@@ -91,6 +98,8 @@ function Tracks({ style, publish, video, muted, cameraOff, screenShare, hostId, 
     room.on(E.ConnectionQualityChanged, onQ).on(E.Reconnecting, onRec).on(E.SignalReconnecting, onRec).on(E.Reconnected, onBack);
     let mark: any = null;
     const t = setInterval(async () => {
+      if (!alive || sampling) return;
+      sampling = true;
       try {
         const q = qualityName(room.localParticipant?.connectionQuality);
         const lp: any = room.localParticipant;
@@ -99,6 +108,7 @@ function Tracks({ style, publish, video, muted, cameraOff, screenShare, hostId, 
         push({ micPublished: !!mic?.track && !mic.isMuted, micLevel: Math.round((lp?.audioLevel ?? 0) * 100), remoteAudio });
         if (publish) {
           const r = await readSenderStats(room.localParticipant, lkClient, mark);
+          if (!alive) return;
           mark = r.mark;
           // Encoder reports the phone is CPU-bound → lighten gift effects so the video keeps its frame rate.
           if (r.out.limitedBy === "cpu") { cpuHits += 1; okHits = 0; } else { okHits += 1; cpuHits = 0; }
@@ -110,13 +120,14 @@ function Tracks({ style, publish, video, muted, cameraOff, screenShare, hostId, 
           const host = parts.find((p) => !hostId || p.identity === hostId) ?? parts[0];
           const pubs: any[] = host ? Array.from(host.trackPublications.values()) : [];
           const r = await readViewerStats(pubs.find((x) => x.kind === "video" && x.track)?.track, pubs.find((x) => x.kind === "audio" && x.track)?.track, mark);
+          if (!alive) return;
           mark = r.mark;
           if ((r.out.droppedFrames ?? 0) > 20 && !getMixer().fxLite) setMixer({ fxLite: true });
           push({ ...r.out, quality: q });
         }
-      } catch {}
+      } catch {} finally { sampling = false; }
     }, 2000);
-    return () => { clearInterval(t); room.off(E.ConnectionQualityChanged, onQ).off(E.Reconnecting, onRec).off(E.SignalReconnecting, onRec).off(E.Reconnected, onBack); };
+    return () => { alive = false; clearInterval(t); room.off(E.ConnectionQualityChanged, onQ).off(E.Reconnecting, onRec).off(E.SignalReconnecting, onRec).off(E.Reconnected, onBack); };
   }, [publish, room, mode]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { // SmartSync: who's talking (ducks gift sounds, lights guest boxes) + media connected flag for guest tiles
     if (!room || secondary) return;

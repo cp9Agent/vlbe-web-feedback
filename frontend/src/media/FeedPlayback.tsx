@@ -83,6 +83,8 @@ export function FeedPlaybackProvider({ children }: { children: ReactNode }) {
   const protectedRoute = /^\/(call|stream|live)(\/|$)/.test(pathname || "/");
   const liveActive = !!(live.hosting || live.watching);
   const [prefs, setPrefs] = useState<FeedPlaybackPrefs>(DEFAULTS);
+  const [prefsLoaded, setPrefsLoaded] = useState(false);
+  const changedPrefs = useRef(new Set<keyof FeedPlaybackPrefs>());
   const prefsRef = useRef(prefs);
   useEffect(() => { prefsRef.current = prefs; }, [prefs]);
   const [appActive, setAppActive] = useState(() => AppState.currentState === "active" || AppState.currentState === "unknown");
@@ -105,8 +107,13 @@ export function FeedPlaybackProvider({ children }: { children: ReactNode }) {
           storage.getItem(STORAGE_KEYS.dataSaver, DEFAULTS.dataSaver),
         ]);
         if (!alive) return;
-        setPrefs({ autoplay: autoplay !== false, muted: muted === true, dataSaver: dataSaver === true });
-      } catch {}
+        const saved = { autoplay: autoplay !== false, muted: muted === true, dataSaver: dataSaver === true };
+        setPrefs((prev) => ({
+          autoplay: changedPrefs.current.has("autoplay") ? prev.autoplay : saved.autoplay,
+          muted: changedPrefs.current.has("muted") ? prev.muted : saved.muted,
+          dataSaver: changedPrefs.current.has("dataSaver") ? prev.dataSaver : saved.dataSaver,
+        }));
+      } catch {} finally { if (alive) setPrefsLoaded(true); }
     })();
     return () => { alive = false; };
   }, []);
@@ -157,12 +164,16 @@ export function FeedPlaybackProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const setPref = useCallback(<K extends keyof FeedPlaybackPrefs>(key: K, value: FeedPlaybackPrefs[K]) => {
+    changedPrefs.current.add(key);
     prefsRef.current = { ...prefsRef.current, [key]: value };
     setPrefs((prev) => (prev[key] === value ? prev : { ...prev, [key]: value }));
     Promise.resolve(storage.setItem(STORAGE_KEYS[key], value)).catch(() => {});
+    if (key === "muted") {
+      autoplayBlockedRef.current = false;
+      setAutoplayBlocked(false);
+    }
     if (key === "muted" && value === false) {
       // Any intentional unmute is also the user gesture that unlocks audible playback.
-      setAutoplayBlocked(false);
       setGestureNonce((n) => n + 1);
     }
   }, []);
@@ -172,10 +183,6 @@ export function FeedPlaybackProvider({ children }: { children: ReactNode }) {
     // the user's tap must enable sound, not mute a second time.
     const next = autoplayBlockedRef.current ? false : !prefsRef.current.muted;
     setPref("muted", next);
-    if (!next) {
-      setAutoplayBlocked(false);
-      setGestureNonce((n) => n + 1);
-    }
   }, [setPref]);
 
   const registerSource = useCallback((id: string, priority: number, meta?: SourceMeta) => {
@@ -187,10 +194,12 @@ export function FeedPlaybackProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const unlockAudio = useCallback(() => {
+    // A browser gesture unlocks autoplay, but must not undo a user's deliberate mute.
+    if (prefsRef.current.muted) return;
+    autoplayBlockedRef.current = false;
     setAutoplayBlocked(false);
     setGestureNonce((n) => n + 1);
-    if (prefsRef.current.muted) setPref("muted", false);
-  }, [setPref]);
+  }, []);
 
   // Any first tap/click/key on web unlocks sound once, then playback retries through gestureNonce.
   useEffect(() => {
@@ -204,7 +213,7 @@ export function FeedPlaybackProvider({ children }: { children: ReactNode }) {
     };
   }, [autoplayBlocked, unlockAudio]);
 
-  const suspended = protectedRoute || liveActive || !appActive;
+  const suspended = protectedRoute || liveActive || !appActive || !prefsLoaded;
   const value = useMemo<PlaybackContextValue>(() => ({
     ...prefs, hasProvider: true, activeId, suspended, autoplayBlocked, gestureNonce, pressure,
     setPref, toggleMuted, registerSource, reportAutoplayBlocked, unlockAudio,

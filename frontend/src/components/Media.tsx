@@ -129,7 +129,7 @@ export function PostVideo(props: PostVideoProps) {
 function PostVideoInner({ path, style, testID, volume = 1, muted = false, active = true, paused = false, dataSaver = false, positionKey, onPlayingChange, onTime, exhausted, onManualRetry, onMediaError, onPlaybackStarted }: InnerProps) {
   const { colors } = useTheme();
   const uri = imgSrc(path)?.uri ?? null;
-  const player = useVideoPlayer(uri, (p) => { p.loop = true; });
+  const player = useVideoPlayer(uri, (p) => { p.loop = true; p.audioMixingMode = "mixWithOthers"; });
   const feed = useFeedPlayback();
   const { autoplayBlocked, gestureNonce, pressure, reportAutoplayBlocked } = feed;
   const desiredMuted = Boolean(muted) || autoplayBlocked || clampGain(volume) <= 0;
