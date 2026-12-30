@@ -102,3 +102,7 @@ google-services.json
 GoogleService-Info.plist
 
 _sw.png
+*.env
+credentials.json
+*.key
+.credentials
