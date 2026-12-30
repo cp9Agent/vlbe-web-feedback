@@ -4,8 +4,9 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState } f
 import { Platform } from "react-native";
 
 import { iapLogin, iapLogout } from "@/src/iap";
-import { api, clearToken, loadToken, saveToken, setUnauthorizedHandler, User } from "@/src/api";
+import { api, clearToken, getSessionGeneration, loadToken, saveToken, setUnauthorizedHandler, User } from "@/src/api";
 import { queryClient } from "@/src/query-client";
+import { refreshAuthenticatedUser } from "@/src/authRefresh";
 
 WebBrowser.maybeCompleteAuthSession();
 
@@ -31,8 +32,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (used.current.has(sid)) return;
     used.current.add(sid);
     try {
+      const requestGeneration = getSessionGeneration();
       const r = await api<{ token: string; user: User }>("/auth/session", { method: "POST", body: { session_id: sid } });
+      if (getSessionGeneration() !== requestGeneration) return;
+      const expectedGeneration = getSessionGeneration() + 1;
       await saveToken(r.token);
+      if (getSessionGeneration() !== expectedGeneration) return;
+      setUser(r.user);
       await refresh();
       if (Platform.OS === "web") {
         const clean = window.location.href.replace(/([?#&])session_id=[^&#]+&?/, "$1").replace(/[?#&]$/, "");
@@ -44,11 +50,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const refresh = useCallback(async () => {
-    try {
-      setUser(await api<User>("/auth/me"));
-    } catch {
-      setUser(null);
-    }
+    const result = await refreshAuthenticatedUser(
+      (signal) => api<User>("/auth/me", { signal }),
+      getSessionGeneration,
+    );
+    if (result.kind === "success") setUser(result.user);
+    else if (result.kind === "unauthorized") setUser(null);
+    else if (result.kind === "unavailable") setUser((current) => current ?? null);
+    // A refresh from a previous account must never change the active user.
   }, []);
 
   useEffect(() => {
@@ -77,15 +86,24 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [exchange, refresh]);
 
   const login = async (email: string, password: string) => {
+    const requestGeneration = getSessionGeneration();
     const r = await api<{ token: string; user: User }>("/auth/login", { method: "POST", body: { email, password } });
+    if (getSessionGeneration() !== requestGeneration) return;
+    const expectedGeneration = getSessionGeneration() + 1;
     await saveToken(r.token);
+    if (getSessionGeneration() !== expectedGeneration) return;
+    setUser(r.user);
     await refresh();
   };
   const register = async (name: string, email: string, password: string, birthdate: string, language?: string) => {
+    const requestGeneration = getSessionGeneration();
     const r = await api<{ token: string; user: User }>("/auth/register", { method: "POST", body: { name, email, password, birthdate, language } });
+    if (getSessionGeneration() !== requestGeneration) return;
+    const expectedGeneration = getSessionGeneration() + 1;
     await saveToken(r.token);
+    if (getSessionGeneration() !== expectedGeneration) return;
     setUser(r.user);
-    refresh();
+    void refresh();
   };
   const googleLogin = async () => {
     const redirectUrl = Platform.OS === "web" ? window.location.origin + "/" : Linking.createURL("");
@@ -103,8 +121,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (sid) await exchange(sid);
   };
   const appleLogin = async (identityToken: string, name?: string | null, email?: string | null, code?: string | null) => {
+    const requestGeneration = getSessionGeneration();
     const r = await api<{ token: string; user: User }>("/auth/apple", { method: "POST", body: { identity_token: identityToken, authorization_code: code, name, email } });
+    if (getSessionGeneration() !== requestGeneration) return;
+    const expectedGeneration = getSessionGeneration() + 1;
     await saveToken(r.token);
+    if (getSessionGeneration() !== expectedGeneration) return;
+    setUser(r.user);
     await refresh();
   };
   const logout = async () => {

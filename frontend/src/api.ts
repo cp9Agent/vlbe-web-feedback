@@ -10,12 +10,14 @@ let token: string | null = null;
 let mediaToken = "";
 let mediaTimer: ReturnType<typeof setTimeout> | null = null;
 let sessionGeneration = 0;
+let mediaRefreshFailures = 0;
 let mediaRefresh: { generation: number; promise: Promise<void> } | null = null;
 
 function replaceSession(next: string | null) {
   token = next;
   sessionGeneration++;
   mediaToken = "";
+  mediaRefreshFailures = 0;
   if (mediaTimer != null) clearTimeout(mediaTimer);
   mediaTimer = null;
   mediaRefresh = null;
@@ -27,17 +29,29 @@ export async function refreshMediaToken() {
   const generation = sessionGeneration;
   if (mediaRefresh?.generation === generation) return mediaRefresh.promise;
   const promise = (async () => {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 8000);
+    let refreshed = false;
     try {
-      const r = await fetch(`${BASE}/api/auth/media-token`, { headers: { Authorization: `Bearer ${currentToken}` } });
+      const r = await fetch(`${BASE}/api/auth/media-token`, { headers: { Authorization: `Bearer ${currentToken}` }, signal: controller.signal });
       if (r.ok) {
         const data = await r.json();
         // A response from a logged-out account must never overwrite the new session.
-        if (sessionGeneration === generation && typeof data.token === "string") mediaToken = data.token;
+        if (sessionGeneration === generation && typeof data.token === "string" && data.token) {
+          mediaToken = data.token;
+          refreshed = true;
+        }
       }
-    } catch {}
+    } catch {} finally {
+      clearTimeout(timeout);
+    }
     if (sessionGeneration !== generation) return;
+    mediaRefreshFailures = refreshed ? 0 : Math.min(mediaRefreshFailures + 1, 6);
     if (mediaTimer != null) clearTimeout(mediaTimer);
-    mediaTimer = setTimeout(() => { void refreshMediaToken(); }, 60 * 60 * 1000);
+    // Periodic maintenance while signed in: transient failures recover promptly,
+    // with exponential backoff capped at five minutes and no overlapping refresh.
+    const delay = refreshed ? 60 * 60 * 1000 : Math.min(5 * 60 * 1000, 15000 * 2 ** (mediaRefreshFailures - 1));
+    mediaTimer = setTimeout(() => { void refreshMediaToken(); }, delay);
   })();
   mediaRefresh = { generation, promise };
   try { await promise; } finally {
@@ -47,6 +61,7 @@ export async function refreshMediaToken() {
 let onUnauthorized: () => void = () => {};
 
 export const setUnauthorizedHandler = (fn: () => void) => (onUnauthorized = fn);
+export const getSessionGeneration = () => sessionGeneration;
 
 export async function loadToken() {
   const generation = sessionGeneration;
@@ -67,13 +82,14 @@ export async function clearToken() {
   await storage.secureRemove(TOKEN_KEY);
 }
 
-export async function api<T = any>(path: string, opts: { method?: string; body?: any } = {}): Promise<T> {
+export async function api<T = any>(path: string, opts: { method?: string; body?: any; signal?: AbortSignal } = {}): Promise<T> {
   const requestToken = token;
   const generation = sessionGeneration;
   const res = await fetch(`${BASE}/api${path}`, {
     method: opts.method ?? "GET",
     headers: { "Content-Type": "application/json", ...(requestToken ? { Authorization: `Bearer ${requestToken}` } : {}) },
     body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+    signal: opts.signal,
   });
   const sameSession = () => !!requestToken && sessionGeneration === generation;
   const invalidateSession = async () => {
@@ -169,6 +185,7 @@ export type User = {
   user_id: string; name: string; username: string; avatar?: string | null; bio: string; style?: NameStyle | null;
   away_message: string; away_until?: string | null; online: boolean; status?: string; status_choice?: string; presence_privacy?: string; last_seen?: string; is_following?: boolean; email?: string; notice?: string | null; role?: string;
   needs_birthday?: boolean; is_minor?: boolean; needs_phone?: boolean;
+  can_access_admin_wallet?: boolean;
   privacy?: { share_off: boolean; ai: boolean; voice: boolean; alerts: boolean };
   live_tutorial_done?: boolean;
   discord_connected?: boolean;

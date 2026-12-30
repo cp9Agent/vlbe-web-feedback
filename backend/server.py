@@ -36,6 +36,8 @@ from pwdlib import PasswordHash
 import integrations as ig
 import hmac
 from perf_runtime import BoundedTTLCache, MODE_CACHE_BYTES, PerfMiddleware, SelectiveGZipMiddleware, runtime as perf_runtime
+from audit_safety import UploadTooLarge, read_upload_limited, SlidingWindowLimiter, wallet_admin_allowed, verified_apple_email, SustainedAlerts
+from payment_atomic import credit_in_transaction, reverse_in_transaction, run_transaction, ReconciliationRequired
 
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / '.env')
@@ -61,6 +63,7 @@ JWT_DAYS = 7
 IS_PROD = not any(h in os.environ['MONGO_URL'] for h in ("localhost", "127.0.0.1"))
 DEMO_DOMAIN = "@buddystream.app"
 pwd = PasswordHash.recommended()
+_auth_hash_slots = asyncio.Semaphore(_env_int("AUTH_HASH_CONCURRENCY", 2, 1, 4))
 logger = logging.getLogger("buddystream")
 logging.getLogger("httpx").setLevel(logging.WARNING)  # httpx logs full request URLs, which can contain API keys
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
@@ -486,10 +489,8 @@ def is_minor(u: dict) -> bool:
     return bool(u.get("birthdate")) and u["birthdate"] > adult_cutoff()
 
 
-async def hidden_for(user: dict) -> list:
-    """User ids this viewer must never see: the hidden admin, the other age group, and anyone without a birthday yet."""
-    if user.get("role") == "admin":
-        return []
+def hidden_user_conditions(user: dict) -> list:
+    """One shared predicate for feed exclusions and individual access checks."""
     bd = user.get("birthdate")
     cut = adult_cutoff()
     other = [{"birthdate": {"$in": [None, ""]}}, {"birthdate": {"$exists": False}}, {"ghost": True}]
@@ -499,11 +500,21 @@ async def hidden_for(user: dict) -> list:
         other.append({"birthdate": {"$gt": cut}} if bd <= cut else {"birthdate": {"$lte": cut}})
     else:
         other.append({"birthdate": {"$exists": True}})
-    return [u["user_id"] async for u in db.users.find({"$or": other, "user_id": {"$ne": user["user_id"]}}, {"user_id": 1})]
+    return other
+
+
+async def hidden_for(user: dict) -> list:
+    """User ids this viewer must never see."""
+    if user.get("role") == "admin":
+        return []
+    return [u["user_id"] async for u in db.users.find({"$or": hidden_user_conditions(user), "user_id": {"$ne": user["user_id"]}}, {"user_id": 1})]
 
 
 async def can_see(user: dict, uid: str) -> bool:
-    return uid == user["user_id"] or uid not in await hidden_for(user)
+    if uid == user["user_id"] or user.get("role") == "admin":
+        return True
+    # user_id is uniquely indexed; only the target record needs evaluating.
+    return not await db.users.find_one({"user_id": uid, "$or": hidden_user_conditions(user)}, {"_id": 1})
 
 
 async def private_locked(viewer: dict, owner_id: str) -> bool:
@@ -528,6 +539,27 @@ async def locked_ids(viewer: dict) -> list:
 
 
 # ---------------- Auth ----------------
+async def run_password_work(fn, *args):
+    try:
+        await asyncio.wait_for(_auth_hash_slots.acquire(), timeout=5)
+    except asyncio.TimeoutError:
+        raise HTTPException(503, "Authentication is busy. Please try again shortly.")
+    try:
+        return await run_in_threadpool(lambda: fn(*args))
+    finally:
+        _auth_hash_slots.release()
+
+
+async def verify_password(password: str, stored_hash: str) -> bool:
+    try:
+        return await run_password_work(pwd.verify, password, stored_hash)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.warning("Password verification failed: %s", type(exc).__name__)
+        return False
+
+
 def issue_token(user_id: str, tv: int = 0) -> str:
     return jwt.encode({"sub": user_id, "tv": tv, "exp": now() + timedelta(days=JWT_DAYS)}, JWT_SECRET, algorithm=JWT_ALG)
 
@@ -547,19 +579,19 @@ async def resolve_media_token(token: Optional[str], authorization: Optional[str]
     if not token:
         return None
     try:
-        claims = jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALG])
+        claims = jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALG], options={"require": ["exp", "sub"]})
     except jwt.InvalidTokenError:
         return None
     if claims.get("typ") != "media":
         return None
     u = await db.users.find_one({"user_id": claims.get("sub")}, {"_id": 0})
-    return u if u and not u.get("deleted_at") and claims.get("tv", 0) == u.get("token_version", 0) else None
+    return u if u and not u.get("deleted_at") and not (IS_PROD and (u.get("email") or "").endswith(DEMO_DOMAIN)) and claims.get("tv", 0) == u.get("token_version", 0) else None
 
 
 async def resolve_token(token: str) -> Optional[dict]:
     user_id, tv = None, None
     try:
-        claims = jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALG])
+        claims = jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALG], options={"require": ["exp", "sub"]})
         if claims.get("typ") == "media":  # media links can't be used as a login
             return None
         user_id, tv = claims.get("sub"), claims.get("tv", 0)
@@ -627,6 +659,8 @@ def require_share(u: dict, key: str):
 
 async def unique_username(base: str) -> str:
     base = re.sub(r"[^a-z0-9_]", "", base.lower())[:16] or "buddy"
+    if "admin" in base or base == "arelmasin":
+        base = "buddy"
     name, i = base, 1
     while await db.users.find_one({"username": name}):
         i += 1
@@ -667,14 +701,22 @@ async def register(body: RegisterIn):
         raise HTTPException(400, "Password must be at least 6 characters")
     if not body.name.strip():
         raise HTTPException(400, "Name is required")
+    if "admin" in body.name.casefold():
+        raise HTTPException(400, "This name is reserved for VlBΞ staff")
+    # Privileged accounts are provisioned by the operator, not public email registration.
+    if email in {OWNER_EMAIL.lower(), os.environ.get("ADMIN_EMAIL", "").strip().lower()}:
+        raise HTTPException(409, "Email is already registered")
     bd = check_birthdate(body.birthdate)
     if await db.users.find_one({"email": email}):
         raise HTTPException(409, "Email is already registered")
     user = {"user_id": new_id("user"), "email": email, "name": body.name.strip(), "birthdate": bd,
             "language": re.sub(r"[^\w\s()\-'.,]", "", body.language or "").strip()[:40] or "English (US)", "language_set": bool(body.language),
-            "username": await unique_username(email.split("@")[0]), "password_hash": pwd.hash(body.password),
+            "username": await unique_username(email.split("@")[0]), "password_hash": await run_password_work(pwd.hash, body.password),
             "avatar": None, "bio": "", "away_message": "", "last_seen": now(), "created_at": now(), "phone_required": True}
-    await db.users.insert_one(user)
+    try:
+        await db.users.insert_one(user)
+    except DuplicateKeyError:
+        raise HTTPException(409, "Email is already registered")
     bg(ig.send_email(email, "Welcome to VlBΞ!", ig.email_shell(f"Hey {h(user['name'])}, you're in! 🎉",
         "<p>Follow friends, go live, send gifts and make your page your own. See you on VlBΞ!</p>")))
     return {"token": issue_token(user["user_id"]), "user": {**public_user(user), "email": email, "role": "user", "is_minor": is_minor(user),
@@ -693,7 +735,7 @@ async def login(body: LoginIn):
     user = await db.users.find_one({"email": email}, {"_id": 0})
     if IS_PROD and email.endswith(DEMO_DOMAIN):
         user = None  # demo accounts only work in the preview
-    if not user or not user.get("password_hash") or not pwd.verify(body.password, user["password_hash"]):
+    if not user or user.get("deleted_at") or not user.get("password_hash") or not await verify_password(body.password, user["password_hash"]):
         await db.login_attempts.update_one({"email": email}, {"$inc": {"count": 1}, "$set": {"last": now()}}, upsert=True)
         raise HTTPException(401, "Incorrect email or password")
     await db.login_attempts.delete_one({"email": email})
@@ -711,7 +753,11 @@ async def google_session(body: SessionIn):
     data = r.json()
     email = data["email"].lower()
     user = await db.users.find_one({"email": email}, {"_id": 0})
+    if user and (user.get("deleted_at") or (IS_PROD and email.endswith(DEMO_DOMAIN))):
+        raise HTTPException(401, "This account can't sign in")
     if not user:
+        if email in {OWNER_EMAIL.lower(), os.environ.get("ADMIN_EMAIL", "").strip().lower()}:
+            raise HTTPException(403, "Sign in to your existing staff account first")
         user = {"user_id": new_id("user"), "email": email, "name": data.get("name") or email.split("@")[0],
                 "username": await unique_username(email.split("@")[0]), "avatar": data.get("picture"),
                 "bio": "", "away_message": "", "last_seen": now(), "created_at": now(), "phone_required": True}
@@ -791,7 +837,7 @@ async def apple_login(body: AppleIn):
         logger.warning("apple sign-in rejected: %s", type(e).__name__)
         raise HTTPException(401, "Apple sign-in couldn't be verified")
     sub = claims["sub"]
-    email = (claims.get("email") or body.email or "").lower().strip() or None
+    email = verified_apple_email(claims)
     user = await db.users.find_one({"apple_sub": sub}, {"_id": 0})
     if not user and email and claims.get("email_verified") in (True, "true"):
         user = await db.users.find_one({"email": email}, {"_id": 0})  # same person who signed up with email/Google
@@ -802,6 +848,8 @@ async def apple_login(body: AppleIn):
     if user and (IS_PROD and (user.get("email") or "").endswith(DEMO_DOMAIN) or user.get("deleted_at")):
         raise HTTPException(401, "This account can't sign in")
     if not user:
+        if email in {OWNER_EMAIL.lower(), os.environ.get("ADMIN_EMAIL", "").strip().lower()}:
+            raise HTTPException(403, "Sign in to your existing staff account first")
         name = (body.name or "").strip()[:60] or (email.split("@")[0] if email else "VlBΞ friend")
         base = (email.split("@")[0] if email and "privaterelay" not in email else name.replace(" ", "").lower()) or "vibe"
         user = {"user_id": new_id("user"), "email": email or f"{sub[:16]}@apple.private", "apple_sub": sub, "name": name,
@@ -833,6 +881,7 @@ async def me(user=Depends(current_user)):
     return {**public_user(user), "email": user["email"], "banned": ban_message(user), "live_tutorial_done": bool(user.get("live_tutorial_done")),
             "discord_connected": bool(user.get("discord_webhook")), "notice": user.get("pending_notice"), "role": user.get("role", "user"),
             "needs_birthday": not user.get("birthdate") and user.get("role") != "admin", "is_minor": is_minor(user),
+            "can_access_admin_wallet": wallet_admin_allowed(user, OWNER_EMAIL, os.environ.get("ADMIN_EMAIL")),
             "needs_phone": bool(user.get("phone_required")) and not user.get("phone_verified") and ig.twilio_ready(),
             "phone": user.get("phone"), "phone_verified": bool(user.get("phone_verified")), "wallpaper": user.get("wallpaper"),
             "email_digest": bool(user.get("email_digest")), "sms_alerts": bool(user.get("sms_alerts")),
@@ -1040,8 +1089,12 @@ async def update_me(body: ProfileIn, user=Depends(current_user)):
                 upd["song"] = None
             else:
                 upd["song"] = await normalize_music_selection(sg, "profile", user)
+    if user.get("role") != "admin" and "name" in upd and upd["name"] != user.get("name") and "admin" in upd["name"].casefold():
+        raise HTTPException(400, "This name is reserved for VlBΞ staff")
     if "username" in upd:
         un = upd["username"].strip().lstrip("@").lower()
+        if user.get("role") != "admin" and un != user.get("username") and ("admin" in un or un == "arelmasin"):
+            raise HTTPException(400, "This username is reserved for VlBΞ staff")
         if not re.fullmatch(r"[a-z0-9_.]{3,20}", un):
             raise HTTPException(400, "Username must be 3-20 letters, numbers, dots or underscores")
         if await db.users.find_one({"username": un, "user_id": {"$ne": user["user_id"]}}):
@@ -1100,9 +1153,12 @@ async def reset_password(body: ResetIn):
     if not hmac.compare_digest(r["code_hash"], ig.code_hash(body.code.strip())):
         await db.password_resets.update_one({"_id": r["_id"]}, {"$inc": {"attempts": 1}})
         raise HTTPException(400, "That code is wrong or expired. Ask for a new one.")
-    await db.password_resets.update_one({"_id": r["_id"]}, {"$set": {"used": True}})
+    new_hash = await run_password_work(pwd.hash, body.password)
+    claim = await db.password_resets.update_one({"_id": r["_id"], "used": False, "attempts": {"$lt": 5}, "expires_at": {"$gt": now()}}, {"$set": {"used": True}})
+    if not claim.modified_count:
+        raise HTTPException(400, "That code is wrong or expired. Ask for a new one.")
     # new password signs out every other device (old login tokens stop working)
-    await db.users.update_one({"user_id": u["user_id"]}, {"$set": {"password_hash": pwd.hash(body.password)}, "$inc": {"token_version": 1}})
+    await db.users.update_one({"user_id": u["user_id"]}, {"$set": {"password_hash": new_hash}, "$inc": {"token_version": 1}})
     await db.user_sessions.delete_many({"user_id": u["user_id"]})
     return {"ok": True}
 
@@ -1313,6 +1369,8 @@ async def admin_only(user=Depends(current_user)):
 
 
 async def adult_user(user=Depends(current_user)):
+    if not user.get("birthdate") and user.get("role") != "admin":
+        raise HTTPException(403, "Set your birthday before using this feature.")
     if is_minor(user):
         raise HTTPException(403, "This isn't available for users under 18.")
     return user
@@ -1364,6 +1422,13 @@ async def age_report_action(rid: str, action: str, user=Depends(admin_only)):
 
 
 # ---------------- Files ----------------
+async def bounded_upload(file: UploadFile, limit: int, message: str) -> bytes:
+    try:
+        return await read_upload_limited(file, limit)
+    except UploadTooLarge:
+        raise HTTPException(413, message)
+
+
 @api.post("/upload")
 async def upload(file: UploadFile = File(...), user=Depends(current_user)):
     ctype = (file.content_type or "image/jpeg").lower()
@@ -1375,12 +1440,12 @@ async def upload(file: UploadFile = File(...), user=Depends(current_user)):
     # UploadFile already spools large multipart files to disk; stream that spool straight to object storage.
     size = await run_in_threadpool(_upload_size, file.file)
     ext = (file.filename or "img.jpg").rsplit(".", 1)[-1].lower()[:5] or "jpg"
+    if not re.fullmatch(r"[a-z0-9]{1,5}", ext):
+        ext = "bin"
     path = f"{APP_NAME}/uploads/{user['user_id']}/{uuid.uuid4().hex}.{ext}"
     try:
         if size is None:  # non-seekable stream fallback keeps the old behaviour
-            data = await file.read()
-            if len(data) > limit * 1024 * 1024:
-                raise HTTPException(413, f"File too large (max {limit}MB)")
+            data = await bounded_upload(file, limit * 1024 * 1024, f"File too large (max {limit}MB)")
             res = await run_in_threadpool(put_object, path, data, file.content_type or "image/jpeg")
         else:
             if size > limit * 1024 * 1024:
@@ -2387,20 +2452,12 @@ class AIWriteIn(BaseModel):
 AI_MODELS = {"claude": ("anthropic", "claude-sonnet-5-5"), "gpt": ("openai", "gpt-5.6-terra"), "gemini": ("gemini", "gemini-3.1-pro-preview")}
 
 
-_ai_rate: dict = defaultdict(deque)
+_ai_rate = SlidingWindowLimiter(3600, 20000)
 
 
 def ai_limit(uid: str, n: int = 20, msg: str = "You've used the AI helper a lot this hour. Try again later."):
-    if len(_ai_rate) > 20000:  # keep memory bounded: forget keys with no activity in the last hour
-        cutoff = now().timestamp() - 3600
-        for k in [k for k, d in _ai_rate.items() if not d or d[-1] < cutoff]:
-            _ai_rate.pop(k, None)
-    q, t = _ai_rate[uid], now().timestamp()
-    while q and t - q[0] > 3600:
-        q.popleft()
-    if len(q) >= n:
+    if not _ai_rate.allow(uid, n):
         raise HTTPException(429, msg)
-    q.append(t)
 
 
 @api.post("/ai/write")
@@ -2587,10 +2644,8 @@ async def transcribe_bytes(data: bytes, ext: str = "m4a") -> str:
 @api.post("/stt")
 async def stt(file: UploadFile = File(...), user=Depends(current_user)):
     require_share(user, "voice")
-    data = await file.read()
-    if len(data) > 25 * 1024 * 1024:
-        raise HTTPException(413, "Recording too long")
     ai_limit(f"stt:{user['user_id']}", 120)
+    data = await bounded_upload(file, 25 * 1024 * 1024, "Recording too long")
     ext = (file.filename or "rec.m4a").rsplit(".", 1)[-1].lower()
     if ext not in ("mp3", "mp4", "mpeg", "mpga", "m4a", "wav", "webm"):
         ext = "webm" if "webm" in (file.content_type or "") else "m4a"
@@ -5128,12 +5183,10 @@ async def kick_viewer(sid: str, body: GuestPickIn, user=Depends(current_user)):
 
 @api.post("/streams/{sid}/guest-frame")
 async def push_guest_frame(sid: str, file: UploadFile = File(...), user=Depends(current_user)):
-    data = await file.read()
-    if len(data) > 300 * 1024:
-        raise HTTPException(413, "Frame too large")
     st = await live_stream_or_404(sid)
     if not any(g["user_id"] == user["user_id"] for g in st.get("guests", [])):
         raise HTTPException(403, "You're not in a guest box")
+    data = await bounded_upload(file, 300 * 1024, "Frame too large")
     from bson.binary import Binary
     r = await db.guest_frames.find_one_and_update({"stream_id": sid, "user_id": user["user_id"]},
                                                   {"$set": {"data": Binary(data), "updated_at": now()}, "$inc": {"seq": 1}},
@@ -5470,12 +5523,10 @@ async def wallpaper_bytes(path: str) -> Optional[bytes]:
 
 @api.post("/streams/{sid}/frame")
 async def push_frame(sid: str, file: UploadFile = File(...), user=Depends(current_user)):
-    data = await file.read()
-    if len(data) > 400 * 1024:
-        raise HTTPException(413, "Frame too large")
     s = await db.streams.find_one({"stream_id": sid, "user_id": user["user_id"], "is_live": True}, {"_id": 0, "stream_id": 1, "wallpaper": 1})
     if not s:
         raise HTTPException(404, "Live stream not found")
+    data = await bounded_upload(file, 400 * 1024, "Frame too large")
     await db.streams.update_one({"stream_id": sid}, {"$set": {"last_heartbeat": now()}})
     await db.streams.update_one({"stream_id": sid, "paused_reason": {"$nin": ["minor_detected", "nudity_warning"]}}, {"$set": {"paused": False, "paused_reason": None}})
     t = now().timestamp()
@@ -5632,7 +5683,7 @@ TERMS = ("All sales are final. Coins are a digital item for use inside VlBΞ onl
          "and are non-refundable and non-transferable once purchased. Gifts sent are final and cannot be reversed. "
          "By buying you confirm you are the authorized holder of the payment method and agree not to dispute this charge. "
          "Accounts involved in fraud, chargebacks or abuse may be suspended and their coins and earnings forfeited.")
-_gift_rate: dict = defaultdict(deque)
+_gift_rate = SlidingWindowLimiter(5, 20000)
 
 
 def level_for(gifted: int) -> int:
@@ -5758,26 +5809,26 @@ OWNER_CAP = 10**12
 OWNER_MAIL = {"name": "Arel Cain-Levy", "line1": "511 W. Main Street", "city": "Appalachia", "state": "VA", "zip": "24216", "country": "US"}
 
 
-async def ensure_wallet(uid: str):
+async def ensure_wallet(uid: str, *, session=None):
     await db.users.update_one({"user_id": uid, "coins": {"$exists": False}},
-                              {"$set": {"coins": WELCOME_COINS, "gifted_total": 0, "diamonds_earned": 0, "diamonds_balance": 0}})
-    u = await db.users.find_one({"user_id": uid}, {"_id": 0})
+                              {"$set": {"coins": WELCOME_COINS, "gifted_total": 0, "diamonds_earned": 0, "diamonds_balance": 0}}, session=session)
+    u = await db.users.find_one({"user_id": uid}, {"_id": 0}, session=session)
     if u and u.get("role") == "admin" and u.get("email") == OWNER_EMAIL:
         # Owner gets 10,000 free coins every second, added lazily for the time since the last top-up.
         last = u.get("drip_at") or now()
         secs = max(0, int((now() - _aware(last)).total_seconds()))
         add = min(secs * OWNER_DRIP, max(0, OWNER_CAP - u.get("coins", 0)))
         if secs and add:
-            await db.users.update_one({"user_id": uid, "drip_at": u.get("drip_at")}, {"$inc": {"coins": add}, "$set": {"drip_at": now()}})
+            await db.users.update_one({"user_id": uid, "drip_at": u.get("drip_at")}, {"$inc": {"coins": add}, "$set": {"drip_at": now()}}, session=session)
             u["coins"] = u.get("coins", 0) + add
         elif not u.get("drip_at"):
-            await db.users.update_one({"user_id": uid}, {"$set": {"drip_at": now()}})
+            await db.users.update_one({"user_id": uid}, {"$set": {"drip_at": now()}}, session=session)
     return u
 
 
-async def ledger(uid: str, typ: str, amount: int, ref: str, extra: Optional[dict] = None):
+async def ledger(uid: str, typ: str, amount: int, ref: str, extra: Optional[dict] = None, *, session=None):
     await db.transactions.insert_one({"tx_id": new_id("tx"), "user_id": uid, "type": typ, "amount": amount, "ref": ref,
-                                      "created_at": now(), **(extra or {})})
+                                      "created_at": now(), **(extra or {})}, session=session)
 
 
 @api.get("/gifts/catalog")
@@ -6127,10 +6178,10 @@ async def payment_status(order_id: str, user=Depends(current_user)):
         except Exception as e:
             logger.error("%s status failed: %s", o["provider"], e)
             raise HTTPException(503, "Could not check payment right now")
-        if ok and await credit_order(o):
-            o["status"] = "paid"
-        elif ok:
-            o["status"] = "paid"
+        if ok:
+            await credit_order(o)
+            persisted = await db.orders.find_one({"order_id": order_id, "user_id": user["user_id"]}, {"_id": 0, "status": 1})
+            o["status"] = (persisted or {}).get("status", "pending")
     elif o["status"] == "pending":
         stripe.api_key = _stripe_key()
         try:
@@ -6144,7 +6195,8 @@ async def payment_status(order_id: str, user=Depends(current_user)):
             # idempotency gate: only the request that claims the order adds coins
             await credit_order(o, {"payment_intent": sd.get("payment_intent"), "amount_total_cents": sd.get("amount_total"),
                                    "tax_cents": ((sd.get("total_details") or {}).get("amount_tax") or 0)})
-            o["status"] = "paid"
+            persisted = await db.orders.find_one({"order_id": order_id, "user_id": user["user_id"]}, {"_id": 0, "status": 1})
+            o["status"] = (persisted or {}).get("status", "pending")
         elif sd.get("status") == "expired":
             await db.orders.update_one({"order_id": order_id, "credited": False}, {"$set": {"status": "expired"}})
             o["status"] = "expired"
@@ -6168,32 +6220,43 @@ def _stripe_dict(obj) -> dict:
 async def credit_order(o: dict, extra: Optional[dict] = None) -> bool:
     """Idempotent: only the call that claims an uncredited order adds coins (and sends the receipt).
     A temporary 'crediting' claim blocks parallel calls; it is released if crediting fails, so a retry can finish."""
-    oid = o["order_id"]
-    claim = await db.orders.update_one({"order_id": oid, "credited": False, "crediting": {"$ne": True}}, {"$set": {"crediting": True}})
-    if not claim.modified_count:
-        return False
-    try:
-        coins = int(o["coins"])
-        if coins < 0:
-            raise ValueError("negative coin credit")
-        await ensure_wallet(o["user_id"])
-        # coins still owed from an earlier refunded/charged-back purchase are settled first
-        u0 = await db.users.find_one({"user_id": o["user_id"]}, {"_id": 0, "coins_owed": 1}) or {}
-        owed = max(0, int(u0.get("coins_owed") or 0))
-        pay = min(owed, coins)
-        inc = {"coins": coins - pay}
-        if pay:
-            inc["coins_owed"] = -pay
-        await db.users.update_one({"user_id": o["user_id"]}, {"$inc": inc})
-        if pay:
-            await ledger(o["user_id"], "owed_settled", -pay, oid, {})
-        # mark the order paid only after the coins are in the wallet
-        await db.orders.update_one({"order_id": oid, "credited": False},
-                                   {"$set": {"credited": True, "status": "paid", "paid_at": now(), **(extra or {})}, "$unset": {"crediting": ""}})
-        await ledger(o["user_id"], "purchase", coins, oid, {"usd": o["usd"]})
-    except BaseException:
-        await db.orders.update_one({"order_id": oid, "credited": False, "status": {"$ne": "paid"}}, {"$unset": {"crediting": ""}})
-        raise
+    if os.environ.get("VIBE_ATOMIC_WALLET_WRITES") == "1":
+        try:
+            committed = await run_transaction(db, lambda session: credit_in_transaction(
+                db, session, o, extra or {}, ensure_wallet, ledger, now))
+        except ReconciliationRequired:
+            logger.warning("Purchase requires reconciliation before crediting")
+            raise HTTPException(503, "Purchase is being reconciled. Please check again later.")
+        if committed is None:
+            return False
+        o = committed
+    else:
+        oid = o["order_id"]
+        claim = await db.orders.update_one({"order_id": oid, "credited": False, "crediting": {"$ne": True}}, {"$set": {"crediting": True}})
+        if not claim.modified_count:
+            return False
+        try:
+            coins = int(o["coins"])
+            if coins < 0:
+                raise ValueError("negative coin credit")
+            await ensure_wallet(o["user_id"])
+            # coins still owed from an earlier refunded/charged-back purchase are settled first
+            u0 = await db.users.find_one({"user_id": o["user_id"]}, {"_id": 0, "coins_owed": 1}) or {}
+            owed = max(0, int(u0.get("coins_owed") or 0))
+            pay = min(owed, coins)
+            inc = {"coins": coins - pay}
+            if pay:
+                inc["coins_owed"] = -pay
+            await db.users.update_one({"user_id": o["user_id"]}, {"$inc": inc})
+            if pay:
+                await ledger(o["user_id"], "owed_settled", -pay, oid, {})
+            # mark the order paid only after the coins are in the wallet
+            await db.orders.update_one({"order_id": oid, "credited": False},
+                                       {"$set": {"credited": True, "status": "paid", "paid_at": now(), **(extra or {})}, "$unset": {"crediting": ""}})
+            await ledger(o["user_id"], "purchase", coins, oid, {"usd": o["usd"]})
+        except BaseException:
+            await db.orders.update_one({"order_id": oid, "credited": False, "status": {"$ne": "paid"}}, {"$unset": {"crediting": ""}})
+            raise
     u = await db.users.find_one({"user_id": o["user_id"]}, {"_id": 0, "email": 1, "name": 1})
     price = f"₹{o['inr_paise'] // 100:,}" if o.get("provider") == "razorpay" else f"${o['usd']:.2f}"
     method = RECEIPT_METHOD.get(o.get("provider") or "", "Card")
@@ -6228,42 +6291,52 @@ def _stripe_key() -> str:
 async def reverse_order(o: dict, reason: str) -> bool:
     """Idempotent refund/chargeback reversal: removes the purchased coins (never below zero; any shortfall is
     recorded as owed so it isn't spent twice) and marks the order refunded."""
-    oid = o["order_id"]
-    claim = await db.orders.update_one({"order_id": oid, "credited": True, "refunded": {"$ne": True}, "refunding": {"$ne": True}},
-                                        {"$set": {"refunding": True}})
-    if not claim.modified_count:
-        return False
-    try:
-        coins = max(0, int(o["coins"]))
-        take = owed = 0
-        # Conditional decrement: if the balance changed (concurrent spend/credit), retry against the new balance.
-        for _ in range(50):
-            u = await db.users.find_one({"user_id": o["user_id"]}, {"_id": 0, "coins": 1}) or {}
-            cur = u.get("coins")
-            if cur is None:
+    if os.environ.get("VIBE_ATOMIC_WALLET_WRITES") == "1":
+        try:
+            committed = await run_transaction(db, lambda session: reverse_in_transaction(db, session, o, reason, ledger, now))
+        except ReconciliationRequired:
+            logger.warning("Refund requires reconciliation before reversal")
+            raise HTTPException(503, "Refund is being reconciled. Please check again later.")
+        if committed is None:
+            return False
+        o = committed
+    else:
+        oid = o["order_id"]
+        claim = await db.orders.update_one({"order_id": oid, "credited": True, "refunded": {"$ne": True}, "refunding": {"$ne": True}},
+                                            {"$set": {"refunding": True}})
+        if not claim.modified_count:
+            return False
+        try:
+            coins = max(0, int(o["coins"]))
+            take = owed = 0
+            # Conditional decrement: if the balance changed (concurrent spend/credit), retry against the new balance.
+            for _ in range(50):
+                u = await db.users.find_one({"user_id": o["user_id"]}, {"_id": 0, "coins": 1}) or {}
+                cur = u.get("coins")
+                if cur is None:
+                    take, owed = 0, coins
+                    await db.users.update_one({"user_id": o["user_id"]}, {"$inc": {"coins_owed": owed}})
+                    break
+                bal = max(0, int(cur))
+                take, owed = min(coins, bal), coins - min(coins, bal)
+                inc = {"coins": -take}
+                if owed:
+                    inc["coins_owed"] = owed
+                # exact-value match (or $gte when no owed) makes the coins+owed write atomic and safe under concurrent spend
+                filt = {"user_id": o["user_id"], "coins": cur}
+                r = await db.users.update_one(filt, {"$inc": inc})
+                if r.modified_count:
+                    break
+            else:
+                logger.error("reverse_order could not settle balance for %s; recording full debt", oid)
                 take, owed = 0, coins
                 await db.users.update_one({"user_id": o["user_id"]}, {"$inc": {"coins_owed": owed}})
-                break
-            bal = max(0, int(cur))
-            take, owed = min(coins, bal), coins - min(coins, bal)
-            inc = {"coins": -take}
-            if owed:
-                inc["coins_owed"] = owed
-            # exact-value match (or $gte when no owed) makes the coins+owed write atomic and safe under concurrent spend
-            filt = {"user_id": o["user_id"], "coins": cur}
-            r = await db.users.update_one(filt, {"$inc": inc})
-            if r.modified_count:
-                break
-        else:
-            logger.error("reverse_order could not settle balance for %s; recording full debt", oid)
-            take, owed = 0, coins
-            await db.users.update_one({"user_id": o["user_id"]}, {"$inc": {"coins_owed": owed}})
-        await ledger(o["user_id"], "purchase_reversed", -take, oid, {"usd": o["usd"], "reason": reason, "owed": owed, "coins": coins})
-        await db.orders.update_one({"order_id": oid},
-                                   {"$set": {"refunded": True, "status": "refunded", "refunded_at": now(), "refund_reason": reason}, "$unset": {"refunding": ""}})
-    except BaseException:
-        await db.orders.update_one({"order_id": oid, "refunded": {"$ne": True}}, {"$unset": {"refunding": ""}})
-        raise
+            await ledger(o["user_id"], "purchase_reversed", -take, oid, {"usd": o["usd"], "reason": reason, "owed": owed, "coins": coins})
+            await db.orders.update_one({"order_id": oid},
+                                       {"$set": {"refunded": True, "status": "refunded", "refunded_at": now(), "refund_reason": reason}, "$unset": {"refunding": ""}})
+        except BaseException:
+            await db.orders.update_one({"order_id": oid, "refunded": {"$ne": True}}, {"$unset": {"refunding": ""}})
+            raise
     if reason == "refund":
         ru = await db.users.find_one({"user_id": o["user_id"]}, {"_id": 0, "email": 1, "name": 1}) or {}
         receipt_no = re.sub(r"^(rc_|ord_|claim_)", "", o["order_id"])[-12:].upper()
@@ -6405,8 +6478,14 @@ async def revenuecat_webhook(request: Request, authorization: Annotated[Optional
          "rc_event_id": ev.get("id"), "environment": ev.get("environment")}
     try:
         await db.orders.insert_one(dict(o))
-    except Exception:
-        pass  # duplicate delivery: order already exists, credit_order is idempotent
+    except DuplicateKeyError:
+        persisted = await db.orders.find_one({"order_id": o["order_id"]}, {"_id": 0})
+        if not persisted:
+            raise
+        if persisted.get("user_id") != uid or persisted.get("pack_id") != pack["id"]:
+            logger.warning("Store transaction identity mismatch; requires reconciliation")
+            raise HTTPException(409, "Purchase requires reconciliation")
+        o = persisted
     await credit_order(o)
     return {"ok": True}
 
@@ -6466,13 +6545,8 @@ async def _send_gift(sid: str, body: GiftIn, user: dict, eid: Optional[str]):
     if s["user_id"] == user["user_id"] and not to:
         raise HTTPException(400, "You can't gift your own stream")
     rcpt = to or s["user_id"]
-    q = _gift_rate[user["user_id"]]
-    t = now().timestamp()
-    while q and t - q[0] > 5:
-        q.popleft()
-    if len(q) >= 12:
+    if not _gift_rate.allow(user["user_id"], 12):
         raise HTTPException(429, "Slow down! Too many gifts at once.")
-    q.append(t)
     note = (body.note or "").strip()[:60] or None
     await check_text(user, note, where="gift_note")
     await ensure_wallet(user["user_id"])
@@ -6982,6 +7056,7 @@ def _prune_runtime_maps() -> None:
 async def perf_monitor_loop():
     """Sample CPU/memory every 5 s, publish adaptive mode changes and persist one sample per minute."""
     ticks = 0
+    alerts = SustainedAlerts()
     while True:
         try:
             perf_runtime.sample_system()
@@ -6995,6 +7070,22 @@ async def perf_monitor_loop():
             if ticks % 12 == 0:
                 ov = perf_runtime.overview()
                 req, cpu, mem = ov["requests"], ov["cpu"], ov["memory"]
+                for kind, detail in alerts.observe(ov):
+                    # No request bodies, account ids or provider credentials in alert titles.
+                    logger.warning("Sustained service threshold: %s", detail)
+                    try:
+                        aids = await staff_admin_ids()
+                        for aid in aids:
+                            # Suppress repeats when another worker has already recorded a recent alert.
+                            await db.live_alerts.update_one(
+                                {"kind": f"perf_{kind}", "user_id": aid, "created_at": {"$gte": now() - timedelta(minutes=15)}},
+                                {"$setOnInsert": {"alert_id": new_id("la"), "kind": f"perf_{kind}",
+                                    "user_id": aid, "host_id": aid, "stream_id": None,
+                                    "title": f"VlBΞ performance alert: {detail}"[:140], "created_at": now()}},
+                                upsert=True)
+                        alerts.mark_delivered(kind)
+                    except Exception as exc:
+                        logger.warning("Performance alert delivery failed: %s", type(exc).__name__)
                 with suppress(Exception):
                     await db.perf_samples.insert_one({
                         "created_at": now(), "mode": ov["mode"], "cpu_pct": cpu.get("process_pct"),
@@ -7744,7 +7835,7 @@ async def explore_youtube(region: str = "US", user=Depends(current_user)):
 @api.get("/admin/owner-earnings")
 async def owner_earnings(user=Depends(current_user)):
     """Private to @user_34ee88: the 10% of cash-outs, week by week (last 12 weeks)."""
-    if user.get("email") != OWNER_EMAIL:
+    if user.get("email") != OWNER_EMAIL or user.get("role") != "admin":
         raise HTTPException(404, "Not found")
     today = now().replace(hour=0, minute=0, second=0, microsecond=0)
     start = today - timedelta(days=today.weekday() + 7 * 11)
@@ -7825,8 +7916,8 @@ async def request_payout(body: PayoutIn, user=Depends(adult_user)):
 
 @api.get("/admin/wallet")
 async def admin_wallet(user=Depends(current_user)):
-    if user.get("role") != "admin":
-        raise HTTPException(403, "Admins only")
+    if not wallet_admin_allowed(user, OWNER_EMAIL, os.environ.get("ADMIN_EMAIL")):
+        raise HTTPException(403, "Platform wallet access is restricted")
     w = await db.admin_wallet.find_one({"_id": "platform"}) or {}
     entries = await db.admin_ledger.find({}, {"_id": 0}).sort("created_at", -1).limit(50).to_list(50)
     pending = await db.payouts.count_documents({"status": "pending"})
@@ -7838,8 +7929,8 @@ async def admin_wallet(user=Depends(current_user)):
 @api.post("/admin/wallet/mail-payout")
 async def admin_mail_payout(user=Depends(current_user)):
     """Owner asks for all platform profits to be mailed as a check to the owner's address."""
-    if user.get("role") != "admin":
-        raise HTTPException(403, "Admins only")
+    if not wallet_admin_allowed(user, OWNER_EMAIL, os.environ.get("ADMIN_EMAIL")):
+        raise HTTPException(403, "Platform wallet access is restricted")
     w = await db.admin_wallet.find_one_and_update({"_id": "platform", "balance_usd": {"$gt": 0}}, [{"$set": {"_last": "$balance_usd", "balance_usd": 0}}],
                                                   return_document=True)
     if not w:
@@ -8059,6 +8150,10 @@ async def wallet_restore(body: CoinRestoreIn, user=Depends(current_user)):
         if not txn or not pack:
             continue
         o = await db.orders.find_one({"order_id": f"rc_{txn}"}, {"_id": 0})
+        if o and o.get("user_id") != user["user_id"]:
+            # Do not reveal another account's transaction or reassign it.
+            pending.append(pid)
+            continue
         if o and o.get("credited"):
             already += 1
             continue
@@ -8066,7 +8161,9 @@ async def wallet_restore(body: CoinRestoreIn, user=Depends(current_user)):
             if await credit_order(o):
                 credited, coins = credited + 1, coins + o["coins"]
             continue
-        um = await db.iap_unmatched.find_one_and_delete({"txn": txn, "product_id": pid})
+        # A client-reported transaction ID alone is not proof of ownership.
+        # Unlinked/anonymous purchases remain eligible for the existing staff verification flow.
+        um = await db.iap_unmatched.find_one({"txn": txn, "product_id": pid, "app_user_id": user["user_id"]}, {"_id": 0})
         if um:
             o = {"order_id": f"rc_{txn}", "user_id": user["user_id"], "pack_id": pack["id"], "coins": pack["coins"] + pack["bonus"], "usd": pack["usd"],
                  "status": "pending", "credited": False, "created_at": now(), "provider": "app store" if um.get("store") == "APP_STORE" else "google play",
@@ -8077,6 +8174,10 @@ async def wallet_restore(body: CoinRestoreIn, user=Depends(current_user)):
                 continue
             if await credit_order(o):
                 credited, coins = credited + 1, coins + o["coins"]
+            # Keep the provider evidence until the order exists and is durably credited.
+            done = await db.orders.find_one({"order_id": o["order_id"], "user_id": user["user_id"], "credited": True}, {"_id": 1})
+            if done:
+                await db.iap_unmatched.delete_one({"txn": txn, "product_id": pid, "app_user_id": user["user_id"]})
             continue
         if not o:
             try:
@@ -8617,20 +8718,14 @@ class LikeIn(BaseModel):
     count: int = 1
 
 
-_like_rate: dict = defaultdict(deque)
+_like_rate = SlidingWindowLimiter(10, 5000)
 
 
 @api.post("/streams/{sid}/like")
 async def like_stream(sid: str, body: LikeIn, user=Depends(current_user)):
     n = max(1, min(body.count, 60))
-    q, t = _like_rate[user["user_id"]], now().timestamp()
-    while q and t - q[0] > 10:
-        q.popleft()
-    if len(q) >= 20:
+    if not _like_rate.allow(user["user_id"], 20):
         raise HTTPException(429, "Slow down on the likes!")
-    q.append(t)
-    if len(_like_rate) > 5000:
-        _like_rate.clear()
     r = await db.streams.find_one_and_update({"stream_id": sid, "is_live": True}, {"$inc": {"likes": n}}, projection={"likes": 1, "_id": 0}, return_document=True)
     if not r:
         raise HTTPException(404, "This stream is not live")
@@ -9017,8 +9112,8 @@ async def gift_glimpse(gid: str, body: GlimpseGiftIn, user=Depends(adult_user)):
     gift = await find_gift(body.gift_id)
     if not gift:
         raise HTTPException(400, "Unknown gift")
-    owner = await db.users.find_one({"user_id": g["user_id"]}, {"_id": 0, "user_id": 1, "is_minor": 1})
-    if owner is None or owner.get("is_minor"):
+    owner = await db.users.find_one({"user_id": g["user_id"]}, {"_id": 0, "user_id": 1, "birthdate": 1})
+    if owner is None or not owner.get("birthdate") or is_minor(owner):
         raise HTTPException(403, "Gifts aren't available for this account")
     ai_limit(f"glgift:{user['user_id']}", 120, "Slow down! Too many gifts this hour.")
     note = (body.note or "").strip()[:60] or None
@@ -10952,9 +11047,7 @@ async def update_sound_selection(sid: str, body: SoundSelectionIn, user=Depends(
 async def sound_upload(file: UploadFile = File(...), title: str = Form("My sound"), user=Depends(adult_user)):
     """Streamer uploads or records their own audio. AI listens to the words and checks the title first."""
     ai_limit(f"sndpick:{user['user_id']}", 30)
-    data = await file.read()
-    if len(data) > 6 * 1024 * 1024:
-        raise HTTPException(413, "Sound too long — keep it under 30 seconds (max 6MB)")
+    data = await bounded_upload(file, 6 * 1024 * 1024, "Sound too long — keep it under 30 seconds (max 6MB)")
     if len(data) < 1000:
         raise HTTPException(400, "That recording is empty")
     ext = (file.filename or "s.m4a").rsplit(".", 1)[-1].lower()
@@ -12018,23 +12111,15 @@ class UiTrIn(BaseModel):
     strings: List[str]
 
 
-_tr_hits: dict = defaultdict(deque)
+_tr_hits = SlidingWindowLimiter(60, 10000)
 
 
 @api.post("/i18n/translate")
 async def translate_ui(body: UiTrIn, request: Request):
     """App text (menus, buttons, labels). Open before login so the sign up screen can switch language; rate limited per device."""
     ip = (request.headers.get("x-forwarded-for") or (request.client.host if request.client else "?")).split(",")[0].strip()
-    if len(_tr_hits) > 10000:  # bounded rate map: forget client IPs with no activity in the last minute
-        cutoff = time.time() - 60
-        for k in [k for k, d in _tr_hits.items() if not d or d[-1] < cutoff]:
-            _tr_hits.pop(k, None)
-    hits, t = _tr_hits[ip], time.time()
-    while hits and hits[0] < t - 60:
-        hits.popleft()
-    if len(hits) >= 40:
+    if not _tr_hits.allow(ip, 40):
         raise HTTPException(429, "Too many translation requests, try again in a minute")
-    hits.append(t)
     lang = body.lang.strip()[:40]
     if is_english(lang):
         return {"map": {}}
